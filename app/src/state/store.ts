@@ -7,7 +7,7 @@ import { useSyncExternalStore } from 'react';
 
 import { Alert, Platform } from 'react-native';
 
-import { checkHealth, checkLogin, DEV_LOGIN_TOKEN, forgetNativeSession, getApiBase, isDemoMode, isUnreachable, restoreGoogleSession, restoreNativeGoogleSession, revokeGoogleSession, setApiBase, setSessionExpiredHandler, setToken, setWebSession, verifyGoogleSession, verifyNativeGoogleSession } from '@/lib/api';
+import { checkHealth, checkLogin, DEV_LOGIN_TOKEN, forgetNativeSession, getApiBase, getConfiguredApiBase, isDemoMode, isUnreachable, restoreGoogleSession, restoreNativeGoogleSession, revokeGoogleSession, setApiBase, setSessionExpiredHandler, setToken, setWebSession, verifyGoogleSession, verifyNativeGoogleSession } from '@/lib/api';
 import { forgetAudio, keepAudio, restoreAudio } from '@/lib/audio-store';
 import { INSTR, reserveNoteIds, setScoreContext, type Instrument, type Note } from '@/lib/music';
 import { seedState } from './mock';
@@ -168,7 +168,9 @@ export async function hydrateState(): Promise<void> {
   if (raw) {
     const saved = JSON.parse(raw) as Partial<AppState>;
     if (!saved.projects || !saved.sections || typeof saved.serverBase !== 'string') throw new Error('Invalid saved state');
-    setApiBase(saved.serverBase);
+    // Older browser installs saved an empty demo URL. Adopt the configured
+    // server without discarding their separate demo workspace.
+    setApiBase(saved.serverBase || getConfiguredApiBase());
     const savedData = saved as Partial<AppState> & { workspaces?: Record<string, SavedWorkspace> };
     workspaces = savedData.workspaces ?? {
       legacy: {
@@ -176,7 +178,7 @@ export async function hydrateState(): Promise<void> {
         draft: { ...seedState().draft, ...saved.draft, audio: null, consent: false },
       },
     };
-    state = { ...state, ...saved, ...freshWorkspace(), user: null, legacyAvailable: Boolean(workspaces.legacy) };
+    state = { ...state, ...saved, ...freshWorkspace(), serverBase: getApiBase(), user: null, legacyAvailable: Boolean(workspaces.legacy) };
     for (const workspace of Object.values(workspaces)) {
       for (const sec of Object.values(workspace.sections)) {
         if (sec.audioUri?.startsWith('blob:')) sec.audioUri = null;
@@ -356,6 +358,27 @@ export function removeSection(id: string) {
       lastSectionId: s.lastSectionId === id ? null : s.lastSectionId,
     };
   });
+}
+
+/** Remove a project and its sections from this device. */
+export function removeProject(id: string) {
+  const project = state.projects[id];
+  if (!project) return;
+  const removed = new Set(Object.values(state.sections).filter((section) => section.projectId === id).map((section) => section.id));
+  const remaining = Object.values(state.sections).filter((section) => !removed.has(section.id));
+  const audio = new Map<string, string | null>();
+  for (const section of Object.values(state.sections)) {
+    if (removed.has(section.id) && section.audioKey && !remaining.some((other) => other.audioKey === section.audioKey)) {
+      audio.set(section.audioKey, section.audioUri);
+    }
+  }
+  setState((s) => {
+    const { [id]: _project, ...projects } = s.projects;
+    const sections = Object.fromEntries(Object.entries(s.sections).filter(([, section]) => section.projectId !== id));
+    return { projects, sections, lastSectionId: s.lastSectionId && removed.has(s.lastSectionId) ? null : s.lastSectionId,
+      draft: s.draft.projectId === id ? { ...s.draft, projectId: null } : s.draft };
+  });
+  for (const [key, uri] of audio) void forgetAudio(key, uri);
 }
 
 export function moveSection(id: string, delta: -1 | 1) {

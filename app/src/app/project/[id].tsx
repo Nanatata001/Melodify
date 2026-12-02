@@ -9,7 +9,7 @@ import { Card, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { TopBar } from '@/components/ui/top-bar';
 import { fmtTime, speedLabel } from '@/lib/music';
-import { moveSection, removeSection, updateProject, updateSection, useStore, type Section, hideTip } from '@/state/store';
+import { moveSection, removeProject, removeSection, updateProject, updateSection, useStore, type Section, hideTip } from '@/state/store';
 import { C, F, MAX_W, R, S, TOUCH } from '@/theme/tokens';
 
 function NameInput({ value, onSave, onCancel, label }: { value: string; onSave: (v: string) => void; onCancel: () => void; label: string }) {
@@ -159,6 +159,8 @@ export default function ProjectDetail() {
             {secs.map((s, i) => <SectionRow key={s.id} sec={s} index={i} count={secs.length} />)}
           </Stack>
         )}
+        <Button kind="danger" icon="trash" label="ลบโปรเจกต์"
+          onPress={() => confirmAction(`ลบโปรเจกต์ “${project.name}”?`, 'โปรเจกต์และทุกท่อนจะถูกลบออกจากอุปกรณ์นี้ และกู้คืนไม่ได้ งานที่เผยแพร่บนเซิร์ฟเวอร์จะไม่ถูกลบ', 'ลบโปรเจกต์', () => { removeProject(project.id); router.replace('/projects'); })} />
       </ScrollBody>
     </Screen>
   );
