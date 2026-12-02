@@ -93,7 +93,7 @@ def settings() -> Settings:
         max_segment_s=_float(e.get("MELODIFY_MAX_SEGMENT_S"), 600.0, 1.0),
         max_active_per_user=_int(e.get("MELODIFY_MAX_ACTIVE_PER_USER"), 3, 0),
         rate_limit_per_min=_int(e.get("MELODIFY_RATE_LIMIT_PER_MIN"), 12, 0),
-        job_timeout_s=_float(e.get("MELODIFY_JOB_TIMEOUT_S"), 180.0, 0.0),
+        job_timeout_s=_float(e.get("MELODIFY_JOB_TIMEOUT_S"), 600.0 if e.get("RENDER") else 180.0, 0.0),
         hmac_secret=e.get("MELODIFY_HMAC_SECRET", "").strip(),
         dev_login_email=e.get("MELODIFY_DEV_LOGIN_EMAIL", "").strip().lower(),
     )

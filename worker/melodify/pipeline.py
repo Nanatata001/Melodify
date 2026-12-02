@@ -20,6 +20,7 @@ what each one adds (`--set drone_filter=false`). Steps, in order:
 from __future__ import annotations
 
 import logging
+import os
 import tempfile
 import time
 from dataclasses import dataclass, fields, replace
@@ -159,12 +160,21 @@ def _model(gpu: bool):
     from basic_pitch.inference import Model
 
     model = Model(ICASSP_2022_MODEL_PATH)
+    onnx_path = Path(ICASSP_2022_MODEL_PATH).with_suffix(".onnx") if not str(ICASSP_2022_MODEL_PATH).endswith(".onnx") else Path(ICASSP_2022_MODEL_PATH)
     if gpu:
         import onnxruntime as ort
 
-        onnx_path = Path(ICASSP_2022_MODEL_PATH).with_suffix(".onnx") if not str(ICASSP_2022_MODEL_PATH).endswith(".onnx") else Path(ICASSP_2022_MODEL_PATH)
         if "DmlExecutionProvider" in ort.get_available_providers():
             model.model = ort.InferenceSession(str(onnx_path), providers=["DmlExecutionProvider", "CPUExecutionProvider"])
+    elif onnx_path.exists() and (os.environ.get("RENDER") or os.environ.get("MELODIFY_ORT_THREADS")):
+        import onnxruntime as ort
+
+        threads = max(1, int(os.environ.get("MELODIFY_ORT_THREADS", "1")))
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = threads
+        opts.inter_op_num_threads = 1
+        opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        model.model = ort.InferenceSession(str(onnx_path), sess_options=opts, providers=["CPUExecutionProvider"])
     return model
 
 

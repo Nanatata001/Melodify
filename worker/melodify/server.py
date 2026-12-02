@@ -735,14 +735,17 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             requested_sep = method != "auto" and method != "none"
             mix_report = None
             if method == "auto":
-                set_step("check")
-                import soundfile as sf
-                from .mixcheck import check_mix
+                if not separate.available():
+                    method = "none"
+                else:
+                    set_step("check")
+                    import soundfile as sf
+                    from .mixcheck import check_mix
 
-                samples, sample_rate = sf.read(check_path, dtype="float32")
-                mix_report = check_mix(samples if samples.ndim == 1 else samples.mean(axis=1), sample_rate, p["instrument"])
-                job.timings["mix_check_ms"] = round(mix_report.ms, 1)
-                method = separate.DEFAULT_SEPARATOR if mix_report.verdict == "mixed" and separate.available() else "none"
+                    samples, sample_rate = sf.read(check_path, dtype="float32")
+                    mix_report = check_mix(samples if samples.ndim == 1 else samples.mean(axis=1), sample_rate, p["instrument"])
+                    job.timings["mix_check_ms"] = round(mix_report.ms, 1)
+                    method = separate.DEFAULT_SEPARATOR if mix_report.verdict == "mixed" else "none"
             if method != "none" and not separate.available():
                 raise RuntimeError("ยังไม่ได้ลง demucs (pip install -e \".[sep]\")")
             set_step("separate" if method != "none" else "transcribe")
