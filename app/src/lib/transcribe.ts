@@ -2,17 +2,16 @@
  * Transcription job for one section.
  *
  * With a server configured (lib/api.ts) the selected range goes to the home-PC worker queue
- * (POST /api/queue/jobs) and the result is converted to notes. Without one the app is in demo mode:
- * the same steps run on timers and the section is filled with demo notes.
+ * (POST /api/queue/jobs) and the result is converted to notes.
  * Cancelling stops waiting; a job already in the server queue still finishes there.
  */
 import { Platform } from 'react-native';
 
 import { choosePhinLai, getApiBase, hasToken, isDemoMode, transcribe as submitJob, type PhinLai, type QueueStatus } from '@/lib/api';
-import { needsCheck, parseBars, type Instrument } from '@/lib/music';
+import { needsCheck, type Instrument } from '@/lib/music';
 import { selectedRangeWav } from '@/lib/segment';
 import { convertResult } from '@/lib/server-result';
-import { fmtEta, estimateSec } from '@/components/source/source-utils';
+import { fmtEta } from '@/components/source/source-utils';
 import { getState, updateSection, type Draft, type Section } from '@/state/store';
 
 export type StepKey = 'queued' | 'check' | 'separate' | 'transcribe' | 'arrange';
@@ -59,37 +58,12 @@ export async function applyPhinLai(sectionId: string, lai: PhinLai, signal: Abor
   return { noteCount: c.notes.length, flagged: c.notes.filter(needsCheck).length };
 }
 
-const DEMO_BARS = [
-  'ล, ด/ร(h) ม -',
-  'ซ ม/ร ด ล,',
-  'ด ร/ม(h) ซ ล',
-  'ซ/ม ร? ด -',
-  "ม ซ/ล(h?) ด' ล",
-  'ซ ม/ซ ล(p) -',
-  "ด'/ล ซ ฟ ม",
-  'ร/ด ล,? ด -',
-];
-
 export const isAbort = (e: unknown) => e instanceof Error && e.name === 'AbortError';
 
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(abortError());
-    const t = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
-    const onAbort = () => { clearTimeout(t); reject(abortError()); };
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
 function abortError() {
   const e = new Error('cancelled');
   e.name = 'AbortError';
   return e;
-}
-
-function fillDemo(sectionId: string): TranscribeResult {
-  const notes = parseBars(DEMO_BARS);
-  updateSection(sectionId, { notes, origNotes: notes.map((n) => ({ ...n })), bars: 8, bpm: 72, state: 'ok' });
-  return { noteCount: notes.length, flagged: notes.filter(needsCheck).length };
 }
 
 /**
@@ -101,31 +75,10 @@ export async function transcribeSection(
   onStep: (p: Progress) => void,
   signal?: AbortSignal,
 ): Promise<TranscribeResult> {
-  const s = getState();
-  const sec = s.sections[sectionId];
-  if (!sec) throw new Error('section not found');
-  if (!isDemoMode()) return transcribeOnServer(sectionId, onStep, signal);
-  const steps = stepsFor(s.draft.separation);
-  const total = steps.length;
-  const eta = estimateSec(Math.max(0, sec.b - sec.a));
-
-  // Queue: count down from position 2.
-  for (let pos = 2; pos >= 1; pos--) {
-    onStep({ step: 'queued', queuePos: pos, fraction: 0, message: `อยู่ในคิวลำดับที่ ${pos} · ประมาณ ${fmtEta(eta)}` });
-    await sleep(1100, signal);
-  }
-  const messages: Record<StepKey, string> = {
-    queued: '',
-    check: 'กำลังตรวจเสียงก่อนถอด',
-    separate: 'กำลังแยกเสียงพิณ ใช้เวลานานขึ้นเล็กน้อย',
-    transcribe: 'กำลังถอดโน้ต',
-    arrange: 'กำลังจัดโน้ตเป็นห้อง',
-  };
-  for (let i = 1; i < total; i++) {
-    onStep({ step: steps[i], queuePos: null, fraction: i / total, message: messages[steps[i]] });
-    await sleep(1100, signal);
-  }
-  return fillDemo(sectionId);
+  if (!getState().sections[sectionId]) throw new Error('section not found');
+  if (signal?.aborted) throw abortError();
+  if (isDemoMode()) throw new Error('ยังไม่ได้เชื่อมเซิร์ฟเวอร์ถอดเสียง จึงยังถอดไฟล์นี้ไม่ได้');
+  return transcribeOnServer(sectionId, onStep, signal);
 }
 
 const SEPARATION: Record<Draft['separation'], string> = { auto: 'auto', off: 'none', on: 'htdemucs_6s:guitar+other' };
