@@ -1,0 +1,739 @@
+"""P2 transcription pipeline for one solo instrument (phin or guitar).
+
+Every step can be switched off through PipelineConfig so eval/run.py can measure
+what each one adds (`--set drone_filter=false`). Steps, in order:
+
+  model       basic-pitch posteriorgrams (ONNX)
+  tuning      estimate how far the instrument is from A440 and pitch-shift to fix it
+  notes       posteriorgram -> note events
+  range       fold notes into the instrument's playable range
+  drone       drop open-string drone notes that ring under the melody
+  melody      keep one note at a time (Viterbi over simultaneous candidates)
+  octave      move harmonics (octave-too-high) down to the fundamental
+  scale       snap low-confidence out-of-scale notes onto the lai's scale
+  vibrato     merge +-1 semitone wobble into one note tagged (~)
+  legato      tag (h)/(p) on pitch changes without a new pluck, only when one string can play both
+  onset       move each start to the strongest pluck within +-40 ms (sub-frame)
+  bpm / key   tempo and ด estimate
+"""
+
+from __future__ import annotations
+
+import logging
+import tempfile
+import time
+from dataclasses import dataclass, fields, replace
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+
+from .legato import energy_envelope, find_octave_partner, highpass, is_trill, note_gate, reattack_frames
+from .events import PhinLai, PitchContourEvent, TranscriptionResult
+from .profiles import resolve
+
+log = logging.getLogger(__name__)
+FPS = 22050 / 256  # basic-pitch frames per second
+MIDI_OFFSET = 21  # basic-pitch bin 0 = A0
+CONTOUR_BIAS_CENTS = 33.3
+
+
+@dataclass
+class PipelineConfig:
+    # step switches
+    tuning: bool = True
+    drone_filter: bool = True
+    melody_line: bool = True
+    octave_fix: bool = True
+    scale_snap: bool = True
+    vibrato: bool = True
+    legato: bool = True
+    range_fold: bool = True
+    check_phin_lai: bool = False
+    capo: int = 0
+    # basic-pitch note creation
+    onset_threshold: float = 0.5
+    frame_threshold: float = 0.3
+    min_note_ms: float = 60.0
+    # tuning: only correct when off by more than this
+    tuning_min_cents: float = 15.0
+    # drone
+    drone_together_ms: float = 60.0  # drone re-plucked with a melody note within this window
+    drone_long_ms: float = 1200.0  # a drone-pitch note longer than this under other notes is drone
+    # melody line
+    cluster_ms: float = 50.0
+    jump_cost: float = 0.04  # per semitone between consecutive melody notes
+    in_scale_bonus: float = 0.3
+    top_voice_bonus: float = 0.15
+    # octave fix
+    octave_ratio: float = 0.5  # energy at pitch-12 must be at least this x energy at pitch
+    # scale snap
+    snap_max_conf: float = 0.6  # only snap notes with confidence below this
+    # vibrato
+    vibrato_max_ms: float = 140.0
+    # legato / onsets (spectral flux, high band)
+    flux_fmin: float = 1200.0
+    flux_delta: float = 0.22
+    flux_wait: int = 4
+    legato_window_ms: float = 40.0
+    legato_gap_ms: float = 40.0
+    model_onset_thresh: float = 0.3
+    legato_envelope: bool = True  # also require no RMS re-attack; flux/envelope disagreement -> conf 0.35
+    reattack_db: float = 2.0  # re-attack: mean energy 30 ms after t exceeds the 30 ms before by this many dB
+    legato_max_step_same_string: int = 5  # semitones; the general limit stays 4 when no single string fits
+    protect_trills: bool = True  # do not merge 2-pitch alternation (1-2 semitones) of notes >= trill_min_note_ms
+    trill_min_note_ms: int = 60
+    legato_same_string: bool = True  # h/p only when one string of the tuning can play both pitches
+    # onset refinement: snap starts to the strongest high-band flux peak nearby
+    onset_refine: bool = True
+    onset_refine_ms: float = 40.0
+    # The flux envelope peaks this long after the pluck (librosa's centring pad of
+    # n_fft=2048 on a 1024-point STFT plus the flux rise). Measured on synthetic plucks.
+    onset_refine_lag_ms: float = 38.0
+    # noise. Suggested highpass_hz when enabling: phin 70, guitar 50.
+    highpass_hz: float = 0.0  # 0 = off
+    note_gate: bool = False  # drop notes with amp < note_gate_amp AND shorter than note_gate_min_ms
+    note_gate_amp: float = 0.35
+    note_gate_min_ms: int = 80
+    # phin octave double-stops (melody_line keeps an octave partner, voice_role "pair")
+    octave_pairs: bool = False
+    pair_min_amp_ratio: float = 0.6
+    pair_min_frame: float = 0.3
+    # performance
+    gpu: bool = False
+
+    @classmethod
+    def from_overrides(cls, overrides: dict | None) -> PipelineConfig:
+        cfg = cls()
+        for f in fields(cls):
+            if overrides and f.name in overrides:
+                v = overrides[f.name]
+                if f.type in ("bool", bool) and isinstance(v, str):
+                    v = v.lower() in ("1", "true", "yes", "on")
+                elif f.type in ("float", float):
+                    v = float(v)
+                elif f.type in ("int", int):
+                    v = int(v)
+                setattr(cfg, f.name, v)
+        unknown = set(overrides or {}) - {f.name for f in fields(cls)}
+        if unknown:
+            raise KeyError(f"unknown pipeline settings: {sorted(unknown)}")
+        return cfg
+
+
+@dataclass
+class Note:
+    """Times are basic-pitch frame indexes; convert with frame_times() (not a fixed FPS:
+    basic-pitch windows shift the grid slightly every 2 s)."""
+
+    start: int  # frame
+    end: int  # frame (exclusive)
+    pitch: int  # MIDI
+    amp: float
+    bends: list[int] | None = None
+    tag: str | None = None
+    legato_conf: float | None = None
+    pair: bool = False  # octave double-stop partner (kept out of melodic sequence logic)
+    paired: bool = False  # melody note that has a partner
+
+
+def frame_times(n_frames: int) -> np.ndarray:
+    from basic_pitch.note_creation import model_frames_to_time
+
+    return model_frames_to_time(n_frames + 1)
+
+
+# ------------------------------------------------------------------ model
+
+
+def quiet_tf_logs() -> None:
+    """Hide TensorFlow and basic-pitch start-up warnings. Only these loggers change; the root logger stays as set."""
+    for name in ("absl", "tensorflow", "basic_pitch"):
+        logging.getLogger(name).setLevel(logging.ERROR)
+
+
+@lru_cache(maxsize=2)
+def _model(gpu: bool):
+    quiet_tf_logs()
+    from basic_pitch import ICASSP_2022_MODEL_PATH
+    from basic_pitch.inference import Model
+
+    model = Model(ICASSP_2022_MODEL_PATH)
+    if gpu:
+        import onnxruntime as ort
+
+        onnx_path = Path(ICASSP_2022_MODEL_PATH).with_suffix(".onnx") if not str(ICASSP_2022_MODEL_PATH).endswith(".onnx") else Path(ICASSP_2022_MODEL_PATH)
+        if "DmlExecutionProvider" in ort.get_available_providers():
+            model.model = ort.InferenceSession(str(onnx_path), providers=["DmlExecutionProvider", "CPUExecutionProvider"])
+    return model
+
+
+def run_model(wav: Path, gpu: bool) -> dict[str, np.ndarray]:
+    model = _model(gpu)  # first: silences basic-pitch's "tensorflow not installed" warnings
+    from basic_pitch.inference import run_inference
+
+    return run_inference(str(wav), model)
+
+
+# ------------------------------------------------------------------ steps
+
+
+def estimate_tuning_cents(contour: np.ndarray) -> float:
+    """Circular mean of contour peak positions within a semitone, in cents (-50..50)."""
+    if contour.size == 0:
+        return 0.0
+    peak = contour.max(axis=1)
+    frames = np.where(peak > 0.5)[0]
+    if len(frames) < 20:
+        return 0.0
+    idx = contour[frames].argmax(axis=1)
+    # parabolic refinement
+    left = contour[frames, np.clip(idx - 1, 0, contour.shape[1] - 1)]
+    mid = contour[frames, idx]
+    right = contour[frames, np.clip(idx + 1, 0, contour.shape[1] - 1)]
+    denom = left - 2 * mid + right
+    delta = np.where(np.abs(denom) > 1e-9, 0.5 * (left - right) / denom, 0.0)
+    semis = (idx + np.clip(delta, -0.5, 0.5)) / 3.0  # 3 contour bins per semitone
+    # Measured on exact harmonic tones: contour peaks sit ~1 bin (33 cents) above
+    # the documented A0 grid, so remove that bias (worker/tests/test_pipeline.py).
+    semis -= CONTOUR_BIAS_CENTS / 100
+    angles = 2 * np.pi * (semis - np.round(semis))
+    w = peak[frames]
+    mean = np.angle(np.sum(w * np.exp(1j * angles)))
+    return float(mean / (2 * np.pi) * 100)
+
+
+def notes_from_output(out: dict[str, np.ndarray], cfg: PipelineConfig) -> list[Note]:
+    from basic_pitch.note_creation import get_pitch_bends, output_to_notes_polyphonic
+
+    raw = output_to_notes_polyphonic(
+        out["note"], out["onset"],
+        onset_thresh=cfg.onset_threshold, frame_thresh=cfg.frame_threshold,
+        infer_onsets=True, min_note_len=max(1, round(cfg.min_note_ms / 1000 * FPS)),
+        min_freq=None, max_freq=None, melodia_trick=True,
+    )
+    with_bends = get_pitch_bends(out["contour"], raw)
+    notes = [Note(int(s), int(e), int(p), float(a), b) for s, e, p, a, b in with_bends]
+    notes.sort(key=lambda n: (n.start, n.pitch))
+    return notes
+
+
+def fold_range(notes: list[Note], lo: int, hi: int) -> list[Note]:
+    out = []
+    for n in notes:
+        p = n.pitch
+        while p < lo:
+            p += 12
+        while p > hi:
+            p -= 12
+        if lo <= p <= hi:
+            n.pitch = p
+            out.append(n)
+    return out
+
+
+def drone_filter(notes: list[Note], drone_pitches: set[int], cfg: PipelineConfig,
+                 onset_gram: np.ndarray | None = None) -> list[Note]:
+    """Drop drone-string notes (exact MIDI pitch of an open drone string) that ring under the melody.
+
+    A drone-pitch note is kept only if it stands alone (the melody itself playing
+    that pitch). It is dropped when another note starts within `drone_together_ms`
+    (drone strummed with the melody), or when it is long and other notes start
+    while it rings. Octave-pair members are never dropped; with `octave_pairs` on, a drone-pitch note
+    with a clear model onset and an octave partner starting with it is kept for melody_line to judge.
+    """
+    if not drone_pitches:
+        return notes
+    together = cfg.drone_together_ms / 1000 * FPS
+    long_frames = cfg.drone_long_ms / 1000 * FPS
+    melody_starts = np.array(sorted(n.start for n in notes if n.pitch not in drone_pitches))
+    out = []
+    for n in notes:
+        if n.pitch not in drone_pitches or n.pair or n.paired:
+            out.append(n)
+            continue
+        if cfg.octave_pairs and _octave_partner_near(n, notes, together, onset_gram):
+            out.append(n)
+            continue
+        if len(melody_starts):
+            near = np.abs(melody_starts - n.start).min() <= together
+            inside = np.sum((melody_starts > n.start) & (melody_starts < n.end))
+            if near or (n.end - n.start > long_frames and inside >= 1):
+                continue
+        out.append(n)
+    return out
+
+
+def _octave_partner_near(n: Note, notes: list[Note], together: float, onset_gram: np.ndarray | None) -> bool:
+    if _model_onset_strength(n, onset_gram) < 0.5:
+        return False
+    return any(abs(m.pitch - n.pitch) == 12 and abs(m.start - n.start) <= together for m in notes if m is not n)
+
+
+def _attach_pairs(chosen: list[Note], groups: list[list[Note]], cfg: PipelineConfig, frames: np.ndarray | None,
+                  prof: dict | None, onset_gram: np.ndarray | None) -> list[Note]:
+    """Insert each melody note's octave partner (if any) right after it, flagged `pair`."""
+    result: list[Note] = []
+    for i, (n, group) in enumerate(zip(chosen, groups)):
+        result.append(n)
+        m = find_octave_partner(n, group, cfg, frames, prof, lambda x: _model_onset_strength(x, onset_gram))
+        if m is None:
+            continue
+        m.start = n.start  # struck together
+        if i + 1 < len(chosen) and chosen[i + 1].start > m.start:
+            m.end = min(m.end, chosen[i + 1].start)
+        m.end = max(m.end, m.start + 1)
+        m.pair, n.paired = True, True
+        result.append(m)
+    return result
+
+
+def melody_line(notes: list[Note], scale_pcs: set[int] | None, cfg: PipelineConfig,
+                frames: np.ndarray | None = None, prof: dict | None = None,
+                onset_gram: np.ndarray | None = None) -> list[Note]:
+    """Group notes starting together; choose one per group with Viterbi. With `octave_pairs`,
+    also keep one octave partner per chosen note (frames/prof/onset_gram feed the partner tests)."""
+    if not notes:
+        return notes
+    win = cfg.cluster_ms / 1000 * FPS
+    groups: list[list[Note]] = []
+    for n in notes:
+        if groups and n.start - groups[-1][0].start <= win:
+            groups[-1].append(n)
+        else:
+            groups.append([n])
+
+    def emit(n: Note, group: list[Note]) -> float:
+        top = max(g.pitch for g in group)
+        score = n.amp
+        if scale_pcs is not None and n.pitch % 12 in scale_pcs:
+            score += cfg.in_scale_bonus
+        if n.pitch == top:
+            score += cfg.top_voice_bonus
+        return -score
+
+    cost = [np.array([emit(n, groups[0]) for n in groups[0]])]
+    back: list[np.ndarray] = [np.full(len(groups[0]), -1)]
+    for gi in range(1, len(groups)):
+        prev, cur = groups[gi - 1], groups[gi]
+        trans = np.array([[cfg.jump_cost * abs(c.pitch - p.pitch) for p in prev] for c in cur])
+        total = trans + cost[-1][None, :]
+        back.append(total.argmin(axis=1))
+        cost.append(total.min(axis=1) + np.array([emit(n, cur) for n in cur]))
+    k = int(cost[-1].argmin())
+    chosen = []
+    for gi in range(len(groups) - 1, -1, -1):
+        chosen.append(groups[gi][k])
+        k = int(back[gi][k])
+    chosen.reverse()
+    chosen_groups = groups
+    # A held note ends when the next melody note starts.
+    for a, b in zip(chosen, chosen[1:]):
+        a.end = min(a.end, b.start) if b.start > a.start else a.end
+    if cfg.octave_pairs:
+        return _attach_pairs(chosen, chosen_groups, cfg, frames, prof, onset_gram)
+    return chosen
+
+
+def octave_fix(notes: list[Note], frames: np.ndarray, lo: int, cfg: PipelineConfig) -> list[Note]:
+    """Move a note down an octave only when it is a lone leap up from both neighbours
+    (a harmonic picked instead of the fundamental) AND the posteriorgram has
+    comparable energy an octave below. Plucked strings show energy there often,
+    so the energy test alone moved real notes down. Octave-pair members are skipped and are
+    never a neighbour."""
+    melodic = [n for n in notes if not n.pair]
+    for i, n in enumerate(melodic):
+        if n.paired:
+            continue
+        b = n.pitch - MIDI_OFFSET
+        below = b - 12
+        if below < 0 or n.pitch - 12 < lo:
+            continue
+        neigh = [m.pitch for m in (melodic[i - 1] if i else None, melodic[i + 1] if i + 1 < len(melodic) else None) if m]
+        if not neigh or min(n.pitch - p for p in neigh) < 9:
+            continue
+        seg = frames[n.start : max(n.end, n.start + 1)]
+        e_here, e_below = seg[:, b].mean(), seg[:, below].mean()
+        if e_below >= cfg.octave_ratio * e_here:
+            n.pitch -= 12
+    return notes
+
+
+def scale_snap(notes: list[Note], frames: np.ndarray, scale_pcs: set[int] | None, cfg: PipelineConfig) -> list[Note]:
+    if not scale_pcs:
+        return notes
+    for n in notes:
+        if n.pitch % 12 in scale_pcs or n.amp >= cfg.snap_max_conf:
+            continue
+        seg = frames[n.start : max(n.end, n.start + 1)]
+        options = [p for p in (n.pitch - 1, n.pitch + 1) if p % 12 in scale_pcs and 0 <= p - MIDI_OFFSET < frames.shape[1]]
+        if options:
+            n.pitch = max(options, key=lambda p: seg[:, p - MIDI_OFFSET].mean())
+    return notes
+
+
+def merge_vibrato(notes: list[Note], onset_frames: np.ndarray, cfg: PipelineConfig) -> list[Note]:
+    """Runs of short notes within +-1 semitone of the first, with no pluck between them -> one (~) note."""
+    max_len = cfg.vibrato_max_ms / 1000 * FPS
+    win = cfg.legato_window_ms / 1000 * FPS
+    trill_min = cfg.trill_min_note_ms / 1000 * FPS
+    out: list[Note] = []
+    i = 0
+    while i < len(notes):
+        run = [notes[i]]
+        j = i + 1
+        while (
+            not notes[i].pair and not notes[i].paired
+            and j < len(notes)
+            and not notes[j].pair and not notes[j].paired
+            and abs(notes[j].pitch - run[0].pitch) <= 1
+            and notes[j].pitch != run[-1].pitch
+            and run[-1].end - run[-1].start <= max_len
+            and not _plucked(notes[j].start, onset_frames, win)
+        ):
+            run.append(notes[j])
+            j += 1
+        if len(run) >= 3 and not (cfg.protect_trills and is_trill(run, trill_min)):
+            counts: dict[int, int] = {}
+            for r in run:
+                counts[r.pitch] = counts.get(r.pitch, 0) + (r.end - r.start)
+            conf = round(min(0.9, 0.55 + 0.05 * len(run)), 3)  # 3 wobbles -> 0.7
+            merged = Note(run[0].start, run[-1].end, max(counts, key=counts.get), max(r.amp for r in run), None, "~", conf)
+            out.append(merged)
+        else:
+            out.extend(run)
+        i = j
+    # Long notes whose pitch bends wobble around the centre are vibrato too.
+    for n in out:
+        if n.tag is None and not n.pair and n.bends and len(n.bends) > 20:
+            b = np.array(n.bends, dtype=float)
+            if 1.0 <= b.std() and np.abs(b).max() <= 3:
+                n.tag = "~"
+                n.legato_conf = round(float(min(0.8, 0.3 + 0.2 * b.std())), 3)  # std 1 -> 0.5
+    return out
+
+
+def flux_envelope(wav_y: np.ndarray, sr: int, cfg: PipelineConfig) -> np.ndarray:
+    """High-band spectral flux, one value per librosa frame (hop 256, true time)."""
+    import librosa
+
+    S = np.abs(librosa.stft(wav_y, n_fft=1024, hop_length=256))
+    freqs = librosa.fft_frequencies(sr=sr, n_fft=1024)
+    return librosa.onset.onset_strength(S=librosa.amplitude_to_db(S[freqs >= cfg.flux_fmin]), sr=sr, hop_length=256)
+
+
+def flux_onsets(wav_y: np.ndarray, sr: int, cfg: PipelineConfig, env: np.ndarray | None = None) -> np.ndarray:
+    """Onset frames (librosa frames, hop 256) from high-band spectral flux."""
+    import librosa
+
+    if env is None:
+        env = flux_envelope(wav_y, sr, cfg)
+    on = librosa.onset.onset_detect(onset_envelope=env, sr=sr, hop_length=256, delta=cfg.flux_delta, wait=cfg.flux_wait, units="frames")
+    return np.asarray(on)
+
+
+def attack_times(env: np.ndarray, peaks: np.ndarray, sr: int, lag_s: float) -> tuple[np.ndarray, np.ndarray]:
+    """Pluck times (s) and strengths of flux peaks: parabolic sub-frame peak minus the envelope lag."""
+    t, w = [], []
+    for p in np.asarray(peaks, dtype=int):
+        if not 0 <= p < len(env):
+            continue
+        d = 0.0
+        if 0 < p < len(env) - 1:
+            a, b, c = env[p - 1], env[p], env[p + 1]
+            den = a - 2 * b + c
+            if den < 0:
+                d = float(np.clip(0.5 * (a - c) / den, -0.5, 0.5))
+        t.append((p + d) * 256 / sr - lag_s)
+        w.append(float(env[p]))
+    return np.array(t, dtype=float), np.array(w, dtype=float)
+
+
+def refine_onsets(starts: list[float], ends: list[float], attacks: np.ndarray, strength: np.ndarray,
+                  max_shift_s: float) -> list[float]:
+    """Move each start (s) to the strongest attack within +-max_shift_s. A start never moves to
+    or before the previous note's (refined) start, nor to or past its own end."""
+    attacks = np.asarray(attacks, dtype=float)
+    strength = np.asarray(strength, dtype=float)
+    out: list[float] = []
+    for s, e in zip(starts, ends):
+        prev = out[-1] if out else -np.inf
+        ok = (np.abs(attacks - s) <= max_shift_s) & (attacks > prev) & (attacks < e) & (attacks >= 0)
+        if ok.any():
+            k = np.flatnonzero(ok)
+            s = float(attacks[k[np.argmax(strength[k])]])
+        out.append(s)
+    return out
+
+
+def _plucked(frame: int, onsets: np.ndarray, win: float) -> bool:
+    return bool(len(onsets)) and bool(np.abs(onsets - frame).min() <= win)
+
+
+def _model_onset_strength(n: Note, onset_gram: np.ndarray | None) -> float:
+    """Peak basic-pitch onset activation around `n.start` for `n.pitch`."""
+    if onset_gram is None:
+        return 0.0
+    b = n.pitch - MIDI_OFFSET
+    if not 0 <= b < onset_gram.shape[1]:
+        return 0.0
+    return float(onset_gram[max(0, n.start - 2) : n.start + 3, b].max(initial=0.0))
+
+
+def _model_plucked(n: Note, onset_gram: np.ndarray | None, thresh: float) -> bool:
+    """basic-pitch's own onset head says this pitch was struck here."""
+    return onset_gram is not None and _model_onset_strength(n, onset_gram) >= thresh
+
+
+def same_string(a: int, b: int, strings: list[int], max_fret: int) -> bool:
+    """One string (open MIDI pitch) can play both pitches within frets 0..max_fret."""
+    lo, hi = min(a, b), max(a, b)
+    return any(s <= lo and hi <= s + max_fret for s in strings)
+
+
+def _step_allowed(a: Note, b: Note, cfg: PipelineConfig, strings: list[int] | None, max_fret: int | None) -> bool:
+    step = abs(b.pitch - a.pitch)
+    one_string = bool(strings) and max_fret is not None and same_string(a.pitch, b.pitch, strings, max_fret)
+    if strings and max_fret is not None and not one_string:
+        return False
+    return step <= 4 or (one_string and step <= cfg.legato_max_step_same_string)
+
+
+def tag_legato(notes: list[Note], onsets: np.ndarray, cfg: PipelineConfig, onset_gram: np.ndarray | None = None,
+               strings: list[int] | None = None, max_fret: int | None = None,
+               reattack: np.ndarray | None = None) -> list[Note]:
+    """(h)/(p) when neither high-band flux nor the model's onset head saw a clear pluck,
+    recording AI confidence (including low-confidence candidates on borderline model onsets).
+    With `strings` (open-string MIDIs) and `max_fret`, pairs no single string can play are
+    skipped: a hammer-on / pull-off stays on one string (steps up to legato_max_step_same_string).
+    With `reattack` (basic-pitch frames where the RMS envelope re-attacks) and legato_envelope, a
+    note is tagged only if flux and envelope agree there was no pluck (confidence boosted), or if
+    they disagree (confidence 0.35, flagged for review); both seeing a pluck leaves it untagged.
+    Octave-pair partners are not part of the melodic sequence and block tagging next to them."""
+    win = cfg.legato_window_ms / 1000 * FPS
+    gap = cfg.legato_gap_ms / 1000 * FPS
+    use_env = cfg.legato_envelope and reattack is not None
+    melodic = [n for n in notes if not n.pair]
+    for a, b in zip(melodic, melodic[1:]):
+        if b.tag or b.pitch == a.pitch or a.paired or b.paired or not _step_allowed(a, b, cfg, strings, max_fret):
+            continue
+        if b.start - a.end > gap:
+            continue
+        flux_hit = _plucked(b.start, onsets, win)
+        env_hit = use_env and _plucked(b.start, reattack, win / 2)
+        if flux_hit and (env_hit or not use_env):
+            continue
+        onset_val = _model_onset_strength(b, onset_gram)
+        direction = "h" if b.pitch > a.pitch else "p"
+        if use_env and flux_hit != env_hit:  # sensors disagree: tag, but ask for review
+            if onset_val < cfg.model_onset_thresh:
+                b.tag, b.legato_conf = direction, 0.35
+        elif onset_val < cfg.model_onset_thresh:
+            b.tag = direction
+            conf = max(0.6, min(0.98, 1.0 - 0.35 * (onset_val / max(cfg.model_onset_thresh, 0.01))))
+            b.legato_conf = round(min(0.98, conf + 0.05) if use_env else conf, 3)
+        elif onset_gram is not None and abs(b.pitch - a.pitch) <= 3 and onset_val < cfg.model_onset_thresh * 1.4:
+            b.tag, b.legato_conf = direction, 0.35
+    return notes
+
+
+MAJOR = (0, 2, 4, 5, 7, 9, 11)
+
+
+def detect_do_pc(notes: list[Note]) -> int:
+    hist = np.zeros(12)
+    for n in notes:
+        hist[n.pitch % 12] += max(4, n.end - n.start) * n.amp
+    scores = [sum(hist[(d + k) % 12] for k in MAJOR) + 0.3 * hist[d] + 0.2 * hist[(d + 9) % 12] for d in range(12)]
+    return int(np.argmax(scores))
+
+
+def estimate_bpm(y: np.ndarray, sr: int) -> float | None:
+    import librosa
+
+    if len(y) < sr * 3:
+        return None
+    tempo, _ = librosa.beat.beat_track(y=y, sr=sr, hop_length=256)
+    t = float(np.atleast_1d(tempo)[0])
+    return round(t, 1) if t > 0 else None
+
+
+def detect_phin_lai(notes: list[Note]) -> PhinLai | None:
+    """Compare both profiles before any processing that assumes the chosen lai."""
+    yai, noi = resolve("phin", "yai", None), resolve("phin", "noi", None)
+    reliable = [n for n in notes if 50 <= n.pitch <= 88 and n.amp >= 0.30 and n.end - n.start >= 8]
+    if len(reliable) < 12 or max(n.start for n in reliable) - min(n.start for n in reliable) < 2 * FPS:
+        return None
+
+    hist = [0.0] * 12
+    attacks: list[set[int]] = [set() for _ in range(12)]
+    for n in reliable:
+        pc = n.pitch % 12
+        hist[pc] += min(n.end - n.start, 30) * n.amp
+        attacks[pc].add(n.start // 8)  # nearby octave detections count as one attack
+    total = sum(hist)
+    for candidate, other in ((yai, noi), (noi, yai)):
+        scale = candidate["scale_pcs"]
+        unique = scale - other["scale_pcs"]
+        support = sum(hist[pc] for pc in unique)
+        contrary = sum(hist[pc] for pc in other["scale_pcs"] - scale)
+        # One ringing pitch alone cannot establish a lai. Allow some passing notes and noise.
+        if (all(len(attacks[pc]) >= 2 for pc in unique)
+                and sum(hist[pc] for pc in scale) >= 0.82 * total
+                and support >= 0.22 * total and contrary <= 0.08 * total):
+            return "yai" if candidate is yai else "noi"
+    return None
+
+
+# ------------------------------------------------------------------ main
+
+
+_HAS_VOICE_ROLE = "voice_role" in {f.name for f in fields(PitchContourEvent)}
+
+
+def _refine_starts(notes: list[Note], starts: list[float], ends: list[float], attacks, cfg: PipelineConfig,
+                   instrument: str) -> list[float]:
+    """Onset refinement over the melodic notes only; a pair partner copies its melody note's start."""
+    idx = [i for i, n in enumerate(notes) if not n.pair]
+    new = refine_onsets([starts[i] for i in idx], [ends[i] for i in idx], *attacks, cfg.onset_refine_ms / 1000)
+    out = list(starts)
+    for k, i in enumerate(idx):
+        out[i] = new[k]
+        if k and (instrument == "phin" or notes[idx[k - 1]].pitch == notes[i].pitch):
+            pi = idx[k - 1]  # a held note ends where the next one now starts
+            if ends[pi] > new[k] and new[k] < starts[i]:
+                ends[pi] = max(new[k], new[k - 1] + 0.001)
+    for i, n in enumerate(notes):
+        if n.pair:
+            out[i] = out[i - 1]
+            ends[i] = max(min(ends[i], ends[i - 1]), out[i] + 0.001)
+    return out
+
+
+def transcribe(wav: Path, instrument: str = "phin", lai: str | None = None, tuning: str | None = None,
+               cfg: PipelineConfig | None = None) -> TranscriptionResult:
+    import librosa
+    import soundfile as sf
+
+    cfg = cfg or PipelineConfig()
+    prof = resolve(instrument, lai, tuning)
+    if instrument == "guitar" and cfg.capo:
+        if not isinstance(cfg.capo, int) or not 0 <= cfg.capo <= 7:
+            raise ValueError("capo must be between 0 and 7")
+        prof["strings"] = [pitch + cfg.capo for pitch in prof["strings"]]
+        prof["max_fret"] -= cfg.capo
+    t: dict[str, float] = {}
+    clock = time.perf_counter()
+
+    def lap(name: str) -> None:
+        nonlocal clock
+        now = time.perf_counter()
+        t[name] = round((now - clock) * 1000, 1)
+        clock = now
+
+    y, sr = librosa.load(str(wav), sr=22050, mono=True)
+    lap("load")
+    if cfg.highpass_hz > 0:
+        y = highpass(y, sr, cfg.highpass_hz)
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "highpassed.wav"
+            sf.write(p, y, sr)
+            out = run_model(p, cfg.gpu)
+    else:
+        out = run_model(wav, cfg.gpu)
+    lap("model")
+
+    cents = estimate_tuning_cents(out["contour"]) if cfg.tuning else 0.0
+    stretch = 1.0  # model time = original time * stretch
+    if cfg.tuning and abs(cents) >= cfg.tuning_min_cents:
+        # Resample instead of a phase-vocoder pitch shift: playing the audio
+        # `stretch` times slower lowers the pitch by exactly `cents` with no
+        # artifacts; times are scaled back below.
+        stretch = 2 ** (cents / 1200)
+        slowed = librosa.resample(y, orig_sr=sr, target_sr=sr * stretch, res_type="soxr_hq")
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "retuned.wav"
+            sf.write(p, slowed, sr)
+            out = run_model(p, cfg.gpu)
+        lap("tuning")
+
+    raw_notes = notes_from_output(out, cfg)
+    lap("notes")
+    detected = detect_phin_lai(raw_notes) if cfg.check_phin_lai and instrument == "phin" else None
+    times = frame_times(out["contour"].shape[0]) / stretch  # back to original time
+    onsets = np.array([])
+    env = peaks = None
+    if cfg.vibrato or cfg.legato or cfg.onset_refine:
+        env = flux_envelope(y, sr, cfg)
+        peaks = flux_onsets(y, sr, cfg, env)
+        # librosa frames (true time, hop 256) -> basic-pitch frame indexes
+        onsets = np.searchsorted(times, peaks * 256 / sr)
+    reattack = None
+    if cfg.legato and cfg.legato_envelope:
+        reattack = reattack_frames(energy_envelope(y, sr), times, sr, cfg.reattack_db)
+    attacks = attack_times(env, peaks, sr, cfg.onset_refine_lag_ms / 1000) if cfg.onset_refine and env is not None else None
+    lap("onset_analysis")
+    bpm = estimate_bpm(y, sr)
+    lap("bpm")
+
+    def arrange(notes: list[Note], prof: dict, lap) -> TranscriptionResult:
+        if cfg.range_fold and instrument == "phin":
+            notes = fold_range(notes, *prof["range"])
+        if cfg.note_gate:
+            notes = note_gate(notes, cfg.note_gate_amp, cfg.note_gate_min_ms, FPS)
+        if cfg.drone_filter and instrument == "phin":
+            notes = drone_filter(notes, prof["drone_pitches"], cfg, out["onset"])
+        if cfg.melody_line and instrument == "phin":
+            notes = melody_line(notes, prof["scale_pcs"], cfg, out["note"], prof, out["onset"])
+        if cfg.octave_fix:
+            notes = octave_fix(notes, out["note"], prof["range"][0], cfg)
+        if cfg.scale_snap and instrument == "phin":
+            notes = scale_snap(notes, out["note"], prof["scale_pcs"], cfg)
+        lap("clean")
+        if cfg.vibrato:
+            notes = merge_vibrato(notes, onsets, cfg)
+        if cfg.legato:
+            strings = prof["strings"] if cfg.legato_same_string else None
+            notes = tag_legato(notes, onsets, cfg, out["onset"], strings, prof["max_fret"], reattack)
+        lap("tags")
+        last = len(times) - 1
+        starts = [float(times[n.start]) for n in notes]
+        ends = [float(max(times[min(n.end, last)], times[n.start] + 0.001)) for n in notes]
+        if notes and attacks is not None:
+            starts = _refine_starts(notes, starts, ends, attacks, cfg, instrument)
+            lap("onsets")
+        do_pc = prof["do_pc"] if prof["do_pc"] is not None else detect_do_pc(notes)
+        lap("key")
+
+        events = [
+            PitchContourEvent(
+                start_ms=round(s * 1000),
+                end_ms=max(round(e * 1000), round(s * 1000)),
+                midi_pitch=n.pitch,
+                confidence=round(min(1.0, n.amp), 3),
+                legato_marker=n.tag,
+                legato_confidence=n.legato_conf,
+                legato_source=("ai" if n.tag else None),
+                **({"voice_role": "pair"} if n.pair and _HAS_VOICE_ROLE else {}),
+            )
+            for n, s, e in zip(notes, starts, ends)
+        ]
+        return TranscriptionResult(
+            events=events, instrument=instrument, estimated_bpm=bpm,
+            detected_root_midi=60 + do_pc, capo=cfg.capo if instrument == "guitar" else 0,
+        )
+
+    # A deliberate tuning override needs user input. Only offer to switch a matched pair.
+    alternate_profile = None
+    if detected and detected != prof["lai"] and prof["tuning"] == prof["lai"]:
+        alternate_profile = resolve("phin", detected, None)
+    alternate_notes = [replace(n) for n in raw_notes] if alternate_profile else []
+    result = arrange(raw_notes, prof, lap)
+    result.detected_phin_lai = detected
+    if alternate_profile:
+        alternate = arrange(alternate_notes, alternate_profile, lambda _: None)
+        lap("alternate_lai")
+        if alternate.events:
+            result.alternate_phin_result = alternate
+    result.timings_ms = {**t, "tuning_cents": round(cents, 1)}
+    return result

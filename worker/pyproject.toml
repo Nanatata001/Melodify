@@ -1,0 +1,41 @@
+[project]
+name = "melodify"
+version = "0.0.1"
+description = "Phin/guitar audio to Thai solfege transcription worker"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+  "numpy",
+  "scipy",
+  "mir-eval>=0.6",
+  # basic-pitch 0.4.0 runtime deps. basic-pitch itself is installed with --no-deps
+  # because on Python 3.11/Windows it would pull tensorflow (see docs/SETUP.md).
+  "librosa",
+  "pretty-midi",
+  "resampy>=0.2.2,<0.4.3",
+  "scikit-learn",
+  "typing-extensions",
+  "setuptools<81",  # pretty-midi still imports pkg_resources
+  "soundfile",
+  # local web server (P4)
+  "fastapi",
+  "uvicorn[standard]",
+  "python-multipart",
+  "google-auth[requests]>=2.20",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx"]
+# GPU on this machine (NVIDIA T400) via DirectML; see docs/SETUP.md
+gpu = ["onnxruntime-directml", "onnx"]
+# P6 source separation (Demucs). Install torch first from the CPU index; see docs/SETUP.md
+sep = ["torch>=2.4", "torchaudio>=2.4", "demucs==4.1.0"]
+
+[build-system]
+requires = ["setuptools>=68,<81"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["melodify*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

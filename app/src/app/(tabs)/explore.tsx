@@ -1,0 +1,108 @@
+import { router } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, TextInput, View } from 'react-native';
+
+import { Button } from '@/components/ui/button';
+import { Badge, Card, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
+import { T } from '@/components/ui/text';
+import { hasToken, listCommunityProjects, setCommunityLike, type CommunitySummary } from '@/lib/api';
+import { samples } from '@/state/mock';
+import { useStore } from '@/state/store';
+import { C, R, S, TOUCH } from '@/theme/tokens';
+
+export default function Explore() {
+  const serverBase = useStore((s) => s.serverBase);
+  const user = useStore((s) => s.user);
+  const [rows, setRows] = useState<CommunitySummary[]>([]);
+  const [query, setQuery] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const search = async (term: string) => {
+    setLoading(true);
+    setError(null);
+    try { setRows(await listCommunityProjects({ q: term.trim(), sort: 'recent' })); }
+    catch (e) { setError(e instanceof Error ? e.message : 'โหลดคลังชุมชนไม่สำเร็จ'); }
+    finally { setLoading(false); }
+  };
+
+  useEffect(() => {
+    let active = true;
+    listCommunityProjects({ q: '', sort: 'recent' }).then((items) => {
+      if (active) setRows(items);
+    }).catch((e: unknown) => {
+      if (active) setError(e instanceof Error ? e.message : 'โหลดคลังชุมชนไม่สำเร็จ');
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [serverBase]);
+
+  const like = async (project: CommunitySummary) => {
+    if (!serverBase || !user || !hasToken()) {
+      setError('เข้าสู่ระบบและเชื่อมต่อเซิร์ฟเวอร์เพื่อกดใจ');
+      return;
+    }
+    try {
+      const result = await setCommunityLike(project.id, !project.liked);
+      setRows((current) => current.map((item) => item.id === project.id ? { ...item, ...result } : item));
+    } catch (e) { setError(e instanceof Error ? e.message : 'กดใจไม่สำเร็จ'); }
+  };
+
+  return (
+    <Screen>
+      <Stack gap={S.sm}>
+        <T v="h1" accessibilityRole="header">คลังชุมชน</T>
+        <T v="small" muted>ค้นหาลายพิณจากผู้ใช้ ดูโน้ตและแท็บ แล้วฝึกต่อได้</T>
+      </Stack>
+
+      <Row gap={S.sm}>
+        <TextInput value={query} onChangeText={setQuery} returnKeyType="search" onSubmitEditing={() => void search(query)}
+          placeholder="ค้นหาชื่อเพลงหรือผู้สร้าง" accessibilityLabel="ค้นหาในคลังชุมชน"
+          style={{ flex: 1, minHeight: TOUCH, borderWidth: 1, borderColor: C.lineInput, borderRadius: R.pill, backgroundColor: C.surface, paddingHorizontal: S.lg, color: C.ink }} />
+        <Button label="ค้นหา" icon="compass" onPress={() => void search(query)} />
+      </Row>
+
+      {error ? <Notice tone="warn">{error}</Notice> : null}
+      {loading ? <ActivityIndicator color={C.primary} /> : null}
+      {!loading && !error && rows.length === 0 ? <Notice>ยังไม่มีผลงานสาธารณะตรงกับคำค้น ลองค้นคำอื่นหรือกลับมาดูภายหลัง</Notice> : null}
+
+      <Stack gap={S.sm}>
+        {rows.map((project) => (
+          <Card key={project.id}>
+            <View style={{ gap: S.xs }}>
+              <T v="h3" accessibilityRole="header">{project.title}</T>
+              <Row wrap>
+                <T v="small">โดย {project.author_name}</T>
+                <Badge label={`แรงก์ ${project.author_rank.name}`} />
+                <Badge label={project.status === 'creator_edited' ? 'ผู้สร้างแก้แล้ว' : 'AI ถอดแล้ว'} />
+                {project.pending_suggestions ? <Badge label={`${project.pending_suggestions} รอตรวจ`} tone="warn" /> : null}
+              </Row>
+              <T v="label" muted>{project.section_count} ท่อน · {project.instrument === 'phin' ? 'พิณ' : 'กีตาร์'} · แรงก์คือระดับการมีส่วนร่วม ไม่ใช่การรับรองโน้ต</T>
+            </View>
+            <Row wrap>
+              <Button label="ดูโน้ตและฝึก" icon="play" onPress={() => router.push({ pathname: '/community/[id]', params: { id: project.id } })} />
+              <Button label={`${project.liked ? 'กดใจแล้ว' : 'กดใจ'} · ${project.likes}`} icon="heart" kind={project.liked ? 'primary' : 'soft'} onPress={() => void like(project)} />
+            </Row>
+          </Card>
+        ))}
+      </Stack>
+
+      <Stack gap={S.sm}>
+        <T v="h3" accessibilityRole="header">ลองฝึกจากตัวอย่าง</T>
+        <T v="small" muted>ตัวอย่างเหล่านี้ไม่ใช่ผลงานจากคลังสาธารณะ</T>
+        {Object.values(samples.projects).map((project) => {
+          const sections = project.sectionIds.map((id) => samples.sections[id]).filter((section) => section.state !== 'none');
+          return (
+            <Card key={project.id}>
+              <T v="h3">{project.name}</T>
+              {sections.map((section) => (
+                <Button key={section.id} label={`ฝึก${section.name}`} icon="play" kind="soft" onPress={() =>
+                  router.push({ pathname: '/section/[id]', params: { id: section.id, mode: 'practice', sample: '1' } })
+                } />
+              ))}
+            </Card>
+          );
+        })}
+      </Stack>
+    </Screen>
+  );
+}

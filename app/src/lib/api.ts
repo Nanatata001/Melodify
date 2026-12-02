@@ -1,0 +1,459 @@
+/**
+ * Client for the Melodify FastAPI worker (worker/melodify/server.py), mirroring web/src/api.ts.
+ *
+ * Base URL: EXPO_PUBLIC_MELODIFY_API_BASE at build time, or set at runtime in บัญชี → เซิร์ฟเวอร์.
+ * Empty base = demo mode (mock transcription, nothing leaves the device).
+ * Auth: a Google ID token, or the development token "dev-login" when the server sets
+ * MELODIFY_DEV_LOGIN_EMAIL (accepted only from this computer / the home network).
+ */
+import { Platform } from 'react-native';
+import * as SecureStore from 'expo-secure-store';
+
+import type { Note } from './music';
+
+export type LegatoMarker = 'h' | 'p' | '~' | null;
+export type PhinLai = 'yai' | 'noi';
+
+/** Mirror of worker/melodify/events.py */
+export type PitchContourEvent = {
+  start_ms: number;
+  end_ms: number;
+  midi_pitch: number;
+  confidence: number;
+  legato_marker: LegatoMarker;
+  legato_confidence?: number | null;
+  legato_source?: 'ai' | 'user' | null;
+};
+
+export type TranscriptionResult = {
+  events: PitchContourEvent[];
+  instrument: string;
+  estimated_bpm: number | null;
+  detected_root_midi: number | null;
+  timings_ms: Record<string, number>;
+};
+
+export type QueueStatus = {
+  status: 'queued' | 'running' | 'done' | 'error';
+  step: string;
+  step_th: string;
+  position: number | null;
+  eta_s: number | null;
+  result?: { job_id: number; sha: string; cached: boolean; result: TranscriptionResult; suggested_phin_lai?: PhinLai };
+  error?: string;
+};
+
+export type Health = {
+  ok: boolean;
+  auth_configured?: boolean;
+  dev_login?: boolean;
+  device?: string;
+  queue?: { queued: number; running: number; workers: number; avg_job_s: number };
+};
+
+export type CommunityRank = {
+  level: number;
+  name: string;
+  accepted_edits: number;
+  next: { accepted_edits: number; name: string } | null;
+};
+
+export type CommunityProfile = { display_name: string | null; rank: CommunityRank };
+
+export type CommunitySummary = {
+  id: string;
+  title: string;
+  instrument: 'phin' | 'guitar';
+  author_name: string;
+  author_rank: CommunityRank;
+  likes: number;
+  liked: boolean;
+  pending_suggestions: number;
+  section_count: number;
+  status: 'ai_transcribed' | 'creator_edited';
+  updated_at: number;
+};
+
+export type CommunitySection = {
+  id: string;
+  name: string;
+  bpm: number;
+  bars: number;
+  state: 'ok' | 'edit' | 'exp' | 'none';
+  notes: Note[];
+};
+
+export type CommunityProject = CommunitySummary & {
+  snapshot: { instrument: 'phin' | 'guitar'; sections: CommunitySection[] };
+};
+
+export type CommunitySuggestion = {
+  id: string;
+  section_id: string;
+  note_id: number;
+  original: Partial<Pick<Note, 'midi' | 's' | 'tag' | 'dur' | 'guitarTechnique'>>;
+  proposed: Partial<Pick<Note, 'midi' | 's' | 'tag' | 'dur' | 'guitarTechnique'>>;
+  reason: string;
+  status: 'pending' | 'accepted' | 'rejected';
+  created_at: number;
+  author_name: string;
+  author_rank: CommunityRank;
+};
+
+/** Must match the disclosure shown in the consent card; bump both when the wording changes. */
+export const CONSENT_VERSION = 'melodify-app-2026-11-27-v2';
+export const DEV_LOGIN_TOKEN = 'dev-login';
+
+const googleApiBase = (process.env.EXPO_PUBLIC_MELODIFY_API_BASE ?? '').trim().replace(/\/+$/, '');
+let base = googleApiBase;
+type GoogleSession = { email: string; session_id: string; name?: string; picture?: string };
+type NativeSession = { email: string; token: string; name?: string; picture?: string };
+const NATIVE_SESSION_KEY = 'melodify.native.session';
+let token: string | { sessionId: string } | null = null;
+let onSessionExpired: (() => void) | undefined;
+
+export function setSessionExpiredHandler(handler: () => void) {
+  onSessionExpired = handler;
+}
+
+/** Accept https://…, or plain http for localhost and home-network addresses (the home PC). */
+export function normalizeBase(url: string): string {
+  const t = url.trim().replace(/\/+$/, '');
+  if (!t) return '';
+  const m = t.match(/^(https?):\/\/([^/:?#]+)(:\d+)?(\/[^?#]*)?$/i);
+  if (!m) throw new Error('ที่อยู่เซิร์ฟเวอร์ต้องขึ้นต้นด้วย http:// หรือ https://');
+  const [, scheme, host] = m;
+  const local = /^(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/i.test(host);
+  if (scheme.toLowerCase() === 'http' && !local) throw new Error('ถ้าไม่ใช่เครื่องในบ้าน ต้องใช้ https://');
+  return t;
+}
+
+export function setApiBase(url: string) {
+  base = normalizeBase(url);
+}
+export const getApiBase = () => base;
+export const getConfiguredApiBase = () => googleApiBase;
+export const isDemoMode = () => !base;
+
+export function setToken(t: string | null) {
+  token = t;
+}
+export function setWebSession(sessionId: string) {
+  token = { sessionId };
+}
+export const hasToken = () => Boolean(token);
+export function forgetNativeSession() {
+  if (Platform.OS === 'android') return SecureStore.deleteItemAsync(NATIVE_SESSION_KEY);
+  return Promise.resolve();
+}
+
+async function json<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    let msg = `เซิร์ฟเวอร์ตอบกลับ ${res.status}`;
+    try {
+      const body = (await res.json()) as { detail?: unknown };
+      if (typeof body.detail === 'string') msg = body.detail;
+    } catch {
+      /* not JSON */
+    }
+    throw new Error(msg);
+  }
+  return res.json() as Promise<T>;
+}
+
+function authed(path: string, init: RequestInit = {}) {
+  const activeToken = token;
+  const activeBase = base;
+  if (!activeToken) throw new Error('กรุณาเข้าสู่ระบบที่หน้าบัญชีก่อนส่งเสียง');
+  const headers = new Headers(init.headers);
+  const cookieSession = typeof activeToken === 'object';
+  if (cookieSession) headers.set('X-Melodify-Session', activeToken.sessionId);
+  else headers.set('Authorization', `Bearer ${activeToken}`);
+  return fetch(`${activeBase}${path}`, { ...init, headers, credentials: cookieSession ? 'include' : 'omit' }).then((res) => {
+    if (res.status === 401 && token === activeToken && base === activeBase) {
+      token = null;
+      onSessionExpired?.();
+      throw new Error('กรุณาเข้าสู่ระบบใหม่ที่หน้าบัญชี');
+    }
+    return res;
+  });
+}
+
+export async function verifyGoogleSession(credential: string, remember: boolean, signal: AbortSignal) {
+  if (!googleApiBase || base !== googleApiBase) {
+    throw new Error('กรุณาใช้ที่อยู่เซิร์ฟเวอร์ที่ตั้งไว้สำหรับ Google Sign-In');
+  }
+  const server = new URL(base);
+  if (server.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(server.hostname)) {
+    throw new Error('Google Sign-In ต้องใช้เซิร์ฟเวอร์ HTTPS หรือ localhost');
+  }
+  return fetch(`${base}/api/auth/session`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ credential, remember }),
+    credentials: 'include',
+    signal,
+    redirect: 'error',
+  }).then(json<GoogleSession>);
+}
+
+export async function restoreGoogleSession() {
+  if (Platform.OS !== 'web' || !googleApiBase || base !== googleApiBase) return null;
+  const res = await fetch(`${base}/api/auth/me`, {
+    credentials: 'include', redirect: 'error', signal: AbortSignal.timeout(5000),
+  });
+  return res.ok ? res.json() as Promise<GoogleSession> : null;
+}
+
+export async function revokeGoogleSession() {
+  if (typeof token === 'string' && token.startsWith('mn_')) {
+    const response = await fetch(`${base}/api/auth/native/session`, {
+      method: 'DELETE', headers: { Authorization: `Bearer ${token}` }, redirect: 'error',
+    });
+    if (!response.ok && response.status !== 401) throw new Error('ออกจากระบบไม่สำเร็จ ลองอีกครั้ง');
+    await SecureStore.deleteItemAsync(NATIVE_SESSION_KEY);
+    return;
+  }
+  if (token === null || typeof token !== 'object') return;
+  const response = await fetch(`${base}/api/auth/session`, {
+    method: 'DELETE', credentials: 'include', redirect: 'error', headers: { 'X-Melodify-Session': token.sessionId },
+  });
+  if (response.status === 401) return; // Another tab already changed this browser's session.
+  if (!response.ok) throw new Error('ออกจากระบบไม่สำเร็จ ลองอีกครั้ง');
+}
+
+function requireNativeServer() {
+  if (!googleApiBase || base !== googleApiBase || new URL(base).protocol !== 'https:') {
+    throw new Error('Google Sign-In ต้องใช้เซิร์ฟเวอร์ HTTPS ที่กำหนดไว้สำหรับแอป');
+  }
+}
+
+export async function verifyNativeGoogleSession(credential: string, remember: boolean): Promise<NativeSession> {
+  requireNativeServer();
+  const server = base;
+  const session = await fetch(`${server}/api/auth/native/session`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ credential, remember }), redirect: 'error',
+  }).then(json<NativeSession>);
+  if (base !== server || !session.token?.startsWith('mn_')) throw new Error('เซิร์ฟเวอร์หรือข้อมูลเข้าสู่ระบบเปลี่ยนไป');
+  if (remember) await SecureStore.setItemAsync(NATIVE_SESSION_KEY, JSON.stringify({ server, token: session.token }));
+  else await SecureStore.deleteItemAsync(NATIVE_SESSION_KEY);
+  if (base !== server) {
+    await SecureStore.deleteItemAsync(NATIVE_SESSION_KEY);
+    throw new Error('ที่อยู่เซิร์ฟเวอร์เปลี่ยนไป กรุณาเข้าสู่ระบบอีกครั้ง');
+  }
+  return session;
+}
+
+export async function restoreNativeGoogleSession(): Promise<NativeSession | null> {
+  if (Platform.OS !== 'android' || !googleApiBase || base !== googleApiBase || new URL(base).protocol !== 'https:') return null;
+  const saved = await SecureStore.getItemAsync(NATIVE_SESSION_KEY);
+  if (!saved) return null;
+  let data: { server?: string; token?: string };
+  try { data = JSON.parse(saved); } catch { await SecureStore.deleteItemAsync(NATIVE_SESSION_KEY); return null; }
+  if (data.server !== base || typeof data.token !== 'string' || !data.token.startsWith('mn_')) return null;
+  const res = await fetch(`${base}/api/auth/me`, { headers: { Authorization: `Bearer ${data.token}` }, redirect: 'error', signal: AbortSignal.timeout(5000) });
+  if (res.status === 401) { await SecureStore.deleteItemAsync(NATIVE_SESSION_KEY); return null; }
+  if (!res.ok) return null;
+  const profile = await res.json() as Omit<NativeSession, 'token'>;
+  return { ...profile, token: data.token };
+}
+
+export async function checkHealth(url = base): Promise<Health> {
+  const res = await fetch(`${url}/api/health`);
+  return json<Health>(res);
+}
+
+/** A cheap authed call to confirm the token works (lists the user's job history). */
+export async function checkLogin(): Promise<void> {
+  await authed('/api/jobs').then(json<unknown>);
+}
+
+export function choosePhinLai(jobId: number, lai: PhinLai, signal: AbortSignal) {
+  return authed(`/api/jobs/${jobId}/phin-lai/${lai}`, { method: 'POST', signal }).then(json<TranscriptionResult>);
+}
+
+export type SubmitInput = {
+  /** file:// or blob: URI of the audio to send */
+  uri: string;
+  name: string;
+  mime: string;
+  /** range inside that audio to transcribe, seconds */
+  start: number;
+  end: number;
+  instrument: string;
+  lai: string;
+  tuning: string;
+  capo?: number;
+  separation: string;
+  storeAudio: boolean;
+};
+
+async function filePart(input: SubmitInput): Promise<Blob | { uri: string; name: string; type: string }> {
+  if (Platform.OS === 'web') return fetch(input.uri).then((r) => r.blob());
+  // React Native's FormData streams the file from the URI.
+  return { uri: input.uri, name: input.name, type: input.mime };
+}
+
+/** Validate the response before using it to poll or update the UI. */
+function queueStatus(value: unknown, requireId = false): QueueStatus & { queue_id?: string } {
+  if (!value || typeof value !== 'object') throw new Error('ข้อมูลสถานะงานไม่ถูกต้อง');
+  const status = value as Partial<QueueStatus> & { queue_id?: unknown };
+  if (!['queued', 'running', 'done', 'error'].includes(status.status ?? '')
+    || typeof status.step !== 'string' || typeof status.step_th !== 'string'
+    || (requireId && (typeof status.queue_id !== 'string' || !status.queue_id))) {
+    throw new Error('ข้อมูลสถานะงานไม่ถูกต้อง');
+  }
+  return status as QueueStatus & { queue_id?: string };
+}
+
+/** Queue a job, then poll until it finishes. Calls onProgress on every status change. */
+export async function transcribe(input: SubmitInput, onProgress: (s: QueueStatus) => void, signal?: AbortSignal) {
+  const jobToken = token;
+  const jobBase = base;
+  const request = (path: string, options: RequestInit) => {
+    if (jobToken !== token || jobBase !== base) throw new Error('บัญชีหรือเซิร์ฟเวอร์เปลี่ยนระหว่างถอดเสียง');
+    return authed(path, options);
+  };
+  const fd = new FormData();
+  const part = await filePart(input);
+  if (part instanceof Blob) fd.append('file', part, input.name);
+  else fd.append('file', part as unknown as Blob);
+  const fields: Record<string, string> = {
+    filename: input.name,
+    display_filename: input.name,
+    consent_audio: 'true',
+    consent_store_audio: String(input.storeAudio),
+    consent_version: CONSENT_VERSION,
+    consent_at: new Date().toISOString(),
+    start: String(input.start),
+    end: String(input.end),
+    instrument: input.instrument,
+    lai: input.lai,
+    tuning: input.tuning,
+    capo: String(input.capo ?? 0),
+    separation: input.separation,
+  };
+  Object.entries(fields).forEach(([k, v]) => fd.append(k, v));
+
+  const submitted = queueStatus(await request('/api/queue/jobs', { method: 'POST', body: fd, signal }).then(json<unknown>), true);
+  let last: QueueStatus = submitted;
+  for (;;) {
+    if (jobToken !== token || jobBase !== base) throw new Error('บัญชีหรือเซิร์ฟเวอร์เปลี่ยนระหว่างถอดเสียง');
+    onProgress(last);
+    if (last.status === 'done') {
+      if (!last.result) throw new Error('งานเสร็จแล้วแต่ไม่มีผลถอดกลับมา');
+      return last.result;
+    }
+    if (last.status === 'error') throw new Error(last.error || 'ถอดเสียงไม่สำเร็จ');
+    await new Promise<void>((resolve, reject) => {
+      if (signal?.aborted) {
+        const e = new Error('cancelled');
+        e.name = 'AbortError';
+        reject(e);
+        return;
+      }
+      const onAbort = () => {
+        clearTimeout(t);
+        const e = new Error('cancelled');
+        e.name = 'AbortError';
+        reject(e);
+      };
+      const t = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      }, 1200);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+    last = queueStatus(await request(`/api/queue/jobs/${encodeURIComponent(submitted.queue_id!)}`, { signal }).then(json<unknown>));
+  }
+}
+
+function communityFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const activeBase = base;
+  const activeToken = token;
+  if (!activeBase) throw new Error('ตั้งค่าเซิร์ฟเวอร์ก่อนใช้คลังชุมชน');
+  const headers = new Headers(init.headers);
+  const cookieSession = typeof activeToken === 'object' && activeToken !== null;
+  if (cookieSession) headers.set('X-Melodify-Session', activeToken.sessionId);
+  else if (typeof activeToken === 'string') headers.set('Authorization', `Bearer ${activeToken}`);
+  if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  return fetch(`${activeBase}${path}`, {
+    ...init, headers, credentials: cookieSession ? 'include' : 'omit', redirect: 'error',
+  }).then((res) => {
+    if (res.status === 401 && activeToken && activeToken === token && activeBase === base) {
+      token = null;
+      onSessionExpired?.();
+      throw new Error('กรุณาเข้าสู่ระบบใหม่ที่หน้าบัญชี');
+    }
+    return res;
+  });
+}
+
+const communityJson = <T,>(path: string, init?: RequestInit) => communityFetch(path, init).then(json<T>);
+const body = (method: string, value: unknown): RequestInit => ({ method, body: JSON.stringify(value) });
+
+export function listCommunityProjects(options: { q?: string; instrument?: 'phin' | 'guitar'; sort?: 'recent' | 'liked' } = {}) {
+  const params = new URLSearchParams();
+  if (options.q) params.set('q', options.q);
+  if (options.instrument) params.set('instrument', options.instrument);
+  if (options.sort) params.set('sort', options.sort);
+  const query = params.toString();
+  return communityJson<CommunitySummary[]>(`/api/community/projects${query ? `?${query}` : ''}`);
+}
+
+export function getCommunityProject(id: string) {
+  return communityJson<CommunityProject>(`/api/community/projects/${encodeURIComponent(id)}`);
+}
+
+export function publishCommunityProject(input: {
+  client_project_id: string; title: string; instrument: 'phin' | 'guitar'; display_name: string;
+  snapshot: { instrument: 'phin' | 'guitar'; sections: CommunitySection[] };
+}) {
+  return communityJson<CommunityProject>('/api/community/projects', body('PUT', input));
+}
+
+export async function unpublishCommunityProject(id: string) {
+  const res = await communityFetch(`/api/community/projects/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!res.ok) await json<unknown>(res);
+}
+
+export function setCommunityLike(id: string, liked: boolean) {
+  return communityJson<{ liked: boolean; likes: number }>(
+    `/api/community/projects/${encodeURIComponent(id)}/like`, { method: liked ? 'POST' : 'DELETE' },
+  );
+}
+
+export function setCommunityProfile(display_name: string) {
+  return communityJson<{ display_name: string; rank: CommunityRank }>('/api/community/profile', body('PUT', { display_name }));
+}
+
+export function getCommunityProfile() {
+  return communityJson<CommunityProfile>('/api/community/profile');
+}
+
+export function submitCommunitySuggestion(id: string, input: {
+  section_id: string; note_id: number;
+  proposed: Partial<Pick<Note, 'midi' | 's' | 'tag' | 'dur' | 'guitarTechnique'>>;
+  reason: string; display_name?: string;
+}) {
+  return communityJson<CommunitySuggestion>(
+    `/api/community/projects/${encodeURIComponent(id)}/suggestions`, body('POST', input),
+  );
+}
+
+export function getCommunitySuggestions(id: string) {
+  return communityJson<CommunitySuggestion[]>(`/api/community/projects/${encodeURIComponent(id)}/suggestions`);
+}
+
+export function reviewCommunitySuggestion(id: string, suggestionId: string, accept: boolean) {
+  return communityJson<{ suggestion: CommunitySuggestion; publication: CommunityProject }>(
+    `/api/community/projects/${encodeURIComponent(id)}/suggestions/${encodeURIComponent(suggestionId)}/${accept ? 'accept' : 'reject'}`,
+    { method: 'POST' },
+  );
+}
+
+/** True when the error means the server could not be reached at all. */
+export function isUnreachable(e: unknown) {
+  return e instanceof TypeError || (e instanceof Error && /Network request failed|Failed to fetch|NetworkError/i.test(e.message));
+}

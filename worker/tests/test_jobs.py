@@ -1,0 +1,153 @@
+import threading
+import time
+
+from melodify import config
+from melodify.config import Settings
+from melodify.jobs import JobQueue
+
+
+def test_priority_jumps_the_queue():
+    gate = threading.Event()
+    order: list[str] = []
+
+    def runner(job, set_step):
+        if job.params["name"] == "first":
+            gate.wait(5)  # keep the single worker busy while the others queue
+        order.append(job.params["name"])
+        return {"ok": True}
+
+    q = JobQueue(runner, workers=1)
+    a = q.submit({"name": "first"}, priority=1)
+    time.sleep(0.05)
+    b = q.submit({"name": "student"}, priority=1)
+    c = q.submit({"name": "presenter"}, priority=0)
+    assert q.status(b.id)["position"] == 2
+    assert q.status(c.id)["position"] == 1
+    gate.set()
+    for j in (a, b, c):
+        assert q.wait(j.id, timeout=5).status == "done"
+    assert order == ["first", "presenter", "student"]
+
+
+def test_errors_are_reported_not_raised():
+    def runner(job, set_step):
+        set_step("transcribe")
+        raise ValueError("boom")
+
+    q = JobQueue(runner, workers=1)
+    j = q.submit({})
+    done = q.wait(j.id, timeout=5)
+    assert done.status == "error"
+    assert q.status(j.id)["error"] == "boom"
+
+
+def test_settings_priority_and_demo_mode():
+    s = Settings(priority_emails=frozenset({"me@msu.ac.th"}), demo_only=True)
+    assert s.priority_of("ME@msu.ac.th") == 0
+    assert s.priority_of("other@msu.ac.th") == 1
+    assert s.may_submit("me@msu.ac.th")
+    assert not s.may_submit("other@msu.ac.th")
+    assert Settings().may_submit("anyone@msu.ac.th")
+
+
+def test_active_count_tracks_queued_and_running_per_owner():
+    gate = threading.Event()
+    started = threading.Event()
+
+    def runner(job, set_step):
+        started.set()
+        gate.wait(5)
+        return {"ok": True}
+
+    q = JobQueue(runner, workers=1)
+    a1 = q.submit({"n": 1}, owner="alice@msu.ac.th")
+    assert started.wait(2)
+    a2 = q.submit({"n": 2}, owner="alice@msu.ac.th")
+    b1 = q.submit({"n": 3}, owner="bob@msu.ac.th")
+    assert q.active_count("alice@msu.ac.th") == 2
+    assert q.active_count("bob@msu.ac.th") == 1
+    assert q.active_count("other@msu.ac.th") == 0
+    gate.set()
+    for job in (a1, a2, b1):
+        assert q.wait(job.id, timeout=5).status == "done"
+    assert q.active_count("alice@msu.ac.th") == 0
+    assert q.active_count("bob@msu.ac.th") == 0
+
+
+def test_job_timeout_fails_during_set_step_and_after_return():
+    continued = False
+
+    def step_runner(job, set_step):
+        nonlocal continued
+        time.sleep(0.08)
+        set_step("transcribe")
+        continued = True
+        return {"stale": True}
+
+    q1 = JobQueue(step_runner, workers=1, timeout_s=0.03)
+    j1 = q1.submit({})
+    done1 = q1.wait(j1.id, timeout=5)
+    assert done1.status == "error"
+    assert done1.error == "งานใช้เวลานานเกินกำหนด"
+    assert done1.result is None
+    assert continued is False
+
+    def return_runner(job, set_step):
+        time.sleep(0.08)
+        return {"stale": True}
+
+    q2 = JobQueue(return_runner, workers=1, timeout_s=0.03)
+    j2 = q2.submit({})
+    done2 = q2.wait(j2.id, timeout=5)
+    assert done2.status == "error"
+    assert done2.error == "งานใช้เวลานานเกินกำหนด"
+    assert done2.result is None
+
+
+def test_job_timeout_scales_with_selected_length():
+    def runner(job, set_step):
+        time.sleep(0.08)
+        set_step("transcribe")
+        return {"ok": True}
+
+    q = JobQueue(runner, workers=1, timeout_s=0.03)
+    # 30 s of audio keeps the base budget and times out; 150 s gets 5x (0.15 s) and finishes.
+    short = q.wait(q.submit({"start": 0, "end": 30}).id, timeout=5)
+    long = q.wait(q.submit({"start": 10, "end": 160}).id, timeout=5)
+    assert short.status == "error"
+    assert long.status == "done"
+    assert q._job_timeout(q.submit({"start": "x", "end": None})) == 0.03
+
+
+def test_settings_limits_and_hmac_env(monkeypatch):
+    monkeypatch.setattr(config, "load_env_file", lambda *_args, **_kw: None)
+    for var in (
+        "MELODIFY_MAX_UPLOAD_MB",
+        "MELODIFY_MAX_SEGMENT_S",
+        "MELODIFY_MAX_ACTIVE_PER_USER",
+        "MELODIFY_RATE_LIMIT_PER_MIN",
+        "MELODIFY_JOB_TIMEOUT_S",
+        "MELODIFY_HMAC_SECRET",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    defaults = config.settings()
+    assert defaults.max_upload_mb == 120
+    assert defaults.max_segment_s == 600.0
+    assert defaults.max_active_per_user == 3
+    assert defaults.rate_limit_per_min == 12
+    assert defaults.job_timeout_s == 180.0
+    assert defaults.hmac_secret == ""
+
+    monkeypatch.setenv("MELODIFY_MAX_UPLOAD_MB", "0")
+    monkeypatch.setenv("MELODIFY_MAX_SEGMENT_S", "0.2")
+    monkeypatch.setenv("MELODIFY_MAX_ACTIVE_PER_USER", "0")
+    monkeypatch.setenv("MELODIFY_RATE_LIMIT_PER_MIN", "0")
+    monkeypatch.setenv("MELODIFY_JOB_TIMEOUT_S", "0")
+    monkeypatch.setenv("MELODIFY_HMAC_SECRET", "  my-secret  ")
+    clamped = config.settings()
+    assert clamped.max_upload_mb == 1
+    assert clamped.max_segment_s == 1.0
+    assert clamped.max_active_per_user == 0
+    assert clamped.rate_limit_per_min == 0
+    assert clamped.job_timeout_s == 0.0
+    assert clamped.hmac_secret == "my-secret"

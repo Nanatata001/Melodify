@@ -1,0 +1,4 @@
+{
+  "_comment": "clip id (truth file name without extension) -> dev | test. Tune on dev only. Move a clip to test only when adding it, never after looking at its scores.",
+  "_example": "dev"
+}

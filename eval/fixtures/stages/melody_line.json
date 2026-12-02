@@ -1,0 +1,222 @@
+{
+ "stage": "melody_line",
+ "fps": 86.1328125,
+ "cases": [
+  {
+   "name": "one_per_cluster_trims_held_note",
+   "description": "",
+   "cfg": {},
+   "profile": "phin",
+   "lai": "yai",
+   "tuning": null,
+   "input_notes": [
+    {
+     "start_ms": 0,
+     "end_ms": 348,
+     "pitch": 64,
+     "amp": 0.8
+    },
+    {
+     "start_ms": 12,
+     "end_ms": 116,
+     "pitch": 65,
+     "amp": 0.3
+    },
+    {
+     "start_ms": 232,
+     "end_ms": 348,
+     "pitch": 67,
+     "amp": 0.8
+    }
+   ],
+   "expected": [
+    {
+     "start_ms": 0,
+     "end_ms": 232,
+     "pitch": 64,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 232,
+     "end_ms": 348,
+     "pitch": 67,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    }
+   ]
+  },
+  {
+   "name": "top_voice_bonus",
+   "description": "no scale given by lai? uses yai scale; 72 is top voice",
+   "cfg": {},
+   "profile": "phin",
+   "lai": "yai",
+   "tuning": null,
+   "input_notes": [
+    {
+     "start_ms": 0,
+     "end_ms": 116,
+     "pitch": 60,
+     "amp": 0.5
+    },
+    {
+     "start_ms": 0,
+     "end_ms": 116,
+     "pitch": 72,
+     "amp": 0.5
+    }
+   ],
+   "expected": [
+    {
+     "start_ms": 0,
+     "end_ms": 116,
+     "pitch": 72,
+     "amp": 0.5,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    }
+   ]
+  },
+  {
+   "name": "octave_pairs_on",
+   "description": "76 kept as partner (pair=true), starts with 64, melody 64 paired=true",
+   "cfg": {
+    "octave_pairs": true
+   },
+   "profile": "phin",
+   "lai": "yai",
+   "tuning": null,
+   "input_notes": [
+    {
+     "start_ms": 0,
+     "end_ms": 116,
+     "pitch": 64,
+     "amp": 0.9
+    },
+    {
+     "start_ms": 23,
+     "end_ms": 139,
+     "pitch": 76,
+     "amp": 0.7
+    },
+    {
+     "start_ms": 232,
+     "end_ms": 348,
+     "pitch": 67,
+     "amp": 0.8
+    }
+   ],
+   "inputs": {
+    "frame_activation": [
+     {
+      "pitch": 76,
+      "start_ms": 0,
+      "end_ms": 697,
+      "value": 0.8
+     }
+    ]
+   },
+   "expected": [
+    {
+     "start_ms": 0,
+     "end_ms": 116,
+     "pitch": 64,
+     "amp": 0.9,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": true
+    },
+    {
+     "start_ms": 0,
+     "end_ms": 139,
+     "pitch": 76,
+     "amp": 0.7,
+     "tag": null,
+     "legato_conf": null,
+     "pair": true,
+     "paired": false
+    },
+    {
+     "start_ms": 232,
+     "end_ms": 348,
+     "pitch": 67,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    }
+   ]
+  },
+  {
+   "name": "octave_pairs_off",
+   "description": "",
+   "cfg": {},
+   "profile": "phin",
+   "lai": "yai",
+   "tuning": null,
+   "input_notes": [
+    {
+     "start_ms": 0,
+     "end_ms": 116,
+     "pitch": 64,
+     "amp": 0.9
+    },
+    {
+     "start_ms": 23,
+     "end_ms": 139,
+     "pitch": 76,
+     "amp": 0.7
+    },
+    {
+     "start_ms": 232,
+     "end_ms": 348,
+     "pitch": 67,
+     "amp": 0.8
+    }
+   ],
+   "inputs": {
+    "frame_activation": [
+     {
+      "pitch": 76,
+      "start_ms": 0,
+      "end_ms": 697,
+      "value": 0.8
+     }
+    ]
+   },
+   "expected": [
+    {
+     "start_ms": 0,
+     "end_ms": 116,
+     "pitch": 64,
+     "amp": 0.9,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 232,
+     "end_ms": 348,
+     "pitch": 67,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    }
+   ]
+  }
+ ]
+}

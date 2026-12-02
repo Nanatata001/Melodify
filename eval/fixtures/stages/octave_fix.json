@@ -1,0 +1,287 @@
+{
+ "stage": "octave_fix",
+ "fps": 86.1328125,
+ "cases": [
+  {
+   "name": "lone_harmonic_lowered",
+   "description": "",
+   "cfg": {},
+   "profile": "phin",
+   "lai": "yai",
+   "tuning": null,
+   "input_notes": [
+    {
+     "start_ms": 0,
+     "end_ms": 58,
+     "pitch": 60,
+     "amp": 0.8
+    },
+    {
+     "start_ms": 116,
+     "end_ms": 174,
+     "pitch": 72,
+     "amp": 0.8
+    }
+   ],
+   "inputs": {
+    "frame_activation": [
+     {
+      "pitch": 72,
+      "start_ms": 0,
+      "end_ms": 697,
+      "value": 0.8
+     },
+     {
+      "pitch": 60,
+      "start_ms": 0,
+      "end_ms": 697,
+      "value": 0.8
+     }
+    ]
+   },
+   "expected": [
+    {
+     "start_ms": 0,
+     "end_ms": 58,
+     "pitch": 60,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 116,
+     "end_ms": 174,
+     "pitch": 60,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    }
+   ]
+  },
+  {
+   "name": "low_energy_below_unchanged",
+   "description": "",
+   "cfg": {},
+   "profile": "phin",
+   "lai": "yai",
+   "tuning": null,
+   "input_notes": [
+    {
+     "start_ms": 0,
+     "end_ms": 58,
+     "pitch": 60,
+     "amp": 0.8
+    },
+    {
+     "start_ms": 116,
+     "end_ms": 174,
+     "pitch": 72,
+     "amp": 0.8
+    }
+   ],
+   "inputs": {
+    "frame_activation": [
+     {
+      "pitch": 72,
+      "start_ms": 0,
+      "end_ms": 697,
+      "value": 1.0
+     },
+     {
+      "pitch": 60,
+      "start_ms": 0,
+      "end_ms": 697,
+      "value": 0.2
+     }
+    ]
+   },
+   "expected": [
+    {
+     "start_ms": 0,
+     "end_ms": 58,
+     "pitch": 60,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 116,
+     "end_ms": 174,
+     "pitch": 72,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    }
+   ]
+  },
+  {
+   "name": "pair_partner_not_a_neighbour",
+   "description": "",
+   "cfg": {},
+   "profile": "phin",
+   "lai": "yai",
+   "tuning": null,
+   "input_notes": [
+    {
+     "start_ms": 0,
+     "end_ms": 58,
+     "pitch": 60,
+     "amp": 0.8
+    },
+    {
+     "start_ms": 70,
+     "end_ms": 104,
+     "pitch": 70,
+     "amp": 0.8,
+     "pair": true
+    },
+    {
+     "start_ms": 116,
+     "end_ms": 174,
+     "pitch": 72,
+     "amp": 0.8
+    }
+   ],
+   "inputs": {
+    "frame_activation": [
+     {
+      "pitch": 72,
+      "start_ms": 0,
+      "end_ms": 697,
+      "value": 0.8
+     },
+     {
+      "pitch": 60,
+      "start_ms": 0,
+      "end_ms": 697,
+      "value": 0.8
+     }
+    ]
+   },
+   "expected": [
+    {
+     "start_ms": 0,
+     "end_ms": 58,
+     "pitch": 60,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 70,
+     "end_ms": 104,
+     "pitch": 70,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": true,
+     "paired": false
+    },
+    {
+     "start_ms": 116,
+     "end_ms": 174,
+     "pitch": 60,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    }
+   ]
+  },
+  {
+   "name": "pair_members_skipped",
+   "description": "",
+   "cfg": {},
+   "profile": "phin",
+   "lai": "yai",
+   "tuning": null,
+   "input_notes": [
+    {
+     "start_ms": 0,
+     "end_ms": 58,
+     "pitch": 60,
+     "amp": 0.8
+    },
+    {
+     "start_ms": 116,
+     "end_ms": 174,
+     "pitch": 72,
+     "amp": 0.8,
+     "paired": true
+    },
+    {
+     "start_ms": 116,
+     "end_ms": 174,
+     "pitch": 84,
+     "amp": 0.8,
+     "pair": true
+    }
+   ],
+   "inputs": {
+    "frame_activation": [
+     {
+      "pitch": 72,
+      "start_ms": 0,
+      "end_ms": 697,
+      "value": 0.8
+     },
+     {
+      "pitch": 60,
+      "start_ms": 0,
+      "end_ms": 697,
+      "value": 0.8
+     },
+     {
+      "pitch": 84,
+      "start_ms": 0,
+      "end_ms": 697,
+      "value": 0.8
+     }
+    ]
+   },
+   "expected": [
+    {
+     "start_ms": 0,
+     "end_ms": 58,
+     "pitch": 60,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 116,
+     "end_ms": 174,
+     "pitch": 72,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": true
+    },
+    {
+     "start_ms": 116,
+     "end_ms": 174,
+     "pitch": 84,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": true,
+     "paired": false
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,206 @@
+/// <reference types="jest" />
+import { Platform } from 'react-native';
+
+const mockRead = jest.fn();
+const mockWrite = jest.fn();
+const mockVerify = jest.fn();
+const mockRestore = jest.fn();
+const mockRevoke = jest.fn();
+const mockRestoreAudio = jest.fn();
+const mockKeepAudio = jest.fn();
+let mockBase = 'https://api.example.org';
+let mockExpired: (() => void) | undefined;
+jest.mock('@/state/persistence', () => ({
+  readSavedState: () => mockRead(), writeSavedState: (value: string) => mockWrite(value),
+}));
+jest.mock('@/lib/audio-store', () => ({
+  forgetAudio: jest.fn(), keepAudio: (...args: unknown[]) => mockKeepAudio(...args), restoreAudio: (...args: unknown[]) => mockRestoreAudio(...args),
+}));
+jest.mock('@/lib/api', () => ({
+  getApiBase: () => mockBase,
+  setApiBase: (url: string) => { mockBase = url; },
+  isDemoMode: () => !mockBase,
+  restoreGoogleSession: () => mockRestore(),
+  restoreNativeGoogleSession: jest.fn().mockResolvedValue(null),
+  forgetNativeSession: jest.fn().mockResolvedValue(undefined),
+  verifyGoogleSession: (...args: unknown[]) => mockVerify(...args),
+  revokeGoogleSession: () => mockRevoke(),
+  setSessionExpiredHandler: (handler: () => void) => { mockExpired = handler; },
+  setWebSession: jest.fn(), setToken: jest.fn(),
+}));
+jest.mock('expo-file-system', () => ({ File: jest.fn(), Paths: {} }));
+
+beforeEach(() => {
+  jest.resetModules();
+  mockBase = 'https://api.example.org';
+  mockExpired = undefined;
+  mockRead.mockReset().mockResolvedValue(null);
+  mockWrite.mockReset().mockResolvedValue(undefined);
+  mockRestore.mockReset().mockResolvedValue(null);
+  mockRevoke.mockReset().mockResolvedValue(undefined);
+  mockVerify.mockReset();
+  mockRestoreAudio.mockReset().mockResolvedValue(null);
+  mockKeepAudio.mockReset();
+  Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
+});
+
+test('separates projects and drafts between accounts, and restores the first account on return', async () => {
+  const store = require('../src/state/store') as typeof import('../src/state/store');
+  await store.hydrateState();
+  mockVerify.mockResolvedValueOnce({ email: 'a@example.org', session_id: 'a' });
+  await store.signInWithGoogle('first', true, new AbortController().signal);
+  const project = store.addProject('งานของ A', 'phin');
+  store.updateDraft({ sectionName: 'ร่างของ A' });
+  await store.signOut();
+  expect(store.getState().projects[project.id]).toBeUndefined();
+  mockVerify.mockResolvedValueOnce({ email: 'b@example.org', session_id: 'b' });
+  await store.signInWithGoogle('second', true, new AbortController().signal);
+  expect(store.getState().projects[project.id]).toBeUndefined();
+  expect(store.getState().draft.sectionName).not.toBe('ร่างของ A');
+  store.addProject('งานของ B', 'guitar');
+  await store.signOut();
+  mockVerify.mockResolvedValueOnce({ email: 'a@example.org', session_id: 'a2' });
+  await store.signInWithGoogle('again', true, new AbortController().signal);
+  expect(store.getState().projects[project.id]?.name).toBe('งานของ A');
+  expect(store.getState().draft.sectionName).toBe('ร่างของ A');
+  expect(Object.values(store.getState().projects).some((p) => p.name === 'งานของ B')).toBe(false);
+  mockExpired?.();
+  expect(store.getState().projects[project.id]).toBeUndefined();
+});
+
+test('keeps pre-migration work without assigning it to an unknown account', async () => {
+  const old = { id: 'old', name: 'งานเก่า', instrument: 'phin', sectionIds: [], share: { vis: 'private', token: null, revokedTokens: [] } };
+  mockRead.mockResolvedValue(JSON.stringify({ serverBase: mockBase, projects: { old }, sections: {}, lastSectionId: null }));
+  const store = require('../src/state/store') as typeof import('../src/state/store');
+  await store.hydrateState();
+  mockVerify.mockResolvedValue({ email: 'new@example.org', session_id: 'new' });
+  await store.signInWithGoogle('credential', true, new AbortController().signal);
+  expect(store.getState().projects.old).toBeUndefined();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const saved = JSON.parse(mockWrite.mock.calls.at(-1)![0]);
+  expect(saved.workspaces.legacy.projects.old.name).toBe('งานเก่า');
+});
+
+test('reload restores only the workspace matching the verified session', async () => {
+  const first = require('../src/state/store') as typeof import('../src/state/store');
+  await first.hydrateState();
+  mockVerify.mockResolvedValue({ email: 'a@example.org', session_id: 'a' });
+  await first.signInWithGoogle('credential', true, new AbortController().signal);
+  const project = first.addProject('งานส่วนตัว A', 'phin');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const saved = mockWrite.mock.calls.at(-1)![0];
+
+  jest.resetModules();
+  mockRead.mockResolvedValue(saved);
+  mockRestore.mockResolvedValue({ email: 'b@example.org', session_id: 'b' });
+  const second = require('../src/state/store') as typeof import('../src/state/store');
+  await second.hydrateState();
+  expect(second.getState().projects[project.id]).toBeUndefined();
+
+  jest.resetModules();
+  mockRestore.mockResolvedValue({ email: 'a@example.org', session_id: 'a2' });
+  const third = require('../src/state/store') as typeof import('../src/state/store');
+  await third.hydrateState();
+  expect(third.getState().projects[project.id]?.name).toBe('งานส่วนตัว A');
+});
+
+test('failed sign-out keeps the current account and its work', async () => {
+  const store = require('../src/state/store') as typeof import('../src/state/store');
+  await store.hydrateState();
+  mockVerify.mockResolvedValue({ email: 'a@example.org', session_id: 'a' });
+  await store.signInWithGoogle('credential', true, new AbortController().signal);
+  const project = store.addProject('A private', 'phin');
+  mockRevoke.mockRejectedValueOnce(new Error('network'));
+  await expect(store.signOut()).rejects.toThrow('network');
+  expect(store.getState().user?.email).toBe('a@example.org');
+  expect(store.getState().projects[project.id]?.name).toBe('A private');
+});
+
+test('legacy work is only restored after an explicit choice and preserves colliding projects', async () => {
+  const old = { id: 'p1', name: 'old work', instrument: 'phin', sectionIds: [], share: { vis: 'private', token: null, revokedTokens: [] } };
+  mockRead.mockResolvedValue(JSON.stringify({ serverBase: mockBase, projects: { p1: old }, sections: {}, lastSectionId: null }));
+  const store = require('../src/state/store') as typeof import('../src/state/store');
+  await store.hydrateState();
+  expect(store.recoverLegacyWorkspace()).toBe(false);
+  mockVerify.mockResolvedValue({ email: 'a@example.org', session_id: 'a' });
+  await store.signInWithGoogle('credential', true, new AbortController().signal);
+  const existing = store.getState().projects.p1;
+  expect(store.recoverLegacyWorkspace()).toBe(true);
+  expect(store.getState().projects.p1).toEqual(existing);
+  expect(Object.values(store.getState().projects).some((project) => project.name === 'old work')).toBe(true);
+  expect(store.recoverLegacyWorkspace()).toBe(false);
+});
+
+test('delayed audio restoration cannot overwrite another account after switching', async () => {
+  let complete!: (value: string | null) => void;
+  const pending = new Promise<string | null>((resolve) => { complete = resolve; });
+  mockRestoreAudio.mockReturnValue(pending);
+  mockRead.mockResolvedValue(JSON.stringify({
+    serverBase: mockBase, projects: {}, sections: {},
+    workspaces: {
+      'account:https://api.example.org:a@example.org': {
+        projects: { p: { id: 'p', name: 'A', sectionIds: ['s'], instrument: 'phin' } },
+        sections: { s: { id: 's', projectId: 'p', notes: [], origNotes: [], audioUri: null, audioKey: 'a' } },
+        lastSectionId: null, draft: { projectId: null },
+      },
+      'account:https://api.example.org:b@example.org': {
+        projects: { p: { id: 'p', name: 'B', sectionIds: ['s'], instrument: 'phin' } },
+        sections: { s: { id: 's', projectId: 'p', notes: [], origNotes: [], audioUri: null } },
+        lastSectionId: null, draft: { projectId: null },
+      },
+    },
+  }));
+  mockRestore.mockResolvedValue({ email: 'a@example.org', session_id: 'a' });
+  const store = require('../src/state/store') as typeof import('../src/state/store');
+  await store.hydrateState();
+  await store.signOut();
+  mockVerify.mockResolvedValue({ email: 'b@example.org', session_id: 'b' });
+  await store.signInWithGoogle('credential', true, new AbortController().signal);
+  complete('blob:from-a');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.getState().sections.s.audioUri).toBeNull();
+});
+
+test('demo workspace remains available when signing out and back in', async () => {
+  mockBase = '';
+  const store = require('../src/state/store') as typeof import('../src/state/store');
+  await store.hydrateState();
+  const project = store.addProject('local demo', 'phin');
+  await store.signOut();
+  expect(store.getState().projects[project.id]?.name).toBe('local demo');
+  await store.signIn();
+  expect(store.getState().projects[project.id]?.name).toBe('local demo');
+});
+
+test('a late sign-out cannot sign out an account which has since changed', async () => {
+  let complete!: () => void;
+  mockRevoke.mockReturnValueOnce(new Promise<void>((resolve) => { complete = resolve; }));
+  const store = require('../src/state/store') as typeof import('../src/state/store');
+  await store.hydrateState();
+  mockVerify.mockResolvedValueOnce({ email: 'a@example.org', session_id: 'a' });
+  await store.signInWithGoogle('first', true, new AbortController().signal);
+  const logout = store.signOut();
+  mockVerify.mockResolvedValueOnce({ email: 'b@example.org', session_id: 'b' });
+  await store.signInWithGoogle('second', true, new AbortController().signal);
+  complete();
+  await logout;
+  expect(store.getState().user?.email).toBe('b@example.org');
+});
+
+test('delayed audio attachment cannot write into a different account with the same section id', async () => {
+  let complete!: (value: { key: string; uri: string }) => void;
+  mockKeepAudio.mockReturnValue(new Promise((resolve) => { complete = resolve; }));
+  const store = require('../src/state/store') as typeof import('../src/state/store');
+  await store.hydrateState();
+  mockVerify.mockResolvedValueOnce({ email: 'a@example.org', session_id: 'a' });
+  await store.signInWithGoogle('first', true, new AbortController().signal);
+  const id = Object.keys(store.getState().sections)[0];
+  const pending = store.attachAudio(id, 'blob:private', 'private.wav');
+  await store.signOut();
+  mockVerify.mockResolvedValueOnce({ email: 'b@example.org', session_id: 'b' });
+  await store.signInWithGoogle('second', true, new AbortController().signal);
+  expect(store.getState().sections[id]).toBeDefined();
+  complete({ key: 'private-key', uri: 'blob:private' });
+  await pending;
+  expect(store.getState().sections[id].audioKey).not.toBe('private-key');
+});

@@ -1,0 +1,239 @@
+{
+ "stage": "drone_filter",
+ "fps": 86.1328125,
+ "cases": [
+  {
+   "name": "drone_rules",
+   "description": "E3 drone under melody dropped; lone E3 kept; E4 (other octave) kept",
+   "cfg": {},
+   "profile": "phin",
+   "lai": "yai",
+   "tuning": null,
+   "input_notes": [
+    {
+     "start_ms": 0,
+     "end_ms": 3483,
+     "pitch": 52,
+     "amp": 0.5
+    },
+    {
+     "start_ms": 0,
+     "end_ms": 232,
+     "pitch": 60,
+     "amp": 0.8
+    },
+    {
+     "start_ms": 464,
+     "end_ms": 697,
+     "pitch": 52,
+     "amp": 0.8
+    },
+    {
+     "start_ms": 1161,
+     "end_ms": 1393,
+     "pitch": 62,
+     "amp": 0.8
+    },
+    {
+     "start_ms": 1173,
+     "end_ms": 1509,
+     "pitch": 52,
+     "amp": 0.4
+    },
+    {
+     "start_ms": 1161,
+     "end_ms": 1451,
+     "pitch": 64,
+     "amp": 0.6
+    }
+   ],
+   "expected": [
+    {
+     "start_ms": 0,
+     "end_ms": 232,
+     "pitch": 60,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 464,
+     "end_ms": 697,
+     "pitch": 52,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 1161,
+     "end_ms": 1393,
+     "pitch": 62,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 1161,
+     "end_ms": 1451,
+     "pitch": 64,
+     "amp": 0.6,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    }
+   ]
+  },
+  {
+   "name": "octave_pair_keeps_drone_pitch_with_onset",
+   "description": "drone-pitch note with model onset >=0.5 and an octave partner survives",
+   "cfg": {
+    "octave_pairs": true
+   },
+   "profile": "phin",
+   "lai": "yai",
+   "tuning": null,
+   "input_notes": [
+    {
+     "start_ms": 0,
+     "end_ms": 464,
+     "pitch": 52,
+     "amp": 0.8
+    },
+    {
+     "start_ms": 0,
+     "end_ms": 464,
+     "pitch": 64,
+     "amp": 0.9
+    }
+   ],
+   "inputs": {
+    "onset_activation": [
+     {
+      "pitch": 52,
+      "start_ms": 0,
+      "end_ms": 70,
+      "value": 0.9
+     }
+    ]
+   },
+   "expected": [
+    {
+     "start_ms": 0,
+     "end_ms": 464,
+     "pitch": 52,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 0,
+     "end_ms": 464,
+     "pitch": 64,
+     "amp": 0.9,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    }
+   ]
+  },
+  {
+   "name": "octave_pairs_off_drops_it",
+   "description": "same input, flag off: dropped as drone",
+   "cfg": {},
+   "profile": "phin",
+   "lai": "yai",
+   "tuning": null,
+   "input_notes": [
+    {
+     "start_ms": 0,
+     "end_ms": 464,
+     "pitch": 52,
+     "amp": 0.8
+    },
+    {
+     "start_ms": 0,
+     "end_ms": 464,
+     "pitch": 64,
+     "amp": 0.9
+    }
+   ],
+   "inputs": {
+    "onset_activation": [
+     {
+      "pitch": 52,
+      "start_ms": 0,
+      "end_ms": 70,
+      "value": 0.9
+     }
+    ]
+   },
+   "expected": [
+    {
+     "start_ms": 0,
+     "end_ms": 464,
+     "pitch": 64,
+     "amp": 0.9,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    }
+   ]
+  },
+  {
+   "name": "pair_members_never_dropped",
+   "description": "pair flag protects a drone-pitch note",
+   "cfg": {},
+   "profile": "phin",
+   "lai": "yai",
+   "tuning": null,
+   "input_notes": [
+    {
+     "start_ms": 0,
+     "end_ms": 4644,
+     "pitch": 52,
+     "amp": 0.5,
+     "pair": true
+    },
+    {
+     "start_ms": 0,
+     "end_ms": 232,
+     "pitch": 60,
+     "amp": 0.8
+    }
+   ],
+   "expected": [
+    {
+     "start_ms": 0,
+     "end_ms": 4644,
+     "pitch": 52,
+     "amp": 0.5,
+     "tag": null,
+     "legato_conf": null,
+     "pair": true,
+     "paired": false
+    },
+    {
+     "start_ms": 0,
+     "end_ms": 232,
+     "pitch": 60,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    }
+   ]
+  }
+ ]
+}

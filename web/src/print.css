@@ -1,0 +1,41 @@
+/* Print / PDF export themes. Import once (main.ts). Root element: #printArea.tabdoc with
+   .print-light or .print-dark (+ .no-thai), set by renderPrint(). */
+@page {
+  size: A4 portrait;
+  margin: 14mm 12mm;
+  @bottom-right { content: counter(page) "/" counter(pages); font: 9pt "Noto Sans Thai", sans-serif; color: #555; }
+}
+@page dark-page {
+  size: A4 portrait;
+  margin: 0;
+  @bottom-right { content: counter(page) "/" counter(pages); font: 9pt "Noto Sans Thai", sans-serif; color: #9aa0a6; padding: 0 12mm 8mm 0; }
+}
+
+@media print {
+  #printArea.tabdoc { font-family: "Noto Sans Thai", "Leelawadee UI", Tahoma, sans-serif; }
+  #printArea .tabrows > svg.tabrow, #printArea .tabrows > * { break-inside: avoid; page-break-inside: avoid; }
+  #printArea.no-thai .syl, #printArea.no-thai .dot { display: none; }
+
+  #printArea.print-light {
+    color-scheme: light;
+    --paper: #fff; --ink: #000; --staff: #777; --fg: #000; --bg: #fff;
+    background: #fff; color: #000;
+  }
+
+  #printArea.print-dark {
+    page: dark-page;
+    color-scheme: dark;
+    --paper: #16191d; --ink: #e8e6e1; --staff: #7d838a; --fg: #e8e6e1; --bg: #16191d; --accent: #e8e6e1; --muted: #9aa0a6;
+    background: #16191d; color: #e8e6e1;
+    padding: 14mm 12mm !important;
+    box-sizing: border-box;
+    min-height: 100vh;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  #printArea.print-dark * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  #printArea.print-dark .tabhead p, #printArea.print-dark .plegend { color: #b4b8bd; }
+  html:has(#printArea.print-dark), body:has(#printArea.print-dark) {
+    background: #16191d !important; color: #e8e6e1;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+}

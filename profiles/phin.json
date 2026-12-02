@@ -1,0 +1,17 @@
+{
+  "id": "phin",
+  "name_th": "พิณ 3 สาย",
+  "_note": "Shared by worker (Python) and NoteMapper (TS). Strings listed high to low pitch; string 1 = melody string. Tunings and lai are starting values: confirm with a phin player and adjust here.",
+  "max_fret": 17,
+  "melody_strings": [1, 2],
+  "range_midi": [52, 88],
+  "tunings": {
+    "yai": { "name_th": "ลายใหญ่ (Am)", "strings": ["E4", "A3", "E3"], "drone": ["E3"] },
+    "noi": { "name_th": "ลายเล็ก (Gm)", "strings": ["D4", "G3", "D3"], "drone": ["D3"] }
+  },
+  "lai": {
+    "yai": { "name_th": "ลายใหญ่", "tuning": "yai", "do": "C", "home": "A", "scale": ["A", "C", "D", "E", "G"] },
+    "noi": { "name_th": "ลายเล็ก", "tuning": "noi", "do": "Bb", "home": "G", "scale": ["G", "Bb", "C", "D", "F"] }
+  },
+  "default_lai": "yai"
+}

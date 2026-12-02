@@ -1,0 +1,159 @@
+{
+  "_note": "EXAMPLE TEMPLATE ONLY: placeholder clip and source IDs matching melodify.heldout schema. Replace with real verified clips in eval/heldout.json before running release-gate evaluation.",
+  "clips": [
+    {
+      "clip": "example-dev-solo-01",
+      "instrument": "phin",
+      "source": "example-source-dev-01",
+      "split": "dev",
+      "category": "solo"
+    },
+    {
+      "clip": "example-dev-solo-02",
+      "instrument": "phin",
+      "source": "example-source-dev-01",
+      "split": "dev",
+      "category": "solo"
+    },
+    {
+      "clip": "example-dev-band-01",
+      "instrument": "phin",
+      "source": "example-source-dev-02",
+      "split": "dev",
+      "category": "band_mix"
+    },
+    {
+      "clip": "example-dev-fast-01",
+      "instrument": "phin",
+      "source": "example-source-dev-03",
+      "split": "dev",
+      "category": "fast_lam_sing"
+    },
+    {
+      "clip": "example-dev-slow-01",
+      "instrument": "guitar",
+      "source": "example-source-dev-04",
+      "split": "dev",
+      "category": "slow"
+    },
+    {
+      "clip": "example-dev-noisy-01",
+      "instrument": "phin",
+      "source": "example-source-dev-05",
+      "split": "dev",
+      "category": "noisy_phone"
+    },
+    {
+      "clip": "example-test-solo-01",
+      "instrument": "phin",
+      "source": "example-source-test-01",
+      "split": "test",
+      "category": "solo"
+    },
+    {
+      "clip": "example-test-solo-02",
+      "instrument": "phin",
+      "source": "example-source-test-02",
+      "split": "test",
+      "category": "solo"
+    },
+    {
+      "clip": "example-test-solo-03",
+      "instrument": "guitar",
+      "source": "example-source-test-03",
+      "split": "test",
+      "category": "solo"
+    },
+    {
+      "clip": "example-test-solo-04",
+      "instrument": "phin",
+      "source": "example-source-test-04",
+      "split": "test",
+      "category": "solo"
+    },
+    {
+      "clip": "example-test-band-01",
+      "instrument": "phin",
+      "source": "example-source-test-05",
+      "split": "test",
+      "category": "band_mix"
+    },
+    {
+      "clip": "example-test-band-02",
+      "instrument": "phin",
+      "source": "example-source-test-06",
+      "split": "test",
+      "category": "band_mix"
+    },
+    {
+      "clip": "example-test-band-03",
+      "instrument": "guitar",
+      "source": "example-source-test-07",
+      "split": "test",
+      "category": "band_mix"
+    },
+    {
+      "clip": "example-test-fast-01",
+      "instrument": "phin",
+      "source": "example-source-test-08",
+      "split": "test",
+      "category": "fast_lam_sing"
+    },
+    {
+      "clip": "example-test-fast-02",
+      "instrument": "phin",
+      "source": "example-source-test-09",
+      "split": "test",
+      "category": "fast_lam_sing"
+    },
+    {
+      "clip": "example-test-fast-03",
+      "instrument": "phin",
+      "source": "example-source-test-10",
+      "split": "test",
+      "category": "fast_lam_sing"
+    },
+    {
+      "clip": "example-test-slow-01",
+      "instrument": "phin",
+      "source": "example-source-test-11",
+      "split": "test",
+      "category": "slow"
+    },
+    {
+      "clip": "example-test-slow-02",
+      "instrument": "guitar",
+      "source": "example-source-test-12",
+      "split": "test",
+      "category": "slow"
+    },
+    {
+      "clip": "example-test-slow-03",
+      "instrument": "phin",
+      "source": "example-source-test-13",
+      "split": "test",
+      "category": "slow"
+    },
+    {
+      "clip": "example-test-noisy-01",
+      "instrument": "phin",
+      "source": "example-source-test-14",
+      "split": "test",
+      "category": "noisy_phone"
+    },
+    {
+      "clip": "example-test-noisy-02",
+      "instrument": "phin",
+      "source": "example-source-test-15",
+      "split": "test",
+      "category": "noisy_phone"
+    },
+    {
+      "clip": "example-test-noisy-03",
+      "instrument": "guitar",
+      "source": "example-source-test-16",
+      "split": "test",
+      "category": "noisy_phone"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+time,commit,system,instrument,split,clips,n_truth,n_pred,precision,recall,f1,ner,octave_rate,drone_extra,tag_accuracy,pass,test_complete
+2026-11-18T23:15:43,97e711c+dirty,phin · dev,phin,dev,4,391,980,0.3714,0.9309,0.531,1.5882,0.0102,0,,False,
+2026-11-18T23:15:50,97e711c+dirty,phin · dev,phin,dev,4,391,719,0.4701,0.8645,0.609,0.9872,0.0128,0,0.0,False,
+2026-11-18T23:17:08,97e711c+dirty,phin · dev,phin,dev,4,480,719,0.5535,0.8292,0.6639,0.6875,0.0125,0,0.0,False,
+2026-11-19T00:09:07,97e711c+dirty,phin · dev,phin,dev,2,268,311,0.7138,0.8284,0.7668,0.3657,0.0075,0,,False,
+2026-11-19T00:09:29,97e711c+dirty,phin · dev,phin,dev,3,376,445,0.7101,0.8404,0.7698,0.367,0.0053,0,0.0,False,
+2026-11-19T00:48:32,97e711c+dirty,phin · dev,phin,dev,3,430,625,0.6128,0.8907,0.7261,0.6,0.0186,0,,False,
+2026-11-19T00:48:39,97e711c+dirty,phin · dev,phin,dev,3,430,445,0.8292,0.8581,0.8434,0.1977,0.0047,0,0.0,False,

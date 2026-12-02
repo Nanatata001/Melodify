@@ -1,0 +1,152 @@
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, StyleSheet, Switch, View } from 'react-native';
+
+import { Button } from '@/components/ui/button';
+import { Notice, Row, Stack } from '@/components/ui/primitives';
+import { T } from '@/components/ui/text';
+import { signInWithGoogle } from '@/state/store';
+import { C, R, S, TOUCH } from '@/theme/tokens';
+
+type GoogleIdentity = {
+  initialize(options: { client_id: string; callback: (result: { credential?: string }) => void }): void;
+  renderButton(element: HTMLElement, options: {
+    type: 'standard'; size: 'large'; locale: string; width: number;
+    text: 'continue_with'; theme: 'outline'; logo_alignment: 'left';
+  }): void;
+};
+
+const clientId = process.env.EXPO_PUBLIC_MELODIFY_GOOGLE_CLIENT_ID;
+const scriptUrl = 'https://accounts.google.com/gsi/client';
+let loading: Promise<GoogleIdentity> | undefined;
+let initialized = false;
+let receiveCredential: ((credential: string) => void) | undefined;
+
+function identity(): GoogleIdentity | undefined {
+  return (window as Window & { google?: { accounts: { id: GoogleIdentity } } }).google?.accounts.id;
+}
+
+function loadIdentity() {
+  const existing = identity();
+  if (existing) return Promise.resolve(existing);
+  loading ??= new Promise<GoogleIdentity>((resolve, reject) => {
+    const script = document.createElement('script');
+    const fail = () => {
+      clearTimeout(timeout);
+      script.remove();
+      reject(new Error('โหลด Google Sign-In ไม่ได้'));
+    };
+    const timeout = setTimeout(fail, 15000);
+    script.async = true;
+    script.src = scriptUrl;
+    script.onerror = fail;
+    script.onload = () => {
+      const api = identity();
+      if (!api) return fail();
+      clearTimeout(timeout);
+      resolve(api);
+    };
+    document.head.append(script);
+  }).catch((error: unknown) => {
+    loading = undefined;
+    throw error;
+  });
+  return loading;
+}
+
+export function GoogleButton() {
+  const element = useRef<HTMLDivElement>(null);
+  const [retry, setRetry] = useState(0);
+  const [ready, setReady] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [remember, setRemember] = useState(false);
+  const rememberChoice = useRef(false);
+
+  useEffect(() => {
+    if (!clientId || !element.current) return;
+    const host = element.current;
+    const controller = new AbortController();
+    let observer: ResizeObserver | undefined;
+    let renderedWidth = 0;
+    let validating = false;
+    const receive = (credential: string) => {
+      if (controller.signal.aborted || validating) return;
+      validating = true;
+      setError('');
+      setBusy(true);
+      signInWithGoogle(credential, rememberChoice.current, controller.signal).catch((e: unknown) => {
+        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'เข้าสู่ระบบไม่สำเร็จ');
+      }).finally(() => {
+        validating = false;
+        if (!controller.signal.aborted) setBusy(false);
+      });
+    };
+    loadIdentity().then((api) => {
+      if (controller.signal.aborted) return;
+      if (!initialized) {
+        api.initialize({ client_id: clientId, callback: ({ credential }) => {
+          if (credential) receiveCredential?.(credential);
+        } });
+        initialized = true;
+      }
+      receiveCredential = receive;
+      const render = () => {
+        const width = Math.min(400, Math.floor(host.getBoundingClientRect().width));
+        if (width <= 0 || renderedWidth === width) return;
+        renderedWidth = width;
+        host.replaceChildren();
+        api.renderButton(host, {
+          type: 'standard', size: 'large', locale: 'th', width,
+          text: 'continue_with', theme: 'outline', logo_alignment: 'left',
+        });
+        setReady(true);
+      };
+      render();
+      if (typeof ResizeObserver !== 'undefined') {
+        observer = new ResizeObserver(render);
+        observer.observe(host);
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) setError('โหลด Google Sign-In ไม่ได้ ลองใหม่อีกครั้ง');
+    });
+    return () => {
+      controller.abort();
+      observer?.disconnect();
+      if (receiveCredential === receive) receiveCredential = undefined;
+      host.replaceChildren();
+    };
+  }, [retry]);
+
+  if (!clientId) return <T v="small" muted>ยังไม่ได้ตั้งค่า Google Sign-In สำหรับแอปนี้</T>;
+  return <Stack gap={S.md}>
+    <View>
+      <div ref={element} style={{ width: '100%', minHeight: ready ? TOUCH : undefined }} />
+      {!ready && !error ? <Row style={styles.loading}>
+        <ActivityIndicator color={C.primary} />
+        <T v="small" muted accessibilityLiveRegion="polite">กำลังโหลดปุ่ม Google</T>
+      </Row> : null}
+    </View>
+    {busy ? <Row><ActivityIndicator color={C.primary} /><T v="small" accessibilityLiveRegion="polite">กำลังตรวจสอบบัญชี Google</T></Row> : null}
+    {error ? <Notice tone="err">{error}</Notice> : null}
+    {!ready && error ? <Button label="ลองโหลดอีกครั้ง" kind="soft" onPress={() => {
+      setError('');
+      setRetry((count) => count + 1);
+    }} /> : null}
+    <Row style={styles.remember} gap={S.md}>
+      <View style={styles.rememberText}>
+        <T v="smallBold">จำการเข้าสู่ระบบ 30 วัน</T>
+        <T v="small" muted>ใช้เฉพาะบนเครื่องส่วนตัว</T>
+      </View>
+      <Switch accessibilityLabel="จำการเข้าสู่ระบบ 30 วันบนเครื่องนี้" value={remember} disabled={busy}
+        trackColor={{ true: C.primaryInk, false: C.lineStrong }} thumbColor={C.surface}
+        {...{ activeThumbColor: C.surface }}
+        onValueChange={(value) => { rememberChoice.current = value; setRemember(value); }} />
+    </Row>
+  </Stack>;
+}
+
+const styles = StyleSheet.create({
+  remember: { minHeight: TOUCH, borderTopWidth: 1, borderTopColor: C.line, paddingTop: S.md },
+  rememberText: { flex: 1, minWidth: 0 },
+  loading: { minHeight: TOUCH, paddingHorizontal: S.md, borderRadius: R.md, backgroundColor: C.surface2 },
+});

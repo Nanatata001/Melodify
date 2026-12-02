@@ -1,0 +1,91 @@
+/// <reference types="jest" />
+import { Platform } from 'react-native';
+import { hasToken, setApiBase, setToken, transcribe, type QueueStatus } from '../src/lib/api';
+
+const input = {
+  uri: 'file://clip.wav', name: 'clip.wav', mime: 'audio/wav', start: 4, end: 10,
+  instrument: 'phin', lai: 'yai', tuning: 'yai', separation: 'none', storeAudio: false,
+};
+const status = (status: QueueStatus['status']) => ({ status, step: 'transcribe', step_th: 'ถอด', position: null, eta_s: null });
+const response = (body: unknown, code = 200) => ({ ok: code < 400, status: code, json: async () => body });
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  setApiBase('http://localhost:8090');
+  setToken('test-token');
+  Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
+});
+afterEach(() => { jest.useRealTimers(); jest.restoreAllMocks(); setToken(null); });
+
+test('reports queued and running progress before returning result without resubmitting', async () => {
+  const result = { job_id: 1, sha: 'hash', cached: false, result: { events: [] } };
+  const fetchMock = jest.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(response({ ...status('queued'), queue_id: 'queue/1' }) as Response)
+    .mockResolvedValueOnce(response(status('running')) as Response)
+    .mockResolvedValueOnce(response({ ...status('done'), result }) as Response);
+  const progress: string[] = [];
+  const promise = transcribe(input, (s) => progress.push(s.status));
+  await jest.runAllTimersAsync();
+  await expect(promise).resolves.toEqual(result);
+  expect(progress).toEqual(['queued', 'running', 'done']);
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(fetchMock.mock.calls[1][0]).toContain('queue%2F1');
+  expect(fetchMock.mock.calls[0][1]?.method).toBe('POST');
+});
+
+test('returns a server validation error and a later retry submits a new request', async () => {
+  const result = { job_id: 2, sha: 'hash', cached: false, result: { events: [] } };
+  const fetchMock = jest.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(response({ detail: 'ไฟล์ใหญ่เกินไป' }, 413) as Response)
+    .mockResolvedValueOnce(response({ ...status('done'), queue_id: 'new', result }) as Response);
+  await expect(transcribe(input, () => {})).rejects.toThrow('ไฟล์ใหญ่เกินไป');
+  await expect(transcribe(input, () => {})).resolves.toEqual(result);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+test('abort while queued stops polling', async () => {
+  const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(response({ ...status('queued'), queue_id: 'q' }) as Response);
+  const controller = new AbortController();
+  const promise = transcribe(input, () => controller.abort(), controller.signal);
+  await expect(promise).rejects.toMatchObject({ name: 'AbortError' });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+test('an expired session stops the request and clears the credential', async () => {
+  const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(response({}, 401) as Response);
+  await expect(transcribe(input, () => {})).rejects.toThrow('กรุณาเข้าสู่ระบบใหม่');
+  expect(hasToken()).toBe(false);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+test('switching accounts while queued never polls the old job with the new credential', async () => {
+  const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(response({ ...status('queued'), queue_id: 'q' }) as Response);
+  const result = expect(transcribe(input, () => setToken('another-account'))).rejects.toThrow('บัญชีหรือเซิร์ฟเวอร์เปลี่ยน');
+  await jest.runAllTimersAsync();
+  await result;
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+test('rejects an invalid submit response instead of polling an undefined queue', async () => {
+  const fetchMock = jest.spyOn(globalThis, 'fetch')
+    .mockResolvedValue(response({ ...status('queued') }) as Response);
+  await expect(transcribe(input, () => {})).rejects.toThrow('ข้อมูลสถานะงานไม่ถูกต้อง');
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+test('rejects an invalid polled status instead of polling indefinitely', async () => {
+  const fetchMock = jest.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(response({ ...status('queued'), queue_id: 'q' }) as Response)
+    .mockResolvedValueOnce(response({ ...status('running'), status: 'mystery' }) as Response);
+  const result = expect(transcribe(input, () => {})).rejects.toThrow('ข้อมูลสถานะงานไม่ถูกต้อง');
+  await jest.runAllTimersAsync();
+  await result;
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+test('reports a queue failure from the server', async () => {
+  jest.spyOn(globalThis, 'fetch').mockResolvedValue(response({
+    ...status('error'), queue_id: 'q', error: 'ประมวลผลล้มเหลว',
+  }) as Response);
+  await expect(transcribe(input, () => {})).rejects.toThrow('ประมวลผลล้มเหลว');
+});

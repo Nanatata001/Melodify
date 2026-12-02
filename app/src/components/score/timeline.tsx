@@ -1,0 +1,208 @@
+/**
+ * Timeline strip: bar ticks, loop range with draggable A/B handles, and the playhead.
+ * Tap the strip to move the playhead. Handles snap to half beats; screen readers adjust them
+ * with increment/decrement (the transport also has visible ±½ buttons).
+ */
+import { useEffect, useState } from 'react';
+import { PanResponder, StyleSheet, View, type PanResponderInstance } from 'react-native';
+
+import { T } from '@/components/ui/text';
+import { useHead, type HeadStore, type Loop } from '@/lib/player';
+import { C, F, shadow2 } from '@/theme/tokens';
+
+const H = 44;
+const snap = (v: number) => Math.round(v * 2) / 2;
+
+export function barBeatText(beat: number) {
+  const bar = Math.floor(beat / 4) + 1;
+  const k = (beat % 4) + 1;
+  return `ห้อง ${bar} จังหวะ ${Number.isInteger(k) ? k : k.toFixed(1)}`;
+}
+
+type Props = {
+  totalBeats: number;
+  bars: number;
+  head: HeadStore;
+  loop: Loop;
+  showHandles: boolean;
+  onSeek: (beat: number) => void;
+  /** commit a new loop range (called on release / accessibility action) */
+  onLoopChange: (a: number, b: number) => void;
+};
+
+export function Timeline({ totalBeats, bars, head, loop, showHandles, onSeek, onLoopChange }: Props) {
+  const [width, setWidth] = useState(0);
+  const [drag, setDrag] = useState<{ a: number; b: number } | null>(null);
+  const a = drag?.a ?? loop.a;
+  const b = drag?.b ?? loop.b;
+  const x = (beat: number) => (width * beat) / Math.max(1, totalBeats);
+
+  const [responders] = useState(() => createHandles(setDrag));
+  const [scrubAt, setScrubAt] = useState<number | null>(null);
+  const [{ pan: scrubPan, attach: attachStrip, update: updateScrub }] = useState(() => createScrub(setScrubAt));
+  useEffect(() => {
+    responders.update({ width, totalBeats, loop, onLoopChange });
+    updateScrub({ width, totalBeats, onSeek });
+  });
+
+  const nudge = (which: 'a' | 'b', d: number) => {
+    if (which === 'a') onLoopChange(Math.max(0, Math.min(loop.a + d, loop.b - 0.5)), loop.b);
+    else onLoopChange(loop.a, Math.min(totalBeats, Math.max(loop.b + d, loop.a + 0.5)));
+  };
+
+  const handle = (which: 'a' | 'b') => {
+    const v = which === 'a' ? a : b;
+    return (
+      <View
+        key={which}
+        {...responders[which].panHandlers}
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel={which === 'a' ? 'จุดเริ่มวน' : 'จุดจบวน'}
+        accessibilityValue={{ min: 0, max: totalBeats, now: v, text: which === 'a' ? barBeatText(v) : `ถึงห้อง ${Math.ceil(v / 4)}` }}
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        onAccessibilityAction={(ev) => nudge(which, ev.nativeEvent.actionName === 'increment' ? 0.5 : -0.5)}
+        hitSlop={{ top: 8, bottom: 8, left: 10, right: 10 }}
+        style={[styles.handle, { left: Math.max(0, Math.min(width - 28, x(v) - 14)) }]}>
+        <T style={styles.handleTxt}>{which.toUpperCase()}</T>
+      </View>
+    );
+  };
+
+  return (
+    <View style={styles.tl} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+      {/* Tap or drag along the strip to move; the position is applied when the finger lifts. */}
+      <View ref={attachStrip} {...scrubPan.panHandlers} accessible accessibilityRole="adjustable" accessibilityLabel="เลื่อนตำแหน่งเล่น"
+        style={StyleSheet.absoluteFill}>
+        <View style={styles.track} pointerEvents="none" />
+        <View style={styles.ticks} pointerEvents="none">
+          {Array.from({ length: bars }, (_, i) => <View key={i} style={[styles.tick, { left: x(i * 4) }]} />)}
+        </View>
+      </View>
+      {width ? (
+        <View pointerEvents="none" style={[styles.loop, !loop.on && styles.loopOff, { left: x(a), width: Math.max(2, x(b) - x(a)) }]} />
+      ) : null}
+      {width ? <Playhead head={head} x={x} at={scrubAt} /> : null}
+      {width && showHandles ? [handle('a'), handle('b')] : null}
+    </View>
+  );
+}
+
+type Live = { width: number; totalBeats: number; loop: Loop; onLoopChange: (a: number, b: number) => void };
+
+/** A/B drag handlers; they read the latest props through `update` (called after each render). */
+function createHandles(setDrag: (d: { a: number; b: number } | null) => void) {
+  let live: Live = { width: 0, totalBeats: 1, loop: { on: false, a: 0, b: 4 }, onLoopChange: () => {} };
+  const make = (which: 'a' | 'b'): PanResponderInstance => {
+    let start = { a: 0, b: 0 };
+    let cur = { a: 0, b: 0 };
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        start = { a: live.loop.a, b: live.loop.b };
+        cur = start;
+        setDrag(start);
+      },
+      onPanResponderMove: (_e, g) => {
+        const d = (g.dx / Math.max(1, live.width)) * live.totalBeats;
+        const next = { ...start };
+        if (which === 'a') next.a = Math.max(0, Math.min(snap(start.a + d), start.b - 0.5));
+        else next.b = Math.min(live.totalBeats, Math.max(snap(start.b + d), start.a + 0.5));
+        cur = next;
+        setDrag(next);
+      },
+      onPanResponderRelease: () => {
+        setDrag(null);
+        if (cur.a !== start.a || cur.b !== start.b) live.onLoopChange(cur.a, cur.b);
+      },
+      onPanResponderTerminate: () => setDrag(null),
+    });
+  };
+  return {
+    a: make('a'),
+    b: make('b'),
+    update: (next: Live) => {
+      live = next;
+    },
+  };
+}
+
+function Playhead({ head, x, at: dragging }: { head: HeadStore; x: (beat: number) => number; at: number | null }) {
+  const at = useHead(head, (s) => (s.playing ? s.head : s.beat));
+  const beat = dragging ?? at;
+  return <View pointerEvents="none" style={[styles.ph, { left: x(Number.isFinite(beat) ? beat : 0) - 1.5 }]} />;
+}
+
+type Measurable = { measure: (cb: (x: number, y: number, w: number, h: number, pageX: number, pageY: number) => void) => void };
+type ScrubLive = { width: number; totalBeats: number; onSeek: (beat: number) => void };
+
+/**
+ * Tap/drag-to-seek on the strip. Positions come from page coordinates measured from the strip
+ * itself, so a touch that lands on a child element (tick, track) can't produce NaN on web.
+ */
+function createScrub(setAt: (beat: number | null) => void) {
+  let live: ScrubLive = { width: 0, totalBeats: 1, onSeek: () => {} };
+  let el: Measurable | null = null;
+  let left = Number.NaN;
+  let last: number | null = null;
+  const beatAt = (pageX: number) => {
+    if (!live.width || !Number.isFinite(left) || !Number.isFinite(pageX)) return null;
+    const b = snap(((pageX - left) / live.width) * live.totalBeats);
+    return Number.isFinite(b) ? Math.max(0, Math.min(live.totalBeats, b)) : null;
+  };
+  const show = (pageX: number) => {
+    const b = beatAt(pageX);
+    if (b !== null) {
+      last = b;
+      setAt(b);
+    }
+  };
+  const pan = PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderGrant: (e) => {
+      const px = e.nativeEvent.pageX;
+      last = null;
+      el?.measure((_x, _y, _w, _h, pageLeft) => {
+        left = pageLeft;
+        show(px);
+      });
+    },
+    onPanResponderMove: (_e, g) => show(g.moveX),
+    onPanResponderRelease: () => {
+      if (last !== null) live.onSeek(last);
+      last = null;
+      setAt(null);
+    },
+    onPanResponderTerminate: () => {
+      last = null;
+      setAt(null);
+    },
+  });
+  return {
+    pan,
+    attach: (v: unknown) => {
+      el = v && typeof (v as Measurable).measure === 'function' ? (v as Measurable) : null;
+    },
+    update: (next: ScrubLive) => {
+      live = next;
+    },
+  };
+}
+
+const styles = StyleSheet.create({
+  tl: { flex: 1, height: H, minWidth: 120 },
+  track: { position: 'absolute', left: 0, right: 0, top: 18, height: 8, borderRadius: 99, backgroundColor: C.surface2 },
+  ticks: { position: 'absolute', left: 0, right: 0, top: 14, height: 16 },
+  tick: { position: 'absolute', top: 0, bottom: 0, width: 1, backgroundColor: C.lineStrong },
+  loop: { position: 'absolute', top: 12, height: 20, borderRadius: 6, borderWidth: 2, borderColor: C.mint, backgroundColor: 'rgba(52,201,165,0.25)' },
+  loopOff: { backgroundColor: 'transparent', borderStyle: 'dashed', borderColor: C.lineStrong },
+  ph: { position: 'absolute', top: 4, bottom: 4, width: 3, borderRadius: 2, backgroundColor: C.primary },
+  handle: {
+    position: 'absolute', top: 8, width: 28, height: 28, borderRadius: 9, borderWidth: 2.5, borderColor: C.surface,
+    backgroundColor: C.mintInk, alignItems: 'center', justifyContent: 'center', ...shadow2,
+  },
+  handleTxt: { fontFamily: F.numBold, fontSize: 11, lineHeight: 14, color: C.onPrimary },
+});

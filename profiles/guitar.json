@@ -1,0 +1,20 @@
+{
+  "id": "guitar",
+  "name_th": "กีตาร์ 6 สาย",
+  "_note": "Strings listed high to low pitch (string 1 = high E). Melody only, no chords.",
+  "max_fret": 19,
+  "melody_strings": [1, 2, 3],
+  "range_midi": [40, 88],
+  "tunings": {
+    "standard": { "name_th": "Standard (E A D G B E)", "strings": ["E4", "B3", "G3", "D3", "A2", "E2"], "drone": [] },
+    "drop_d": { "name_th": "Drop D (D A D G B E)", "strings": ["E4", "B3", "G3", "D3", "A2", "D2"], "drone": [] },
+    "eb": { "name_th": "Eb (Eb Ab Db Gb Bb Eb)", "strings": ["Eb4", "Bb3", "Gb3", "Db3", "Ab2", "Eb2"], "drone": [] },
+    "phin": { "name_th": "ตั้งสายแบบพิณ (Open Am)", "strings": ["E4", "C4", "A3", "E3", "A2", "E2"], "drone": ["E2", "A2"] }
+  },
+  "lai": {
+    "yai": { "name_th": "ลายใหญ่ (Am)", "tuning": "phin", "do": "C", "home": "A", "scale": ["A", "C", "D", "E", "G"] },
+    "noi": { "name_th": "ลายเล็ก (Gm)", "tuning": "phin", "do": "Bb", "home": "G", "scale": ["G", "Bb", "C", "D", "F"] },
+    "auto": { "name_th": "ตรวจคีย์อัตโนมัติ", "tuning": "standard", "do": null, "home": null, "scale": null }
+  },
+  "default_lai": "auto"
+}

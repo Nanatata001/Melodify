@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="th">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try { document.querySelector('meta[name="color-scheme"]').content = localStorage.getItem("color-scheme") ?? "light dark"; } catch {}
+    </script>
+    <title>Melodify</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icons/icon-180.png" />
+    <meta name="theme-color" content="#1d2228" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@300;400;600;700&family=Prompt:wght@500;600;700&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <!-- Minimal line icons (24px grid, stroke = currentColor). Used as <svg class="i"><use href="#i-…"/></svg>. -->
+    <svg xmlns="http://www.w3.org/2000/svg" style="display: none">
+      <defs>
+        <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" /></symbol>
+        <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></symbol>
+        <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" /></symbol>
+        <symbol id="i-pen" viewBox="0 0 24 24"><path d="M15 4.5l4.5 4.5L9 19.5H4.5V15z" /></symbol>
+        <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16" /></symbol>
+        <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1" /><circle cx="15" cy="6" r="2" /><circle cx="9" cy="12" r="2" /><circle cx="17" cy="18" r="2" /></symbol>
+        <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" /></symbol>
+        <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3" /></symbol>
+        <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2" /><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M7.5 14h9" /></symbol>
+        <symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.5l5 5 10-11" /></symbol>
+        <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" /></symbol>
+        <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2M12 19.5v2M4.6 4.6L6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4" /></symbol>
+        <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 13.5A8.5 8.5 0 1 1 10.5 3.5a6.5 6.5 0 0 0 10 10z" /></symbol>
+        <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+        <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
+        <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></symbol>
+        <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></symbol>
+        <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6" /></symbol>
+        <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" /></symbol>
+        <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6" /></symbol>
+        <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></symbol>
+        <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></symbol>
+        <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" /></symbol>
+        <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 7.5v5.5M12 16.5h.01" /></symbol>
+        <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z" /><path d="M14 3v5h5" /></symbol>
+        <symbol id="i-install" viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="2.5" /><path d="M12 7v7M9 11l3 3 3-3" /></symbol>
+      </defs>
+    </svg>
+
+    <div class="glow" aria-hidden="true"></div>
+
+    <header class="appbar">
+      <a class="brand" href="/" aria-label="Melodify หน้าแรก"><span class="mark" aria-hidden="true">M</span><span>Melodify</span></a>
+      <span class="spacer"></span>
+      <a id="feedbackLink" class="ghost small feedback-link" target="_blank" rel="noopener noreferrer" hidden>แบบประเมิน</a>
+      <div class="auth-panel" aria-label="บัญชีผู้ใช้">
+        <div id="googleSignIn"></div>
+        <span id="authHint" class="muted small">เข้าสู่ระบบ Google ก่อนใช้</span>
+        <span id="authUser" class="muted small" hidden></span>
+        <button id="signOut" class="ghost small" type="button" hidden>ออกจากระบบ</button>
+      </div>
+      <button id="historyBtn" class="ghost iconbtn" type="button"><svg class="i"><use href="#i-list" /></svg><span class="label">งานของฉัน</span></button>
+      <button id="installBtn" class="ghost iconbtn" type="button" hidden><svg class="i"><use href="#i-install" /></svg><span class="label">ติดตั้งแอป</span></button>
+      <button id="themeBtn" class="ghost theme iconbtn" type="button">
+        <span class="to-dark"><svg class="i"><use href="#i-moon" /></svg><span class="sr-only">โหมดมืด</span></span>
+        <span class="to-light"><svg class="i"><use href="#i-sun" /></svg><span class="sr-only">โหมดสว่าง</span></span>
+      </button>
+    </header>
+
+    <div id="sharePage" class="share-page" hidden></div>
+
+    <main>
+      <section class="hero" aria-labelledby="heroTitle">
+        <div class="shapes" aria-hidden="true">
+          <span class="s sh-arc a1"></span><span class="s sh-arc a2"></span><span class="s sh-sq q1"></span><span class="s sh-sq q2"></span>
+          <span class="s sh-bar b1"></span><span class="s sh-bar b2"></span><span class="s sh-dot d1"></span><span class="s sh-dot d2"></span><span class="s sh-dot d3"></span>
+          <span class="s sh-strings"><i></i><i></i><i></i></span>
+        </div>
+        <p class="eyebrow">AI · PHIN TRANSCRIPTION</p>
+        <h1 id="heroTitle"><span>ถอดเสียงพิณ</span><span class="h1line"><i aria-hidden="true"></i>เป็นโน้ตไทย</span></h1>
+        <p class="lede">เลือกคลิปพิณหรือกีตาร์ ได้โน้ต ด ร ม พร้อมแท็บ 3 สาย แก้ได้ และส่งออกเป็น PDF ระบบส่งเฉพาะช่วงที่เลือกไปประมวลผลบนเซิร์ฟเวอร์</p>
+      </section>
+
+      <!-- 1 choose the sound -->
+      <section class="card step" id="loadCard" aria-labelledby="step1h">
+        <p class="eyebrow">STEP 01</p>
+        <h2 id="step1h">เลือกเสียงที่จะถอด</h2>
+        <div class="pick">
+          <label class="bigpick" id="drop">
+            <input type="file" id="file" accept="audio/*,video/*" />
+            <svg class="i big"><use href="#i-upload" /></svg>
+            <span>เลือกไฟล์เสียงหรือวิดีโอ</span>
+          </label>
+          <button id="recordBtn" class="bigpick record" type="button" aria-pressed="false" hidden><svg class="i big"><use href="#i-mic" /></svg><span class="label">อัดเสียง</span></button>
+        </div>
+        <p id="fileName" class="muted filename">ใช้คลิปที่มีแต่เสียงพิณหรือกีตาร์ ไม่มีเสียงพูดทับ</p>
+
+        <details class="more" id="manualSetup">
+          <summary>แต่งแผ่นโน้ตเองโดยไม่ใช้เสียง</summary>
+          <div class="controls">
+            <label>ความเร็ว (♩/นาที) <input id="manualBpm" type="number" min="20" max="300" value="120" /></label>
+            <label>จังหวะต่อห้อง <input id="manualBeats" type="number" min="1" max="16" value="4" /></label>
+            <label>จำนวนห้อง <input id="manualBars" type="number" min="1" max="256" value="4" /></label>
+            <label>ชื่อเพลง <input id="manualTitle" placeholder="ชื่อเพลง" /></label>
+          </div>
+          <button id="createManual" class="primary" type="button">สร้างแผ่นโน้ตเปล่า</button>
+        </details>
+
+        <div id="segBox" hidden>
+          <canvas id="overview" class="overview" aria-label="รูปคลื่นเสียงทั้งไฟล์ ลากเพื่อเลือกช่วง"></canvas>
+          <div class="row">
+            <span id="segLabel" class="muted">ลากบนรูปคลื่นเพื่อเลือกช่วง ยาวเท่าไรก็ได้</span>
+            <button id="playSeg" class="ghost iconbtn" type="button" disabled><svg class="i"><use href="#i-play" /></svg><span class="label">ฟังช่วงนี้</span></button>
+          </div>
+        </div>
+
+        <fieldset class="choice">
+          <legend>เครื่องดนตรี</legend>
+          <div class="seg" id="instChips"></div>
+        </fieldset>
+        <fieldset class="choice">
+          <legend>ลาย</legend>
+          <div class="seg" id="laiChips"></div>
+        </fieldset>
+
+        <details class="more" id="moreSettings">
+          <summary>ตั้งค่าเพิ่มเติม</summary>
+          <div class="controls">
+            <label hidden>เครื่องดนตรี <select id="instrument"></select></label>
+            <label hidden>ลาย <select id="lai"></select></label>
+            <label>การตั้งสาย <select id="tuning"></select></label>
+            <label title="ใช้เมื่อมีกลอง ดนตรีอื่น หรือเสียงพูด/ร้องปน">แยกเสียงพิณ
+              <select id="separation">
+                <option value="auto">ตรวจให้อัตโนมัติ (แนะนำ)</option>
+                <option value="none">ปิด (เล่นเดี่ยว)</option>
+                <option value="htdemucs_6s:guitar+other">เปิด: มีกลอง/ดนตรี/เสียงร้องปน</option>
+              </select>
+            </label>
+          </div>
+        </details>
+
+        <fieldset class="consent-box">
+          <legend>การใช้เสียงและข้อมูล</legend>
+          <label class="consent-line"><input id="consentAudio" type="checkbox" />
+            <span>ยินยอมส่งเสียงเฉพาะช่วงที่เลือกไปยังเซิร์ฟเวอร์เพื่อถอดโน้ต จำเป็นต้องยินยอมก่อนใช้ระบบ ผลถอดและการแก้ไขจะเก็บในประวัติส่วนตัวจนกว่าจะลบงาน</span>
+          </label>
+          <label class="consent-line"><input id="consentStoreAudio" type="checkbox" />
+            <span>อนุญาตให้เก็บไฟล์เสียงนี้ไว้ในประวัติส่วนตัวเพื่อเปิดย้อนหลัง เสียงจะเก็บตามระยะเวลาที่โครงการกำหนด (ค่าเริ่มต้น 180 วัน) หากไม่เลือก ไฟล์เสียงจะถูกลบหลังถอด จึงฟังย้อนหลังหรือใช้เป็นเฉลยไม่ได้ แต่ผลถอดและการแก้ไขยังอยู่จนกว่าจะลบงาน</span>
+          </label>
+        </fieldset>
+
+        <button id="go" class="cta" type="button" disabled><span>ถอดโน้ต</span><span class="cta-dot" aria-hidden="true"><svg class="i"><use href="#i-arrow" /></svg></span></button>
+        <div id="status" role="status" aria-live="polite">เข้าสู่ระบบ Google และยินยอมก่อนส่งเสียง</div>
+        <section id="offlineQueueBox" class="offline-queue" aria-label="งานที่รอส่งเมื่อเซิร์ฟเวอร์พร้อม" hidden>
+          <div class="row">
+            <strong id="offlineQueueMsg" class="small" role="status"></strong>
+            <button id="retryOfflineQueue" class="small ghost" type="button">ลองส่งตอนนี้</button>
+          </div>
+          <ul id="offlineQueueList"></ul>
+        </section>
+      </section>
+      <details id="youtubeReferencePanel" class="more"><summary>เปิดลิงก์ YouTube เพื่อฟังอ้างอิง</summary><div id="youtubeReference"></div></details>
+      <div id="projectsPanel"></div>
+
+      <!-- score page: shown after transcribing (body[data-view="score"]) -->
+      <section id="scorePage" class="scorepage" aria-labelledby="scoreTitle" hidden>
+        <header class="scorebar">
+          <button id="backBtn" class="ghost iconbtn" type="button" aria-label="กลับไปเลือกเสียง"><svg class="i"><use href="#i-left" /></svg><span class="label">กลับ</span></button>
+          <div class="scoretitle">
+            <p class="eyebrow" id="scoreMeta">SCORE</p>
+            <h2 id="scoreTitle">แผ่นโน้ต</h2>
+          </div>
+          <span class="spacer"></span>
+          <button id="exportBtn" class="ghost iconbtn" type="button" popovertarget="exportPop"><svg class="i"><use href="#i-download" /></svg><span class="label">ส่งออก</span></button>
+          <button id="adjustBtn" class="ghost iconbtn" type="button" popovertarget="adjustPop"><svg class="i"><use href="#i-sliders" /></svg><span class="label">ปรับ</span></button>
+        </header>
+        <div class="scoreinfo">
+          <div id="review" class="review"></div>
+          <p id="saveInfo" class="muted small savehint" role="status"></p>
+          <button id="saveProjectSection" class="primary small" type="button" hidden disabled>บันทึกท่อน</button>
+          <button id="exportCorrection" class="ghost small" type="button">ส่งการแก้ให้ทีม (JSON)</button>
+        </div>
+        <section class="practice" aria-label="เครื่องมือฝึก">
+          <div id="sectionNav" class="section-nav" hidden>
+            <button id="previousSection" class="ghost" type="button">ท่อนก่อนหน้า</button>
+            <span id="sectionPosition" class="muted small" aria-live="polite"></span>
+            <button id="nextSection" class="primary" type="button">ท่อนถัดไป</button>
+          </div>
+          <label>ความเร็ว <select id="practiceSpeed"><option value="0.5">0.5×</option><option value="0.6">0.6×</option><option value="0.75">0.75×</option><option value="0.85">0.85×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option></select></label>
+          <label><input type="checkbox" id="practiceLoop" /> วนช่วงที่เลือก</label>
+          <label>เริ่ม <input id="loopStart" type="range" min="0" max="100" value="0" step="0.1" aria-label="จุดเริ่มวนซ้ำ" /></label>
+          <label>จบ <input id="loopEnd" type="range" min="0" max="100" value="100" step="0.1" aria-label="จุดจบวนซ้ำ" /></label>
+          <span id="loopLabel" class="muted small"></span>
+          <span class="latency" role="group" aria-label="ปรับให้ตรงเสียง">
+            <span class="small">ปรับให้ตรงเสียง</span>
+            <button id="latencyDown" class="ghost small" type="button" aria-label="ไฮไลต์เร็วขึ้น 10 มิลลิวินาที">−10</button>
+            <output id="latencyVal" class="small" aria-live="polite">0 ms</output>
+            <button id="latencyUp" class="ghost small" type="button" aria-label="ไฮไลต์ช้าลง 10 มิลลิวินาที">+10</button>
+            <button id="latencyReset" class="ghost small" type="button">รีเซ็ต</button>
+          </span>
+        </section>
+        <div id="sheet" class="sheet"></div>
+        <p class="muted small scorehint">แตะโน้ตเพื่อฟังและแก้ · แตะแถบเวลาด้านล่างเพื่อเลื่อนไปจุดนั้น</p>
+        <form id="manualNoteForm" class="editbar" hidden>
+          <strong>เพิ่มโน้ต:</strong>
+          <label>เวลา (จังหวะ) <input id="manualTime" type="number" min="0" step="0.25" value="0" required /></label>
+          <label>เสียง (MIDI) <input id="manualPitch" type="number" min="21" max="108" value="60" required /></label>
+          <label>ความยาว (จังหวะ) <input id="manualDuration" type="number" min="0.05" step="any" value="1" required /></label>
+          <button class="primary small" type="submit">เพิ่มโน้ต</button>
+        </form>
+
+        <div class="editbar" id="devTools" hidden>
+          <strong>เครื่องมือทีม:</strong>
+          <label>ชื่อคลิปเฉลย <input id="truthName" placeholder="เช่น phin-yai-05" /></label>
+          <label>ชุด <select id="truthSplit"><option value="dev">dev (ใช้จูน)</option><option value="test">test (ข้อสอบ)</option></select></label>
+          <button id="truth" class="ghost small" type="button">ใช้เป็นเฉลย</button>
+        </div>
+      </section>
+
+      <!-- note editor: slides up from the bottom when a note is tapped -->
+      <div class="notesheet" id="dock" role="dialog" aria-modal="false" aria-label="แก้โน้ต" hidden>
+        <div class="grip" aria-hidden="true"></div>
+        <div class="toolbar">
+          <button id="undo" class="ghost iconbtn" type="button" title="ย้อน (Ctrl+Z)"><svg class="i"><use href="#i-undo" /></svg><span class="label">ย้อน</span></button>
+          <button id="redo" class="ghost iconbtn" type="button" title="ทำซ้ำ (Ctrl+Y)"><svg class="i"><use href="#i-redo" /></svg><span class="label">ทำซ้ำ</span></button>
+          <span id="selInfo" class="muted small"></span>
+          <span class="spacer"></span>
+          <button id="keysBtn" class="ghost iconbtn" type="button" title="ดูปุ่มลัดทั้งหมด (?)"><svg class="i"><use href="#i-keyboard" /></svg><span class="label">ปุ่มลัด</span></button>
+          <button id="doneBtn" class="primary iconbtn" type="button"><svg class="i"><use href="#i-check" /></svg><span>เสร็จ</span></button>
+        </div>
+        <div id="inspector" class="inspector"></div>
+      </div>
+
+      <!-- transport: play, time, zoomable timeline -->
+      <footer class="transport" id="transport" hidden>
+        <button id="play" class="playbtn" type="button" aria-label="เล่น"><svg class="i ico-play"><use href="#i-play" /></svg><svg class="i ico-pause"><use href="#i-pause" /></svg></button>
+        <span id="clock" class="clock">0:00 / 0:00</span>
+        <canvas id="timeline" class="timeline" aria-label="แถบเวลา แตะเพื่อเลื่อน ลากเพื่อเลื่อนดู ถ่างสองนิ้วเพื่อซูม"></canvas>
+        <span class="zoom">
+          <button id="zoomOut" class="ghost iconbtn" type="button" aria-label="ซูมออก"><svg class="i"><use href="#i-minus" /></svg></button>
+          <button id="zoomIn" class="ghost iconbtn" type="button" aria-label="ซูมเข้า"><svg class="i"><use href="#i-plus" /></svg></button>
+        </span>
+      </footer>
+
+      <div id="exportPop" class="sheetpop" popover>
+        <p class="eyebrow">EXPORT</p>
+        <h3>ส่งออกแผ่นโน้ต</h3>
+        <fieldset class="choice pdfopts">
+          <legend>PDF</legend>
+          <div class="seg radios">
+            <label><input type="radio" name="pdfTheme" id="pdfLight" value="light" checked /> <svg class="i"><use href="#i-sun" /></svg> สว่าง</label>
+            <label><input type="radio" name="pdfTheme" id="pdfDark" value="dark" /> <svg class="i"><use href="#i-moon" /></svg> มืด</label>
+            <label><input type="checkbox" id="pdfThai" checked /> แสดงโน้ตไทย</label>
+          </div>
+        </fieldset>
+        <div class="poplist">
+          <button id="exportPdf" type="button"><svg class="i"><use href="#i-file" /></svg><span><b>PDF</b><span class="muted small">เปิดหน้าพิมพ์ แล้วเลือก "บันทึกเป็น PDF"</span></span></button>
+          <button id="exportDocx" type="button"><svg class="i"><use href="#i-file" /></svg><span><b>Word (.docx)</b><span class="muted small">แก้ต่อได้ ฟอนต์ TH Sarabun New</span></span></button>
+          <button id="exportTxt" type="button"><svg class="i"><use href="#i-file" /></svg><span><b>ข้อความ (.txt)</b><span class="muted small">ใช้ ' และ , แทนจุดบน/ล่าง</span></span></button>
+        </div>
+        <button class="ghost iconbtn" type="button" popovertarget="exportPop" popovertargetaction="hide"><svg class="i"><use href="#i-x" /></svg><span class="label">ปิด</span></button>
+      </div>
+
+      <div id="adjustPop" class="sheetpop" popover>
+        <p class="eyebrow">SETTINGS</p>
+        <h3>ปรับแผ่นโน้ต</h3>
+        <div class="formgrid">
+          <label for="songTitle">ชื่อเพลง</label>
+          <input id="songTitle" placeholder="ชื่อที่จะพิมพ์บนแผ่นโน้ต" />
+          <span class="flabel">เลื่อนคีย์</span>
+          <span class="group">
+            <button id="offDown" class="ghost small iconbtn" type="button" aria-label="ลดครึ่งเสียง"><svg class="i"><use href="#i-down" /></svg></button>
+            <b id="offVal">0</b>
+            <button id="offUp" class="ghost small iconbtn" type="button" aria-label="เพิ่มครึ่งเสียง"><svg class="i"><use href="#i-up" /></svg></button>
+          </span>
+          <label for="bpm">ความเร็ว (♩ ต่อนาที)</label>
+          <span class="group"><input id="bpm" type="number" min="30" max="300" step="1" /> <label><input id="free" type="checkbox" /> ไม่แบ่งห้อง</label></span>
+          <label for="posMode">รูปแบบ</label>
+          <select id="posMode">
+            <option value="doc">โน้ตไทย + แท็บ</option>
+            <option value="none">โน้ตไทยอย่างเดียว</option>
+          </select>
+        </div>
+        <p id="meta" class="muted small"></p>
+        <button class="ghost iconbtn" type="button" popovertarget="adjustPop" popovertargetaction="hide"><svg class="i"><use href="#i-x" /></svg><span class="label">ปิด</span></button>
+      </div>
+
+      <dialog id="history">
+        <p class="eyebrow">LIBRARY</p>
+        <h2>งานของฉัน</h2>
+        <ul id="jobList"></ul>
+        <div class="account-danger" id="accountDanger" hidden>
+          <p class="muted small">ลบงานทั้งหมด โปรเจกต์ เสียงที่เก็บไว้ และประวัติการแก้ไขของบัญชีนี้ออกจากเซิร์ฟเวอร์ถาวร</p>
+          <button id="deleteAccountBtn" class="ghost small danger" type="button">ลบข้อมูลของฉันทั้งหมด</button>
+        </div>
+        <form method="dialog"><button class="ghost">ปิด</button></form>
+      </dialog>
+
+      <dialog id="keys">
+        <h2>ปุ่มลัดแก้โน้ต</h2>
+        <table class="keys">
+          <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>เลือกโน้ตก่อน/ถัดไป</td></tr>
+          <tr><td><kbd>N</kbd></td><td>ไปโน้ตที่ควรตรวจตัวถัดไป (ไม่แน่ใจ หรือนอกบันไดเสียง)</td></tr>
+          <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>สูงขึ้น/ต่ำลงครึ่งเสียง · กด <kbd>Shift</kbd> ด้วย = ทีละอ็อกเทฟ</td></tr>
+          <tr><td><kbd>1</kbd>–<kbd>6</kbd> · <kbd>0</kbd></td><td>ล็อกโน้ตไว้ที่สายนั้น · ให้โปรแกรมเลือกสายเอง</td></tr>
+          <tr><td><kbd>H</kbd> <kbd>P</kbd></td><td>ตีขึ้น (h) · ดึงลง (p) กดซ้ำเพื่อเอาออก</td></tr>
+          <tr><td><kbd>Delete</kbd></td><td>ลบโน้ตเกิน</td></tr>
+          <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>เลื่อนเวลาโน้ต 20 ms</td></tr>
+          <tr><td><kbd>Enter</kbd> · <kbd>Space</kbd></td><td>ฟังโน้ตที่เลือก · เล่น/หยุดทั้งช่วง</td></tr>
+          <tr><td><kbd>Ctrl+Z</kbd> · <kbd>Ctrl+Y</kbd></td><td>ย้อน · ทำซ้ำ</td></tr>
+          <tr><td><kbd>Esc</kbd></td><td>เลิกเลือกโน้ต · ออกจากโหมดแก้</td></tr>
+          <tr><td><kbd>?</kbd></td><td>เปิดหน้านี้</td></tr>
+        </table>
+        <p class="muted small">ใช้นิ้วก็ได้: กด "แก้โน้ต" แล้วแตะโน้ตที่ผิด แก้ในแผงด้านล่าง</p>
+        <form method="dialog"><button class="ghost">ปิด</button></form>
+      </dialog>
+
+      <dialog id="welcome">
+        <p class="eyebrow">เริ่มต้นใช้งาน</p>
+        <h2>วิธีใช้ Melodify</h2>
+        <ol>
+          <li>เข้าสู่ระบบด้วย Google และเลือกไฟล์หรืออัดเสียง</li>
+          <li>ใช้กับพิณเดี่ยวเป็นหลัก ถอดทั้งเพลงหรือเลือกเฉพาะช่วงก็ได้ ช่วงสั้นเสร็จเร็วกว่า</li>
+          <li>ยินยอมการส่งเสียง แล้วแตะ “ถอดโน้ต”</li>
+          <li>แตะโน้ตเพื่อฟังและแก้ จากนั้นส่งออกแผ่นโน้ตหรือไฟล์ JSON ให้ทีม</li>
+        </ol>
+        <p class="muted small">การถอดเสียงต้องเชื่อมต่ออินเทอร์เน็ตและเซิร์ฟเวอร์</p>
+        <form method="dialog"><button id="welcomeDone" class="primary">เข้าใจแล้ว</button></form>
+      </dialog>
+    </main>
+    <div id="printArea" class="print-only" aria-hidden="true"></div>
+    <audio id="audio" preload="auto"></audio>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,22 @@
+# Response headers for Cloudflare Pages / Netlify (both read this file from the upload root).
+# scripts/serve-lan.mjs applies the same rules locally so they can be tested before upload.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-gf2wUq/JkBZYxl9BWPwXkLeC3INdNSrj/CJVA17dtP8=' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://accounts.google.com; media-src 'self' blob:; connect-src 'self' __MELODIFY_API_ORIGIN__ https://*.ts.net https://accounts.google.com https://fonts.googleapis.com https://fonts.gstatic.com; frame-src https://accounts.google.com https://www.youtube-nocookie.com; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: microphone=(self), camera=(), geolocation=()
+
+# Both hosts merge values when several rules match, so each path gets one Cache-Control only.
+/
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache
+/sw.js
+  Cache-Control: no-cache
+/manifest.webmanifest
+  Cache-Control: no-cache
+/config.json
+  Cache-Control: no-store
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

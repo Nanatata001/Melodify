@@ -1,0 +1,273 @@
+{
+ "stage": "tag_legato",
+ "fps": 86.1328125,
+ "cases": [
+  {
+   "name": "agree_no_pluck",
+   "description": "h on 64->66 (conf boosted), gap kills 66->60, step 5 same string 64->69 is h",
+   "cfg": {},
+   "profile": "phin",
+   "lai": "yai",
+   "tuning": null,
+   "input_notes": [
+    {
+     "start_ms": 0,
+     "end_ms": 116,
+     "pitch": 64,
+     "amp": 0.8
+    },
+    {
+     "start_ms": 116,
+     "end_ms": 232,
+     "pitch": 66,
+     "amp": 0.8
+    },
+    {
+     "start_ms": 2322,
+     "end_ms": 2438,
+     "pitch": 66,
+     "amp": 0.8
+    },
+    {
+     "start_ms": 2438,
+     "end_ms": 2554,
+     "pitch": 60,
+     "amp": 0.8
+    },
+    {
+     "start_ms": 3483,
+     "end_ms": 3599,
+     "pitch": 64,
+     "amp": 0.8
+    },
+    {
+     "start_ms": 3599,
+     "end_ms": 3715,
+     "pitch": 69,
+     "amp": 0.8
+    }
+   ],
+   "inputs": {
+    "flux_pluck_ms": [],
+    "reattack_ms": [],
+    "onset_activation": []
+   },
+   "expected": [
+    {
+     "start_ms": 0,
+     "end_ms": 116,
+     "pitch": 64,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 116,
+     "end_ms": 232,
+     "pitch": 66,
+     "amp": 0.8,
+     "tag": "h",
+     "legato_conf": 0.98,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 2322,
+     "end_ms": 2438,
+     "pitch": 66,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 2438,
+     "end_ms": 2554,
+     "pitch": 60,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 3483,
+     "end_ms": 3599,
+     "pitch": 64,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 3599,
+     "end_ms": 3715,
+     "pitch": 69,
+     "amp": 0.8,
+     "tag": "h",
+     "legato_conf": 0.98,
+     "pair": false,
+     "paired": false
+    }
+   ]
+  },
+  {
+   "name": "flux_only_disagrees",
+   "description": "tag h, conf 0.35",
+   "cfg": {},
+   "profile": "phin",
+   "lai": "yai",
+   "tuning": null,
+   "input_notes": [
+    {
+     "start_ms": 0,
+     "end_ms": 116,
+     "pitch": 64,
+     "amp": 0.8
+    },
+    {
+     "start_ms": 116,
+     "end_ms": 232,
+     "pitch": 66,
+     "amp": 0.8
+    }
+   ],
+   "inputs": {
+    "flux_pluck_ms": [
+     116
+    ],
+    "reattack_ms": []
+   },
+   "expected": [
+    {
+     "start_ms": 0,
+     "end_ms": 116,
+     "pitch": 64,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 116,
+     "end_ms": 232,
+     "pitch": 66,
+     "amp": 0.8,
+     "tag": "h",
+     "legato_conf": 0.35,
+     "pair": false,
+     "paired": false
+    }
+   ]
+  },
+  {
+   "name": "both_see_pluck",
+   "description": "no tag",
+   "cfg": {},
+   "profile": "phin",
+   "lai": "yai",
+   "tuning": null,
+   "input_notes": [
+    {
+     "start_ms": 0,
+     "end_ms": 116,
+     "pitch": 64,
+     "amp": 0.8
+    },
+    {
+     "start_ms": 116,
+     "end_ms": 232,
+     "pitch": 66,
+     "amp": 0.8
+    }
+   ],
+   "inputs": {
+    "flux_pluck_ms": [
+     116
+    ],
+    "reattack_ms": [
+     116
+    ]
+   },
+   "expected": [
+    {
+     "start_ms": 0,
+     "end_ms": 116,
+     "pitch": 64,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 116,
+     "end_ms": 232,
+     "pitch": 66,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    }
+   ]
+  },
+  {
+   "name": "envelope_flag_off",
+   "description": "re-attack ignored: old behaviour, plain confidence",
+   "cfg": {
+    "legato_envelope": false
+   },
+   "profile": "phin",
+   "lai": "yai",
+   "tuning": null,
+   "input_notes": [
+    {
+     "start_ms": 0,
+     "end_ms": 116,
+     "pitch": 64,
+     "amp": 0.8
+    },
+    {
+     "start_ms": 116,
+     "end_ms": 232,
+     "pitch": 66,
+     "amp": 0.8
+    }
+   ],
+   "inputs": {
+    "flux_pluck_ms": [],
+    "reattack_ms": [
+     116
+    ]
+   },
+   "expected": [
+    {
+     "start_ms": 0,
+     "end_ms": 116,
+     "pitch": 64,
+     "amp": 0.8,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 116,
+     "end_ms": 232,
+     "pitch": 66,
+     "amp": 0.8,
+     "tag": "h",
+     "legato_conf": 0.98,
+     "pair": false,
+     "paired": false
+    }
+   ]
+  }
+ ]
+}

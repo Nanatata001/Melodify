@@ -1,0 +1,303 @@
+import { describe, expect, it } from "vitest";
+import type { PitchContourEvent } from "../events";
+import { isLegatoUnsure, needsReview, noteFlag } from "../sheetview";
+import { fitGuitarChords } from "../../../profiles/guitar-chords";
+import { assignStrings, detectDoPc, LEGATO_STRING_PENALTY, mapSheet, sheetToText } from "./mapper";
+import type { InstrumentProfile } from "./profile";
+import { noteNameToMidi } from "./pitch";
+import { PROFILES } from "./profile";
+
+const ev = (midi: number, start: number, dur = 400, tag: PitchContourEvent["legato_marker"] = null): PitchContourEvent => ({
+  start_ms: start,
+  end_ms: start + dur,
+  midi_pitch: midi,
+  confidence: 0.9,
+  legato_marker: tag,
+});
+
+const seq = (names: string[], stepMs = 500) => names.map((n, i) => ev(noteNameToMidi(n), i * stepMs, stepMs - 50));
+
+describe("mapSheet: solfege", () => {
+  it("maps lai yai (ด = C) and keeps the A-home notes readable", () => {
+    const s = mapSheet(seq(["A3", "C4", "D4", "E4", "G4", "A4", "C5"]), { profile: PROFILES.phin, lai: "yai" });
+    expect(s.notes.map((n) => n.text).join(" ")).toBe("ล, ด ร ม ซ ล ด'");
+    expect(s.notes.every((n) => n.inScale)).toBe(true);
+  });
+
+  it("applies the semitone offset", () => {
+    const s = mapSheet(seq(["C#4", "D#4"]), { profile: PROFILES.phin, lai: "yai", offset: 1 });
+    expect(s.notes.map((n) => n.syllable)).toEqual(["ด", "ร"]);
+  });
+
+  it("flags notes outside the lai scale", () => {
+    const s = mapSheet(seq(["C4", "F4"]), { profile: PROFILES.phin, lai: "yai" });
+    expect(s.notes.map((n) => n.inScale)).toEqual([true, false]);
+  });
+
+  it("writes tags into the text", () => {
+    const s = mapSheet([ev(60, 0), ev(62, 300, 300, "h"), ev(64, 600, 300, "~")], { profile: PROFILES.phin, lai: "yai" });
+    expect(s.notes.map((n) => n.text)).toEqual(["ด", "ร(h)", "ม(~)"]);
+  });
+
+  it("propagates legato confidence/source and flags uncertain AI tags for review", () => {
+    const events: PitchContourEvent[] = [
+      { ...ev(60, 0, 250, null) },
+      { ...ev(62, 300, 250, "h"), legato_confidence: 0.3, legato_source: "ai" },
+      { ...ev(64, 600, 250, "p"), legato_confidence: 0.85, legato_source: "ai" },
+      { ...ev(67, 900, 250, "h"), legato_confidence: 0.2, legato_source: "user" },
+    ];
+    const s = mapSheet(events, { profile: PROFILES.phin, lai: "yai" });
+    expect(s.notes[0].legatoConfidence).toBeNull();
+    expect(s.notes[0].legatoSource).toBeNull();
+    expect(s.notes[1]).toMatchObject({ legatoConfidence: 0.3, legatoSource: "ai" });
+
+    expect(isLegatoUnsure(s.notes[0])).toBe(false);
+    expect(isLegatoUnsure(s.notes[1])).toBe(true);
+    expect(needsReview(s.notes[1])).toBe(true);
+    expect(noteFlag(s.notes[1])).toBe("unsure");
+
+    expect(isLegatoUnsure(s.notes[2])).toBe(false);
+    expect(isLegatoUnsure(s.notes[3])).toBe(false);
+  });
+
+  it("detects ด automatically for guitar auto key", () => {
+    const g = seq(["G3", "A3", "B3", "C4", "D4", "E4", "F#4", "G4", "D4", "G3"]);
+    expect(detectDoPc(g)).toBe(7); // G major
+    const s = mapSheet(g, { profile: PROFILES.guitar, lai: "auto" });
+    expect(s.notes[0].text).toBe("ด");
+  });
+});
+
+describe("assignStrings", () => {
+  it("keeps a phin melody on the melody strings with small hand moves", () => {
+    const melody = ["E4", "G4", "A4", "C5", "A4", "G4", "E4", "D4", "C4", "A3"].map((n) => ({ midi: noteNameToMidi(n), tag: null }));
+    const pos = assignStrings(melody, PROFILES.phin, "yai");
+    expect(pos.every((p) => p && [1, 2].includes(p.string))).toBe(true);
+    expect(pos[0]).toEqual({ string: 1, fret: 0 });
+  });
+
+  it("returns null for notes the instrument cannot play and continues after them", () => {
+    const pos = assignStrings(
+      [30, 64, 67].map((midi) => ({ midi, tag: null })),
+      PROFILES.phin,
+      "yai",
+    );
+    expect(pos[0]).toBeNull();
+    expect(pos[1]).not.toBeNull();
+    expect(pos[2]).not.toBeNull();
+  });
+
+  it("keeps hammer-ons on the same string", () => {
+    const pos = assignStrings(
+      [
+        { midi: noteNameToMidi("A3"), tag: null },
+        { midi: noteNameToMidi("E4"), tag: "h" },
+      ],
+      PROFILES.phin,
+      "yai",
+    );
+    expect(pos[0]!.string).toBe(pos[1]!.string);
+  });
+
+  it("uses 6 strings for guitar", () => {
+    const pos = assignStrings([{ midi: noteNameToMidi("E2"), tag: null }], PROFILES.guitar, "standard");
+    expect(pos[0]).toEqual({ string: 6, fret: 0 });
+  });
+});
+
+describe("bars and Free-Time", () => {
+  it("lays out 4-beat bars with - for empty beats", () => {
+    // 120 BPM -> 500 ms per beat. Notes on beats 0,1,3 then 4 (next bar), two notes in beat 5.
+    const e = [ev(60, 0), ev(62, 500), ev(64, 1500), ev(67, 2000), ev(69, 2500, 200), ev(72, 2750, 200)];
+    const s = mapSheet(e, { profile: PROFILES.phin, lai: "yai", bpm: 120 });
+    expect(sheetToText(s)).toBe("| ด ร - ม | ซ ลด' - - |");
+  });
+
+  it("groups Free-Time phrases on long silences", () => {
+    const e = [ev(60, 0, 300), ev(62, 400, 300), ev(64, 3000, 300)];
+    const s = mapSheet(e, { profile: PROFILES.phin, lai: "yai", bpm: null });
+    expect(s.bars).toBeNull();
+    expect(sheetToText(s)).toBe("ด ร\nม");
+  });
+
+  it("re-maps a 30 s clip in under 50 ms", () => {
+    const names = ["A3", "C4", "D4", "E4", "G4", "A4", "G4", "E4"];
+    const e = Array.from({ length: 300 }, (_, i) => ev(noteNameToMidi(names[i % names.length]), i * 100, 90));
+    mapSheet(e, { profile: PROFILES.phin, lai: "yai", bpm: 100 }); // warm-up
+    const t = performance.now();
+    mapSheet(e, { profile: PROFILES.phin, lai: "yai", bpm: 100 });
+    expect(performance.now() - t).toBeLessThan(50);
+  });
+});
+
+describe("assignStrings: h/p pairs stay on one string", () => {
+  const open = PROFILES.guitar.tunings.standard.strings.map(noteNameToMidi);
+  const playable = (m: number) => open.map((o, i) => ({ s: i + 1, f: m - o })).filter((p) => p.f >= 0 && p.f <= PROFILES.guitar.max_fret);
+  const strings = (a: number, b: number, tag: PitchContourEvent["legato_marker"]) =>
+    assignStrings(
+      [
+        { midi: a, tag: null },
+        { midi: b, tag },
+      ],
+      PROFILES.guitar,
+      "standard",
+    ).map((p) => p?.string);
+
+  it("keeps the pair on the same string whenever both notes are playable there", () => {
+    let untaggedMoved = 0;
+    for (let a = 52; a <= 76; a++) {
+      for (let b = a - 4; b <= a + 4; b++) {
+        if (a === b) continue;
+        const common = playable(a).some((p) => playable(b).some((q) => q.s === p.s));
+        if (!common) continue;
+        for (const tag of ["h", "p"] as const) {
+          const [x, y] = strings(a, b, tag);
+          expect(y).toBe(x);
+        }
+        const [x0, y0] = strings(a, b, null);
+        if (x0 !== y0) untaggedMoved++;
+      }
+    }
+    expect(untaggedMoved).toBeGreaterThan(0); // the penalty is what keeps them together
+  });
+});
+
+it("maps a capo chord to separate strings with capo-relative frets", () => {
+  const pitches = [57, 62, 66, 69];
+  const events = pitches.map((midi) => ev(midi, 0, 200));
+  const notes = mapSheet(events, { profile: PROFILES.guitar, lai: "auto", capo: 2 }).notes;
+  expect(new Set(notes.map((note) => note.string)).size).toBe(pitches.length);
+  for (const note of notes) {
+    const open = PROFILES.guitar.tunings.standard.strings[note.string! - 1];
+    expect(noteNameToMidi(open) + 2 + note.fret!).toBe(note.midi);
+  }
+});
+
+/** The per-note Viterbi as it was before onset groups; single-note sequences must still match it exactly. */
+function legacyAssign(
+  notes: { midi: number; tag: PitchContourEvent["legato_marker"]; startMs?: number; stringHint?: number | null }[],
+  profile: InstrumentProfile,
+  tuningId: string,
+) {
+  type Pos = { string: number; fret: number };
+  const open = profile.tunings[tuningId].strings.map((n) => noteNameToMidi(n));
+  const melody = new Set(profile.melody_strings);
+  const options: Pos[][] = notes.map(({ midi, stringHint }) => {
+    const ps: Pos[] = [];
+    open.forEach((o, i) => {
+      const fret = midi - o;
+      if (fret >= 0 && fret <= profile.max_fret) ps.push({ string: i + 1, fret });
+    });
+    const forced = ps.filter((p) => p.string === stringHint);
+    return forced.length ? forced : ps;
+  });
+  const emit = (p: Pos) => p.fret * 0.08 + (melody.has(p.string) ? 0 : 1.0);
+  const move = (a: Pos, b: Pos, tag: PitchContourEvent["legato_marker"]) => {
+    let c = 0;
+    if (a.string !== b.string) c += 0.6;
+    if (a.fret > 0 && b.fret > 0) c += Math.abs(a.fret - b.fret) * 0.3;
+    if ((tag === "h" || tag === "p") && a.string !== b.string) c += LEGATO_STRING_PENALTY;
+    return c;
+  };
+  const costs: number[][] = [];
+  const back: number[][] = [];
+  let prev: Pos[] = [];
+  let prevCost: number[] = [];
+  notes.forEach((n, i) => {
+    const opts = options[i];
+    const cost: number[] = [];
+    const bp: number[] = [];
+    for (const p of opts) {
+      let best = 0;
+      let bestJ = -1;
+      if (prev.length) {
+        best = Infinity;
+        prev.forEach((q, j) => {
+          const c = prevCost[j] + move(q, p, n.tag);
+          if (c < best) {
+            best = c;
+            bestJ = j;
+          }
+        });
+      } else if (prevCost.length === 1 && Number.isFinite(prevCost[0])) best = prevCost[0];
+      cost.push(best + emit(p));
+      bp.push(bestJ);
+    }
+    costs.push(cost);
+    back.push(bp);
+    if (opts.length) {
+      prev = opts;
+      prevCost = cost;
+    } else {
+      prevCost = [prevCost.length ? Math.min(...prevCost) : 0];
+      prev = [];
+    }
+  });
+  const out: (Pos | null)[] = new Array(notes.length).fill(null);
+  let i = notes.length - 1;
+  while (i >= 0) {
+    if (!options[i].length) {
+      i--;
+      continue;
+    }
+    let k = costs[i].indexOf(Math.min(...costs[i]));
+    while (i >= 0 && options[i].length) {
+      out[i] = options[i][k];
+      k = back[i][k];
+      i--;
+      if (k < 0) break;
+    }
+  }
+  return profile.id === "guitar" ? fitGuitarChords(notes.map((n) => n.startMs), options, out) : out;
+}
+
+describe("assignStrings: onset groups", () => {
+  const at = (name: string, startMs: number, tag: PitchContourEvent["legato_marker"] = null) => ({ midi: noteNameToMidi(name), tag, startMs });
+
+  it("puts a phin octave pair (A3 + A4 together) on two different strings", () => {
+    const [a, b] = assignStrings([at("A3", 0), at("A4", 10)], PROFILES.phin, "yai");
+    expect(a && b).toBeTruthy();
+    expect(a!.string).not.toBe(b!.string);
+  });
+
+  it("gives a three-note group on the 3-string phin three distinct strings", () => {
+    const pos = assignStrings([at("E3", 0), at("A3", 5), at("E4", 30)], PROFILES.phin, "yai");
+    expect(pos.every(Boolean)).toBe(true);
+    expect(new Set(pos.map((p) => p!.string)).size).toBe(3);
+  });
+
+  it("keeps the hand in place for the melody after a pair", () => {
+    const pos = assignStrings([at("A3", 0), at("E4", 0), at("G4", 500)], PROFILES.phin, "yai");
+    expect(pos[1]).toEqual({ string: 1, fret: 0 });
+    expect(pos[2]).toEqual({ string: 1, fret: 3 });
+  });
+
+  it("leaves notes beyond the string count unassigned and a note 41 ms later separate", () => {
+    const four = assignStrings([at("E3", 0), at("A3", 1), at("E4", 2), at("A4", 3)], PROFILES.phin, "yai");
+    expect(four.filter(Boolean)).toHaveLength(3);
+    const apart = assignStrings([at("A3", 0), at("A3", 41)], PROFILES.phin, "yai");
+    expect(apart[0]).toEqual(apart[1]);
+  });
+
+  it("matches the per-note Viterbi exactly for single-note sequences", () => {
+    let seed = 12345;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    for (const [profile, tuning, lo] of [[PROFILES.phin, "yai", 48], [PROFILES.guitar, "standard", 38]] as const) {
+      const notes = Array.from({ length: 300 }, (_, i) => ({
+        midi: lo + Math.floor(rnd() * 40) - 3,
+        tag: ([null, null, "h", "p", "~"] as const)[Math.floor(rnd() * 5)],
+        startMs: i * 120,
+        stringHint: rnd() < 0.1 ? 1 + Math.floor(rnd() * 3) : null,
+      }));
+      expect(assignStrings(notes, profile, tuning)).toEqual(legacyAssign(notes, profile, tuning));
+    }
+  });
+
+  it("fingers notes of different parts independently", () => {
+    const together = [at("A4", 0), at("A4", 0)];
+    const [x, y] = assignStrings(together, PROFILES.phin, "yai");
+    expect(x!.string).not.toBe(y!.string);
+    const parted = assignStrings(together.map((n, i) => ({ ...n, part: i })), PROFILES.phin, "yai");
+    expect(parted[0]).toEqual(parted[1]);
+  });
+});

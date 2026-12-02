@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# Node
+node_modules/
+web/dist/
+app/coverage/
+/test/
+
+# Runtime data (uploads, jobs, cache, corrections)
+.data/
+
+# Eval audio is local-only (lesson clips are for internal testing, not for redistribution)
+eval/clips/
+eval/reports/
+eval/.cache/
+
+# OS / editor
+Thumbs.db
+.DS_Store
+.vscode/
+
+# downloaded test clips (keep local)
+พิณเทส/
+พิณเทส-*.zip
+Melodify-portable-*.zip
+Melodify-home-dev-*.zip
+
+# External installed agent skills (keep repo-local grill skills)
+.claude/skills/*
+!.claude/skills/grill-me/
+!.claude/skills/grilling/
+
+# Secrets and per-machine settings (priority emails, OAuth client id)
+.env
+worker/.env
+web/.env

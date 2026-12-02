@@ -1,0 +1,170 @@
+{
+ "stage": "fold_range",
+ "fps": 86.1328125,
+ "cases": [
+  {
+   "name": "phin_octave_fold",
+   "description": "range 52..88: low/high notes move by whole octaves",
+   "cfg": {},
+   "profile": "phin",
+   "lai": "yai",
+   "tuning": null,
+   "input_notes": [
+    {
+     "start_ms": 0,
+     "end_ms": 58,
+     "pitch": 40,
+     "amp": 0.5
+    },
+    {
+     "start_ms": 58,
+     "end_ms": 104,
+     "pitch": 95,
+     "amp": 0.5
+    },
+    {
+     "start_ms": 104,
+     "end_ms": 139,
+     "pitch": 60,
+     "amp": 0.5
+    },
+    {
+     "start_ms": 139,
+     "end_ms": 174,
+     "pitch": 30,
+     "amp": 0.5
+    }
+   ],
+   "expected": [
+    {
+     "start_ms": 0,
+     "end_ms": 58,
+     "pitch": 52,
+     "amp": 0.5,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 58,
+     "end_ms": 104,
+     "pitch": 83,
+     "amp": 0.5,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 104,
+     "end_ms": 139,
+     "pitch": 60,
+     "amp": 0.5,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 139,
+     "end_ms": 174,
+     "pitch": 54,
+     "amp": 0.5,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    }
+   ]
+  },
+  {
+   "name": "guitar_in_range_untouched",
+   "description": "range 40..88: unchanged",
+   "cfg": {},
+   "profile": "guitar",
+   "lai": null,
+   "tuning": null,
+   "input_notes": [
+    {
+     "start_ms": 0,
+     "end_ms": 58,
+     "pitch": 40,
+     "amp": 0.5
+    },
+    {
+     "start_ms": 58,
+     "end_ms": 104,
+     "pitch": 64,
+     "amp": 0.5
+    },
+    {
+     "start_ms": 104,
+     "end_ms": 139,
+     "pitch": 88,
+     "amp": 0.5
+    }
+   ],
+   "expected": [
+    {
+     "start_ms": 0,
+     "end_ms": 58,
+     "pitch": 40,
+     "amp": 0.5,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 58,
+     "end_ms": 104,
+     "pitch": 64,
+     "amp": 0.5,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    },
+    {
+     "start_ms": 104,
+     "end_ms": 139,
+     "pitch": 88,
+     "amp": 0.5,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    }
+   ]
+  },
+  {
+   "name": "unreachable_dropped",
+   "description": "phin range 52..88 always has an octave; 10 -> 58",
+   "cfg": {},
+   "profile": "phin",
+   "lai": "yai",
+   "tuning": null,
+   "input_notes": [
+    {
+     "start_ms": 0,
+     "end_ms": 58,
+     "pitch": 10,
+     "amp": 0.5
+    }
+   ],
+   "expected": [
+    {
+     "start_ms": 0,
+     "end_ms": 58,
+     "pitch": 58,
+     "amp": 0.5,
+     "tag": null,
+     "legato_conf": null,
+     "pair": false,
+     "paired": false
+    }
+   ]
+  }
+ ]
+}
