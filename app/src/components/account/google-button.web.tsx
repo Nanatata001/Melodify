@@ -126,7 +126,7 @@ export function GoogleButton() {
         <T v="small" muted accessibilityLiveRegion="polite">กำลังโหลดปุ่ม Google</T>
       </Row> : null}
     </View>
-    {busy ? <Row><ActivityIndicator color={C.primary} /><T v="small" accessibilityLiveRegion="polite">กำลังตรวจสอบบัญชี Google</T></Row> : null}
+    {busy ? <Row><ActivityIndicator color={C.primary} /><T v="small" accessibilityLiveRegion="polite">กำลังตรวจสอบบัญชี Google (หากเซิร์ฟเวอร์เพิ่งตื่นอาจรอสักครู่)</T></Row> : null}
     {error ? <Notice tone="err">{error}</Notice> : null}
     {!ready && error ? <Button label="ลองโหลดอีกครั้ง" kind="soft" onPress={() => {
       setError('');

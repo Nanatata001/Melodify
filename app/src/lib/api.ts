@@ -116,6 +116,16 @@ export function setSessionExpiredHandler(handler: () => void) {
   onSessionExpired = handler;
 }
 
+const LOCAL_HOST_RE = /^(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/i;
+
+export function isLocalServerUrl(url: string): boolean {
+  try {
+    return LOCAL_HOST_RE.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
 /** Accept https://…, or plain http for localhost and home-network addresses (the home PC). */
 export function normalizeBase(url: string): string {
   const t = url.trim().replace(/\/+$/, '');
@@ -123,9 +133,62 @@ export function normalizeBase(url: string): string {
   const m = t.match(/^(https?):\/\/([^/:?#]+)(:\d+)?(\/[^?#]*)?$/i);
   if (!m) throw new Error('ที่อยู่เซิร์ฟเวอร์ต้องขึ้นต้นด้วย http:// หรือ https://');
   const [, scheme, host] = m;
-  const local = /^(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/i.test(host);
+  const local = LOCAL_HOST_RE.test(host);
   if (scheme.toLowerCase() === 'http' && !local) throw new Error('ถ้าไม่ใช่เครื่องในบ้าน ต้องใช้ https://');
   return t;
+}
+
+const warmedUrls = new Set<string>();
+
+/** Fire-and-forget health ping on app start so sleeping hosts (e.g. Render free tier) wake early. */
+export function warmUpServer(url = base || googleApiBase): void {
+  const target = url.trim().replace(/\/+$/, '');
+  if (!target || isLocalServerUrl(target) || warmedUrls.has(target)) return;
+  warmedUrls.add(target);
+  void fetch(`${target}/api/health`, { method: 'GET' }).catch(() => {
+    warmedUrls.delete(target);
+  });
+}
+
+const WAKE_RETRY_STATUSES = new Set([502, 503, 504]);
+
+function waitDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      const e = new Error('cancelled');
+      e.name = 'AbortError';
+      reject(e);
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      const e = new Error('cancelled');
+      e.name = 'AbortError';
+      reject(e);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function retryWhileWaking(
+  run: () => Promise<Response>,
+  opts: { signal?: AbortSignal; onWaking?: (attempt: number) => void; maxAttempts?: number } = {},
+): Promise<Response> {
+  const maxAttempts = opts.maxAttempts ?? 5;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const res = await run();
+      if (!WAKE_RETRY_STATUSES.has(res.status) || attempt >= maxAttempts) return res;
+    } catch (e) {
+      if ((e instanceof Error && e.name === 'AbortError') || !isUnreachable(e) || attempt >= maxAttempts) throw e;
+    }
+    opts.onWaking?.(attempt);
+    await waitDelay(Math.min(2000 * attempt, 5000), opts.signal);
+  }
 }
 
 export function setApiBase(url: string) {
@@ -187,20 +250,20 @@ export async function verifyGoogleSession(credential: string, remember: boolean,
   if (server.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(server.hostname)) {
     throw new Error('Google Sign-In ต้องใช้เซิร์ฟเวอร์ HTTPS หรือ localhost');
   }
-  return fetch(`${base}/api/auth/session`, {
+  return retryWhileWaking(() => fetch(`${base}/api/auth/session`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ credential, remember }),
     credentials: 'include',
     signal,
     redirect: 'error',
-  }).then(json<GoogleSession>);
+  }), { signal, maxAttempts: 4 }).then(json<GoogleSession>);
 }
 
 export async function restoreGoogleSession() {
   if (Platform.OS !== 'web' || !googleApiBase || base !== googleApiBase) return null;
   const res = await fetch(`${base}/api/auth/me`, {
-    credentials: 'include', redirect: 'error', signal: AbortSignal.timeout(5000),
+    credentials: 'include', redirect: 'error', signal: AbortSignal.timeout(15000),
   });
   return res.ok ? res.json() as Promise<GoogleSession> : null;
 }
@@ -252,15 +315,22 @@ export async function restoreNativeGoogleSession(): Promise<NativeSession | null
   let data: { server?: string; token?: string };
   try { data = JSON.parse(saved); } catch { await SecureStore.deleteItemAsync(NATIVE_SESSION_KEY); return null; }
   if (data.server !== base || typeof data.token !== 'string' || !data.token.startsWith('mn_')) return null;
-  const res = await fetch(`${base}/api/auth/me`, { headers: { Authorization: `Bearer ${data.token}` }, redirect: 'error', signal: AbortSignal.timeout(5000) });
+  const res = await fetch(`${base}/api/auth/me`, { headers: { Authorization: `Bearer ${data.token}` }, redirect: 'error', signal: AbortSignal.timeout(15000) });
   if (res.status === 401) { await SecureStore.deleteItemAsync(NATIVE_SESSION_KEY); return null; }
   if (!res.ok) return null;
   const profile = await res.json() as Omit<NativeSession, 'token'>;
   return { ...profile, token: data.token };
 }
 
-export async function checkHealth(url = base): Promise<Health> {
-  const res = await fetch(`${url}/api/health`);
+export async function checkHealth(
+  url = base,
+  opts?: { signal?: AbortSignal; onWaking?: (attempt: number) => void },
+): Promise<Health> {
+  const res = await retryWhileWaking(() => fetch(`${url}/api/health`, { signal: opts?.signal }), {
+    signal: opts?.signal,
+    onWaking: opts?.onWaking,
+    maxAttempts: isLocalServerUrl(url) ? 1 : 6,
+  });
   return json<Health>(res);
 }
 
@@ -336,7 +406,22 @@ export async function transcribe(input: SubmitInput, onProgress: (s: QueueStatus
   };
   Object.entries(fields).forEach(([k, v]) => fd.append(k, v));
 
-  const submitted = queueStatus(await request('/api/queue/jobs', { method: 'POST', body: fd, signal }).then(json<unknown>), true);
+  const notifyWaking = () => onProgress({
+    status: 'queued',
+    step: 'queued',
+    step_th: 'ปลุกเซิร์ฟเวอร์ (อาจรอ 30–60 วินาที)',
+    position: null,
+    eta_s: null,
+  });
+  const submitMaxAttempts = isLocalServerUrl(jobBase) ? 1 : 5;
+  const submitted = queueStatus(
+    await retryWhileWaking(() => request('/api/queue/jobs', { method: 'POST', body: fd, signal }), {
+      signal,
+      onWaking: notifyWaking,
+      maxAttempts: submitMaxAttempts,
+    }).then(json<unknown>),
+    true,
+  );
   let last: QueueStatus = submitted;
   for (;;) {
     if (jobToken !== token || jobBase !== base) throw new Error('บัญชีหรือเซิร์ฟเวอร์เปลี่ยนระหว่างถอดเสียง');
@@ -346,26 +431,13 @@ export async function transcribe(input: SubmitInput, onProgress: (s: QueueStatus
       return last.result;
     }
     if (last.status === 'error') throw new Error(last.error || 'ถอดเสียงไม่สำเร็จ');
-    await new Promise<void>((resolve, reject) => {
-      if (signal?.aborted) {
-        const e = new Error('cancelled');
-        e.name = 'AbortError';
-        reject(e);
-        return;
-      }
-      const onAbort = () => {
-        clearTimeout(t);
-        const e = new Error('cancelled');
-        e.name = 'AbortError';
-        reject(e);
-      };
-      const t = setTimeout(() => {
-        signal?.removeEventListener('abort', onAbort);
-        resolve();
-      }, 1200);
-      signal?.addEventListener('abort', onAbort, { once: true });
-    });
-    last = queueStatus(await request(`/api/queue/jobs/${encodeURIComponent(submitted.queue_id!)}`, { signal }).then(json<unknown>));
+    await waitDelay(1200, signal);
+    last = queueStatus(
+      await retryWhileWaking(() => request(`/api/queue/jobs/${encodeURIComponent(submitted.queue_id!)}`, { signal }), {
+        signal,
+        maxAttempts: isLocalServerUrl(jobBase) ? 1 : 3,
+      }).then(json<unknown>),
+    );
   }
 }
 

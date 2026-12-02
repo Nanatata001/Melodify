@@ -9,4 +9,13 @@ export default {
     const target = new URL(url.pathname + url.search, API_ORIGIN);
     return fetch(new Request(target, request), { redirect: 'manual' });
   },
+
+  async scheduled(_controller, _env, ctx) {
+    const ping = fetch(`${API_ORIGIN}/api/health`, {
+      method: 'GET',
+      headers: { 'user-agent': 'melodify-keepalive/1.0' },
+    }).catch(() => undefined);
+    if (ctx?.waitUntil) ctx.waitUntil(ping);
+    else await ping;
+  },
 };

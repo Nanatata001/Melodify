@@ -28,3 +28,18 @@ test('serves non-API routes as static assets', async () => {
   });
   assert.equal(await result.text(), 'app');
 });
+
+test('scheduled cron pings Render health endpoint to prevent sleep', async () => {
+  const original = globalThis.fetch;
+  let calledUrl = '';
+  const pending = [];
+  try {
+    globalThis.fetch = async (url) => {
+      calledUrl = String(url);
+      return new Response('{"ok":true}');
+    };
+    await worker.scheduled({}, {}, { waitUntil: (p) => pending.push(p) });
+    await Promise.all(pending);
+    assert.equal(calledUrl, 'https://melodify-api-x8z0.onrender.com/api/health');
+  } finally { globalThis.fetch = original; }
+});

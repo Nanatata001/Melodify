@@ -9,9 +9,9 @@ import { Bob, ProgressBar, Pulse } from '@/components/ui/motion';
 import { Card, Notice, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { INSTR, needsCheck } from '@/lib/music';
-import { isUnreachable, type PhinLai } from '@/lib/api';
+import { getApiBase, getConfiguredApiBase, hasToken, isDemoMode, isLocalServerUrl, isUnreachable, type PhinLai } from '@/lib/api';
 import { STEP_LABEL, applyPhinLai, isAbort, stepsFor, transcribeSection, type PhinLaiSuggestion, type Progress } from '@/lib/transcribe';
-import { getState, resetDraft, useStore, useSectionContext } from '@/state/store';
+import { getState, resetDraft, setServer, useStore, useSectionContext } from '@/state/store';
 import { C, R, S, shadow2 } from '@/theme/tokens';
 
 type Status = 'running' | 'done' | 'error';
@@ -53,7 +53,9 @@ export default function Processing() {
       .catch((e: unknown) => {
         if (ctrl.signal.aborted || isAbort(e)) return;
         setErrMsg(isUnreachable(e)
-          ? 'ติดต่อเครื่องประมวลผลไม่ได้ ตรวจว่าเปิดเซิร์ฟเวอร์อยู่ และมือถืออยู่ Wi-Fi เดียวกัน'
+          ? (isLocalServerUrl(getApiBase())
+            ? 'ติดต่อเครื่องประมวลผลไม่ได้ ตรวจว่าเปิดเซิร์ฟเวอร์อยู่ และมือถืออยู่ Wi-Fi เดียวกัน'
+            : 'ติดต่อเซิร์ฟเวอร์ถอดเสียงไม่ได้ อาจกำลังเริ่มทำงานอยู่ กรุณารอสักครู่แล้วกดลองอีกครั้ง')
           : e instanceof Error ? e.message : '');
         setStatus('error');
       });
@@ -175,7 +177,14 @@ export default function Processing() {
         {status === 'error' ? (
           <Stack gap={S.sm} style={{ alignSelf: 'stretch' }}>
             <Notice tone="warn">งานนี้ยังอยู่ในโปรเจกต์ของคุณ กดลองอีกครั้ง หรือกลับไปดูทีหลังก็ได้</Notice>
-            <Button label="ลองอีกครั้ง" icon="repeat" block onPress={retry} />
+            {isDemoMode() && getConfiguredApiBase() ? (
+              <Button label="เชื่อมเซิร์ฟเวอร์ Melodify แล้วลองใหม่" icon="link" block onPress={() => {
+                setServer(getConfiguredApiBase());
+                if (!hasToken()) router.push('/sign-in');
+                else retry();
+              }} />
+            ) : null}
+            <Button label="ลองอีกครั้ง" icon="repeat" kind={isDemoMode() && getConfiguredApiBase() ? 'soft' : 'primary'} block onPress={retry} />
             <Button kind="ghost" label="ไปหน้าบัญชี" block onPress={() => router.push('/sign-in')} />
             <Button kind="ghost" label="กลับไปโปรเจกต์" block onPress={cancel} />
           </Stack>

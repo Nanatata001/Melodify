@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { C } from '@/theme/tokens';
+import { warmUpServer } from '@/lib/api';
 import { hydrateState } from '@/state/store';
 import { Alert, Platform } from 'react-native';
 
@@ -22,6 +23,7 @@ export default function RootLayout() {
     NotoSansThaiLooped_400Regular, NotoSansThaiLooped_600SemiBold, NotoSansThaiLooped_700Bold, Inter_600SemiBold, Inter_700Bold,
   });
   useEffect(() => {
+    warmUpServer();
     hydrateState().catch(() => {
       const message = 'อ่านงานที่บันทึกไว้ไม่ได้ กรุณาตรวจพื้นที่จัดเก็บก่อนใช้งานต่อ';
       if (Platform.OS === 'web') window.alert(message); else Alert.alert('เปิดงานไม่สำเร็จ', message);

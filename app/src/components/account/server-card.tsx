@@ -8,16 +8,17 @@ import { TextInput, View } from 'react-native';
 import { Button } from '@/components/ui/button';
 import { Card, Notice, Row, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
-import { checkHealth, getConfiguredApiBase, isUnreachable, normalizeBase, type Health } from '@/lib/api';
+import { checkHealth, getConfiguredApiBase, isLocalServerUrl, isUnreachable, normalizeBase, type Health } from '@/lib/api';
 import { setServer, useStore } from '@/state/store';
 import { C, F, R, S, TOUCH } from '@/theme/tokens';
 
-type Check = { state: 'idle' | 'busy' } | { state: 'ok'; h: Health } | { state: 'err'; msg: string };
+type Check = { state: 'idle' } | { state: 'busy'; waking?: boolean } | { state: 'ok'; h: Health } | { state: 'err'; msg: string };
 
 export function ServerCard() {
   const base = useStore((s) => s.serverBase);
   const [url, setUrl] = useState(base);
   const [check, setCheck] = useState<Check>({ state: 'idle' });
+  const configuredBase = getConfiguredApiBase();
 
   const connect = async (address = url) => {
     let next = '';
@@ -32,16 +33,20 @@ export function ServerCard() {
       setCheck({ state: 'idle' });
       return;
     }
-    setCheck({ state: 'busy' });
+    setCheck({ state: 'busy', waking: !isLocalServerUrl(next) });
     try {
-      const h = await checkHealth(next);
+      const h = await checkHealth(next, {
+        onWaking: () => setCheck({ state: 'busy', waking: true }),
+      });
       setServer(next);
       setCheck({ state: 'ok', h });
     } catch (e) {
       setCheck({
         state: 'err',
         msg: isUnreachable(e)
-          ? 'ติดต่อไม่ได้ ตรวจว่าเปิดเซิร์ฟเวอร์อยู่ ใช้เลข IP ของเครื่องในบ้าน (เช่น http://192.168.1.20:8000) และมือถืออยู่ Wi-Fi เดียวกัน'
+          ? (isLocalServerUrl(next)
+            ? 'ติดต่อไม่ได้ ตรวจว่าเปิดเซิร์ฟเวอร์อยู่ ใช้เลข IP ของเครื่องในบ้าน (เช่น http://192.168.1.20:8000) และมือถืออยู่ Wi-Fi เดียวกัน'
+            : 'ติดต่อเซิร์ฟเวอร์ไม่ได้ อาจกำลังเริ่มทำงานอยู่ กรุณารอสักครู่แล้วกดเชื่อมต่ออีกครั้ง')
           : e instanceof Error ? e.message : 'ติดต่อไม่ได้',
       });
     }
@@ -62,22 +67,26 @@ export function ServerCard() {
         <T v="label" muted nativeID="serverUrlLabel">ที่อยู่เซิร์ฟเวอร์ (เว้นว่าง = โหมดสาธิต)</T>
         <TextInput
           accessibilityLabelledBy="serverUrlLabel" accessibilityLabel="ที่อยู่เซิร์ฟเวอร์"
-          value={url} onChangeText={setUrl} placeholder="http://192.168.1.20:8000" placeholderTextColor={C.muted}
+          value={url} onChangeText={setUrl} placeholder={configuredBase || 'http://192.168.1.20:8000'} placeholderTextColor={C.muted}
           autoCapitalize="none" autoCorrect={false} keyboardType="url" inputMode="url" onSubmitEditing={() => void connect()}
           style={{ minHeight: TOUCH, borderWidth: 1.5, borderColor: C.lineInput, borderRadius: R.md, paddingHorizontal: S.md, fontFamily: F.regular, fontSize: 16, color: C.ink, backgroundColor: C.surface }}
         />
         <Row gap={S.sm} wrap>
-          <Button label={url.trim() ? 'เชื่อมต่อ' : 'ใช้โหมดสาธิต'} icon="link" busy={check.state === 'busy'} onPress={() => void connect()} />
-          {getConfiguredApiBase() && base !== getConfiguredApiBase() ? (
-            <Button label="ใช้เซิร์ฟเวอร์ Melodify" kind="soft" disabled={check.state === 'busy'} onPress={() => {
-              const address = getConfiguredApiBase();
-              setUrl(address);
-              void connect(address);
+          {configuredBase && base !== configuredBase ? (
+            <Button label="ใช้เซิร์ฟเวอร์ Melodify" icon="link" kind={!url.trim() ? 'primary' : 'soft'} busy={check.state === 'busy' && url.trim() === configuredBase} disabled={check.state === 'busy'} onPress={() => {
+              setUrl(configuredBase);
+              void connect(configuredBase);
             }} />
+          ) : null}
+          {url.trim() || !configuredBase ? (
+            <Button label={url.trim() ? 'เชื่อมต่อ' : 'ใช้โหมดสาธิต'} icon="link" busy={check.state === 'busy'} onPress={() => void connect()} />
           ) : null}
           {base ? <Button label="กลับไปโหมดสาธิต" kind="ghost" onPress={() => { setUrl(''); setServer(''); setCheck({ state: 'idle' }); }} /> : null}
         </Row>
       </Stack>
+      {check.state === 'busy' && check.waking ? (
+        <Notice tone="info">กำลังเชื่อมต่อและปลุกเซิร์ฟเวอร์ หากเพิ่งเปิดครั้งแรกอาจใช้เวลา 30–60 วินาที</Notice>
+      ) : null}
       {check.state === 'ok' ? (
         <Notice tone="ok">
           <View style={{ gap: 2 }}>
