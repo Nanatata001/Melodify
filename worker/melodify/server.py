@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import gc
 import hashlib
 import hmac
 import dataclasses
@@ -758,7 +759,10 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                 mix_report is not None and mix_report.verdict == "mixed")) and "note_gate" in {
                     f.name for f in dataclasses.fields(PipelineConfig)} else {}
             pipeline = PipelineConfig(check_phin_lai=p.get("check_phin_lai", False), capo=p.get("capo", 0), **gate)
-            result = transcribe(wav, p["instrument"], p["lai"], p["tuning"], pipeline).to_json()
+            try:
+                result = transcribe(wav, p["instrument"], p["lai"], p["tuning"], pipeline).to_json()
+            finally:
+                gc.collect()
             job.timings["transcription_ms"] = round((time.perf_counter() - t0) * 1000, 1)
             result["separation"] = method
             if mix_report is not None:

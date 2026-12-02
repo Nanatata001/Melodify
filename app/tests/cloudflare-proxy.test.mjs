@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import worker from '../cloudflare-worker.mjs';
+import worker, { resetKeepAliveState } from '../cloudflare-worker.mjs';
 
 test('forwards API requests and preserves cookies and responses', async () => {
   const original = globalThis.fetch;
@@ -29,17 +29,34 @@ test('serves non-API routes as static assets', async () => {
   assert.equal(await result.text(), 'app');
 });
 
-test('scheduled cron pings Render health endpoint to prevent sleep', async () => {
+test('scheduled cron pings Render at randomized 4-10 min intervals and retries 503', async () => {
+  resetKeepAliveState();
   const original = globalThis.fetch;
-  let calledUrl = '';
-  const pending = [];
+  const calls = [];
+  const env = { __rand: () => 0.5, __sleep: async () => undefined }; // 0.5 -> 7 min gap
+  const runTick = async (scheduledTime) => {
+    const pending = [];
+    await worker.scheduled({ scheduledTime }, env, { waitUntil: (p) => pending.push(p) });
+    await Promise.all(pending);
+  };
   try {
     globalThis.fetch = async (url) => {
-      calledUrl = String(url);
-      return new Response('{"ok":true}');
+      calls.push(String(url));
+      if (calls.length === 1) return new Response('starting', { status: 503 });
+      return new Response('{"ok":true}', { status: 200 });
     };
-    await worker.scheduled({}, {}, { waitUntil: (p) => pending.push(p) });
-    await Promise.all(pending);
-    assert.equal(calledUrl, 'https://melodify-api-x8z0.onrender.com/api/health');
+    const t0 = 1_700_000_000_000;
+    await runTick(t0); // first ping: 503 -> retried -> 200
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0], 'https://melodify-api-x8z0.onrender.com/api/health');
+
+    await runTick(t0 + 4 * 60_000); // 4 min < 7 min -> skipped
+    assert.equal(calls.length, 2);
+
+    await runTick(t0 + 6 * 60_000); // 6 min < 7 min -> skipped
+    assert.equal(calls.length, 2);
+
+    await runTick(t0 + 8 * 60_000); // 8 min >= 7 min -> pings again
+    assert.equal(calls.length, 3);
   } finally { globalThis.fetch = original; }
 });
