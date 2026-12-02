@@ -527,7 +527,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
     app.state.store = store
     app.state.rate_limiter = rate_limiter
     projects = ProjectStore(store.db_path)
-    sessions = WebSessions(store.db_path, f"{cfg.google_client_id}\0{cfg.allowed_domain}")
+    sessions = WebSessions(store.db_path, f"{cfg.google_client_id}\0{cfg.allowed_domain}", secret=cfg.hmac_secret)
     app.include_router(create_project_router(projects, store))
     shares = ShareStore(projects)
     app.include_router(create_share_router(shares, projects, store))

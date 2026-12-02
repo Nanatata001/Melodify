@@ -645,27 +645,53 @@ def transcribe(wav: Path, instrument: str = "phin", lai: str | None = None, tuni
     lap("load")
     if cfg.highpass_hz > 0:
         y = highpass(y, sr, cfg.highpass_hz)
-        with tempfile.TemporaryDirectory() as d:
-            p = Path(d) / "highpassed.wav"
-            sf.write(p, y, sr)
-            out = run_model(p, cfg.gpu)
-    else:
-        out = run_model(wav, cfg.gpu)
-    lap("model")
 
-    cents = estimate_tuning_cents(out["contour"]) if cfg.tuning else 0.0
+    cents = 0.0
     stretch = 1.0  # model time = original time * stretch
-    if cfg.tuning and abs(cents) >= cfg.tuning_min_cents:
-        # Resample instead of a phase-vocoder pitch shift: playing the audio
-        # `stretch` times slower lowers the pitch by exactly `cents` with no
-        # artifacts; times are scaled back below.
-        stretch = 2 ** (cents / 1200)
-        slowed = librosa.resample(y, orig_sr=sr, target_sr=sr * stretch, res_type="soxr_hq")
+    fast_tuning_probe = bool(os.environ.get("RENDER")) and cfg.tuning and (len(y) / sr) > 20.0
+    if fast_tuning_probe:
+        # On low-CPU cloud hosts, estimate tuning from a 12 s center slice so
+        # basic-pitch runs only once on the full clip instead of twice.
+        probe_len = int(12 * sr)
+        mid_start = max(0, (len(y) - probe_len) // 2)
         with tempfile.TemporaryDirectory() as d:
-            p = Path(d) / "retuned.wav"
-            sf.write(p, slowed, sr)
-            out = run_model(p, cfg.gpu)
+            probe_path = Path(d) / "probe.wav"
+            sf.write(probe_path, y[mid_start:mid_start + probe_len], sr)
+            probe_out = run_model(probe_path, cfg.gpu)
+        cents = estimate_tuning_cents(probe_out["contour"])
         lap("tuning")
+        if abs(cents) >= cfg.tuning_min_cents:
+            stretch = 2 ** (cents / 1200)
+            y_model = librosa.resample(y, orig_sr=sr, target_sr=sr * stretch, res_type="soxr_hq")
+        else:
+            y_model = y
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "model.wav"
+            sf.write(p, y_model, sr)
+            out = run_model(p, cfg.gpu)
+        lap("model")
+    else:
+        if cfg.highpass_hz > 0:
+            with tempfile.TemporaryDirectory() as d:
+                p = Path(d) / "highpassed.wav"
+                sf.write(p, y, sr)
+                out = run_model(p, cfg.gpu)
+        else:
+            out = run_model(wav, cfg.gpu)
+        lap("model")
+
+        cents = estimate_tuning_cents(out["contour"]) if cfg.tuning else 0.0
+        if cfg.tuning and abs(cents) >= cfg.tuning_min_cents:
+            # Resample instead of a phase-vocoder pitch shift: playing the audio
+            # `stretch` times slower lowers the pitch by exactly `cents` with no
+            # artifacts; times are scaled back below.
+            stretch = 2 ** (cents / 1200)
+            slowed = librosa.resample(y, orig_sr=sr, target_sr=sr * stretch, res_type="soxr_hq")
+            with tempfile.TemporaryDirectory() as d:
+                p = Path(d) / "retuned.wav"
+                sf.write(p, slowed, sr)
+                out = run_model(p, cfg.gpu)
+            lap("tuning")
 
     raw_notes = notes_from_output(out, cfg)
     lap("notes")

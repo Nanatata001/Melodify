@@ -129,7 +129,7 @@ async function transcribeOnServer(sectionId: string, onStep: (p: Progress) => vo
     }, (st: QueueStatus) => {
       const step = STEP_OF[st.step] ?? 'transcribe';
       const i = Math.max(0, steps.indexOf(step));
-      const wait = st.eta_s ? ` · ประมาณ ${fmtEta(st.eta_s)}` : '';
+      const wait = st.eta_s != null && st.eta_s >= 2 ? ` · ประมาณ ${fmtEta(st.eta_s)}` : '';
       const message = st.status === 'queued'
         ? (st.position ? `อยู่ในคิวลำดับที่ ${st.position}${wait}` : (st.step_th && st.step_th !== 'รอคิว' ? `กำลัง${st.step_th}` : `รอคิว${wait}`))
         : `กำลัง${st.step_th}${wait}`;

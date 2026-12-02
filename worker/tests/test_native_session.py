@@ -38,3 +38,26 @@ def test_native_session_expires_and_cannot_be_used_as_browser_cookie(tmp_path, m
     assert client.get('http://api.example.test/api/auth/me', headers=headers).status_code == 400
     now += session.REMEMBER_SECONDS
     assert client.get('/api/auth/me', headers=headers).status_code == 401
+
+
+def test_signed_session_survives_db_reset_and_respects_revoke(tmp_path):
+    first = session.WebSessions(tmp_path / 'first.db', 'cid\0*', secret='super-secret-key')
+    web_tok = first.create('google:123', 'user@example.org', True, None, name='Test', picture='https://p')
+    native_tok = first.create('google:123', 'user@example.org', True, None, name='Test', native=True)
+    assert native_tok.startswith('mn_')
+
+    # Simulate Render restart/redeploy with a completely fresh SQLite DB and same secret
+    fresh = session.WebSessions(tmp_path / 'fresh.db', 'cid\0*', secret='super-secret-key')
+    assert fresh.lookup(web_tok) == ('google:123', 'user@example.org', 'Test', 'https://p')
+    assert fresh.lookup(native_tok) == ('google:123', 'user@example.org', 'Test', None)
+
+    # Wrong secret must reject
+    wrong = session.WebSessions(tmp_path / 'wrong.db', 'cid\0*', secret='other-secret')
+    assert wrong.lookup(web_tok) is None
+
+    # Revoking token or owner rejects even signed tokens
+    fresh.revoke(web_tok)
+    assert fresh.lookup(web_tok) is None
+    assert fresh.lookup(native_tok) is not None
+    fresh.revoke_owner('google:123')
+    assert fresh.lookup(native_tok) is None
