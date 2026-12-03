@@ -110,6 +110,7 @@ type GoogleSession = { email: string; session_id: string; name?: string; picture
 type NativeSession = { email: string; token: string; name?: string; picture?: string };
 const NATIVE_SESSION_KEY = 'melodify.native.session';
 let token: string | { sessionId: string } | null = null;
+let sessionGeneration = 0;
 let onSessionExpired: (() => void) | undefined;
 
 export function setSessionExpiredHandler(handler: () => void) {
@@ -192,7 +193,9 @@ async function retryWhileWaking(
 }
 
 export function setApiBase(url: string) {
-  base = normalizeBase(url);
+  const normalized = normalizeBase(url);
+  if (normalized !== base) sessionGeneration++;
+  base = normalized;
 }
 export const getApiBase = () => base;
 export const getConfiguredApiBase = () => googleApiBase;
@@ -200,11 +203,14 @@ export const isDemoMode = () => !base;
 
 export function setToken(t: string | null) {
   token = t;
+  sessionGeneration++;
 }
 export function setWebSession(sessionId: string) {
   token = { sessionId };
+  sessionGeneration++;
 }
 export const hasToken = () => Boolean(token);
+export const getSessionGeneration = () => sessionGeneration;
 export function forgetNativeSession() {
   if (Platform.OS === 'android') return SecureStore.deleteItemAsync(NATIVE_SESSION_KEY);
   return Promise.resolve();
@@ -235,11 +241,23 @@ function authed(path: string, init: RequestInit = {}) {
   return fetch(`${activeBase}${path}`, { ...init, headers, credentials: cookieSession ? 'include' : 'omit' }).then((res) => {
     if (res.status === 401 && token === activeToken && base === activeBase) {
       token = null;
+      sessionGeneration++;
       onSessionExpired?.();
       throw new Error('กรุณาเข้าสู่ระบบใหม่ที่หน้าบัญชี');
     }
     return res;
   });
+}
+
+/** Experimental private cloud storage uses only an established revocable session. */
+export function cloudStorageRequest(path: string, init: RequestInit = {}) {
+  if (path !== '/api/auth/storage-identity' && !/^\/api\/private-projects(?:\/[A-Za-z0-9_-]{1,80})?(?:\?after=[A-Za-z0-9_-]{1,80})?$/.test(path)) {
+    throw new Error('Invalid storage API path');
+  }
+  if (!token || (typeof token === 'string' && !token.startsWith('mn_'))) {
+    throw new Error('กรุณาเข้าสู่ระบบ Google ก่อน');
+  }
+  return authed(path, { ...init, redirect: 'error' });
 }
 
 export async function verifyGoogleSession(credential: string, remember: boolean, signal: AbortSignal) {

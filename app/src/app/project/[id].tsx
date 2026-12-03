@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { ScrollView, TextInput, View } from 'react-native';
 
 import { Coach, MetaRow, StateBadge, confirmAction } from '@/components/project/common';
+import { BackupProjectControl } from '@/components/project/cloud-backup-controls';
 import { Button, IconButton } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Card, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
@@ -159,6 +160,7 @@ export default function ProjectDetail() {
             {secs.map((s, i) => <SectionRow key={s.id} sec={s} index={i} count={secs.length} />)}
           </Stack>
         )}
+        <BackupProjectControl id={project.id} />
         <Button kind="danger" icon="trash" label="ลบโปรเจกต์"
           onPress={() => confirmAction(`ลบโปรเจกต์ “${project.name}”?`, 'โปรเจกต์และทุกท่อนจะถูกลบออกจากอุปกรณ์นี้ และกู้คืนไม่ได้ งานที่เผยแพร่บนเซิร์ฟเวอร์จะไม่ถูกลบ', 'ลบโปรเจกต์', () => { removeProject(project.id); router.replace('/projects'); })} />
       </ScrollBody>

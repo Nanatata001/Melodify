@@ -46,7 +46,9 @@ from .share_routes import create_share_router
 from .community import CommunityStore
 from .community_routes import create_community_router
 from .tools import find_ffmpeg
-from .web_session import COOKIE, REMEMBER_SECONDS, WebSessions
+from .web_session import COOKIE, REMEMBER_SECONDS
+from .session_factory import make_session_store
+from .d1_sessions import SessionRegistryUnavailable
 
 ROOT = Path(__file__).resolve().parents[2]
 PIPELINE_VERSION = "p2.4"  # bump when pipeline output changes, to invalidate the cache
@@ -527,7 +529,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
     app.state.store = store
     app.state.rate_limiter = rate_limiter
     projects = ProjectStore(store.db_path)
-    sessions = WebSessions(store.db_path, f"{cfg.google_client_id}\0{cfg.allowed_domain}", secret=cfg.hmac_secret)
+    sessions = make_session_store(store.db_path, f"{cfg.google_client_id}\0{cfg.allowed_domain}", cfg.hmac_secret, os.environ)
+    durable_sessions = os.environ.get("MELODIFY_SESSION_BACKEND", "sqlite").strip().lower() == "d1"
     app.include_router(create_project_router(projects, store))
     shares = ShareStore(projects)
     app.include_router(create_share_router(shares, projects, store))
@@ -542,6 +545,10 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             response.headers["Access-Control-Allow-Credentials"] = "true"
             response.headers["Vary"] = "Origin"
         return response
+
+    @app.exception_handler(SessionRegistryUnavailable)
+    async def session_registry_unavailable(request: Request, _exc: SessionRegistryUnavailable):
+        return auth_error(request, "ระบบเข้าสู่ระบบไม่พร้อมใช้งาน กรุณาลองอีกครั้ง", 503)
 
     def allowed_browser_origin(request: Request) -> bool:
         origin = request.headers.get("origin")
@@ -563,7 +570,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             profile["picture"] = picture
         return owner, email, profile
 
-    if cfg.dev_login_email:
+    if cfg.dev_login_email and not durable_sessions:
         log.warning("MELODIFY_DEV_LOGIN_EMAIL is set: 'Bearer dev-login' signs in as %s from private-network "
                     "clients. Development only; unset it before exposing this server.", cfg.dev_login_email)
 
@@ -582,7 +589,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         if path.startswith("/api/") and path not in ("/api/health", "/api/auth/session") and not (path == "/api/auth/native/session" and request.method == "POST") and request.method != "OPTIONS" and not guest_share and (not public_community or optional_community_auth):
             authorization = request.headers.get("authorization", "")
             scheme, _, token = authorization.partition(" ")
-            if cfg.dev_login_email and scheme.lower() == "bearer" and token.strip() == DEV_LOGIN_TOKEN:
+            if not durable_sessions and cfg.dev_login_email and scheme.lower() == "bearer" and token.strip() == DEV_LOGIN_TOKEN:
                 client = request.client.host if request.client else ""
                 if not _is_private_client(client):
                     return auth_error(request, "dev-login ใช้ได้เฉพาะเครือข่ายในบ้านหรือเครื่องนี้", 403)
@@ -591,7 +598,10 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             if not cfg.google_client_id or not cfg.allowed_domain:
                 return auth_error(request, "ระบบยังไม่ได้ตั้งค่า Google OAuth client", 503)
             if not authorization and (session_token := request.cookies.get(COOKIE)) and not session_token.startswith("mn_"):
-                member = sessions.lookup(session_token)
+                try:
+                    member = await run_in_threadpool(sessions.lookup, session_token)
+                except SessionRegistryUnavailable:
+                    return auth_error(request, "ระบบเข้าสู่ระบบไม่พร้อมใช้งาน กรุณาลองอีกครั้ง", 503)
                 if member:
                     session_id = sessions.digest(session_token)
                     if path != "/api/auth/me" and request.headers.get("x-melodify-session") != session_id:
@@ -607,18 +617,26 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             if token.startswith("mn_"):
                 if request.url.scheme != "https" and request.url.hostname not in ("localhost", "127.0.0.1", "::1"):
                     return auth_error(request, "การเข้าสู่ระบบต้องใช้ HTTPS", 400)
-                member = sessions.lookup(token)
+                try:
+                    member = await run_in_threadpool(sessions.lookup, token)
+                except SessionRegistryUnavailable:
+                    return auth_error(request, "ระบบเข้าสู่ระบบไม่พร้อมใช้งาน กรุณาลองอีกครั้ง", 503)
                 if not member:
                     return auth_error(request, "กรุณาเข้าสู่ระบบใหม่", 401)
                 request.state.user_email, request.state.contact_email, name, picture = member
                 request.state.profile = {key: value for key, value in (("name", name), ("picture", picture)) if value}
                 request.state.native_session = token
                 return await call_next(request)
+            if durable_sessions:
+                # Only revocable registered sessions may access protected APIs.
+                return auth_error(request, "กรุณาเข้าสู่ระบบใหม่", 401)
             try:
                 if cfg.allowed_domain == "*":
                     request.state.user_email, request.state.contact_email, _ = await run_in_threadpool(google_member, token.strip())
                 else:
                     request.state.user_email = await run_in_threadpool(verify_google_id_token, token.strip(), cfg.google_client_id, cfg.allowed_domain)
+            except SessionRegistryUnavailable:
+                return auth_error(request, "ระบบเข้าสู่ระบบไม่พร้อมใช้งาน กรุณาลองอีกครั้ง", 503)
             except RuntimeError:
                 return auth_error(request, "ระบบยังไม่ได้ตั้งค่า Google OAuth client", 503)
             except ImportError:
@@ -637,7 +655,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         return {
             "ok": True,
             "auth_configured": bool(cfg.google_client_id and cfg.allowed_domain),
-            "dev_login": bool(cfg.dev_login_email),
+            "dev_login": bool(cfg.dev_login_email and not durable_sessions),
             "queue": app.state.queue.stats(),
             "device": device,
         }
@@ -651,6 +669,19 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             payload["session_id"] = session_id
             payload.update(request.state.profile)
         return JSONResponse(payload,
+                            headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/auth/storage-identity")
+    def api_storage_identity(request: Request):
+        """Return the verified storage owner only to an authenticated session."""
+        if getattr(request.state, "session_id", None):
+            kind = "cookie"
+        elif getattr(request.state, "native_session", None):
+            kind = "native"
+        else:
+            # Development tokens and direct Google ID tokens are not storage sessions.
+            raise HTTPException(401, "กรุณาเข้าสู่ระบบใหม่")
+        return JSONResponse({"owner": request.state.user_email, "kind": kind},
                             headers={"Cache-Control": "no-store"})
 
     @app.post("/api/auth/session")
@@ -1009,6 +1040,10 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
 
     @app.delete("/api/account")
     def api_delete_account(request: Request):
+        if durable_sessions:
+            # D1 snapshots and SQLite/audio cleanup need a resumable, multi-store
+            # deletion workflow before account erasure can be reported as done.
+            raise HTTPException(503, "ระบบลบบัญชียังไม่พร้อมใช้งาน กรุณาลองใหม่ภายหลัง")
         owner_email = request.state.user_email
         sessions.revoke_owner(owner_email)
         cancelled = app.state.queue.cancel_owner(owner_email)
