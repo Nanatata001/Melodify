@@ -1,0 +1,20 @@
+{
+  "name": "melodify-mobile",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Capacitor shell for the Melodify web app (Android/iOS). Not yet installed or generated.",
+  "scripts": {
+    "build-web": "npm run build --prefix ../web",
+    "sync": "cap sync",
+    "open:android": "cap open android",
+    "open:ios": "cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.6.3",
+    "@capacitor/core": "8.6.3",
+    "@capacitor/ios": "8.6.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.6.3"
+  }
+}
