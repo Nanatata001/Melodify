@@ -1,0 +1,165 @@
+/**
+ * Responsive acceptance checks (plan §5). Runs once per viewport project in playwright.config.ts.
+ * Measures the rendered DOM, so it catches overflow that `overflow:hidden` would mask.
+ */
+import { expect, test, type Page } from '@playwright/test';
+
+const TOUCH = 44;
+const MIN_NOTE_W = 32;
+const SCORE_MIN_HEIGHT_RATIO = 0.45;
+const COMPACT_MAX = 599;
+const EXPANDED_MIN = 1024;
+
+/** Score notes and empty add-note slots: allowed down to MIN_NOTE_W wide (density), checked separately. */
+const NOTE_LABEL = /ห้อง \d+ จังหวะ \d+/;
+
+const INTERACTIVE = 'button, [role="button"], [role="tab"], [role="link"], a[href], input, textarea, select';
+
+type Box = { label: string; left: number; right: number; top: number; bottom: number; width: number; height: number };
+
+async function interactiveBoxes(page: Page): Promise<Box[]> {
+  return page.evaluate((selector) => {
+    const scrollsX = (el: Element): boolean => {
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        const ox = getComputedStyle(p).overflowX;
+        if ((ox === 'auto' || ox === 'scroll') && p.scrollWidth > p.clientWidth + 1) return true;
+      }
+      return false;
+    };
+    return Array.from(document.querySelectorAll(selector))
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        const s = getComputedStyle(el);
+        return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && !scrollsX(el);
+      })
+      .map((el) => {
+        const r = el.getBoundingClientRect();
+        const label = el.getAttribute('aria-label') || (el.textContent || '').trim().slice(0, 40) || el.tagName;
+        return { label, left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+      });
+  }, INTERACTIVE);
+}
+
+async function expectNothingOffscreenX(page: Page) {
+  const width = page.viewportSize()!.width;
+  const off = (await interactiveBoxes(page)).filter((b) => b.left < -1 || b.right > width + 1);
+  expect.soft(off.map((b) => `${b.label} [${Math.round(b.left)}..${Math.round(b.right)}]`), 'controls cut off horizontally').toEqual([]);
+}
+
+async function expectTouchTargets(page: Page) {
+  if (page.viewportSize()!.width > COMPACT_MAX) return;
+  const { height } = page.viewportSize()!;
+  const boxes = (await interactiveBoxes(page)).filter((b) => b.bottom > 0 && b.top < height);
+  const small = boxes.filter((b) => !NOTE_LABEL.test(b.label) && (b.width < TOUCH - 0.5 || b.height < TOUCH - 0.5));
+  expect.soft(small.map((b) => `${b.label} ${Math.round(b.width)}×${Math.round(b.height)}`), 'touch targets under 44px').toEqual([]);
+  const notes = boxes.filter((b) => NOTE_LABEL.test(b.label) && b.width < MIN_NOTE_W - 0.5);
+  expect.soft(notes.map((b) => `${b.label} ${Math.round(b.width)}px`), `notes narrower than ${MIN_NOTE_W}px`).toEqual([]);
+}
+
+async function scoreAreaRatio(page: Page): Promise<number> {
+  const scroll = page.getByTestId('score-scroll');
+  await expect(scroll).toBeVisible();
+  const box = (await scroll.boundingBox())!;
+  const footer = await page.getByTestId('score-footer').boundingBox();
+  const visibleBottom = footer ? Math.min(box.y + box.height, footer.y) : box.y + box.height;
+  return Math.max(0, visibleBottom - box.y) / page.viewportSize()!.height;
+}
+
+/** Scrolls the element that actually scrolls inside `score-scroll` (RN web nests it). Returns the new scrollTop. */
+async function scrollScore(page: Page, to: 'top' | 'bottom'): Promise<number> {
+  return page.getByTestId('score-scroll').evaluate((root, where) => {
+    const all = [root, ...Array.from(root.querySelectorAll('*'))];
+    const el = all.find((e) => {
+      const oy = getComputedStyle(e).overflowY;
+      return (oy === 'auto' || oy === 'scroll') && e.scrollHeight > e.clientHeight + 1;
+    });
+    if (!el) return 0;
+    el.scrollTop = where === 'bottom' ? el.scrollHeight : 0;
+    return el.scrollTop;
+  }, to);
+}
+
+async function openSamplePractice(page: Page) {
+  await page.goto('/');
+  await page.getByText('ชุมชน', { exact: true }).first().click();
+  await page.getByRole('button', { name: 'ฝึกอินโทร' }).click();
+  await expect(page.getByRole('heading', { name: 'อินโทร' })).toBeVisible();
+  const practiceTab = page.getByRole('tab', { name: 'ฝึก' });
+  if (await practiceTab.isVisible()) await practiceTab.click();
+  await expect(page.getByRole('button', { name: /ช่วงถัดไป/ }).first()).toBeVisible();
+}
+
+/** Editor is open when the docked panel shows a note, or (narrow) when the footer no longer shows the play button. */
+async function editorOpen(page: Page): Promise<boolean> {
+  const panel = page.getByTestId('edit-panel');
+  if (await panel.isVisible()) return !(await panel.getByText('ยังไม่ได้เลือกโน้ต').isVisible());
+  return !(await page.getByTestId('score-footer').getByRole('button', { name: 'เล่น' }).isVisible());
+}
+
+async function openComposeEditor(page: Page, extraBars = 0) {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'เขียนโน้ตเอง' }).click();
+  await expect(page.getByTestId('score-scroll')).toBeVisible();
+  for (let i = 0; i < extraBars; i += 1) await page.getByRole('button', { name: 'เพิ่มห้อง' }).click();
+  await page.getByRole('button', { name: 'เพิ่มโน้ตที่ห้อง 1 จังหวะ 1' }).click();
+  const added = page.getByRole('button', { name: /, ห้อง 1 จังหวะ 1$/ }).first();
+  await expect(added).toBeVisible();
+  if (!(await editorOpen(page))) await added.click();
+  await expect.poll(() => editorOpen(page), { message: 'note editor opens for the selected note' }).toBe(true);
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/community/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+});
+
+test('home: no control cut off, phone targets ≥44px', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'ถอดลายใหม่' })).toBeVisible();
+  await expectNothingOffscreenX(page);
+  await expectTouchTargets(page);
+});
+
+test('community: no control cut off, phone targets ≥44px', async ({ page }) => {
+  await page.goto('/');
+  await page.getByText('ชุมชน', { exact: true }).first().click();
+  await expect(page.getByRole('heading', { name: 'คลังชุมชน' })).toBeVisible();
+  await expectNothingOffscreenX(page);
+  await expectTouchTargets(page);
+});
+
+test('practice: score keeps ≥45% of the height, controls fit', async ({ page }) => {
+  await openSamplePractice(page);
+  await expectNothingOffscreenX(page);
+  await expectTouchTargets(page);
+  expect.soft(await scoreAreaRatio(page), 'score area with practice controls').toBeGreaterThanOrEqual(SCORE_MIN_HEIGHT_RATIO);
+
+  const more = page.getByRole('button', { name: 'เพิ่มเติม' });
+  if (await more.isVisible()) await more.click();
+  const fine = page.getByRole('button', { name: 'ปรับช่วงวน' });
+  if (await fine.isVisible()) await fine.click();
+  await expectNothingOffscreenX(page);
+  expect.soft(await scoreAreaRatio(page), 'score area with fine loop controls open').toBeGreaterThanOrEqual(SCORE_MIN_HEIGHT_RATIO);
+});
+
+test('edit: editor leaves ≥45% for the score and the selected note stays visible', async ({ page }) => {
+  await openComposeEditor(page);
+  await expectNothingOffscreenX(page);
+  await expectTouchTargets(page);
+  expect.soft(await scoreAreaRatio(page), 'score area with the note editor open').toBeGreaterThanOrEqual(SCORE_MIN_HEIGHT_RATIO);
+  await expect.soft(page.getByRole('button', { name: /, ห้อง 1 จังหวะ 1$/ }).first(), 'selected note visible').toBeInViewport();
+});
+
+test('edit on wide screens: side panel stays on screen after scrolling, 4 bars per row at 1440', async ({ page }) => {
+  test.skip(page.viewportSize()!.width < EXPANDED_MIN, 'side panel is for expanded windows');
+  await openComposeEditor(page, 12);
+  const scrolled = await scrollScore(page, 'bottom');
+  expect(scrolled, 'page really scrolled (test precondition)').toBeGreaterThan(0);
+  await expect.soft(page.getByTestId('edit-panel'), 'editor panel visible after scrolling to the last bar').toBeInViewport();
+
+  if (page.viewportSize()!.width >= 1440) {
+    await scrollScore(page, 'top');
+    const tops = await Promise.all([1, 2, 3, 4].map(async (n) =>
+      (await page.getByRole('button', { name: `เพิ่มโน้ตที่ห้อง ${n} จังหวะ 2` }).boundingBox())!.y));
+    expect.soft(new Set(tops.map((y) => Math.round(y))).size, 'bars 1-4 on one row').toBe(1);
+  }
+});

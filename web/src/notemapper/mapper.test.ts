@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PitchContourEvent } from "../events";
 import { isLegatoUnsure, needsReview, noteFlag } from "../sheetview";
 import { fitGuitarChords } from "../../../profiles/guitar-chords";
-import { assignStrings, detectDoPc, LEGATO_STRING_PENALTY, mapSheet, sheetToText } from "./mapper";
+import { assignStrings, BASE_HAND, detectDoPc, LEGATO_STRING_PENALTY, mapSheet, moveCost, PHIN_HAND, sheetToText } from "./mapper";
 import type { InstrumentProfile } from "./profile";
 import { noteNameToMidi } from "./pitch";
 import { PROFILES } from "./profile";
@@ -251,6 +251,82 @@ function legacyAssign(
   return profile.id === "guitar" ? fitGuitarChords(notes.map((n) => n.startMs), options, out) : out;
 }
 
+let seed = 12345;
+const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+
+describe("assignStrings: phin hand model (W2-7)", () => {
+  const phinOpen = PROFILES.phin.tunings.yai.strings.map(noteNameToMidi);
+  const at = (midi: number, startMs: number, tag: PitchContourEvent["legato_marker"] = null, stringHint: number | null = null) => ({ midi, tag, startMs, stringHint });
+  const fretsOf = (midi: number) => phinOpen.map((o, i) => ({ string: i + 1, fret: midi - o })).filter((p) => p.fret >= 0 && p.fret <= PROFILES.phin.max_fret);
+
+  it("moveCost: base is 0.3 per fret; phin scales by 1/(1+fret/12) so high-neck moves are cheaper", () => {
+    const a = { string: 1, fret: 2 };
+    expect(moveCost(a, { string: 1, fret: 4 }, null, BASE_HAND)).toBeCloseTo(0.6);
+    expect(moveCost(a, { string: 1, fret: 4 }, null, PHIN_HAND)).toBeCloseTo(0.6 / (1 + 3 / 12));
+    const low = moveCost({ string: 1, fret: 1 }, { string: 1, fret: 3 }, null, PHIN_HAND);
+    const high = moveCost({ string: 1, fret: 13 }, { string: 1, fret: 15 }, null, PHIN_HAND);
+    expect(high).toBeLessThan(low);
+    expect(moveCost({ string: 1, fret: 0 }, { string: 1, fret: 9 }, null, PHIN_HAND)).toBe(0); // open strings: no fret distance
+  });
+
+  it("charges extra per fret above 7 (prefers the lower fret on another string)", () => {
+    // first note forced to string 2 fret 8 (F4); G4 is then string 2 fret 10 (short move) or string 1 fret 3
+    const notes = [at(65, 0, null, 2), at(67, 500)];
+    expect(assignStrings(notes, PROFILES.phin, "yai")[1]).toEqual({ string: 1, fret: 3 });
+    expect(legacyAssign(notes, PROFILES.phin, "yai")[1]).toEqual({ string: 2, fret: 10 });
+  });
+
+  it("keeps fretted notes of a group within 4 frets whenever such a fingering exists", () => {
+    let checked = 0;
+    for (let i = 0; i < 400; i++) {
+      const size = 2 + Math.floor(rnd() * 2);
+      const midis = Array.from({ length: size }, () => 52 + Math.floor(rnd() * 30));
+      const pos = assignStrings(midis.map((m, k) => at(m, k * 5)), PROFILES.phin, "yai");
+      // brute force: does a distinct-string all-placed fingering within 4 frets exist?
+      const reachable = (k: number, used: number[], frets: number[]): boolean =>
+        k === midis.length ||
+        fretsOf(midis[k]).some((p) => {
+          if (used.includes(p.string)) return false;
+          const f = p.fret > 0 ? [...frets, p.fret] : frets;
+          return (f.length < 2 || Math.max(...f) - Math.min(...f) <= 4) && reachable(k + 1, [...used, p.string], f);
+        });
+      if (!reachable(0, [], [])) continue;
+      checked++;
+      const fretted = pos.map((p) => p!.fret).filter((f) => f > 0);
+      if (fretted.length > 1) expect(Math.max(...fretted) - Math.min(...fretted)).toBeLessThanOrEqual(4);
+    }
+    expect(checked).toBeGreaterThan(50);
+  });
+
+  it("falls back to the widest-needed fingering when no 4-fret shape exists", () => {
+    const pos = assignStrings([at(52 + 12, 0), at(52 + 13, 5), at(52 + 24, 10)], PROFILES.phin, "yai"); // C4... high E5: no shape
+    expect(pos.every(Boolean)).toBe(true);
+  });
+
+  it("keeps h/p notes on the previous note's string whenever both are playable there", () => {
+    let kept = 0;
+    for (let a = 52; a <= 76; a++) {
+      for (let b = a - 5; b <= a + 5; b++) {
+        if (a === b) continue;
+        const common = fretsOf(a).some((p) => fretsOf(b).some((q) => q.string === p.string));
+        if (!common) continue;
+        for (const tag of ["h", "p"] as const) {
+          const [x, y] = assignStrings([at(a, 0), at(b, 500, tag)], PROFILES.phin, "yai");
+          expect(y!.string).toBe(x!.string);
+          kept++;
+        }
+      }
+    }
+    expect(kept).toBeGreaterThan(50);
+  });
+
+  it("falls back gracefully when an h/p note cannot share the previous string", () => {
+    // E5 is playable only on string 1, so the h note cannot share string 3 with E3
+    const pos = assignStrings([at(noteNameToMidi("E3"), 0), at(noteNameToMidi("E5"), 500, "h")], PROFILES.phin, "yai");
+    expect(pos.every(Boolean)).toBe(true);
+  });
+});
+
 describe("assignStrings: onset groups", () => {
   const at = (name: string, startMs: number, tag: PitchContourEvent["legato_marker"] = null) => ({ midi: noteNameToMidi(name), tag, startMs });
 
@@ -279,18 +355,14 @@ describe("assignStrings: onset groups", () => {
     expect(apart[0]).toEqual(apart[1]);
   });
 
-  it("matches the per-note Viterbi exactly for single-note sequences", () => {
-    let seed = 12345;
-    const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
-    for (const [profile, tuning, lo] of [[PROFILES.phin, "yai", 48], [PROFILES.guitar, "standard", 38]] as const) {
-      const notes = Array.from({ length: 300 }, (_, i) => ({
-        midi: lo + Math.floor(rnd() * 40) - 3,
-        tag: ([null, null, "h", "p", "~"] as const)[Math.floor(rnd() * 5)],
-        startMs: i * 120,
-        stringHint: rnd() < 0.1 ? 1 + Math.floor(rnd() * 3) : null,
-      }));
-      expect(assignStrings(notes, profile, tuning)).toEqual(legacyAssign(notes, profile, tuning));
-    }
+  it("guitar is unchanged: matches the per-note Viterbi exactly for single-note sequences", () => {
+    const notes = Array.from({ length: 300 }, (_, i) => ({
+      midi: 38 + Math.floor(rnd() * 40) - 3,
+      tag: ([null, null, "h", "p", "~"] as const)[Math.floor(rnd() * 5)],
+      startMs: i * 120,
+      stringHint: rnd() < 0.1 ? 1 + Math.floor(rnd() * 3) : null,
+    }));
+    expect(assignStrings(notes, PROFILES.guitar, "standard")).toEqual(legacyAssign(notes, PROFILES.guitar, "standard"));
   });
 
   it("fingers notes of different parts independently", () => {

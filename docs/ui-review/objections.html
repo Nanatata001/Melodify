@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ข้ออ้างและคำตอบเรื่อง UI</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=Noto+Sans+Thai+Looped:wght@400;600;700&display=swap">
+<style>
+/* Layout: one reading column (~68ch); a short header with a 3-string tab motif, then accordion groups. Brand: Phin Saffron fill + ink text, per the team's own brand board. */
+:root {
+  --paper: #FFFDF7;
+  --surface: #FFF4E3;
+  --ink: #1A1612;
+  --muted: #5E554C;
+  --line: #E6DCCD;
+  --saffron: #FF9A27;
+  --copper: #9B452D;
+  --good: #1F7A4D;
+  --bad: #B3261E;
+  --font-body: "Noto Sans Thai Looped", "Noto Sans Thai", "Leelawadee UI", Tahoma, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #13151C; --surface: #1C1F29; --ink: #F3EDE4; --muted: #B8AFA2; --line: #2E3240;
+    --saffron: #FF9A27; --copper: #FFB566; --good: #74D7A0; --bad: #FF8A80; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #13151C; --surface: #1C1F29; --ink: #F3EDE4; --muted: #B8AFA2; --line: #2E3240;
+  --saffron: #FF9A27; --copper: #FFB566; --good: #74D7A0; --bad: #FF8A80; color-scheme: dark;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 1.0625rem;
+  line-height: 1.75;
+}
+.wrap {
+  max-width: 46rem;
+  margin-inline: auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 2rem 4rem;
+  display: grid;
+  gap: 1.75rem;
+}
+
+/* Header */
+header { display: grid; gap: .6rem; }
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: .8125rem;
+  letter-spacing: .04em;
+  color: var(--copper);
+}
+h1 {
+  font-size: clamp(1.75rem, 1.2rem + 2.4vw, 2.4rem);
+  line-height: 1.3;
+  margin: 0;
+  text-wrap: balance;
+}
+.lead { margin: 0; font-size: 1.15rem; }
+.strings {
+  height: 22px;
+  margin-top: .4rem;
+  background:
+    linear-gradient(var(--line), var(--line)) 0 2px / 100% 2px no-repeat,
+    linear-gradient(var(--line), var(--line)) 0 10px / 100% 2px no-repeat,
+    linear-gradient(var(--line), var(--line)) 0 18px / 100% 2px no-repeat;
+  position: relative;
+}
+.strings span {
+  position: absolute;
+  font-family: var(--font-mono);
+  font-size: .75rem;
+  line-height: 1;
+  background: var(--paper);
+  padding-inline: .3rem;
+  color: var(--muted);
+}
+
+/* Key facts row */
+.facts { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+.facts li { border: 1px solid var(--line); border-radius: 999px; padding: .3rem .85rem; font-size: .95rem; }
+.facts b { font-family: var(--font-mono); font-weight: 500; }
+
+/* Section groups */
+section { display: grid; gap: .6rem; }
+h2 { font-size: 1.3rem; margin: 0; line-height: 1.4; text-wrap: balance; }
+.group-note { margin: 0; color: var(--muted); font-size: .98rem; }
+
+/* Toolbar */
+.toolbar { display: flex; flex-wrap: wrap; gap: .5rem; }
+button.tool {
+  font: inherit;
+  font-size: .95rem;
+  min-height: 44px;
+  padding-inline: 1rem;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  cursor: pointer;
+}
+button.tool:hover { background: var(--surface); }
+
+/* Accordion */
+.acc { display: grid; border-top: 1px solid var(--line); }
+details { border-bottom: 1px solid var(--line); }
+summary {
+  list-style: none;
+  cursor: pointer;
+  min-height: 52px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: .75rem;
+  padding-block: .7rem;
+  font-weight: 600;
+}
+summary::-webkit-details-marker { display: none; }
+summary::after {
+  content: "";
+  width: .6rem; height: .6rem;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+  margin-right: .35rem;
+  transition: transform .15s ease;
+}
+details[open] > summary::after { transform: rotate(-135deg); }
+summary .sub { display: block; font-weight: 400; color: var(--muted); font-size: .95rem; }
+.body { padding: 0 0 1.1rem; display: grid; gap: .7rem; min-width: 0; }
+.body p, .body ul, .body ol { margin: 0; }
+.body ul, .body ol { padding-left: 1.3rem; display: grid; gap: .3rem; }
+
+/* The one line to say out loud */
+.say { background: var(--saffron); color: #1A1612; border-radius: 10px; padding: .7rem .95rem; font-weight: 600; }
+.say::before { content: "พูดว่า: "; font-weight: 700; }
+mark { background: var(--saffron); color: #1A1612; padding: 0 .2em; border-radius: 3px; }
+.num { font-family: var(--font-mono); font-weight: 500; font-variant-numeric: tabular-nums; }
+.good { color: var(--good); font-weight: 600; }
+.bad { color: var(--bad); font-weight: 600; }
+
+/* Tables */
+.table-scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .97rem; }
+th, td { text-align: left; vertical-align: top; padding: .5rem .6rem; border-bottom: 1px solid var(--line); }
+th { font-weight: 600; background: var(--surface); }
+
+/* Checklists */
+.checks { list-style: none; padding: 0 !important; display: grid; gap: .15rem; }
+.checks label { display: flex; gap: .7rem; align-items: flex-start; min-height: 44px; padding-block: .45rem; cursor: pointer; }
+.checks input { width: 1.25rem; height: 1.25rem; margin-top: .3rem; accent-color: var(--copper); flex: none; }
+
+footer { color: var(--muted); font-size: .92rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+
+/* Focus: always visible for keyboard users */
+:focus-visible { outline: 3px solid var(--saffron); outline-offset: 3px; border-radius: 6px; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <span class="eyebrow">Melodify · ทีม Mr.Q · คุยเรื่อง UI</span>
+    <h1>ข้ออ้างและคำตอบเรื่อง UI</h1>
+    <p class="lead">ทุกข้อมี<mark>คำตอบสั้น 1 บรรทัด</mark>ไว้พูด กดเปิดเพื่อดูเหตุผลและตัวเลข</p>
+    <div class="strings" aria-hidden="true"><span style="left:12%;top:-3px">2</span><span style="left:40%;top:5px">0</span><span style="left:68%;top:13px">7</span></div>
+  </header>
+
+  <ul class="facts" aria-label="กฎตอนคุย">
+    <li>ชมก่อน</li>
+    <li>ใช้ตัวเลข</li>
+    <li>ใช้กฎในบอร์ดของเพื่อนเอง</li>
+    <li>ว่างาน ไม่ว่าคน</li>
+  </ul>
+
+  <div class="toolbar">
+    <button class="tool" type="button" data-toggle-all="open">เปิดทุกข้อ</button>
+    <button class="tool" type="button" data-toggle-all="close">ปิดทุกข้อ</button>
+  </div>
+
+  <section aria-labelledby="g1">
+    <h2 id="g1">เรื่อง "งานเล็ก ไม่ต้องจริงจัง"</h2>
+    <div class="acc">
+      <details>
+        <summary><span>"แค่ hackathon เล็กๆ คนส่งนิดเดียว"</span></summary>
+        <div class="body">
+          <p class="say">คนส่งน้อย แต่คนใช้จริงไม่ได้น้อยลง</p>
+          <ul>
+            <li>วันที่ 15 ธ.ค. นักศึกษาและอาจารย์ มมส. จะเปิดแอปบนมือถือตัวเองจริง</li>
+            <li>เวทีเล็ก ทุกทีมมีของคล้ายๆ กัน คะแนนเลยตัดกันที่รายละเอียด</li>
+          </ul>
+        </div>
+      </details>
+      <details>
+        <summary><span>"แค่ mockup เดี๋ยวค่อยแก้"</span></summary>
+        <div class="body">
+          <p class="say">mockup มีไว้ทดสอบว่าคนใช้เป็นไหม ซึ่งเรายังไม่ได้ทดสอบ</p>
+          <ul>
+            <li>ถ้าเป็น mockup ก็ไม่ควรโชว์ "192 kHz · Latency 2.4 ms" ที่ยังไม่มีจริง</li>
+            <li>ป้าย <span class="num">X: 000 · Y: 000</span> ยังลอยทับทุกหน้า</li>
+          </ul>
+        </div>
+      </details>
+      <details>
+        <summary><span>"กรรมการดูแค่สไลด์ ไม่ได้กดจริง"</span></summary>
+        <div class="body">
+          <p class="say">วันที่ 15 ธ.ค. คนกดจริง และกรรมการก็ขอลองได้ทุกเมื่อ</p>
+          <p>เป้าในแผนคือ "ทดสอบกับนักศึกษาจริง ไม่มีบั๊ก" ถ้าหน้าแรกหาปุ่มหลักไม่เจอ ก็ไม่ผ่านตั้งแต่ข้อแรก</p>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section aria-labelledby="g2">
+    <h2 id="g2">เรื่องความสวย</h2>
+    <div class="acc">
+      <details>
+        <summary><span>"สวยแล้ว AI ทำเร็วด้วย"</span></summary>
+        <div class="body">
+          <p class="say">สวยกับเร็วยังไม่ใช่ UX คำถามคือมือใหม่รู้ไหมว่าต้องกดอะไร</p>
+          <p>เปิดบนมือถือแล้ว<mark>ไม่เห็นปุ่มเข้าแอปในจอแรก</mark> ต้องเลื่อนลงก่อน (ปุ่มอยู่ที่ <span class="num">914px</span> แต่จอสูง <span class="num">812px</span>)</p>
+        </div>
+      </details>
+      <details>
+        <summary><span>"glass กับสีพวกนี้เตะตากรรมการ"</span></summary>
+        <div class="body">
+          <p class="say">ใช้ในสไลด์กับหน้าแรกได้เต็มที่ แต่ตัวหนังสือต้องอ่านออก</p>
+          <ul>
+            <li>ตัวหนังสือบนกระจกที่พื้นหลังเปลี่ยนสี อ่านออกบ้างไม่ออกบ้าง</li>
+            <li>เอฟเฟกต์กระจกทำให้มือถือรุ่นถูกกระตุก</li>
+            <li>กรรมการดูแอปไม่กี่สิบวินาที ถ้าหาปุ่มหลักไม่เจอ ความสวยก็ไม่ช่วย</li>
+            <li>กระจก + ม่วง + เรืองแสง เป็นหน้าตาที่ AI ชอบทำ กรรมการเห็นบ่อยแล้ว ของที่มีแค่เราคือลายไทย สีส้ม และแท็บพิณ</li>
+          </ul>
+        </div>
+      </details>
+      <details>
+        <summary><span>"ยังไม่ว้าว เข้าถึงคนแค่กลุ่มน้อย"</span></summary>
+        <div class="body">
+          <p class="say">ว้าววัดจากอะไร ถ้าตอบไม่ได้ ก็คือความชอบส่วนตัว</p>
+          <ul>
+            <li>แอปนี้ตั้งใจทำให้คนอยากหัดพิณ ครูพิณ และคนเล่นกีตาร์ กลุ่มชัดคือจุดแข็ง</li>
+            <li>ถ้าอยากให้คนใช้ได้มากขึ้น ต้องทำให้ปุ่มใหญ่ ตัวหนังสืออ่านง่าย และใช้คีย์บอร์ดได้</li>
+            <li>ความว้าวของแอปนี้คือเดโม: <mark>ส่งคลิปพิณ แป๊บเดียวได้แท็บ</mark></li>
+          </ul>
+        </div>
+      </details>
+      <details>
+        <summary><span>"ฟีเจอร์เยอะ ดูโปร"</span></summary>
+        <div class="body">
+          <p class="say">ปุ่มเยอะทำให้มือใหม่หลง ไม่ได้ทำให้ดูโปร</p>
+          <p>หน้าของเพื่อนมีปุ่ม <span class="num bad">544</span> ปุ่ม หน้าแรกของเรามี <span class="num good">9</span> ปุ่ม มือใหม่ต้องการแค่ 3 ขั้น: ส่งเสียง → ได้แท็บ → ฝึกตาม</p>
+        </div>
+      </details>
+      <details>
+        <summary><span>"ทำ 6 ภาษาให้คนเข้าถึงเยอะ"</span></summary>
+        <div class="body">
+          <p class="say">ผู้ใช้กลุ่มแรกคือคนไทยในอีสาน ภาษาไทยภาษาเดียวก็พอสำหรับตอนนี้</p>
+          <p>ตัวเลือกภาษาซ้ำกัน 3 ชุด ชุดละ 6 ภาษา ทำให้หน้ารก และดันปุ่มหลักลงไปข้างล่าง</p>
+        </div>
+      </details>
+      <details>
+        <summary><span>"แบบของนายก็จืด"</span></summary>
+        <div class="body">
+          <p class="say">จริง เอาสีกับโลโก้ของนายมาใส่ได้เลย แต่จืดแก้ง่ายกว่าใช้ยาก</p>
+          <p>ผลทดสอบจะบอกเองว่าแบบไหนดีกว่า ถ้าแบบเราแพ้ เราก็ยอมรับ</p>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section aria-labelledby="g3">
+    <h2 id="g3">เรื่องความมั่นใจ</h2>
+    <div class="acc">
+      <details>
+        <summary><span>"มั่นใจ 100%"</span></summary>
+        <div class="body">
+          <p class="say">ลองกด Tab ไล่ทั้งหน้า แล้วบอกว่าตอนนี้อยู่ปุ่มไหน ใช้เวลาไม่ถึงนาที</p>
+          <ul>
+            <li>โค้ดปิดเส้นโฟกัสไว้ คนใช้คีย์บอร์ดมองไม่เห็นว่าอยู่ปุ่มไหน</li>
+            <li>มีปุ่ม <span class="num">21</span> ปุ่มที่ไม่มีชื่อ โปรแกรมอ่านจอเลยอ่านไม่ออก</li>
+            <li>ปุ่ม <span class="num">45</span> จาก <span class="num">116</span> ปุ่มเล็กกว่าปลายนิ้ว</li>
+          </ul>
+        </div>
+      </details>
+      <details>
+        <summary><span>"ศึกษามาแล้ว รู้หลัก UX"</span></summary>
+        <div class="body">
+          <p class="say">บอร์ดของนายเขียนกฎไว้ถูกแล้ว แต่หน้าแอปไม่ทำตาม</p>
+          <ul>
+            <li>บอร์ดเขียนว่า "ก่อนเพิ่มอะไร ให้ลองเอาออกก่อน" แต่แอปมี 544 ปุ่ม</li>
+            <li>บอร์ดเขียนว่า "Typography ชัด" แต่ใช้ 6 ฟอนต์</li>
+            <li>บอร์ดบอกพื้นส้มต้องใช้ตัวหนังสือดำ แต่ปุ่มหลักเป็นตัวขาวบนส้ม</li>
+          </ul>
+        </div>
+      </details>
+      <details>
+        <summary><span>"เป็นเรื่องรสนิยม"</span></summary>
+        <div class="body">
+          <p class="say">สีกับฟอนต์เป็นรสนิยม แต่หาปุ่มเจอไหมไม่ใช่</p>
+          <p>ตัวเลขทุกข้อในเอกสารนี้นับจากไฟล์จริง ใครนับก็ได้เท่ากัน</p>
+        </div>
+      </details>
+      <details>
+        <summary><span>"นายก็ไม่ใช่ดีไซเนอร์"</span></summary>
+        <div class="body">
+          <p class="say">ใช่ เลยไม่ให้ใครตัดสิน ให้ผู้ใช้ตัดสินจากการทดสอบ</p>
+          <p>ดูแผนใน "แผนทดสอบ UI แบบ A กับ B"</p>
+        </div>
+      </details>
+      <details>
+        <summary><span>"ทดสอบไม่แฟร์ เพราะแบบ B ยังไม่ต่อระบบ"</span></summary>
+        <div class="body">
+          <p class="say">เราวัดแค่ว่ากดถูกที่ไหม และหาเจอในกี่วินาที ทั้งสองแบบใช้วิธีเดียวกัน</p>
+          <p>ผู้ทดสอบไม่รู้ว่าแบบไหนของใคร และสลับลำดับกันทุกคน</p>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <footer>อ่านคู่กัน: "แผนทดสอบ UI แบบ A กับ B" และ "เช็กลิสต์ UI Melodify"</footer>
+</main>
+
+<script>
+// Open/close every accordion item, and remember ticked checklist boxes in this browser only.
+(function () {
+  const items = () => Array.from(document.querySelectorAll("details"));
+  document.querySelectorAll("[data-toggle-all]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const open = btn.dataset.toggleAll === "open";
+      items().forEach((d) => { d.open = open; });
+    });
+  });
+
+  const KEY = "melodify-ui-review:" + document.title;
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { saved = {}; }
+  document.querySelectorAll(".checks input[type=checkbox]").forEach((box) => {
+    if (saved[box.id]) box.checked = true;
+    box.addEventListener("change", () => {
+      saved[box.id] = box.checked;
+      try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) { /* storage blocked: ticks last for this visit only */ }
+    });
+  });
+})();
+</script>
+</body>
+</html>

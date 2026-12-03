@@ -17,6 +17,8 @@ export interface Note {
   bends: number[] | null;
   tag: "h" | "p" | "~" | null;
   legatoConf?: number | null;
+  pair?: boolean;
+  paired?: boolean;
 }
 
 function inferOnsets(onsets: Mat, frames: Mat): Float64Array {

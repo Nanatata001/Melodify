@@ -21,11 +21,24 @@ split between guitar and other), htdemucs_ft (4x slower, not better), averaging 
 sharper soft mask over the stems. Separation costs ~2 points on solo playing, so it stays opt-in.
 
 Demucs (torch) is an optional dependency: ``pip install -e ".[sep]"``.
+
+Optional backend ``roformer_guitar`` (``separator="roformer_guitar"`` / method ``roformer_guitar:guitar``):
+becruily's Mel-Band RoFormer guitar-vs-other model (stems ``guitar``, ``other``) run through the
+``audio-separator`` package (MIT, https://pypi.org/project/audio-separator/). EVALUATION ONLY: the weights
+(https://huggingface.co/becruily/mel-band-roformer-guitar, files ``becruily_guitar.ckpt`` +
+``config_guitar_becruily.yaml``, pinned to commit ``e9624f56``) carry NO license and NO model card
+(checked 2026-12-02: HF API ``tags`` has no ``license:*``, README absent), so redistribution or commercial
+use is not permitted until the author clarifies. It is never the default. Install without letting pip move
+torch: ``pip install --no-deps audio-separator`` plus ``beartype<0.19 ml_collections pydub
+rotary-embedding-torch<0.7``. Weights are fetched on first use into ``$MELODIFY_SEP_MODELS`` (default
+``~/.cache/melodify/audio-separator``).
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import os
 import subprocess
 import threading
 from functools import lru_cache
@@ -40,6 +53,15 @@ from .tools import find_ffmpeg
 DEFAULT_SEPARATOR = "htdemucs_6s:guitar+other"
 SEPARATORS = ["none", "htdemucs:other", DEFAULT_SEPARATOR]
 DEMUCS_SR = 44100
+
+ROFORMER_GUITAR = "roformer_guitar"
+ROFORMER_METHOD = f"{ROFORMER_GUITAR}:guitar"  # opt-in, evaluation-only weights (see module docstring)
+BACKENDS = ("htdemucs", ROFORMER_GUITAR)
+_ROFORMER_REVISION = "e9624f565871f933ac48b7b2af3fbadf763bf438"
+_ROFORMER_BASE_URL = f"https://huggingface.co/becruily/mel-band-roformer-guitar/resolve/{_ROFORMER_REVISION}"
+_ROFORMER_FILES = {"becruily_guitar.ckpt": 45142183, "config_guitar_becruily.yaml": 1411}  # name -> exact bytes
+_ROFORMER_DIM_T = 1101  # model default segment (about 11 s); OOM retry halves it
+_MIN_ROFORMER_DIM_T = 128
 
 
 def available() -> bool:
@@ -80,7 +102,7 @@ MIN_SEGMENT_S = 3.0
 
 
 def last_run_info() -> dict | None:
-    """Device/segment actually used by the most recent ``demucs_stems`` call on this thread (None before any)."""
+    """Device/segment actually used by the most recent ``demucs_stems``/``roformer_stems`` call on this thread (None before any)."""
     return getattr(_last, "info", None)
 
 
@@ -105,13 +127,135 @@ def _run_demucs(model, mix, device: str, segment: float | None, split: bool = Tr
                        segment=segment)[0]
 
 
-def demucs_stems(audio: np.ndarray, model_name: str, device: str = "cpu") -> dict[str, np.ndarray]:
+def roformer_available() -> bool:
+    try:
+        import audio_separator  # noqa: F401
+        import torch  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _roformer_model_dir() -> Path:
+    return Path(os.environ.get("MELODIFY_SEP_MODELS") or Path.home() / ".cache" / "melodify" / "audio-separator")
+
+
+def _ensure_roformer_files(model_dir: Path) -> tuple[Path, Path]:
+    """Download the pinned checkpoint + config if missing; verify size so a truncated file is never used."""
+    import urllib.request
+
+    model_dir.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for name, size in _ROFORMER_FILES.items():
+        dst = model_dir / name
+        if not dst.exists() or dst.stat().st_size != size:
+            tmp = dst.with_suffix(dst.suffix + ".part")
+            urllib.request.urlretrieve(f"{_ROFORMER_BASE_URL}/{name}", tmp)  # noqa: S310 - fixed https URL
+            if tmp.stat().st_size != size:
+                tmp.unlink(missing_ok=True)
+                raise RuntimeError(f"downloaded {name} has unexpected size; expected {size} bytes")
+            tmp.replace(dst)
+        paths.append(dst)
+    return paths[0], paths[1]
+
+
+@lru_cache(maxsize=4)
+def _roformer_separator(device: str, dim_t: int):
+    """audio-separator ``Separator`` with the guitar model loaded. The model is not in audio-separator's
+    catalogue, so its file lookup is pointed at our pinned local files."""
+    try:
+        from audio_separator.separator import Separator
+    except ImportError as exc:
+        raise RuntimeError(
+            "the roformer_guitar backend needs audio-separator: "
+            "pip install --no-deps audio-separator && pip install 'beartype<0.19' ml_collections pydub "
+            "'rotary-embedding-torch<0.7' (do not let pip change torch)") from exc
+    import logging
+
+    model_dir = _roformer_model_dir()
+    ckpt, config = _ensure_roformer_files(model_dir)
+    sep = Separator(model_file_dir=str(model_dir), log_level=logging.WARNING, output_dir=str(model_dir),
+                    mdxc_params={"segment_size": dim_t, "override_model_segment_size": True, "batch_size": 1,
+                                 "overlap": None, "pitch_shift": 0})
+    if device == "cpu":
+        sep.torch_device = sep.torch_device_cpu
+    sep.download_model_files = lambda _name: (ckpt.name, "MDXC", "becruily guitar", str(ckpt), str(config))
+    with _mask_estimator_expansion(1):
+        sep.load_model(ckpt.name)
+    return sep
+
+
+@contextlib.contextmanager
+def _mask_estimator_expansion(factor: int):
+    """audio-separator 0.49 builds MelBandRoformer's mask estimator without forwarding the config's
+    ``mlp_expansion_factor`` (always 4), but this checkpoint was trained with 1 and fails to load otherwise.
+    Patch the class for the duration of model construction only."""
+    from audio_separator.separator.uvr_lib_v5.roformer import mel_band_roformer as mbr
+
+    original = mbr.MaskEstimator
+
+    class _MaskEstimator(original):
+        def __init__(self, dim, dim_inputs, depth, mlp_expansion_factor=factor):
+            super().__init__(dim, dim_inputs, depth, mlp_expansion_factor)
+
+    mbr.MaskEstimator = _MaskEstimator
+    try:
+        yield
+    finally:
+        mbr.MaskEstimator = original
+
+
+def roformer_stems(audio: np.ndarray, device: str = "auto") -> dict[str, np.ndarray]:
+    """Separate a (2, n) 44.1 kHz mix with the guitar Mel-Band RoFormer. Returns {"guitar", "other"}: (2, n).
+
+    Same device policy as ``demucs_stems``: on CUDA out-of-memory retry with half the segment, then on CPU.
+    Evaluation only - see the module docstring for the weight license status.
+    """
+    import torch
+
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    attempts: list[tuple[str, int]] = [(device, _ROFORMER_DIM_T)]
+    if device != "cpu":
+        attempts += [(device, max(_MIN_ROFORMER_DIM_T, _ROFORMER_DIM_T // 2)), ("cpu", _ROFORMER_DIM_T)]
+    out = None
+    for i, (dev, dim_t) in enumerate(attempts):
+        try:
+            sep = _roformer_separator(dev, dim_t)
+            out = sep._separate_file(np.ascontiguousarray(audio.T), return_numpy=True)
+        except Exception as exc:  # noqa: BLE001 - only OOM is handled; everything else is re-raised
+            if i == len(attempts) - 1 or not _is_oom(exc):
+                raise
+            _roformer_separator.cache_clear()
+            _free_cuda()
+            continue
+        _last.info = {"device": dev, "segment": dim_t, "retries": i, "separator": ROFORMER_GUITAR}
+        break
+    stems = {str(k).lower(): np.asarray(v, dtype=np.float32).T for k, v in out.items()}
+    if "guitar" not in stems:
+        raise RuntimeError(f"roformer returned stems {sorted(stems)}, expected 'guitar'")
+    n = audio.shape[1]
+    stems = {k: v[:, :n] for k, v in stems.items()}
+    if "other" not in stems:
+        stems["other"] = audio - stems["guitar"]
+    return stems
+
+
+def demucs_stems(audio: np.ndarray, model_name: str, device: str = "cpu",
+                 separator: str = "htdemucs") -> dict[str, np.ndarray]:
     """Separate a (2, n) 44.1 kHz mix. Returns {stem: (2, n)}.
+
+    ``separator`` selects the backend: ``htdemucs`` (default, uses ``model_name``) or ``roformer_guitar``
+    (evaluation-only guitar RoFormer, ``model_name`` ignored, stems ``guitar``/``other``).
 
     ``device`` is ``cpu``, ``cuda`` or ``auto`` (cuda when available). On a CUDA out-of-memory error the run is
     retried once with half the segment length, then on CPU; other errors propagate. What was actually used is
     available from ``last_run_info()``.
     """
+    if separator == ROFORMER_GUITAR:
+        return roformer_stems(audio, device)
+    if separator != "htdemucs":
+        raise ValueError(f"unknown separator backend {separator!r}; one of {BACKENDS}")
     import torch
 
     if device == "auto":
@@ -163,7 +307,8 @@ def isolate(src: Path, cache_dir: Path, method: str = "none", start_s: float | N
         model_name, stems = method.split(":", 1)
         stem_file = cache_dir / f"{sha256_file(src)}{seg}_{model_name}.npz"  # all stems, mono 22.05 kHz
         if not stem_file.exists():
-            parts = demucs_stems(_decode_stereo(src, start_s, end_s), model_name, device)
+            backend = ROFORMER_GUITAR if model_name == ROFORMER_GUITAR else "htdemucs"
+            parts = demucs_stems(_decode_stereo(src, start_s, end_s), model_name, device, separator=backend)
             np.savez(stem_file, **{k: _to_mono22(v).astype(np.float32) for k, v in parts.items()})
         with np.load(stem_file) as z:
             missing = [s for s in stems.split("+") if s not in z.files]

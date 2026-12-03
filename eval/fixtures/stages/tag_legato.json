@@ -4,7 +4,7 @@
  "cases": [
   {
    "name": "agree_no_pluck",
-   "description": "h on 64->66 (conf boosted), gap kills 66->60, step 5 same string 64->69 is h",
+   "description": "h on 64->66 (conf 0.875 = 0.825 + 0.05 envelope boost), gap kills 66->60, step 5 same string 64->69 is h",
    "cfg": {},
    "profile": "phin",
    "lai": "yai",
@@ -50,7 +50,20 @@
    "inputs": {
     "flux_pluck_ms": [],
     "reattack_ms": [],
-    "onset_activation": []
+    "onset_activation": [
+     {
+      "pitch": 66,
+      "start_ms": 93,
+      "end_ms": 151,
+      "value": 0.15
+     },
+     {
+      "pitch": 69,
+      "start_ms": 3576,
+      "end_ms": 3634,
+      "value": 0.15
+     }
+    ]
    },
    "expected": [
     {
@@ -69,7 +82,7 @@
      "pitch": 66,
      "amp": 0.8,
      "tag": "h",
-     "legato_conf": 0.98,
+     "legato_conf": 0.875,
      "pair": false,
      "paired": false
     },
@@ -109,7 +122,7 @@
      "pitch": 69,
      "amp": 0.8,
      "tag": "h",
-     "legato_conf": 0.98,
+     "legato_conf": 0.875,
      "pair": false,
      "paired": false
     }
@@ -244,6 +257,14 @@
     "flux_pluck_ms": [],
     "reattack_ms": [
      116
+    ],
+    "onset_activation": [
+     {
+      "pitch": 66,
+      "start_ms": 93,
+      "end_ms": 151,
+      "value": 0.15
+     }
     ]
    },
    "expected": [
@@ -263,7 +284,7 @@
      "pitch": 66,
      "amp": 0.8,
      "tag": "h",
-     "legato_conf": 0.98,
+     "legato_conf": 0.825,
      "pair": false,
      "paired": false
     }

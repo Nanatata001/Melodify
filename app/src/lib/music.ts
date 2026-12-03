@@ -32,6 +32,10 @@ export type Note = {
   tagBy?: 'ai' | 'user';
   /** the player confirmed this out-of-scale pitch is intended; cleared when the pitch changes */
   scaleOk?: boolean;
+  /** player/instrument line (events.part); parts are fingered independently */
+  part?: number | null;
+  /** 'pair': one of two strings plucked together an octave apart (events.voice_role) */
+  voiceRole?: 'pair' | null;
 };
 
 export type Instrument = 'phin' | 'guitar';

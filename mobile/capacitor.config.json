@@ -1,0 +1,16 @@
+{
+  "appId": "com.example.melodify",
+  "appName": "Melodify",
+  "webDir": "../web/dist",
+  "server": {
+    "androidScheme": "https",
+    "allowNavigation": []
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "ios": {
+    "contentInset": "automatic"
+  }
+}

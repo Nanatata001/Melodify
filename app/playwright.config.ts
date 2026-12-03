@@ -1,5 +1,20 @@
 import { defineConfig, devices } from '@playwright/test';
 
+/**
+ * Responsive matrix: phones (portrait only — the app is portrait-locked), tablets in both
+ * orientations (Android 16 may ignore the lock on large screens), and desktop web.
+ */
+const RESPONSIVE_VIEWPORTS: { name: string; width: number; height: number; touch: boolean }[] = [
+  { name: 'phone-320x640', width: 320, height: 640, touch: true },
+  { name: 'phone-375x667', width: 375, height: 667, touch: true },
+  { name: 'phone-412x915', width: 412, height: 915, touch: true },
+  { name: 'tablet-768x1024', width: 768, height: 1024, touch: true },
+  { name: 'tablet-820x1180', width: 820, height: 1180, touch: true },
+  { name: 'tablet-1024x768', width: 1024, height: 768, touch: true },
+  { name: 'desktop-1280x800', width: 1280, height: 800, touch: false },
+  { name: 'desktop-1440x900', width: 1440, height: 900, touch: false },
+];
+
 export default defineConfig({
   testDir: './e2e',
   timeout: 60_000,
@@ -15,6 +30,7 @@ export default defineConfig({
   projects: [
     {
       name: 'android-mobile-web-viewport',
+      testMatch: /mobile-smoke\.spec\.ts/,
       use: {
         ...devices['Desktop Chrome'],
         viewport: { width: 412, height: 915 },
@@ -23,6 +39,16 @@ export default defineConfig({
         deviceScaleFactor: 2.625,
       },
     },
+    ...RESPONSIVE_VIEWPORTS.map((v) => ({
+      name: v.name,
+      testMatch: /responsive\.spec\.ts/,
+      use: {
+        ...devices['Desktop Chrome'],
+        viewport: { width: v.width, height: v.height },
+        isMobile: v.touch && v.width < 1024,
+        hasTouch: v.touch,
+      },
+    })),
   ],
   webServer: {
     command: 'npm run web -- --port 4181 --clear --offline',

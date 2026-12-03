@@ -1,0 +1,1233 @@
+{
+ "cases": [
+  {
+   "name": "phin single melody with h/p",
+   "instrument": "phin",
+   "tuning": "yai",
+   "notes": [
+    {
+     "midi": 64,
+     "tag": null,
+     "startMs": 0
+    },
+    {
+     "midi": 67,
+     "tag": "h",
+     "startMs": 400
+    },
+    {
+     "midi": 69,
+     "tag": "h",
+     "startMs": 800
+    },
+    {
+     "midi": 67,
+     "tag": "p",
+     "startMs": 1200
+    },
+    {
+     "midi": 64,
+     "tag": "p",
+     "startMs": 1600
+    },
+    {
+     "midi": 62,
+     "tag": null,
+     "startMs": 2000
+    },
+    {
+     "midi": 60,
+     "tag": null,
+     "startMs": 2400
+    },
+    {
+     "midi": 57,
+     "tag": null,
+     "startMs": 2800
+    }
+   ],
+   "expected": [
+    {
+     "string": 1,
+     "fret": 0
+    },
+    {
+     "string": 1,
+     "fret": 3
+    },
+    {
+     "string": 1,
+     "fret": 5
+    },
+    {
+     "string": 1,
+     "fret": 3
+    },
+    {
+     "string": 1,
+     "fret": 0
+    },
+    {
+     "string": 2,
+     "fret": 5
+    },
+    {
+     "string": 2,
+     "fret": 3
+    },
+    {
+     "string": 2,
+     "fret": 0
+    }
+   ]
+  },
+  {
+   "name": "phin simultaneous octave pair then melody",
+   "instrument": "phin",
+   "tuning": "yai",
+   "notes": [
+    {
+     "midi": 57,
+     "tag": null,
+     "startMs": 0
+    },
+    {
+     "midi": 69,
+     "tag": null,
+     "startMs": 10
+    },
+    {
+     "midi": 60,
+     "tag": null,
+     "startMs": 500
+    },
+    {
+     "midi": 72,
+     "tag": null,
+     "startMs": 505
+    },
+    {
+     "midi": 64,
+     "tag": null,
+     "startMs": 1000
+    },
+    {
+     "midi": 67,
+     "tag": null,
+     "startMs": 1500
+    }
+   ],
+   "expected": [
+    {
+     "string": 2,
+     "fret": 0
+    },
+    {
+     "string": 1,
+     "fret": 5
+    },
+    {
+     "string": 3,
+     "fret": 8
+    },
+    {
+     "string": 1,
+     "fret": 8
+    },
+    {
+     "string": 1,
+     "fret": 0
+    },
+    {
+     "string": 1,
+     "fret": 3
+    }
+   ]
+  },
+  {
+   "name": "phin three-note group",
+   "instrument": "phin",
+   "tuning": "yai",
+   "notes": [
+    {
+     "midi": 52,
+     "tag": null,
+     "startMs": 0
+    },
+    {
+     "midi": 57,
+     "tag": null,
+     "startMs": 5
+    },
+    {
+     "midi": 64,
+     "tag": null,
+     "startMs": 30
+    },
+    {
+     "midi": 67,
+     "tag": null,
+     "startMs": 600
+    }
+   ],
+   "expected": [
+    {
+     "string": 3,
+     "fret": 0
+    },
+    {
+     "string": 2,
+     "fret": 0
+    },
+    {
+     "string": 1,
+     "fret": 0
+    },
+    {
+     "string": 1,
+     "fret": 3
+    }
+   ]
+  },
+  {
+   "name": "phin high on the neck",
+   "instrument": "phin",
+   "tuning": "yai",
+   "notes": [
+    {
+     "midi": 65,
+     "tag": null,
+     "startMs": 0
+    },
+    {
+     "midi": 67,
+     "tag": null,
+     "startMs": 400
+    },
+    {
+     "midi": 70,
+     "tag": null,
+     "startMs": 800
+    },
+    {
+     "midi": 72,
+     "tag": null,
+     "startMs": 1200
+    },
+    {
+     "midi": 74,
+     "tag": null,
+     "startMs": 1600
+    },
+    {
+     "midi": 76,
+     "tag": null,
+     "startMs": 2000
+    }
+   ],
+   "expected": [
+    {
+     "string": 1,
+     "fret": 1
+    },
+    {
+     "string": 1,
+     "fret": 3
+    },
+    {
+     "string": 1,
+     "fret": 6
+    },
+    {
+     "string": 1,
+     "fret": 8
+    },
+    {
+     "string": 1,
+     "fret": 10
+    },
+    {
+     "string": 1,
+     "fret": 12
+    }
+   ]
+  },
+  {
+   "name": "phin noi h/p run",
+   "instrument": "phin",
+   "tuning": "noi",
+   "notes": [
+    {
+     "midi": 62,
+     "tag": null,
+     "startMs": 0
+    },
+    {
+     "midi": 65,
+     "tag": "h",
+     "startMs": 300
+    },
+    {
+     "midi": 67,
+     "tag": "h",
+     "startMs": 600
+    },
+    {
+     "midi": 65,
+     "tag": "p",
+     "startMs": 900
+    },
+    {
+     "midi": 62,
+     "tag": "p",
+     "startMs": 1200
+    },
+    {
+     "midi": 58,
+     "tag": null,
+     "startMs": 1500
+    }
+   ],
+   "expected": [
+    {
+     "string": 1,
+     "fret": 0
+    },
+    {
+     "string": 1,
+     "fret": 3
+    },
+    {
+     "string": 1,
+     "fret": 5
+    },
+    {
+     "string": 1,
+     "fret": 3
+    },
+    {
+     "string": 1,
+     "fret": 0
+    },
+    {
+     "string": 2,
+     "fret": 3
+    }
+   ]
+  },
+  {
+   "name": "phin two parts fingered independently",
+   "instrument": "phin",
+   "tuning": "yai",
+   "notes": [
+    {
+     "midi": 69,
+     "tag": null,
+     "startMs": 0,
+     "part": 0
+    },
+    {
+     "midi": 69,
+     "tag": null,
+     "startMs": 0,
+     "part": 1
+    },
+    {
+     "midi": 72,
+     "tag": null,
+     "startMs": 400,
+     "part": 0
+    },
+    {
+     "midi": 64,
+     "tag": null,
+     "startMs": 400,
+     "part": 1
+    }
+   ],
+   "expected": [
+    {
+     "string": 1,
+     "fret": 5
+    },
+    {
+     "string": 1,
+     "fret": 5
+    },
+    {
+     "string": 1,
+     "fret": 8
+    },
+    {
+     "string": 1,
+     "fret": 0
+    }
+   ]
+  },
+  {
+   "name": "guitar open E chord",
+   "instrument": "guitar",
+   "tuning": "standard",
+   "notes": [
+    {
+     "midi": 40,
+     "tag": null,
+     "startMs": 0
+    },
+    {
+     "midi": 47,
+     "tag": null,
+     "startMs": 5
+    },
+    {
+     "midi": 52,
+     "tag": null,
+     "startMs": 10
+    },
+    {
+     "midi": 56,
+     "tag": null,
+     "startMs": 15
+    },
+    {
+     "midi": 59,
+     "tag": null,
+     "startMs": 20
+    },
+    {
+     "midi": 64,
+     "tag": null,
+     "startMs": 25
+    },
+    {
+     "midi": 64,
+     "tag": null,
+     "startMs": 600
+    }
+   ],
+   "expected": [
+    {
+     "string": 6,
+     "fret": 0
+    },
+    {
+     "string": 5,
+     "fret": 2
+    },
+    {
+     "string": 4,
+     "fret": 2
+    },
+    {
+     "string": 3,
+     "fret": 1
+    },
+    {
+     "string": 2,
+     "fret": 0
+    },
+    {
+     "string": 1,
+     "fret": 0
+    },
+    {
+     "string": 1,
+     "fret": 0
+    }
+   ]
+  },
+  {
+   "name": "guitar melody with h/p",
+   "instrument": "guitar",
+   "tuning": "standard",
+   "notes": [
+    {
+     "midi": 64,
+     "tag": null,
+     "startMs": 0
+    },
+    {
+     "midi": 67,
+     "tag": "h",
+     "startMs": 400
+    },
+    {
+     "midi": 69,
+     "tag": "h",
+     "startMs": 800
+    },
+    {
+     "midi": 67,
+     "tag": "p",
+     "startMs": 1200
+    },
+    {
+     "midi": 64,
+     "tag": null,
+     "startMs": 1600
+    },
+    {
+     "midi": 62,
+     "tag": null,
+     "startMs": 2000
+    },
+    {
+     "midi": 59,
+     "tag": null,
+     "startMs": 2400
+    },
+    {
+     "midi": 55,
+     "tag": null,
+     "startMs": 2800
+    }
+   ],
+   "expected": [
+    {
+     "string": 1,
+     "fret": 0
+    },
+    {
+     "string": 1,
+     "fret": 3
+    },
+    {
+     "string": 1,
+     "fret": 5
+    },
+    {
+     "string": 1,
+     "fret": 3
+    },
+    {
+     "string": 1,
+     "fret": 0
+    },
+    {
+     "string": 2,
+     "fret": 3
+    },
+    {
+     "string": 2,
+     "fret": 0
+    },
+    {
+     "string": 3,
+     "fret": 0
+    }
+   ]
+  },
+  {
+   "name": "guitar capo 2 chord",
+   "instrument": "guitar",
+   "tuning": "standard",
+   "capo": 2,
+   "notes": [
+    {
+     "midi": 57,
+     "tag": null,
+     "startMs": 0
+    },
+    {
+     "midi": 62,
+     "tag": null,
+     "startMs": 0
+    },
+    {
+     "midi": 66,
+     "tag": null,
+     "startMs": 0
+    },
+    {
+     "midi": 69,
+     "tag": null,
+     "startMs": 0
+    },
+    {
+     "midi": 69,
+     "tag": null,
+     "startMs": 500
+    }
+   ],
+   "expected": [
+    {
+     "string": 3,
+     "fret": 0
+    },
+    {
+     "string": 4,
+     "fret": 10
+    },
+    {
+     "string": 1,
+     "fret": 0
+    },
+    {
+     "string": 2,
+     "fret": 8
+    },
+    {
+     "string": 1,
+     "fret": 3
+    }
+   ]
+  },
+  {
+   "name": "phin random 40 notes",
+   "instrument": "phin",
+   "tuning": "yai",
+   "notes": [
+    {
+     "midi": 62,
+     "tag": null,
+     "startMs": 0
+    },
+    {
+     "midi": 56,
+     "tag": null,
+     "startMs": 130
+    },
+    {
+     "midi": 64,
+     "tag": null,
+     "startMs": 260
+    },
+    {
+     "midi": 72,
+     "tag": null,
+     "startMs": 390
+    },
+    {
+     "midi": 53,
+     "tag": null,
+     "startMs": 520
+    },
+    {
+     "midi": 54,
+     "tag": null,
+     "startMs": 650
+    },
+    {
+     "midi": 78,
+     "tag": null,
+     "startMs": 780
+    },
+    {
+     "midi": 69,
+     "tag": null,
+     "startMs": 910
+    },
+    {
+     "midi": 55,
+     "tag": null,
+     "startMs": 1040
+    },
+    {
+     "midi": 63,
+     "tag": null,
+     "startMs": 1170
+    },
+    {
+     "midi": 70,
+     "tag": null,
+     "startMs": 1300
+    },
+    {
+     "midi": 53,
+     "tag": null,
+     "startMs": 1430
+    },
+    {
+     "midi": 68,
+     "tag": null,
+     "startMs": 1560
+    },
+    {
+     "midi": 58,
+     "tag": null,
+     "startMs": 1690
+    },
+    {
+     "midi": 53,
+     "tag": null,
+     "startMs": 1820
+    },
+    {
+     "midi": 54,
+     "tag": null,
+     "startMs": 1950
+    },
+    {
+     "midi": 65,
+     "tag": null,
+     "startMs": 2080
+    },
+    {
+     "midi": 65,
+     "tag": null,
+     "startMs": 2210
+    },
+    {
+     "midi": 54,
+     "tag": null,
+     "startMs": 2340
+    },
+    {
+     "midi": 59,
+     "tag": null,
+     "startMs": 2470
+    },
+    {
+     "midi": 54,
+     "tag": null,
+     "startMs": 2600
+    },
+    {
+     "midi": 69,
+     "tag": null,
+     "startMs": 2730
+    },
+    {
+     "midi": 65,
+     "tag": null,
+     "startMs": 2860
+    },
+    {
+     "midi": 53,
+     "tag": null,
+     "startMs": 2990
+    },
+    {
+     "midi": 78,
+     "tag": null,
+     "startMs": 3120
+    },
+    {
+     "midi": 70,
+     "tag": null,
+     "startMs": 3250
+    },
+    {
+     "midi": 55,
+     "tag": null,
+     "startMs": 3380
+    },
+    {
+     "midi": 59,
+     "tag": null,
+     "startMs": 3510
+    },
+    {
+     "midi": 72,
+     "tag": null,
+     "startMs": 3640
+    },
+    {
+     "midi": 72,
+     "tag": null,
+     "startMs": 3770
+    },
+    {
+     "midi": 70,
+     "tag": null,
+     "startMs": 3900
+    },
+    {
+     "midi": 53,
+     "tag": null,
+     "startMs": 4030
+    },
+    {
+     "midi": 70,
+     "tag": null,
+     "startMs": 4160
+    },
+    {
+     "midi": 70,
+     "tag": null,
+     "startMs": 4290
+    },
+    {
+     "midi": 64,
+     "tag": null,
+     "startMs": 4420
+    },
+    {
+     "midi": 53,
+     "tag": null,
+     "startMs": 4550
+    },
+    {
+     "midi": 59,
+     "tag": null,
+     "startMs": 4680
+    },
+    {
+     "midi": 53,
+     "tag": null,
+     "startMs": 4810
+    },
+    {
+     "midi": 69,
+     "tag": null,
+     "startMs": 4940
+    },
+    {
+     "midi": 79,
+     "tag": null,
+     "startMs": 5070
+    }
+   ],
+   "expected": [
+    {
+     "string": 2,
+     "fret": 5
+    },
+    {
+     "string": 3,
+     "fret": 4
+    },
+    {
+     "string": 1,
+     "fret": 0
+    },
+    {
+     "string": 1,
+     "fret": 8
+    },
+    {
+     "string": 3,
+     "fret": 1
+    },
+    {
+     "string": 3,
+     "fret": 2
+    },
+    {
+     "string": 1,
+     "fret": 14
+    },
+    {
+     "string": 1,
+     "fret": 5
+    },
+    {
+     "string": 3,
+     "fret": 3
+    },
+    {
+     "string": 2,
+     "fret": 6
+    },
+    {
+     "string": 1,
+     "fret": 6
+    },
+    {
+     "string": 3,
+     "fret": 1
+    },
+    {
+     "string": 1,
+     "fret": 4
+    },
+    {
+     "string": 2,
+     "fret": 1
+    },
+    {
+     "string": 3,
+     "fret": 1
+    },
+    {
+     "string": 3,
+     "fret": 2
+    },
+    {
+     "string": 1,
+     "fret": 1
+    },
+    {
+     "string": 1,
+     "fret": 1
+    },
+    {
+     "string": 3,
+     "fret": 2
+    },
+    {
+     "string": 2,
+     "fret": 2
+    },
+    {
+     "string": 3,
+     "fret": 2
+    },
+    {
+     "string": 1,
+     "fret": 5
+    },
+    {
+     "string": 1,
+     "fret": 1
+    },
+    {
+     "string": 3,
+     "fret": 1
+    },
+    {
+     "string": 1,
+     "fret": 14
+    },
+    {
+     "string": 1,
+     "fret": 6
+    },
+    {
+     "string": 3,
+     "fret": 3
+    },
+    {
+     "string": 2,
+     "fret": 2
+    },
+    {
+     "string": 1,
+     "fret": 8
+    },
+    {
+     "string": 1,
+     "fret": 8
+    },
+    {
+     "string": 1,
+     "fret": 6
+    },
+    {
+     "string": 3,
+     "fret": 1
+    },
+    {
+     "string": 1,
+     "fret": 6
+    },
+    {
+     "string": 1,
+     "fret": 6
+    },
+    {
+     "string": 1,
+     "fret": 0
+    },
+    {
+     "string": 3,
+     "fret": 1
+    },
+    {
+     "string": 2,
+     "fret": 2
+    },
+    {
+     "string": 3,
+     "fret": 1
+    },
+    {
+     "string": 1,
+     "fret": 5
+    },
+    {
+     "string": 1,
+     "fret": 15
+    }
+   ]
+  },
+  {
+   "name": "phin random mix with pairs",
+   "instrument": "phin",
+   "tuning": "yai",
+   "notes": [
+    {
+     "midi": 56,
+     "tag": "p",
+     "startMs": 0
+    },
+    {
+     "midi": 61,
+     "tag": "h",
+     "startMs": 300
+    },
+    {
+     "midi": 65,
+     "tag": "h",
+     "startMs": 600
+    },
+    {
+     "midi": 56,
+     "tag": null,
+     "startMs": 900
+    },
+    {
+     "midi": 68,
+     "tag": null,
+     "startMs": 907
+    },
+    {
+     "midi": 69,
+     "tag": "p",
+     "startMs": 1200
+    },
+    {
+     "midi": 55,
+     "tag": null,
+     "startMs": 1500
+    },
+    {
+     "midi": 70,
+     "tag": "p",
+     "startMs": 1800
+    },
+    {
+     "midi": 61,
+     "tag": "h",
+     "startMs": 2100
+    },
+    {
+     "midi": 69,
+     "tag": "h",
+     "startMs": 2400
+    },
+    {
+     "midi": 73,
+     "tag": null,
+     "startMs": 2700
+    },
+    {
+     "midi": 57,
+     "tag": null,
+     "startMs": 3000
+    },
+    {
+     "midi": 69,
+     "tag": null,
+     "startMs": 3013
+    },
+    {
+     "midi": 55,
+     "tag": null,
+     "startMs": 3300
+    },
+    {
+     "midi": 67,
+     "tag": null,
+     "startMs": 3310
+    },
+    {
+     "midi": 70,
+     "tag": null,
+     "startMs": 3600
+    },
+    {
+     "midi": 82,
+     "tag": null,
+     "startMs": 3615
+    },
+    {
+     "midi": 70,
+     "tag": "p",
+     "startMs": 3900
+    },
+    {
+     "midi": 72,
+     "tag": null,
+     "startMs": 4200
+    },
+    {
+     "midi": 84,
+     "tag": null,
+     "startMs": 4217
+    },
+    {
+     "midi": 58,
+     "tag": "h",
+     "startMs": 4500
+    },
+    {
+     "midi": 63,
+     "tag": null,
+     "startMs": 4800
+    },
+    {
+     "midi": 75,
+     "tag": null,
+     "startMs": 4811
+    },
+    {
+     "midi": 55,
+     "tag": "p",
+     "startMs": 5100
+    },
+    {
+     "midi": 69,
+     "tag": null,
+     "startMs": 5400
+    },
+    {
+     "midi": 74,
+     "tag": "h",
+     "startMs": 5700
+    },
+    {
+     "midi": 54,
+     "tag": "p",
+     "startMs": 6000
+    },
+    {
+     "midi": 70,
+     "tag": null,
+     "startMs": 6300
+    },
+    {
+     "midi": 82,
+     "tag": null,
+     "startMs": 6323
+    },
+    {
+     "midi": 53,
+     "tag": "p",
+     "startMs": 6600
+    },
+    {
+     "midi": 71,
+     "tag": "p",
+     "startMs": 6900
+    },
+    {
+     "midi": 58,
+     "tag": "h",
+     "startMs": 7200
+    }
+   ],
+   "expected": [
+    {
+     "string": 3,
+     "fret": 4
+    },
+    {
+     "string": 3,
+     "fret": 9
+    },
+    {
+     "string": 3,
+     "fret": 13
+    },
+    {
+     "string": 3,
+     "fret": 4
+    },
+    {
+     "string": 1,
+     "fret": 4
+    },
+    {
+     "string": 1,
+     "fret": 5
+    },
+    {
+     "string": 3,
+     "fret": 3
+    },
+    {
+     "string": 2,
+     "fret": 13
+    },
+    {
+     "string": 2,
+     "fret": 4
+    },
+    {
+     "string": 2,
+     "fret": 12
+    },
+    {
+     "string": 1,
+     "fret": 9
+    },
+    {
+     "string": 2,
+     "fret": 0
+    },
+    {
+     "string": 1,
+     "fret": 5
+    },
+    {
+     "string": 3,
+     "fret": 3
+    },
+    {
+     "string": 1,
+     "fret": 3
+    },
+    {
+     "string": 1,
+     "fret": 6
+    },
+    null,
+    {
+     "string": 1,
+     "fret": 6
+    },
+    {
+     "string": 2,
+     "fret": 15
+    },
+    null,
+    {
+     "string": 2,
+     "fret": 1
+    },
+    {
+     "string": 3,
+     "fret": 11
+    },
+    {
+     "string": 1,
+     "fret": 11
+    },
+    {
+     "string": 3,
+     "fret": 3
+    },
+    {
+     "string": 1,
+     "fret": 5
+    },
+    {
+     "string": 1,
+     "fret": 10
+    },
+    {
+     "string": 3,
+     "fret": 2
+    },
+    {
+     "string": 1,
+     "fret": 6
+    },
+    null,
+    {
+     "string": 3,
+     "fret": 1
+    },
+    {
+     "string": 2,
+     "fret": 14
+    },
+    {
+     "string": 2,
+     "fret": 1
+    }
+   ]
+  }
+ ]
+}

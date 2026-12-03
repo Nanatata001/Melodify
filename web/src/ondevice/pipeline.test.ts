@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attackTimes, DEFAULT_CONFIG, refineOnsets, resolveProfile, sameString, tagLegato } from "./pipeline";
+import { attackTimes, DEFAULT_CONFIG, reattackFrames, refineOnsets, resolveProfile, sameString, tagLegato } from "./pipeline";
 import type { Note } from "./notes";
 
 const note = (start: number, end: number, pitch: number): Note => ({ start, end, pitch, amp: 0.8, bends: null, tag: null });
@@ -23,6 +23,17 @@ describe("same-string legato (pipeline.same_string / tag_legato)", () => {
     const high = [note(0, 10, 81), note(10, 20, 83)];
     tagLegato(high, [], DEFAULT_CONFIG, null, phin.strings, phin.maxFret);
     expect(high[1].tag).toBeNull();
+  });
+  it("does not infer legato across an octave-paired melody note", () => {
+    const notes = [note(0, 10, 64), { ...note(10, 20, 66), paired: true }, note(20, 30, 68)];
+    tagLegato(notes, [], DEFAULT_CONFIG, null, phin.strings, phin.maxFret, []);
+    expect(notes.map((n) => n.tag)).toEqual([null, null, null]);
+  });
+  it("finds the same broadband reattacks as the Python worker", () => {
+    const sr = 22050, y = new Float32Array(8192);
+    for (let i = 0; i < 1024; i++) y[3072 + i] = 0.25 * Math.sin(2 * Math.PI * 440 * i / sr);
+    const times = Float64Array.from({ length: 33 }, (_, i) => i * 256 / sr);
+    expect(reattackFrames(y, times, sr, 2)).toEqual([9, 10, 11, 12, 13, 14]);
   });
 });
 

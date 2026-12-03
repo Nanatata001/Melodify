@@ -5,10 +5,11 @@
 import type { PitchContourEvent, TranscriptionResult } from "../events";
 import { noteNameToMidi } from "../notemapper/pitch";
 import { PROFILES } from "../notemapper/profile";
-import { resample, type Mat } from "./dsp";
+import { resample, stftMag, type Mat } from "./dsp";
 import { beatTempo, fluxOnsetsWithEnv } from "./librosa";
 import { frameTimes, runBasicPitch, SR, type ModelOutput, type ModelRunner } from "./model";
 import { MIDI_OFFSET, outputToNotes, pitchBends, type Note } from "./notes";
+import { legatoFeatures, predictLegato, validateLegatoModel, type LegatoModel } from "./legato-model";
 
 const FPS = SR / 256;
 const CONTOUR_BIAS_CENTS = 33.3;
@@ -41,6 +42,23 @@ export const DEFAULT_CONFIG = {
   legato_window_ms: 40,
   legato_gap_ms: 40,
   model_onset_thresh: 0.3,
+  legato_envelope: true,
+  legato_hfc: false,
+  legato_hfc_db: 3,
+  legato_model: false,
+  reattack_db: 2,
+  legato_max_step_same_string: 5,
+  protect_trills: true,
+  trill_min_note_ms: 60,
+  octave_pairs: false,
+  pair_min_amp_ratio: 0.6,
+  pair_min_frame: 0.3,
+  pair_harmonic_check: true,
+  pair_salience_ms: 70,
+  pair_low_salience_ratio: 0.5,
+  pair_high_salience_ratio: 0.5,
+  pair_min_onset: 0.5,
+  pair_max_onset_ms: 30,
   legato_same_string: true,
   onset_refine: true,
   onset_refine_ms: 40,
@@ -126,20 +144,21 @@ function foldRange(notes: Note[], lo: number, hi: number): Note[] {
   });
 }
 
-function droneFilter(notes: Note[], drone: Set<number>, cfg: PipelineConfig): Note[] {
+export function droneFilter(notes: Note[], drone: Set<number>, cfg: PipelineConfig, onset: Mat | null = null): Note[] {
   if (!drone.size) return notes;
   const together = (cfg.drone_together_ms / 1000) * FPS;
   const long = (cfg.drone_long_ms / 1000) * FPS;
   const starts = notes.filter((n) => !drone.has(n.pitch)).map((n) => n.start);
   return notes.filter((n) => {
-    if (!drone.has(n.pitch) || !starts.length) return true;
+    if (!drone.has(n.pitch) || n.pair || n.paired || !starts.length) return true;
+    if (cfg.octave_pairs && modelOnsetStrength(n, onset) >= 0.5 && notes.some((m) => m !== n && Math.abs(m.pitch - n.pitch) === 12 && Math.abs(m.start - n.start) <= together)) return true;
     const near = Math.min(...starts.map((s) => Math.abs(s - n.start))) <= together;
     const inside = starts.filter((s) => s > n.start && s < n.end).length;
     return !(near || (n.end - n.start > long && inside >= 1));
   });
 }
 
-function melodyLine(notes: Note[], scale: Set<number> | null, cfg: PipelineConfig): Note[] {
+export function melodyLine(notes: Note[], scale: Set<number> | null, cfg: PipelineConfig, frames: Mat | null = null, prof: Resolved | null = null, onset: Mat | null = null): Note[] {
   if (!notes.length) return notes;
   const win = (cfg.cluster_ms / 1000) * FPS;
   const groups: Note[][] = [];
@@ -187,15 +206,58 @@ function melodyLine(notes: Note[], scale: Set<number> | null, cfg: PipelineConfi
     const b = chosen[i + 1];
     if (b.start > a.start) a.end = Math.min(a.end, b.start);
   }
-  return chosen;
+  if (!cfg.octave_pairs) return chosen;
+  const result: Note[] = [];
+  chosen.forEach((n, i) => {
+    result.push(n);
+    const partner = octavePartner(n, groups[i], cfg, frames, prof, onset);
+    if (!partner) return;
+    partner.start = n.start;
+    if (i + 1 < chosen.length && chosen[i + 1].start > partner.start) partner.end = Math.min(partner.end, chosen[i + 1].start);
+    partner.end = Math.max(partner.end, partner.start + 1);
+    partner.pair = true;
+    n.paired = true;
+    result.push(partner);
+  });
+  return result;
 }
 
-function octaveFix(notes: Note[], frames: Mat, lo: number, cfg: PipelineConfig): Note[] {
-  notes.forEach((n, i) => {
+function octavePartner(n: Note, group: Note[], cfg: PipelineConfig, frames: Mat | null, prof: Resolved | null, onset: Mat | null): Note | null {
+  let best: Note | null = null;
+  const salience = (note: Note, start: number, end: number) => {
+    const b = note.pitch - MIDI_OFFSET;
+    if (!frames) return note.amp;
+    if (b < 0 || b >= frames.cols || start >= frames.rows) return 0;
+    return colMean(frames, start, Math.min(end, frames.rows), b);
+  };
+  for (const m of group) {
+    if (m === n || Math.abs(m.pitch - n.pitch) !== 12 || m.amp < cfg.pair_min_amp_ratio * n.amp ||
+        salience(m, m.start, Math.max(m.end, m.start + 1)) < cfg.pair_min_frame) continue;
+    if (prof) {
+      const canPlay = prof.strings.some((a, i) => prof.strings.some((b, j) => i !== j && a <= n.pitch && n.pitch <= a + prof.maxFret && b <= m.pitch && m.pitch <= b + prof.maxFret));
+      if (!canPlay || (prof.dronePitches.has(m.pitch) && (!onset || modelOnsetStrength(m, onset) < 0.5))) continue;
+    }
+    if (cfg.pair_harmonic_check) {
+      if (Math.abs(m.start - n.start) > cfg.pair_max_onset_ms / 1000 * FPS) continue;
+      const lo = n.pitch < m.pitch ? n : m, hi = lo === n ? m : n;
+      const end = n.start + Math.max(1, Math.round(cfg.pair_salience_ms / 1000 * FPS));
+      const low = salience(lo, n.start, end), high = salience(hi, n.start, end);
+      if (low < cfg.pair_low_salience_ratio * high) continue;
+      if (m === hi && (high < cfg.pair_high_salience_ratio * low || (onset && modelOnsetStrength(m, onset) < cfg.pair_min_onset))) continue;
+    }
+    if (!best || m.amp > best.amp) best = m;
+  }
+  return best;
+}
+
+export function octaveFix(notes: Note[], frames: Mat, lo: number, cfg: PipelineConfig): Note[] {
+  const melodic = notes.filter((n) => !n.pair);
+  melodic.forEach((n, i) => {
+    if (n.paired) return;
     const b = n.pitch - MIDI_OFFSET;
     const below = b - 12;
     if (below < 0 || n.pitch - 12 < lo) return;
-    const neigh = [notes[i - 1], notes[i + 1]].filter(Boolean).map((m) => m.pitch);
+    const neigh = [melodic[i - 1], melodic[i + 1]].filter(Boolean).map((m) => m.pitch);
     if (!neigh.length || Math.min(...neigh.map((p) => n.pitch - p)) < 9) return;
     const end = Math.max(n.end, n.start + 1);
     if (colMean(frames, n.start, end, below) >= cfg.octave_ratio * colMean(frames, n.start, end, b)) n.pitch -= 12;
@@ -225,7 +287,7 @@ const round3 = (x: number) => Math.round(x * 1000) / 1000;
 
 const plucked = (frame: number, onsets: number[], win: number) => onsets.some((o) => Math.abs(o - frame) <= win);
 
-function mergeVibrato(notes: Note[], onsets: number[], cfg: PipelineConfig): Note[] {
+export function mergeVibrato(notes: Note[], onsets: number[], cfg: PipelineConfig): Note[] {
   const maxLen = (cfg.vibrato_max_ms / 1000) * FPS;
   const win = (cfg.legato_window_ms / 1000) * FPS;
   const out: Note[] = [];
@@ -234,7 +296,9 @@ function mergeVibrato(notes: Note[], onsets: number[], cfg: PipelineConfig): Not
     const run = [notes[i]];
     let j = i + 1;
     while (
+      !notes[i].pair && !notes[i].paired &&
       j < notes.length &&
+      !notes[j].pair && !notes[j].paired &&
       Math.abs(notes[j].pitch - run[0].pitch) <= 1 &&
       notes[j].pitch !== run[run.length - 1].pitch &&
       run[run.length - 1].end - run[run.length - 1].start <= maxLen &&
@@ -243,7 +307,10 @@ function mergeVibrato(notes: Note[], onsets: number[], cfg: PipelineConfig): Not
       run.push(notes[j]);
       j++;
     }
-    if (run.length >= 3) {
+    const pitches = new Set(run.map((n) => n.pitch));
+    const trill = pitches.size === 2 && Math.abs(run[0].pitch - run[1].pitch) <= 2 &&
+      run.every((n, k) => (k < 2 || n.pitch === run[k - 2].pitch) && n.end - n.start >= (cfg.trill_min_note_ms / 1000) * FPS);
+    if (run.length >= 3 && !(cfg.protect_trills && trill)) {
       const counts = new Map<number, number>();
       for (const r of run) counts.set(r.pitch, (counts.get(r.pitch) ?? 0) + (r.end - r.start));
       let pitch = run[0].pitch;
@@ -255,7 +322,7 @@ function mergeVibrato(notes: Note[], onsets: number[], cfg: PipelineConfig): Not
     i = j;
   }
   for (const n of out) {
-    if (n.tag === null && n.bends && n.bends.length > 20) {
+    if (n.tag === null && !n.pair && n.bends && n.bends.length > 20) {
       const mean = n.bends.reduce((a, b) => a + b, 0) / n.bends.length;
       const std = Math.sqrt(n.bends.reduce((a, b) => a + (b - mean) ** 2, 0) / n.bends.length);
       if (std >= 1 && Math.max(...n.bends.map(Math.abs)) <= 3) {
@@ -292,25 +359,126 @@ export function tagLegato(
   onset: Mat | null,
   strings: number[] | null = null,
   maxFret: number | null = null,
+  reattack: number[] | null = null,
+  hfc: Float64Array | null = null,
+  times: Float64Array | null = null,
+  sr = SR,
 ): Note[] {
   const win = (cfg.legato_window_ms / 1000) * FPS;
   const gap = (cfg.legato_gap_ms / 1000) * FPS;
-  for (let i = 0; i + 1 < notes.length; i++) {
-    const a = notes[i];
-    const b = notes[i + 1];
-    if (b.tag || b.pitch === a.pitch || Math.abs(b.pitch - a.pitch) > 4) continue;
-    if (strings && strings.length && maxFret !== null && !sameString(a.pitch, b.pitch, strings, maxFret)) continue;
-    if (b.start - a.end > gap || plucked(b.start, onsets, win)) continue;
+  const useEnv = cfg.legato_envelope && reattack !== null;
+  const hfcMax = hfc ? maxEnergy(hfc) : 0;
+  const melodic = notes.filter((n) => !n.pair);
+  for (let i = 0; i + 1 < melodic.length; i++) {
+    const a = melodic[i];
+    const b = melodic[i + 1];
+    const oneString = !!strings?.length && maxFret !== null && sameString(a.pitch, b.pitch, strings, maxFret);
+    const step = Math.abs(b.pitch - a.pitch);
+    if (b.tag || b.pitch === a.pitch || a.paired || b.paired || (strings?.length && maxFret !== null && !oneString) ||
+        (step > 4 && !(oneString && step <= cfg.legato_max_step_same_string))) continue;
+    if (b.start - a.end > gap) continue;
+    if (cfg.legato_hfc && hfc && times && hfcHit(hfc, times, b.start, sr, cfg.legato_hfc_db, win / 2, hfcMax)) continue;
+    const fluxHit = plucked(b.start, onsets, win);
+    const envHit = useEnv && plucked(b.start, reattack, win / 2);
+    if (fluxHit && (envHit || !useEnv)) continue;
     const val = modelOnsetStrength(b, onset);
-    if (val < cfg.model_onset_thresh) {
+    if (useEnv && fluxHit !== envHit) {
+      if (val < cfg.model_onset_thresh) {
+        b.tag = b.pitch > a.pitch ? "h" : "p";
+        b.legatoConf = 0.35;
+      }
+    } else if (val < cfg.model_onset_thresh) {
       b.tag = b.pitch > a.pitch ? "h" : "p";
-      b.legatoConf = round3(Math.max(0.6, Math.min(0.98, 1 - 0.35 * (val / Math.max(cfg.model_onset_thresh, 0.01)))));
+      const conf = Math.max(0.6, Math.min(0.98, 1 - 0.35 * (val / Math.max(cfg.model_onset_thresh, 0.01))));
+      b.legatoConf = round3(useEnv ? Math.min(0.98, conf + 0.05) : conf);
     } else if (onset && Math.abs(b.pitch - a.pitch) <= 3 && val < cfg.model_onset_thresh * 1.4) {
       b.tag = b.pitch > a.pitch ? "h" : "p";
       b.legatoConf = 0.35;
     }
   }
   return notes;
+}
+
+/** High-frequency (2–8 kHz) energy per centered STFT frame. */
+export function hfcEnergy(y: Float32Array, sr: number): Float64Array {
+  const power = stftMag(y, 1024, 256, 2);
+  const out = new Float64Array(power.rows);
+  for (let r = 0; r < power.rows; r++) for (let c = 0; c < power.cols; c++) {
+    const hz = c * sr / 1024;
+    if (hz >= 2000 && hz <= 8000) out[r] += power.data[r * power.cols + c];
+  }
+  return out;
+}
+
+function maxEnergy(band: Float64Array): number {
+  let max = 0;
+  for (const x of band) max = Math.max(max, x);
+  return max;
+}
+
+export function hfcHit(band: Float64Array, times: Float64Array, frame: number, sr: number, db: number, reach: number, max = maxEnergy(band)): boolean {
+  const eps = 1e-8 * max + 1e-20, n = Math.max(1, Math.round(.03 * sr / 256));
+  const lo = Math.max(0, Math.floor(frame - reach)), hi = Math.min(times.length - 1, Math.ceil(frame + reach));
+  for (let k = lo; k <= hi; k++) {
+    const f = Math.round(times[k] * sr / 256);
+    if (f < 1 || f >= band.length) continue;
+    let before = 0, after = 0;
+    const a = Math.max(0, f - n), b = Math.min(band.length, f + n);
+    for (let i = a; i < f; i++) before += band[i];
+    for (let i = f; i < b; i++) after += band[i];
+    if (10 * Math.log10((after / (b - f) + eps) / (before / (f - a) + eps)) > db) return true;
+  }
+  return false;
+}
+
+export function tagLegatoModel(notes: Note[], cfg: PipelineConfig, strings: number[] | null, maxFret: number | null,
+  y: Float32Array, sr: number, times: Float64Array, model: LegatoModel, hfc: Float64Array | null,
+  onsets: number[], reattack: number[] | null, onset: Mat | null): Note[] {
+  if (!y.every(Number.isFinite)) throw new Error("invalid audio");
+  const melodic = notes.filter((n) => !n.pair), win = cfg.legato_window_ms / 1000 * FPS;
+  const hfcMax = hfc ? maxEnergy(hfc) : 0;
+  for (let i = 1; i < melodic.length; i++) {
+    const a = melodic[i - 1], b = melodic[i], step = Math.abs(b.pitch - a.pitch);
+    const oneString = !!strings?.length && maxFret !== null && sameString(a.pitch, b.pitch, strings, maxFret);
+    if ((b.tag !== null && b.tag !== "h" && b.tag !== "p") || !step || a.paired || b.paired ||
+        (strings?.length && maxFret !== null && !oneString) || (step > 4 && !(oneString && step <= cfg.legato_max_step_same_string)) ||
+        b.start - a.end > cfg.legato_gap_ms / 1000 * FPS || Math.min(a.start, a.end, b.start) < 0 || Math.max(a.start, a.end, b.start) >= times.length) continue;
+    const fluxHit = plucked(b.start, onsets, win), envHit = cfg.legato_envelope && reattack !== null && plucked(b.start, reattack, win / 2);
+    const strongHead = onset !== null && modelOnsetStrength(b, onset) >= cfg.model_onset_thresh * 1.4;
+    if ((fluxHit && (envHit || !cfg.legato_envelope || reattack === null)) || strongHead ||
+        (cfg.legato_hfc && hfc && hfcHit(hfc, times, b.start, sr, cfg.legato_hfc_db, win / 2, hfcMax))) {
+      b.tag = null; b.legatoConf = null; continue;
+    }
+    const x = legatoFeatures(y, sr, times[b.start], a.pitch, b.pitch, times[b.start] - times[a.start], times[a.end] - times[a.start], a.amp, b.amp, true);
+    b.tag = predictLegato(model, x) >= .5 ? (b.pitch > a.pitch ? "h" : "p") : null;
+    b.legatoConf = b.tag ? .35 : null;
+  }
+  return notes;
+}
+
+/** Broadband power rises at basic-pitch frame times (worker legato.reattack_frames). */
+export function reattackFrames(y: Float32Array, times: Float64Array, sr: number, db: number): number[] {
+  const power = stftMag(y, 1024, 256, 2);
+  const prefix = new Float64Array(power.rows + 1);
+  let max = 0;
+  for (let r = 0; r < power.rows; r++) {
+    let sum = 0;
+    for (let c = 0; c < power.cols; c++) sum += power.data[r * power.cols + c];
+    max = Math.max(max, sum);
+    prefix[r + 1] = prefix[r] + sum;
+  }
+  const n = Math.max(1, Math.round(0.03 * sr / 256));
+  const eps = 1e-8 * max + 1e-20;
+  const hits: number[] = [];
+  times.forEach((t, i) => {
+    const f = Math.round(t * sr / 256);
+    if (f < 1 || f >= power.rows) return;
+    const lo = Math.max(0, f - n), hi = Math.min(power.rows, f + n);
+    const before = (prefix[f] - prefix[lo]) / (f - lo);
+    const after = (prefix[hi] - prefix[f]) / (hi - f);
+    if (10 * Math.log10((after + eps) / (before + eps)) > db) hits.push(i);
+  });
+  return hits;
 }
 
 /** pipeline.attack_times: pluck times (s) and strengths of flux peaks (parabolic sub-frame, minus the envelope lag). */
@@ -377,6 +545,8 @@ export interface TranscribeOptions {
   lai?: string | null;
   tuning?: string | null;
   config?: Partial<PipelineConfig>;
+  /** Explicit portable JSON artifact; malformed or missing artifacts fall back to the rules. */
+  legatoModel?: unknown;
   onProgress?: (step: string) => void;
 }
 
@@ -413,8 +583,8 @@ export async function transcribe(y: Float32Array, run: ModelRunner, opts: Transc
   let notes = notesFromOutput(out, cfg);
   lap("notes");
   if (cfg.range_fold) notes = foldRange(notes, ...prof.range);
-  if (cfg.drone_filter) notes = droneFilter(notes, prof.dronePitches, cfg);
-  if (cfg.melody_line) notes = melodyLine(notes, prof.scalePcs, cfg);
+  if (cfg.drone_filter) notes = droneFilter(notes, prof.dronePitches, cfg, out.onset);
+  if (cfg.melody_line) notes = melodyLine(notes, prof.scalePcs, cfg, out.note, prof, out.onset);
   if (cfg.octave_fix) notes = octaveFix(notes, out.note, prof.range[0], cfg);
   if (cfg.scale_snap) notes = scaleSnap(notes, out.note, prof.scalePcs, cfg);
   lap("clean");
@@ -428,19 +598,34 @@ export async function transcribe(y: Float32Array, run: ModelRunner, opts: Transc
     onsets = flux.peaks.map((f) => searchSorted(times, (f * 256) / SR));
   }
   if (cfg.vibrato) notes = mergeVibrato(notes, onsets, cfg);
-  if (cfg.legato) notes = tagLegato(notes, onsets, cfg, out.onset, cfg.legato_same_string ? prof.strings : null, prof.maxFret);
+  const reattack = cfg.legato && cfg.legato_envelope ? reattackFrames(y, times, SR, cfg.reattack_db) : null;
+  const hfc = cfg.legato && cfg.legato_hfc ? hfcEnergy(y, SR) : null;
+  if (cfg.legato) {
+    const strings = cfg.legato_same_string ? prof.strings : null;
+    notes = tagLegato(notes, onsets, cfg, out.onset, strings, prof.maxFret, reattack, hfc, times, SR);
+    if (cfg.legato_model) {
+      if (validateLegatoModel(opts.legatoModel)) notes = tagLegatoModel(notes, cfg, strings, prof.maxFret, y, SR, times, opts.legatoModel, hfc, onsets, reattack, out.onset);
+      else console.warn("legato model unavailable; using rule-based detection");
+    }
+  }
   lap("tags");
   const last = times.length - 1;
   let starts = notes.map((n) => times[n.start]);
   const ends = notes.map((n) => Math.max(times[Math.min(n.end, last)], times[n.start] + 0.001));
   if (cfg.onset_refine && notes.length && flux) {
     const att = attackTimes(flux.env, flux.peaks, SR, cfg.onset_refine_lag_ms / 1000);
-    const refined = refineOnsets(starts, ends, att.times, att.strength, cfg.onset_refine_ms / 1000);
-    for (let i = 1; i < refined.length; i++) {
-      // a held note ends where the next one now starts
-      if (ends[i - 1] > refined[i] && refined[i] < starts[i]) ends[i - 1] = Math.max(refined[i], refined[i - 1] + 0.001);
-    }
-    starts = refined;
+    const idx = notes.map((n, i) => n.pair ? -1 : i).filter((i) => i >= 0);
+    const refined = refineOnsets(idx.map((i) => starts[i]), idx.map((i) => ends[i]), att.times, att.strength, cfg.onset_refine_ms / 1000);
+    const next = starts.slice();
+    idx.forEach((i, k) => {
+      next[i] = refined[k];
+      if (k && (instrument === "phin" || notes[idx[k - 1]].pitch === notes[i].pitch)) {
+        const prev = idx[k - 1];
+        if (ends[prev] > refined[k] && refined[k] < starts[i]) ends[prev] = Math.max(refined[k], refined[k - 1] + 0.001);
+      }
+    });
+    notes.forEach((n, i) => { if (n.pair && i > 0) { next[i] = next[i - 1]; ends[i] = Math.max(Math.min(ends[i], ends[i - 1]), next[i] + 0.001); } });
+    starts = next;
     lap("onsets");
   }
   step("tempo");
@@ -460,6 +645,7 @@ export async function transcribe(y: Float32Array, run: ModelRunner, opts: Transc
     legato_marker: n.tag,
     legato_confidence: n.legatoConf ?? null,
     legato_source: n.tag ? "ai" : null,
+    ...(n.pair ? { voice_role: "pair" as const } : {}),
   }));
   return {
     events,
