@@ -1,4 +1,4 @@
-import { backupProject, restoreProjects, type CloudContext } from '../src/lib/project-cloud-service';
+import { backupProject, overwriteCloudProject, restoreProjects, type CloudContext } from '../src/lib/project-cloud-service';
 import { snapshotProject, type ProjectWorkspace } from '../src/lib/project-snapshot';
 import type { Project, Section } from '../src/state/store';
 
@@ -88,4 +88,59 @@ test('backup reports quota, size and rate limits distinctly without modifying re
   expect((await backupProject(ctx, workspace, 'p1')).status).toBe('too_large');
   expect((await backupProject(ctx, workspace, 'p1')).status).toBe('rate_limited');
   expect(revisions.size).toBe(0);
+});
+
+test('overwrite adopts the cloud revision from GET and PUTs it as base', async () => {
+  const { ctx, request, revisions, workspace } = setup();
+  request.mockResolvedValueOnce(reply(200, { revision: 7 })).mockResolvedValueOnce(reply(200, { revision: 8 }));
+  expect(await overwriteCloudProject(ctx, workspace, 'p1')).toEqual({ status: 'saved', revision: 8 });
+  expect(request.mock.calls[0][1]).toBeUndefined();
+  expect(request.mock.calls[1][1]!.method).toBe('PUT');
+  expect(JSON.parse(request.mock.calls[1][1]!.body as string).revision).toBe(7);
+  expect(revisions.get('server:account-a:p1')).toBe(8);
+});
+
+test('overwrite of a missing cloud project creates with revision 0 and accepts a revived revision', async () => {
+  const { ctx, request, revisions, workspace } = setup();
+  request.mockResolvedValueOnce(reply(404, {})).mockResolvedValueOnce(reply(200, { revision: 5 }));
+  expect(await overwriteCloudProject(ctx, workspace, 'p1')).toEqual({ status: 'saved', revision: 5 });
+  expect(JSON.parse(request.mock.calls[1][1]!.body as string).revision).toBe(0);
+  expect(revisions.get('server:account-a:p1')).toBe(5);
+});
+
+test('overwrite rejects a non-sequential revision when the base is known', async () => {
+  const { ctx, request, revisions, workspace } = setup();
+  request.mockResolvedValueOnce(reply(200, { revision: 3 })).mockResolvedValueOnce(reply(200, { revision: 9 }));
+  expect((await overwriteCloudProject(ctx, workspace, 'p1')).status).toBe('failed');
+  expect(revisions.size).toBe(0);
+});
+
+test('overwrite reports conflict on PUT 409, unavailable on GET 503, and never stores a revision', async () => {
+  const { ctx, request, revisions, workspace } = setup();
+  request.mockResolvedValueOnce(reply(200, { revision: 2 })).mockResolvedValueOnce(reply(409, {}));
+  expect((await overwriteCloudProject(ctx, workspace, 'p1')).status).toBe('conflict');
+  request.mockResolvedValueOnce(reply(503, {}));
+  expect((await overwriteCloudProject(ctx, workspace, 'p1')).status).toBe('unavailable');
+  expect(request).toHaveBeenCalledTimes(3);
+  expect(revisions.size).toBe(0);
+});
+
+test('overwrite account change mid-flight stores nothing', async () => {
+  const { ctx, request, revisions, workspace, setScope } = setup();
+  request.mockImplementationOnce(async () => { setScope('server:account-b'); return reply(200, { revision: 2 }); });
+  expect((await overwriteCloudProject(ctx, workspace, 'p1')).status).toBe('account_changed');
+  setScope('server:account-a');
+  request.mockResolvedValueOnce(reply(200, { revision: 2 }))
+    .mockImplementationOnce(async () => { setScope('server:account-b'); return reply(200, { revision: 3 }); });
+  expect((await overwriteCloudProject(ctx, workspace, 'p1')).status).toBe('account_changed');
+  expect(revisions.size).toBe(0);
+});
+
+test('backup with revision 0 accepts a tombstone-revival revision', async () => {
+  const { ctx, request, revisions, workspace } = setup();
+  request.mockResolvedValueOnce(reply(200, { revision: 4 }));
+  expect(await backupProject(ctx, workspace, 'p1')).toEqual({ status: 'saved', revision: 4 });
+  expect(revisions.get('server:account-a:p1')).toBe(4);
+  request.mockResolvedValueOnce(reply(200, { revision: 9 }));
+  expect((await backupProject(ctx, workspace, 'p1')).status).toBe('failed');
 });

@@ -68,3 +68,49 @@ the UI must surface that failure and preserve the original local project.
 Restore/import and durable session code exist in this branch, but project route
 integration, production migration, and real D1 testing remain. Audio retention,
 complete account deletion, cleanup, and database backups still need implementation.
+
+## Required enable order (blocker)
+
+The storage owner is `request.state.user_email` from the active session backend
+(returned by `/api/auth/storage-identity`). With the SQLite backend that is the
+legacy owner string; `D1Sessions.owner()` creates new owners as
+`google:<subject>`. If cloud backup
+(`EXPO_PUBLIC_MELODIFY_CLOUD_BACKUP` / `MELODIFY_PRIVATE_PROJECTS_ENABLED`) is
+enabled before the legacy owner mappings are imported into `auth_members` and
+`MELODIFY_SESSION_BACKEND=d1` is live, backups are stored under the old owner and
+become orphaned after the switch. Follow this order:
+
+1. Create the D1 database and apply the schemas.
+2. Import the legacy subject→owner mappings into `auth_members` so owners stay
+   identical.
+3. Switch `MELODIFY_SESSION_BACKEND=d1` in staging and verify that
+   `/api/auth/storage-identity` returns the same owner for a test account.
+4. Verify REST batch atomicity against real D1.
+5. Bind `MELODIFY_DB` to the Worker.
+6. Only then set `MELODIFY_PRIVATE_PROJECTS_ENABLED=true` and
+   `EXPO_PUBLIC_MELODIFY_CLOUD_BACKUP`.
+
+Account deletion still returns 503 under durable sessions. It must cover D1
+snapshots and tombstones before production.
+
+## Revival of deleted projects
+
+`PUT` with `revision=0` on a tombstoned (deleted) project revives it: the new
+revision is the tombstone revision + 1. Quota is still enforced; the records cap
+does not block revival, since the tombstone already occupies the record. Clients
+accept any valid revision in the response when they sent 0.
+
+## Overwrite cloud with this device's copy
+
+An explicit "overwrite cloud with this device's copy" action is shown only after
+a 409 conflict and requires user confirmation. It GETs the current cloud revision
+(404 means 0), then performs a normal compare-and-swap `PUT` with that revision;
+a concurrent change still yields 409. This path exists because the web client
+stores acknowledged revisions per tab in `sessionStorage`: after the tab is
+closed, a normal backup sends a stale revision and returns 409, so the user needs
+a way to resolve it.
+
+## Local deletion and the cloud copy
+
+Deleting a project locally does not delete the cloud copy, so a later restore
+brings it back. The UI warns about this.

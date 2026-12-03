@@ -89,10 +89,11 @@ async function readBody(request) {
 // can race it, so ambiguous outcomes remain 409; it never authorizes a write.
 async function failedWrite(db, owner, id, revision, bytes) {
   const row = await db.prepare('SELECT revision,deleted,LENGTH(CAST(snapshot AS BLOB)) AS bytes FROM private_project_snapshots WHERE owner=? AND project_id=?').bind(owner, id).first();
-  if (revision === 0 ? !!row : !row || row.deleted || row.revision !== revision) return json({ error: 'conflict_or_not_found' }, 409);
+  // A revision-0 write against a tombstone is a revival, not a conflict.
+  if (revision === 0 ? !!row && !row.deleted : !row || row.deleted || row.revision !== revision) return json({ error: 'conflict_or_not_found' }, 409);
   const totals = await db.prepare('SELECT COUNT(*) AS records,COALESCE(SUM(CASE WHEN deleted=0 THEN 1 ELSE 0 END),0) AS active,COALESCE(SUM(CASE WHEN deleted=0 THEN LENGTH(CAST(snapshot AS BLOB)) ELSE 0 END),0) AS bytes FROM private_project_snapshots WHERE owner=?').bind(owner).first();
-  if (totals && ((revision === 0 && (totals.active >= MAX_PROJECTS || totals.records >= MAX_RECORDS)) ||
-    totals.bytes - (row?.bytes ?? 0) + bytes > MAX_OWNER_BYTES)) return json({ error: 'quota_exceeded' }, 507);
+  if (totals && ((revision === 0 && (totals.active >= MAX_PROJECTS || (!row && totals.records >= MAX_RECORDS))) ||
+    totals.bytes - (row && !row.deleted ? row.bytes : 0) + bytes > MAX_OWNER_BYTES)) return json({ error: 'quota_exceeded' }, 507);
   return json({ error: 'conflict_or_not_found' }, 409);
 }
 
@@ -100,7 +101,7 @@ async function failedWrite(db, owner, id, revision, bytes) {
  * Routes: GET /api/private-projects, GET/PUT/DELETE /api/private-projects/:id.
  * authenticate(req) MUST return null or {owner, mutationAllowed}; it must
  * obtain owner from a verified server session and verify CSRF for cookie writes.
- * revision=0 creates a snapshot; a positive revision is compare-and-swap.
+ * revision=0 creates a snapshot (or revives a tombstoned one); a positive revision is compare-and-swap.
  */
 export async function handlePrivateProjects(request, db, authenticate) {
   const url = new URL(request.url);
@@ -146,7 +147,9 @@ export async function handlePrivateProjects(request, db, authenticate) {
   const now = Date.now();
   let row;
   if (body.revision === 0) {
-    row = await db.prepare('INSERT INTO private_project_snapshots(owner,project_id,revision,snapshot,updated_at) SELECT ?,?,1,?,? WHERE (SELECT COUNT(*) FROM private_project_snapshots WHERE owner=? AND deleted=0)<? AND (SELECT COUNT(*) FROM private_project_snapshots WHERE owner=?)<? AND (SELECT COALESCE(SUM(LENGTH(CAST(snapshot AS BLOB))),0) FROM private_project_snapshots WHERE owner=? AND deleted=0)+?<=? ON CONFLICT(owner,project_id) DO NOTHING RETURNING revision,updated_at').bind(identity.owner, id, snapshot, now, identity.owner, MAX_PROJECTS, identity.owner, MAX_RECORDS, identity.owner, new TextEncoder().encode(snapshot).length, MAX_OWNER_BYTES).first();
+    // Revival (existing tombstone) adds no row, so the records cap only gates brand-new inserts.
+    // SQLite evaluates the SELECT's WHERE before conflict handling, hence the EXISTS escape.
+    row = await db.prepare('INSERT INTO private_project_snapshots(owner,project_id,revision,snapshot,updated_at) SELECT ?,?,1,?,? WHERE (SELECT COUNT(*) FROM private_project_snapshots WHERE owner=? AND deleted=0)<? AND ((SELECT COUNT(*) FROM private_project_snapshots WHERE owner=?)<? OR EXISTS(SELECT 1 FROM private_project_snapshots WHERE owner=? AND project_id=? AND deleted=1)) AND (SELECT COALESCE(SUM(LENGTH(CAST(snapshot AS BLOB))),0) FROM private_project_snapshots WHERE owner=? AND deleted=0)+?<=? ON CONFLICT(owner,project_id) DO UPDATE SET snapshot=excluded.snapshot,deleted=0,revision=private_project_snapshots.revision+1,updated_at=excluded.updated_at WHERE private_project_snapshots.deleted=1 RETURNING revision,updated_at').bind(identity.owner, id, snapshot, now, identity.owner, MAX_PROJECTS, identity.owner, MAX_RECORDS, identity.owner, id, identity.owner, new TextEncoder().encode(snapshot).length, MAX_OWNER_BYTES).first();
   } else {
     row = await db.prepare('UPDATE private_project_snapshots SET snapshot=?,revision=revision+1,updated_at=? WHERE owner=? AND project_id=? AND revision=? AND deleted=0 AND (SELECT COALESCE(SUM(LENGTH(CAST(snapshot AS BLOB))),0) FROM private_project_snapshots WHERE owner=? AND deleted=0)-LENGTH(CAST(snapshot AS BLOB))+?<=? RETURNING revision,updated_at').bind(snapshot, now, identity.owner, id, body.revision, identity.owner, new TextEncoder().encode(snapshot).length, MAX_OWNER_BYTES).first();
   }

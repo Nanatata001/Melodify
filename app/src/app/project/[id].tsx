@@ -9,6 +9,7 @@ import { Icon } from '@/components/ui/icon';
 import { Card, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { TopBar } from '@/components/ui/top-bar';
+import { CLOUD_BACKUP_ENABLED } from '@/lib/cloud-backup';
 import { fmtTime, speedLabel } from '@/lib/music';
 import { moveSection, removeProject, removeSection, updateProject, updateSection, useStore, type Section, hideTip } from '@/state/store';
 import { C, F, MAX_W, R, S, TOUCH } from '@/theme/tokens';
@@ -162,7 +163,9 @@ export default function ProjectDetail() {
         )}
         <BackupProjectControl id={project.id} />
         <Button kind="danger" icon="trash" label="ลบโปรเจกต์"
-          onPress={() => confirmAction(`ลบโปรเจกต์ “${project.name}”?`, 'โปรเจกต์และทุกท่อนจะถูกลบออกจากอุปกรณ์นี้ และกู้คืนไม่ได้ งานที่เผยแพร่บนเซิร์ฟเวอร์จะไม่ถูกลบ', 'ลบโปรเจกต์', () => { removeProject(project.id); router.replace('/projects'); })} />
+          onPress={() => confirmAction(`ลบโปรเจกต์ “${project.name}”?`, CLOUD_BACKUP_ENABLED
+            ? 'โปรเจกต์และทุกท่อนจะถูกลบออกจากอุปกรณ์นี้ และกู้คืนบนอุปกรณ์นี้ไม่ได้ งานที่เผยแพร่บนเซิร์ฟเวอร์จะไม่ถูกลบ ข้อมูลสำรองบนคลาวด์จะไม่ถูกลบด้วย และจะกลับมาหากกู้คืนจากคลาวด์'
+            : 'โปรเจกต์และทุกท่อนจะถูกลบออกจากอุปกรณ์นี้ และกู้คืนไม่ได้ งานที่เผยแพร่บนเซิร์ฟเวอร์จะไม่ถูกลบ', 'ลบโปรเจกต์', () => { removeProject(project.id); router.replace('/projects'); })} />
       </ScrollBody>
     </Screen>
   );

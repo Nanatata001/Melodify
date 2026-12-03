@@ -16,7 +16,7 @@ export type CloudContext = {
 };
 
 type FailureStatus = 'failed' | 'account_changed' | 'unavailable' | 'quota' | 'too_large' | 'rate_limited';
-type BackupResult = { status: 'saved'; revision: number } | { status: 'conflict' | FailureStatus };
+export type BackupResult = { status: 'saved'; revision: number } | { status: 'conflict' | FailureStatus };
 type RestoreResult = { status: 'restored'; imported: number; unchanged: number; conflicts: number; revisionSaveFailed: boolean }
   | { status: FailureStatus };
 
@@ -36,6 +36,27 @@ function validRevision(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
+type Guard = () => boolean;
+
+/** Shared PUT + validation. `base` 0 means create (a deleted tombstone may be revived at any revision). */
+async function putSnapshot(ctx: CloudContext, scope: string, id: string, base: number, snapshot: ProjectSnapshot,
+  changed: Guard): Promise<BackupResult> {
+  const response = await ctx.request(projectPath(id), {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision: base, snapshot }),
+  });
+  if (changed()) return { status: 'account_changed' };
+  if (response.status === 409) return { status: 'conflict' };
+  if (!response.ok) return { status: failure(response.status) };
+  const data: unknown = await response.json();
+  if (changed()) return { status: 'account_changed' };
+  const next = (data as { revision?: unknown })?.revision;
+  if (!validRevision(next) || (base > 0 && next !== base + 1)) return { status: 'failed' };
+  await ctx.revisions.set(scope, id, next);
+  if (changed()) return { status: 'account_changed' };
+  return { status: 'saved', revision: next };
+}
+
 /** Explicit backup only. A missing local revision always means create (0), never overwrite. */
 export async function backupProject(ctx: CloudContext, workspace: ProjectWorkspace, id: string): Promise<BackupResult> {
   const scope = ctx.currentScope();
@@ -49,20 +70,38 @@ export async function backupProject(ctx: CloudContext, workspace: ProjectWorkspa
     const revision = await ctx.revisions.get(scope, id);
     if (changed()) return { status: 'account_changed' };
     if (revision !== null && !validRevision(revision)) return { status: 'failed' };
-    const response = await ctx.request(projectPath(id), {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ revision: revision ?? 0, snapshot }),
-    });
+    return await putSnapshot(ctx, scope, id, revision ?? 0, snapshot, changed);
+  } catch {
+    return changed() ? { status: 'account_changed' } : { status: 'failed' };
+  }
+}
+
+/**
+ * Explicit, user-confirmed overwrite of the cloud copy with this device's copy. Adopts the cloud's current
+ * revision as the base (0 when the project is absent); a concurrent change still yields a conflict.
+ */
+export async function overwriteCloudProject(ctx: CloudContext, workspace: ProjectWorkspace, id: string): Promise<BackupResult> {
+  const scope = ctx.currentScope();
+  if (!scope) return { status: 'failed' };
+  const generation = ctx.sessionGeneration();
+  const changed = () => ctx.currentScope() !== scope || ctx.sessionGeneration() !== generation;
+  try {
+    const project = workspace.projects[id];
+    if (!project) return { status: 'failed' };
+    const snapshot = snapshotProject(project, workspace.sections);
+    const current = await ctx.request(projectPath(id));
     if (changed()) return { status: 'account_changed' };
-    if (response.status === 409) return { status: 'conflict' };
-    if (!response.ok) return { status: failure(response.status) };
-    const data: unknown = await response.json();
-    if (changed()) return { status: 'account_changed' };
-    const next = (data as { revision?: unknown })?.revision;
-    if (!validRevision(next) || next !== (revision ?? 0) + 1) return { status: 'failed' };
-    await ctx.revisions.set(scope, id, next);
-    if (changed()) return { status: 'account_changed' };
-    return { status: 'saved', revision: next };
+    let base = 0;
+    if (current.status === 200) {
+      const data: unknown = await current.json();
+      if (changed()) return { status: 'account_changed' };
+      const revision = (data as { revision?: unknown })?.revision;
+      if (!validRevision(revision)) return { status: 'failed' };
+      base = revision;
+    } else if (current.status !== 404) {
+      return { status: failure(current.status) };
+    }
+    return await putSnapshot(ctx, scope, id, base, snapshot, changed);
   } catch {
     return changed() ? { status: 'account_changed' } : { status: 'failed' };
   }

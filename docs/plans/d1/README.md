@@ -63,3 +63,36 @@ direct identifiers, filenames, raw errors, note content and audio.
 
 From the repository root, run `python -m unittest discover -s docs/plans/d1 -p "test_*.py"`.
 These tests exercise SQLite schema constraints, not real D1 or live APIs.
+
+## Enable order and client behavior
+
+Ownership follows `request.state.user_email` from the active session backend:
+the legacy owner string under SQLite, `google:<subject>` for new owners created
+by `D1Sessions.owner()`. Enabling cloud backup before the legacy mappings are in
+`auth_members` and `MELODIFY_SESSION_BACKEND=d1` is live stores backups under the
+old owner and orphans them after the switch. Required order:
+
+1. Create the D1 database and apply the schemas.
+2. Import legacy subject→owner mappings so owners stay identical.
+3. Switch the session backend to d1 in staging; verify the owner is unchanged for
+   a test account via `/api/auth/storage-identity`.
+4. Verify REST batch atomicity.
+5. Bind `MELODIFY_DB` to the Worker.
+6. Only then set `MELODIFY_PRIVATE_PROJECTS_ENABLED` and
+   `EXPO_PUBLIC_MELODIFY_CLOUD_BACKUP`.
+
+Account deletion still returns 503 under durable sessions and must cover D1
+snapshots before production.
+
+Project revival: `PUT revision=0` on a tombstoned project revives it (revision =
+tombstone revision + 1). Quota is enforced; the records cap does not block
+revival. Clients accept any valid revision when they sent 0.
+
+Overwrite cloud: after a 409 the client offers a confirmed "overwrite cloud with
+this device's copy" action. It GETs the current cloud revision (404 → 0) and then
+does a normal compare-and-swap `PUT`; a concurrent change still yields 409. Web
+keeps acknowledged revisions per tab in `sessionStorage`, so a closed tab makes a
+normal backup return 409 and this path is needed.
+
+Local project deletion does not delete the cloud copy; restore brings it back,
+and the UI warns about this.

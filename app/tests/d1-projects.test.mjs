@@ -98,8 +98,55 @@ test('revision checks prevent stale overwrites and deletes', async () => {
     assert.equal((await handlePrivateProjects(req('DELETE', 'p1', { revision: 1 }), db, auth('google:a'))).status, 409);
     assert.equal((await handlePrivateProjects(req('DELETE', 'p1', { revision: 2 }), db, auth('google:a'))).status, 200);
     assert.equal((await handlePrivateProjects(req('GET'), db, auth('google:a'))).status, 404);
-    assert.equal((await handlePrivateProjects(req('PUT', 'p1', { revision: 0, snapshot: snapshot() }), db, auth('google:a'))).status, 409);
     assert.equal(sql.prepare('SELECT snapshot FROM private_project_snapshots').get().snapshot, '{}');
+  } finally { sql.close(); }
+});
+
+test('a tombstoned project id can be revived with revision 0', async () => {
+  const { db, sql } = setup();
+  try {
+    const put = (rev, snap = snapshot()) => handlePrivateProjects(req('PUT', 'p1', { revision: rev, snapshot: snap }), db, auth('google:a'));
+    assert.equal((await put(0)).status, 200);
+    assert.equal((await handlePrivateProjects(req('DELETE', 'p1', { revision: 1 }), db, auth('google:a'))).status, 200);
+    const tombstone = sql.prepare('SELECT revision FROM private_project_snapshots').get().revision;
+    const next = snapshot(); next.project.name = 'ใหม่';
+    const res = await put(0, next);
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).revision, tombstone + 1);
+    const read = await (await handlePrivateProjects(req('GET'), db, auth('google:a'))).json();
+    assert.equal(read.snapshot.project.name, 'ใหม่');
+    assert.equal(read.revision, tombstone + 1);
+    const list = await (await handlePrivateProjects(req('GET', ''), db, auth('google:a'))).json();
+    assert.deepEqual(list.projects.map(p => p.project_id), ['p1']);
+    assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM private_project_snapshots').get().n, 1);
+    assert.equal((await put(0)).status, 409);
+  } finally { sql.close(); }
+});
+
+test('revival still honors the active project quota but not the records cap', async () => {
+  const { db, sql } = setup();
+  try {
+    const insert = sql.prepare('INSERT INTO private_project_snapshots(owner,project_id,revision,snapshot,updated_at,deleted) VALUES(?,?,?,?,0,?)');
+    insert.run('google:a', 'p1', 2, '{}', 1);
+    for (let i = 0; i < 100; i++) insert.run('google:a', `existing${i}`, 1, '{}', 0);
+    assert.equal((await handlePrivateProjects(req('PUT', 'p1', { revision: 0, snapshot: snapshot() }), db, auth('google:a'))).status, 507);
+    assert.equal(sql.prepare("SELECT deleted FROM private_project_snapshots WHERE project_id='p1'").get().deleted, 1);
+    // Records cap full of tombstones: revival succeeds, brand-new insert is blocked.
+    insert.run('google:b', 'p1', 2, '{}', 1);
+    for (let i = 0; i < 999; i++) insert.run('google:b', `t${i}`, 2, '{}', 1);
+    const fresh = snapshot(); fresh.project.id = 'brand-new'; fresh.sections[0].projectId = 'brand-new';
+    assert.equal((await handlePrivateProjects(req('PUT', 'brand-new', { revision: 0, snapshot: fresh }), db, auth('google:b'))).status, 507);
+    assert.equal((await handlePrivateProjects(req('PUT', 'p1', { revision: 0, snapshot: snapshot() }), db, auth('google:b'))).status, 200);
+  } finally { sql.close(); }
+});
+
+test('revision 0 on an active row stays a conflict', async () => {
+  const { db, sql } = setup();
+  try {
+    const input = { revision: 0, snapshot: snapshot() };
+    assert.equal((await handlePrivateProjects(req('PUT', 'p1', input), db, auth('google:a'))).status, 200);
+    assert.equal((await handlePrivateProjects(req('PUT', 'p1', input), db, auth('google:a'))).status, 409);
+    assert.equal(sql.prepare('SELECT revision FROM private_project_snapshots').get().revision, 1);
   } finally { sql.close(); }
 });
 

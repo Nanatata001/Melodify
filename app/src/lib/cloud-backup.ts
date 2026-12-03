@@ -1,7 +1,7 @@
 import { cloudStorageRequest, getApiBase, getSessionGeneration, hasToken } from './api';
 import { cloudRevisions } from './cloud-revisions';
 import { reserveNoteIds } from './music';
-import { backupProject, restoreProjects, type CloudContext } from './project-cloud-service';
+import { backupProject, overwriteCloudProject, restoreProjects, type CloudContext } from './project-cloud-service';
 import { snapshotProject } from './project-snapshot';
 import { getState, setState } from '@/state/store';
 
@@ -32,13 +32,13 @@ async function context(): Promise<CloudContext> {
   };
 }
 
-export async function backupCurrentProject(id: string) {
+async function saveCurrentProject(id: string, save: typeof backupProject) {
   const ctx = await context();
   const { projects, sections } = getState();
   const project = projects[id];
   if (!project) return { status: 'failed' } as const;
   const sent = JSON.stringify(snapshotProject(project, sections));
-  const result = await backupProject(ctx, { projects, sections }, id);
+  const result = await save(ctx, { projects, sections }, id);
   if (result.status !== 'saved') return result;
   try {
     const current = getState();
@@ -50,6 +50,11 @@ export async function backupCurrentProject(id: string) {
     return { status: 'saved_older', revision: result.revision } as const;
   }
 }
+
+export const backupCurrentProject = (id: string) => saveCurrentProject(id, backupProject);
+
+/** Only call after explicit user confirmation: replaces the cloud copy with this device's copy. */
+export const overwriteCurrentProject = (id: string) => saveCurrentProject(id, overwriteCloudProject);
 
 export async function restoreCloudProjects() {
   const ctx = await context();
