@@ -11,7 +11,7 @@ function cookieSession(header) {
   return SESSION.test(value) && !value.startsWith('mn_') ? value : null;
 }
 
-/** Return the storage API authenticate(req) function. Failure is always null. */
+/** Return null for invalid sessions; upstream failures throw a 503-class error. */
 export function createStorageAuthenticator({ upstream, browserOrigin, fetchImpl = fetch }) {
   const api = new URL(upstream);
   if (api.protocol !== 'https:' || api.pathname !== '/' || api.search || api.hash || api.username || api.password) throw new TypeError('Invalid upstream');

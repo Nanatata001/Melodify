@@ -1,4 +1,8 @@
+import { handlePrivateProjects } from './d1-projects.mjs';
+import { createStorageAuthenticator } from './d1-session-auth.mjs';
+
 const API_ORIGIN = 'https://melodify-api-x8z0.onrender.com';
+const PRIVATE_PROJECTS_PATH = /^\/api\/private-projects(?:\/|$)/;
 const MIN_KEEPALIVE_MS = 4 * 60_000;
 const MAX_KEEPALIVE_MS = 10 * 60_000;
 const MAX_JITTER_MS = 25_000;
@@ -18,6 +22,44 @@ function sleep(ms) {
 export function resetKeepAliveState() {
   lastPingAt = 0;
   nextGapMs = MIN_KEEPALIVE_MS;
+}
+
+function withAllowedOrigin(response, origin, allowedOrigin) {
+  if (!origin || origin !== allowedOrigin) return response;
+  const headers = new Headers(response.headers);
+  headers.set('Access-Control-Allow-Origin', origin);
+  headers.set('Access-Control-Allow-Credentials', 'true');
+  headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Melodify-Session');
+  headers.set('Access-Control-Allow-Methods', 'GET, PUT, DELETE, OPTIONS');
+  headers.append('Vary', 'Origin');
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+async function privateProjects(request, env) {
+  const jsonError = (status, error) => Response.json({ error }, {
+    status,
+    headers: { 'Cache-Control': 'no-store' },
+  });
+  if (env.MELODIFY_PRIVATE_PROJECTS_ENABLED !== 'true') return jsonError(503, 'storage_unavailable');
+  if (!env.MELODIFY_DB || typeof env.MELODIFY_BROWSER_ORIGIN !== 'string') return jsonError(503, 'storage_unavailable');
+
+  const origin = request.headers.get('origin');
+  if (request.method === 'OPTIONS') {
+    if (origin !== env.MELODIFY_BROWSER_ORIGIN) return jsonError(403, 'forbidden');
+    return withAllowedOrigin(new Response(null, { status: 204 }), origin, env.MELODIFY_BROWSER_ORIGIN);
+  }
+
+  try {
+    const authenticate = createStorageAuthenticator({
+      upstream: API_ORIGIN,
+      browserOrigin: env.MELODIFY_BROWSER_ORIGIN,
+    });
+    const response = await handlePrivateProjects(request, env.MELODIFY_DB, authenticate);
+    return withAllowedOrigin(response, origin, env.MELODIFY_BROWSER_ORIGIN);
+  } catch {
+    // Avoid exposing SQL, account, upstream, or D1 errors to an unauthenticated caller.
+    return jsonError(503, 'storage_unavailable');
+  }
 }
 
 export async function pingWithRetry(opts = {}) {
@@ -41,6 +83,9 @@ export async function pingWithRetry(opts = {}) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (PRIVATE_PROJECTS_PATH.test(url.pathname)) {
+      return privateProjects(request, env);
+    }
     if (url.pathname !== '/api' && !url.pathname.startsWith('/api/')) {
       return env.ASSETS.fetch(request);
     }
