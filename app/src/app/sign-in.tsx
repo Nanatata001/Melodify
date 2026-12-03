@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { decorative, Icon } from '@/components/ui/icon';
 import { Card, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
+import { isLocalServerUrl } from '@/lib/api';
 import { signIn, signOut, useStore } from '@/state/store';
 import { C, R, S } from '@/theme/tokens';
 
@@ -59,11 +60,11 @@ export default function SignIn() {
           <Stack gap={S.sm}>
             <View style={styles.appIcon} {...decorative}><Icon name="music" color={C.primaryInk} size={21} /></View>
             <T v="h1" accessibilityRole="header" style={styles.title}>เข้าสู่ระบบ Melodify</T>
-            <T v="small" muted>{serverBase && (Platform.OS === 'web' || Platform.OS === 'android')
+            <T v="small" muted>{serverBase && !isLocalServerUrl(serverBase) && (Platform.OS === 'web' || Platform.OS === 'android')
               ? 'ใช้บัญชี Google เดิมเพื่อเข้าสู่ระบบหรือสมัครครั้งแรก'
               : 'เลือกวิธีเข้าใช้งานเพื่อเริ่มถอดเสียงเป็นโน้ตไทย'}</T>
           </Stack>
-          {serverBase && (Platform.OS === 'web' || Platform.OS === 'android') ? <GoogleButton key={serverBase} /> : (
+          {serverBase && !isLocalServerUrl(serverBase) && (Platform.OS === 'web' || Platform.OS === 'android') ? <GoogleButton key={serverBase} /> : (
             <Button label={serverBase ? 'เชื่อมต่อบัญชีทดสอบ' : 'เข้าโหมดสาธิต'} icon="user" block onPress={() => { void signIn(); }} />
           )}
         </Card>
