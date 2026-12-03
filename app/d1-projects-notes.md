@@ -11,11 +11,14 @@ expose arbitrary SQL. Review authentication against the latest signed sessions.
 `d1-session-auth.mjs` proxies authentication to Render's
 `/api/auth/storage-identity`; that endpoint and D1 session selection are
 integrated in this branch behind an explicit server flag, but neither is
-deployed. The deployed branch still uses SQLite sessions. **Do not enable
-project backup in production:** the private-project route has not been mounted,
-so it currently cannot save or restore. A browser feature flag alone is not
-sufficient. Import verified subject→legacy-owner mappings, validate D1 behavior,
-complete account deletion and finish the end-to-end security review first.
+deployed. The deployed branch still uses SQLite sessions. The private-project
+route is wired to the Cloudflare Worker in this branch, but Wrangler has no D1
+binding configured and the route defaults closed; it returns 503 until both a
+binding named `MELODIFY_DB` and `MELODIFY_PRIVATE_PROJECTS_ENABLED=true` are
+configured. The app controls also default off. **Do not enable project backup
+in production yet:** applying the schema, importing verified
+subject→legacy-owner mappings, validating real D1 behavior, completing account
+deletion and finishing the end-to-end security review are still required.
 
 Run `node --test tests/d1-projects.test.mjs tests/d1-session-auth.test.mjs`
 (Node with `node:sqlite`). These SQLite tests do not establish D1 behavior or
