@@ -17,6 +17,7 @@ import mimetypes
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 import subprocess
 import threading
@@ -50,6 +51,14 @@ from .web_session import COOKIE, REMEMBER_SECONDS
 from .account_deletion import AccountDeletion
 from .session_factory import make_session_store
 from .d1_sessions import SessionRegistryUnavailable
+from .youtube_import import (
+    YoutubeBotCheckError,
+    YoutubeImportError,
+    YoutubeInvalidUrlError,
+    YtdlpUnavailableError,
+    download_youtube_audio,
+    preview_youtube,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 PIPELINE_VERSION = "p2.4"  # bump when pipeline output changes, to invalidate the cache
@@ -471,6 +480,26 @@ class WebLoginIn(BaseModel):
     remember: bool = False
 
 
+class YoutubePreviewIn(BaseModel):
+    url: str
+
+
+class YoutubeImportIn(BaseModel):
+    url: str
+    start_sec: float | None = None
+    end_sec: float | None = None
+    instrument: str = "phin"
+    lai: str | None = None
+    tuning: str | None = None
+    capo: int = 0
+    separation: str = "auto"
+    display_filename: str | None = None
+    consent_audio: bool = True
+    consent_store_audio: bool = False
+    consent_version: str = "pilot-v1"
+    consent_at: str | None = None
+
+
 def _consent_values(consent_audio: bool, consent_store_audio: bool, consent_version: str, consent_at: str) -> dict:
     if not consent_audio:
         raise HTTPException(403, "ต้องยินยอมให้ประมวลผลเสียงก่อนส่งงาน")
@@ -669,6 +698,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             "ok": True,
             "auth_configured": bool(cfg.google_client_id and cfg.allowed_domain),
             "dev_login": bool(cfg.dev_login_email and not durable_sessions),
+            "youtube_import_enabled": cfg.youtube_import_enabled,
             "queue": app.state.queue.stats(),
             "device": device,
         }
@@ -1030,6 +1060,114 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         status = queue_status(queue_id, request.state.user_email)
         if status is None:
             raise HTTPException(404, "ไม่พบงานในคิวนี้")
+        return status
+
+    def _youtube_error_response(exc: YoutubeImportError) -> JSONResponse:
+        if isinstance(exc, YtdlpUnavailableError):
+            return JSONResponse({"error": "YTDLP_UNAVAILABLE", "message": str(exc)}, status_code=501)
+        if isinstance(exc, YoutubeBotCheckError):
+            return JSONResponse({"error": "YOUTUBE_BOT_CHECK", "message": str(exc)}, status_code=422)
+        if isinstance(exc, YoutubeInvalidUrlError):
+            return JSONResponse({"error": "INVALID_YOUTUBE_URL", "message": str(exc)}, status_code=422)
+        return JSONResponse({"error": "YOUTUBE_IMPORT_FAILED", "message": str(exc)}, status_code=422)
+
+    @app.post("/api/youtube/preview")
+    async def api_youtube_preview(body: YoutubePreviewIn):
+        if not cfg.youtube_import_enabled:
+            return JSONResponse(
+                {"error": "YOUTUBE_IMPORT_DISABLED", "message": "ฟีเจอร์นำเข้าจาก YouTube ยังปิดใช้งานอยู่"},
+                status_code=403,
+            )
+        try:
+            return await run_in_threadpool(preview_youtube, body.url)
+        except YoutubeImportError as exc:
+            return _youtube_error_response(exc)
+
+    @app.post("/api/youtube/import")
+    async def api_youtube_import(body: YoutubeImportIn, request: Request):
+        if not cfg.youtube_import_enabled:
+            return JSONResponse(
+                {"error": "YOUTUBE_IMPORT_DISABLED", "message": "ฟีเจอร์นำเข้าจาก YouTube ยังปิดใช้งานอยู่"},
+                status_code=403,
+            )
+        owner_email = request.state.user_email
+        if not cfg.may_submit(getattr(request.state, "contact_email", owner_email)):
+            raise HTTPException(403, "บัญชีนี้ไม่ได้อยู่ในรายชื่อผู้ทดลอง")
+        consent_at = body.consent_at or dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        consent = _consent_values(body.consent_audio, body.consent_store_audio, body.consent_version, consent_at)
+        if body.instrument not in ("phin", "guitar"):
+            raise HTTPException(422, "instrument ต้องเป็น phin หรือ guitar")
+        if not 0 <= body.capo <= 7 or (body.instrument != "guitar" and body.capo != 0):
+            raise HTTPException(422, "คาโป้ต้องอยู่ระหว่างช่อง 0–7 และใช้กับกีตาร์เท่านั้น")
+        if body.separation not in (*separate.SEPARATORS, "auto"):
+            raise HTTPException(422, f"separation ต้องเป็นหนึ่งใน {*separate.SEPARATORS, 'auto'}")
+        start_val = 0.0 if body.start_sec is None else body.start_sec
+        if (
+            not math.isfinite(start_val)
+            or start_val < 0
+            or (body.end_sec is not None and (not math.isfinite(body.end_sec) or body.end_sec <= start_val or body.end_sec - start_val > max_segment_s))
+        ):
+            raise HTTPException(422, f"ช่วงเสียงต้องยาวไม่เกิน {max_segment_s:g} วินาที")
+        if cfg.max_active_per_user > 0 and app.state.queue.active_count(owner_email) >= cfg.max_active_per_user:
+            raise HTTPException(429, "คุณมีงานรอในคิวครบตามกำหนดแล้ว กรุณารอให้งานเดิมเสร็จก่อน")
+        if not rate_limiter.check_and_record(owner_email):
+            raise HTTPException(429, "ส่งงานถี่เกินไป กรุณารอสักครู่แล้วลองใหม่")
+
+        tmp_dir = store.data / "uploads" / f"yt-tmp-{uuid.uuid4().hex}"
+        try:
+            try:
+                audio_path = await run_in_threadpool(
+                    download_youtube_audio,
+                    body.url,
+                    tmp_dir,
+                    body.start_sec,
+                    body.end_sec,
+                )
+            except YoutubeImportError as exc:
+                return _youtube_error_response(exc)
+
+            if audio_path.stat().st_size > max_upload_bytes:
+                raise HTTPException(413, f"ไฟล์ใหญ่เกิน {cfg.max_upload_mb} MB")
+            sha = await run_in_threadpool(sha256_file, audio_path)
+            ext = _ext(audio_path.name)
+            dst = store.upload_path(sha, ext)
+            if not dst.exists():
+                audio_path.replace(dst)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+        if cfg.max_active_per_user > 0 and app.state.queue.active_count(owner_email) >= cfg.max_active_per_user:
+            raise HTTPException(429, "คุณมีงานรอในคิวครบตามกำหนดแล้ว กรุณารอให้งานเดิมเสร็จก่อน")
+        name = body.display_filename or f"YouTube ({sha[:8]}){ext}"
+        check_phin_lai = cfg.phin_lai_suggestions and body.instrument == "phin" and body.lai in ("yai", "noi") and body.tuning in (None, body.lai)
+        key_parts = [sha, 0.0, None, body.instrument, body.lai, body.tuning, PIPELINE_VERSION, body.separation]
+        if body.capo:
+            key_parts.append(f"capo:{body.capo}")
+        if check_phin_lai:
+            key_parts.append("phin-lai-v1")
+        cache_key = hashlib.sha256(json.dumps(key_parts).encode()).hexdigest()[:32]
+        queued = app.state.queue.submit(
+            {
+                "filename": name,
+                "sha": sha,
+                "ext": ext,
+                "start": 0.0,
+                "end": None,
+                "instrument": body.instrument,
+                "lai": body.lai,
+                "tuning": body.tuning,
+                "capo": body.capo,
+                "check_phin_lai": check_phin_lai,
+                "separation": body.separation,
+                "cache_key": cache_key,
+                **consent,
+            },
+            priority=cfg.priority_of(getattr(request.state, "contact_email", owner_email)),
+            owner=owner_email,
+        )
+        status = queue_status(queued.id, owner_email)
+        if status is not None:
+            status["sha"] = sha
         return status
 
     @app.get("/api/jobs")

@@ -1,0 +1,265 @@
+import json
+import subprocess
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+from melodify.server import create_app
+from melodify.youtube_import import (
+    YoutubeBotCheckError,
+    YoutubeInvalidUrlError,
+    YtdlpUnavailableError,
+    download_youtube_audio,
+    preview_youtube,
+    validate_youtube_url,
+)
+
+
+def _auth_env(monkeypatch, *, youtube_enabled: bool):
+    monkeypatch.setenv("MELODIFY_DEV_LOGIN_EMAIL", "dev@msu.ac.th")
+    monkeypatch.setenv("MELODIFY_SESSION_BACKEND", "sqlite")
+    monkeypatch.setenv("MELODIFY_GOOGLE_CLIENT_ID", "")
+    monkeypatch.setenv("MELODIFY_YOUTUBE_IMPORT_ENABLED", "1" if youtube_enabled else "0")
+
+
+AUTH_HEADERS = {"Authorization": "Bearer dev-login"}
+
+
+def test_validate_youtube_url_accepts_supported_hosts():
+    assert validate_youtube_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ") == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    assert validate_youtube_url("https://youtu.be/dQw4w9WgXcQ") == "https://youtu.be/dQw4w9WgXcQ"
+    assert validate_youtube_url("https://music.youtube.com/watch?v=dQw4w9WgXcQ") == "https://music.youtube.com/watch?v=dQw4w9WgXcQ"
+    assert validate_youtube_url("https://youtube.com/shorts/abc123") == "https://youtube.com/shorts/abc123"
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "",
+        "   ",
+        "-o /tmp/evil https://youtube.com/watch?v=123",
+        "file:///etc/passwd",
+        "https://evil.com/watch?v=dQw4w9WgXcQ",
+        "https://youtube.com.evil.com/watch?v=dQw4w9WgXcQ",
+        "https://youtube.com/watch",
+        "https://youtu.be/",
+        "https://youtube.com/watch?v=abc;rm -rf /",
+    ],
+)
+def test_validate_youtube_url_rejects_invalid_urls(bad_url):
+    with pytest.raises(YoutubeInvalidUrlError):
+        validate_youtube_url(bad_url)
+
+
+def test_preview_youtube_success():
+    payload = {
+        "title": "Phin Lai Yai Demo",
+        "duration": 125.5,
+        "thumbnail": "https://i.ytimg.com/vi/abc/hqdefault.jpg",
+        "url": "https://rr1---sn.googlevideo.com/audio",
+    }
+    completed = subprocess.CompletedProcess(args=["yt-dlp"], returncode=0, stdout=json.dumps(payload), stderr="")
+    with patch("melodify.youtube_import.shutil.which", return_value="/usr/bin/yt-dlp"), patch(
+        "melodify.youtube_import.subprocess.run", return_value=completed
+    ) as mock_run:
+        info = preview_youtube("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+
+    assert info == {
+        "title": "Phin Lai Yai Demo",
+        "duration_sec": 125.5,
+        "thumbnail_url": "https://i.ytimg.com/vi/abc/hqdefault.jpg",
+        "audio_url": "https://rr1---sn.googlevideo.com/audio",
+    }
+    called_args = mock_run.call_args[0][0]
+    assert "--no-playlist" in called_args
+    assert "--dump-single-json" in called_args
+    assert called_args[-2:] == ["--", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"]
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "ERROR: [youtube] abc: Sign in to confirm you're not a bot. This helps protect our community.",
+        "ERROR: Please confirm you are not a bot",
+        "ERROR: unable to download video data: HTTP Error 429: Too Many Requests",
+        "ERROR: Blocked by captcha challenge",
+    ],
+)
+def test_preview_youtube_detects_bot_check(stderr):
+    failed = subprocess.CompletedProcess(args=["yt-dlp"], returncode=1, stdout="", stderr=stderr)
+    with patch("melodify.youtube_import.shutil.which", return_value="/usr/bin/yt-dlp"), patch(
+        "melodify.youtube_import.subprocess.run", return_value=failed
+    ):
+        with pytest.raises(YoutubeBotCheckError):
+            preview_youtube("https://youtu.be/dQw4w9WgXcQ")
+
+
+def test_preview_youtube_missing_ytdlp():
+    with patch("melodify.youtube_import.shutil.which", return_value=None):
+        with pytest.raises(YtdlpUnavailableError):
+            preview_youtube("https://youtu.be/dQw4w9WgXcQ")
+
+
+def test_download_youtube_audio_with_trim(tmp_path):
+    def fake_run(cmd, **_kwargs):
+        exe = Path(cmd[0]).name
+        if "yt-dlp" in exe:
+            out_template = cmd[cmd.index("-o") + 1]
+            raw_file = Path(out_template.replace("%(ext)s", "webm"))
+            raw_file.write_bytes(b"fake-audio-bytes")
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=str(raw_file) + "\n", stderr="")
+        if "ffmpeg" in exe:
+            dst = Path(cmd[-1])
+            dst.write_bytes(b"RIFF-trimmed-wav")
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+        raise AssertionError(f"unexpected command: {cmd}")
+
+    with patch("melodify.youtube_import.shutil.which", return_value="yt-dlp"), patch(
+        "melodify.youtube_import.find_ffmpeg", return_value="ffmpeg"
+    ), patch("melodify.youtube_import.subprocess.run", side_effect=fake_run) as mock_run:
+        out = download_youtube_audio("https://youtu.be/dQw4w9WgXcQ", tmp_path, start_sec=5.0, end_sec=15.0)
+
+    assert out.exists()
+    assert out.suffix == ".wav"
+    assert out.read_bytes() == b"RIFF-trimmed-wav"
+    assert mock_run.call_count == 2
+    yt_cmd = mock_run.call_args_list[0][0][0]
+    ff_cmd = mock_run.call_args_list[1][0][0]
+    assert "--concurrent-fragments" in yt_cmd
+    assert "-ss" in ff_cmd and "5.000" in ff_cmd
+    assert "-t" in ff_cmd and "10.000" in ff_cmd
+
+
+def test_health_exposes_youtube_import_flag(tmp_path, monkeypatch):
+    _auth_env(monkeypatch, youtube_enabled=False)
+    with TestClient(create_app(data_dir=tmp_path / "d1")) as client:
+        res = client.get("/api/health")
+        assert res.status_code == 200
+        assert res.json()["youtube_import_enabled"] is False
+
+    _auth_env(monkeypatch, youtube_enabled=True)
+    with TestClient(create_app(data_dir=tmp_path / "d2")) as client:
+        res = client.get("/api/health")
+        assert res.status_code == 200
+        assert res.json()["youtube_import_enabled"] is True
+
+
+def test_youtube_routes_disabled_returns_403(tmp_path, monkeypatch):
+    _auth_env(monkeypatch, youtube_enabled=False)
+    with TestClient(create_app(data_dir=tmp_path / "data"), client=("127.0.0.1", 50000)) as client:
+        r1 = client.post("/api/youtube/preview", json={"url": "https://youtu.be/dQw4w9WgXcQ"}, headers=AUTH_HEADERS)
+        assert r1.status_code == 403
+        assert r1.json()["error"] == "YOUTUBE_IMPORT_DISABLED"
+
+        r2 = client.post("/api/youtube/import", json={"url": "https://youtu.be/dQw4w9WgXcQ"}, headers=AUTH_HEADERS)
+        assert r2.status_code == 403
+        assert r2.json()["error"] == "YOUTUBE_IMPORT_DISABLED"
+
+
+def test_youtube_preview_route_responses(tmp_path, monkeypatch):
+    _auth_env(monkeypatch, youtube_enabled=True)
+    with TestClient(create_app(data_dir=tmp_path / "data"), client=("127.0.0.1", 50000)) as client:
+        # Invalid URL -> 422 INVALID_YOUTUBE_URL
+        bad = client.post("/api/youtube/preview", json={"url": "https://example.com/v"}, headers=AUTH_HEADERS)
+        assert bad.status_code == 422
+        assert bad.json()["error"] == "INVALID_YOUTUBE_URL"
+
+        # yt-dlp missing -> 501 YTDLP_UNAVAILABLE
+        with patch("melodify.youtube_import.shutil.which", return_value=None):
+            missing = client.post(
+                "/api/youtube/preview", json={"url": "https://youtu.be/dQw4w9WgXcQ"}, headers=AUTH_HEADERS
+            )
+        assert missing.status_code == 501
+        assert missing.json()["error"] == "YTDLP_UNAVAILABLE"
+
+        # Bot check -> 422 YOUTUBE_BOT_CHECK
+        bot_proc = subprocess.CompletedProcess(
+            args=["yt-dlp"], returncode=1, stdout="", stderr="ERROR: Sign in to confirm you're not a bot"
+        )
+        with patch("melodify.youtube_import.shutil.which", return_value="yt-dlp"), patch(
+            "melodify.youtube_import.subprocess.run", return_value=bot_proc
+        ):
+            bot = client.post(
+                "/api/youtube/preview", json={"url": "https://youtu.be/dQw4w9WgXcQ"}, headers=AUTH_HEADERS
+            )
+        assert bot.status_code == 422
+        assert bot.json()["error"] == "YOUTUBE_BOT_CHECK"
+
+        # Success -> 200
+        ok_proc = subprocess.CompletedProcess(
+            args=["yt-dlp"],
+            returncode=0,
+            stdout=json.dumps({"title": "Test Song", "duration": 42, "thumbnail": "https://img/1.jpg"}),
+            stderr="",
+        )
+        with patch("melodify.youtube_import.shutil.which", return_value="yt-dlp"), patch(
+            "melodify.youtube_import.subprocess.run", return_value=ok_proc
+        ):
+            ok = client.post(
+                "/api/youtube/preview", json={"url": "https://youtu.be/dQw4w9WgXcQ"}, headers=AUTH_HEADERS
+            )
+        assert ok.status_code == 200
+        assert ok.json()["title"] == "Test Song"
+        assert ok.json()["duration_sec"] == 42.0
+
+
+def test_youtube_import_route_submits_job_and_handles_bot_check(tmp_path, monkeypatch):
+    _auth_env(monkeypatch, youtube_enabled=True)
+    with TestClient(create_app(data_dir=tmp_path / "data"), client=("127.0.0.1", 50000)) as client:
+        # Bot check -> 422 YOUTUBE_BOT_CHECK
+        bot_proc = subprocess.CompletedProcess(
+            args=["yt-dlp"], returncode=1, stdout="", stderr="HTTP Error 429: Too Many Requests"
+        )
+        with patch("melodify.youtube_import.shutil.which", return_value="yt-dlp"), patch(
+            "melodify.youtube_import.subprocess.run", return_value=bot_proc
+        ):
+            bot = client.post(
+                "/api/youtube/import",
+                json={"url": "https://youtu.be/dQw4w9WgXcQ", "instrument": "phin"},
+                headers=AUTH_HEADERS,
+            )
+        assert bot.status_code == 422
+        assert bot.json()["error"] == "YOUTUBE_BOT_CHECK"
+
+        # Success -> submits queue job
+        def fake_download(url, out_dir, start_sec=None, end_sec=None):
+            p = Path(out_dir) / "clip.wav"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"RIFF0000WAVE")
+            return p
+
+        class FakeQueued:
+            id = "q-yt-123"
+            owner = "dev@msu.ac.th"
+
+        with patch("melodify.server.download_youtube_audio", side_effect=fake_download), patch.object(
+            client.app.state.queue, "submit", return_value=FakeQueued()
+        ) as mock_submit, patch.object(
+            client.app.state.queue, "get", return_value=FakeQueued()
+        ), patch.object(
+            client.app.state.queue,
+            "status",
+            return_value={"status": "queued", "position": 1},
+        ):
+            res = client.post(
+                "/api/youtube/import",
+                json={
+                    "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    "start_sec": 10.0,
+                    "end_sec": 30.0,
+                    "instrument": "phin",
+                    "display_filename": "Phin YT Clip",
+                },
+                headers=AUTH_HEADERS,
+            )
+
+        assert res.status_code == 200
+        body = res.json()
+        assert body["queue_id"] == "q-yt-123"
+        assert body["status"] == "queued"
+        assert "sha" in body
+        submitted_payload = mock_submit.call_args[0][0]
+        assert submitted_payload["filename"] == "Phin YT Clip"
+        assert submitted_payload["instrument"] == "phin"

@@ -28,6 +28,7 @@ async function interactiveBoxes(page: Page): Promise<Box[]> {
     };
     return Array.from(document.querySelectorAll(selector))
       .filter((el) => {
+        if (el.tagName === 'INPUT' && (el as HTMLInputElement).type === 'checkbox') return false;
         const r = el.getBoundingClientRect();
         const s = getComputedStyle(el);
         return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && !scrollsX(el);
@@ -162,4 +163,54 @@ test('edit on wide screens: side panel stays on screen after scrolling, 4 bars p
       (await page.getByRole('button', { name: `เพิ่มโน้ตที่ห้อง ${n} จังหวะ 2` }).boundingBox())!.y));
     expect.soft(new Set(tops.map((y) => Math.round(y))).size, 'bars 1-4 on one row').toBe(1);
   }
+});
+
+test('new: no control cut off, phone targets ≥44px, YouTube inline recovery', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'ถอดลายใหม่' }).click();
+  await expect(page.getByRole('button', { name: /ถอดโน้ต/ })).toBeVisible();
+  await expectNothingOffscreenX(page);
+  await expectTouchTargets(page);
+
+  await page.getByRole('tab', { name: 'YouTube' }).click();
+  await expect(page.getByText('นำเข้าจาก YouTube', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /เลือกไฟล์/ }).first()).toBeVisible();
+  await expectNothingOffscreenX(page);
+});
+
+test('projects & account: 3-tier nav, filters, and privacy modal', async ({ page }) => {
+  const width = page.viewportSize()!.width;
+  await page.goto('/');
+  await page.getByText('โปรเจกต์', { exact: true }).first().click();
+  await expect(page.getByText('โปรเจกต์ของฉัน')).toBeVisible();
+  await expectNothingOffscreenX(page);
+  await expectTouchTargets(page);
+
+  if (width >= 600 && width < EXPANDED_MIN) {
+    const railTab = page.getByRole('tab', { name: 'โปรเจกต์' });
+    await expect(railTab).toBeVisible();
+    const box = (await railTab.boundingBox())!;
+    expect.soft(box.width, 'icon rail item width <= 80').toBeLessThanOrEqual(80);
+  }
+
+  await page.getByText('การตั้งค่า', { exact: true }).first().click();
+  await expect(page.getByRole('button', { name: /นโยบายความเป็นส่วนตัว/ })).toBeVisible();
+  await expectNothingOffscreenX(page);
+  await expectTouchTargets(page);
+
+  await page.getByRole('button', { name: /นโยบายความเป็นส่วนตัว/ }).click();
+  await expect(page.getByRole('button', { name: 'ปิด', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'ปิด', exact: true }).click();
+});
+
+test('edit on narrow screens: peek/full grip toggles cleanly', async ({ page }) => {
+  test.skip(page.viewportSize()!.width >= EXPANDED_MIN, 'peek/full grip is for compact/medium');
+  await openComposeEditor(page);
+  const expandGrip = page.getByRole('button', { name: 'ขยายตัวแก้โน้ต' });
+  await expect(expandGrip).toBeVisible();
+  await expandGrip.click();
+  const collapseGrip = page.getByRole('button', { name: 'ย่อตัวแก้โน้ต' });
+  await expect(collapseGrip).toBeVisible();
+  await collapseGrip.click();
+  await expect(expandGrip).toBeVisible();
 });

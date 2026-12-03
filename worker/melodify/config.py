@@ -63,6 +63,7 @@ class Settings:
     rate_limit_per_min: int = 12  # max queue submissions per user per 60s (0 = unlimited)
     job_timeout_s: float = 180.0  # max runtime per 30 s of audio in a queued job, in seconds (0 = unlimited)
     hmac_secret: str = ""  # optional HMAC key for corrections.jsonl; blank persists a random key in <data>/.hmac_key
+    youtube_import_enabled: bool = False  # experimental YouTube import (requires yt-dlp; may hit bot checks)
     # Development only: accept "Bearer dev-login" as this email, but only from loopback/private-network
     # clients. Lets the app be tested at home before a Google OAuth client exists. Leave empty in production.
     dev_login_email: str = ""
@@ -95,6 +96,7 @@ def settings() -> Settings:
         rate_limit_per_min=_int(e.get("MELODIFY_RATE_LIMIT_PER_MIN"), 12, 0),
         job_timeout_s=_float(e.get("MELODIFY_JOB_TIMEOUT_S"), 600.0 if e.get("RENDER") else 180.0, 0.0),
         hmac_secret=e.get("MELODIFY_HMAC_SECRET", "").strip(),
+        youtube_import_enabled=_flag(e.get("MELODIFY_YOUTUBE_IMPORT_ENABLED")),
         dev_login_email=e.get("MELODIFY_DEV_LOGIN_EMAIL", "").strip().lower(),
     )
 

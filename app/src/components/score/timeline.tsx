@@ -4,11 +4,12 @@
  * with increment/decrement (the transport also has visible ±½ buttons).
  */
 import { useEffect, useState } from 'react';
-import { PanResponder, StyleSheet, View, type PanResponderInstance } from 'react-native';
+import { PanResponder, Platform, StyleSheet, View, type PanResponderInstance, type ViewStyle } from 'react-native';
 
 import { T } from '@/components/ui/text';
+import { useLayout } from '@/hooks/use-layout';
 import { useHead, type HeadStore, type Loop } from '@/lib/player';
-import { C, F, shadow2 } from '@/theme/tokens';
+import { C, F, shadow2, TOUCH } from '@/theme/tokens';
 
 const H = 44;
 const snap = (v: number) => Math.round(v * 2) / 2;
@@ -30,9 +31,21 @@ type Props = {
   onLoopChange: (a: number, b: number) => void;
 };
 
+type WebKeyEvent = { key: string; shiftKey?: boolean; preventDefault?: () => void };
+
+function webFocusRing(active: boolean): ViewStyle | undefined {
+  if (Platform.OS === 'web' && active) {
+    return { outlineWidth: 2, outlineColor: C.focus, outlineStyle: 'solid', outlineOffset: 2 } as ViewStyle;
+  }
+  return undefined;
+}
+
 export function Timeline({ totalBeats, bars, head, loop, showHandles, onSeek, onLoopChange }: Props) {
+  const { isCompact } = useLayout();
+  const handleSize = isCompact ? TOUCH : 32;
   const [width, setWidth] = useState(0);
   const [drag, setDrag] = useState<{ a: number; b: number } | null>(null);
+  const [focused, setFocused] = useState<'a' | 'b' | 'scrub' | null>(null);
   const a = drag?.a ?? loop.a;
   const b = drag?.b ?? loop.b;
   const x = (beat: number) => (width * beat) / Math.max(1, totalBeats);
@@ -50,20 +63,78 @@ export function Timeline({ totalBeats, bars, head, loop, showHandles, onSeek, on
     else onLoopChange(loop.a, Math.min(totalBeats, Math.max(loop.b + d, loop.a + 0.5)));
   };
 
+  const onHandleKeyDown = (which: 'a' | 'b', e: WebKeyEvent) => {
+    const step = e.shiftKey ? 4 : 0.5;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault?.();
+      nudge(which, -step);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault?.();
+      nudge(which, step);
+    } else if (e.key === 'Home') {
+      e.preventDefault?.();
+      if (which === 'a') onLoopChange(0, loop.b);
+      else onLoopChange(loop.a, Math.min(totalBeats, loop.a + 0.5));
+    } else if (e.key === 'End') {
+      e.preventDefault?.();
+      if (which === 'a') onLoopChange(Math.max(0, loop.b - 0.5), loop.b);
+      else onLoopChange(loop.a, totalBeats);
+    }
+  };
+
+  const onScrubKeyDown = (e: WebKeyEvent) => {
+    const s = head.get();
+    const cur = s.playing ? s.head : s.beat;
+    const step = e.shiftKey ? 4 : 0.5;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault?.();
+      onSeek(Math.max(0, snap(cur - step)));
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault?.();
+      onSeek(Math.min(totalBeats, snap(cur + step)));
+    } else if (e.key === 'Home') {
+      e.preventDefault?.();
+      onSeek(0);
+    } else if (e.key === 'End') {
+      e.preventDefault?.();
+      onSeek(totalBeats);
+    }
+  };
+
+  const webA11y = (target: 'a' | 'b' | 'scrub', onKeyDown: (e: WebKeyEvent) => void): Record<string, unknown> =>
+    Platform.OS === 'web'
+      ? {
+          tabIndex: 0,
+          onKeyDown,
+          onFocus: () => setFocused(target),
+          onBlur: () => setFocused((cur) => (cur === target ? null : cur)),
+        }
+      : {};
+
   const handle = (which: 'a' | 'b') => {
     const v = which === 'a' ? a : b;
     return (
       <View
         key={which}
         {...responders[which].panHandlers}
+        {...webA11y(which, (e) => onHandleKeyDown(which, e))}
         accessible
         accessibilityRole="adjustable"
         accessibilityLabel={which === 'a' ? 'จุดเริ่มวน' : 'จุดจบวน'}
         accessibilityValue={{ min: 0, max: totalBeats, now: v, text: which === 'a' ? barBeatText(v) : `ถึงห้อง ${Math.ceil(v / 4)}` }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={(ev) => nudge(which, ev.nativeEvent.actionName === 'increment' ? 0.5 : -0.5)}
-        hitSlop={{ top: 8, bottom: 8, left: 10, right: 10 }}
-        style={[styles.handle, { left: Math.max(0, Math.min(width - 28, x(v) - 14)) }]}>
+        hitSlop={8}
+        style={[
+          styles.handle,
+          {
+            width: handleSize,
+            height: handleSize,
+            top: (H - handleSize) / 2,
+            left: Math.max(0, Math.min(width - handleSize, x(v) - handleSize / 2)),
+          },
+          webFocusRing(focused === which),
+        ]}>
         <T style={styles.handleTxt}>{which.toUpperCase()}</T>
       </View>
     );
@@ -72,8 +143,14 @@ export function Timeline({ totalBeats, bars, head, loop, showHandles, onSeek, on
   return (
     <View style={styles.tl} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
       {/* Tap or drag along the strip to move; the position is applied when the finger lifts. */}
-      <View ref={attachStrip} {...scrubPan.panHandlers} accessible accessibilityRole="adjustable" accessibilityLabel="เลื่อนตำแหน่งเล่น"
-        style={StyleSheet.absoluteFill}>
+      <View
+        ref={attachStrip}
+        {...scrubPan.panHandlers}
+        {...webA11y('scrub', onScrubKeyDown)}
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel="เลื่อนตำแหน่งเล่น"
+        style={[StyleSheet.absoluteFill, webFocusRing(focused === 'scrub')]}>
         <View style={styles.track} pointerEvents="none" />
         <View style={styles.ticks} pointerEvents="none">
           {Array.from({ length: bars }, (_, i) => <View key={i} style={[styles.tick, { left: x(i * 4) }]} />)}
@@ -201,8 +278,8 @@ const styles = StyleSheet.create({
   loopOff: { backgroundColor: 'transparent', borderStyle: 'dashed', borderColor: C.lineStrong },
   ph: { position: 'absolute', top: 4, bottom: 4, width: 3, borderRadius: 2, backgroundColor: C.primary },
   handle: {
-    position: 'absolute', top: 8, width: 28, height: 28, borderRadius: 9, borderWidth: 2.5, borderColor: C.surface,
+    position: 'absolute', borderRadius: 9, borderWidth: 2.5, borderColor: C.surface,
     backgroundColor: C.mintInk, alignItems: 'center', justifyContent: 'center', ...shadow2,
   },
-  handleTxt: { fontFamily: F.numBold, fontSize: 11, lineHeight: 14, color: C.onPrimary },
+  handleTxt: { fontFamily: F.numBold, fontSize: 12, lineHeight: 16, color: C.onPrimary },
 });

@@ -6,6 +6,7 @@ const MAX_RECORDS = 1000; // Includes tombstones; never purge them silently.
 const MAX_OWNER_BYTES = 5 * 1024 * 1024;
 const MAX_WRITES_PER_MINUTE = 20;
 const ID = /^[a-zA-Z0-9_-]{1,80}$/;
+const SHARE_TOKEN = /^[a-zA-Z0-9_-]{6,80}$/;
 const FORBIDDEN = new Set(['owner', 'email', 'audioUri', 'audioKey', 'sha', 'serverJobId', 'fileName', 'share', 'token', 'credential']);
 const PROJECT_KEYS = new Set(['id', 'name', 'instrument', 'songLen', 'sectionIds', 'updatedAt', 'cover']);
 const SECTION_KEYS = new Set(['id', 'projectId', 'name', 'a', 'b', 'state', 'bpm', 'bars', 'notes', 'origNotes', 'practice', 'audioStart', 'demo', 'composed', 'doMidi', 'tuningKey', 'capo', 'scale', 'pinned']);
@@ -154,4 +155,139 @@ export async function handlePrivateProjects(request, db, authenticate) {
     row = await db.prepare('UPDATE private_project_snapshots SET snapshot=?,revision=revision+1,updated_at=? WHERE owner=? AND project_id=? AND revision=? AND deleted=0 AND (SELECT COALESCE(SUM(LENGTH(CAST(snapshot AS BLOB))),0) FROM private_project_snapshots WHERE owner=? AND deleted=0)-LENGTH(CAST(snapshot AS BLOB))+?<=? RETURNING revision,updated_at').bind(snapshot, now, identity.owner, id, body.revision, identity.owner, new TextEncoder().encode(snapshot).length, MAX_OWNER_BYTES).first();
   }
   return row ? json({ revision: row.revision, updatedAt: row.updated_at }) : failedWrite(db, identity.owner, id, body.revision, new TextEncoder().encode(snapshot).length);
+}
+
+function generateShareToken() {
+  const bytes = new Uint8Array(18);
+  crypto.getRandomValues(bytes);
+  let binary = '';
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function authenticateRequest(request, authenticate) {
+  let identity;
+  try { identity = await authenticate(request); }
+  catch { return { error: json({ error: 'authentication_unavailable' }, 503) }; }
+  if (!identity || typeof identity.owner !== 'string' || !identity.owner || identity.owner.length > 256) {
+    return { error: json({ error: 'unauthorized' }, 401) };
+  }
+  if (identity.mutationAllowed !== true) return { error: json({ error: 'forbidden' }, 403) };
+  return { identity };
+}
+
+/**
+ * Routes:
+ * - GET /api/shared-links/:token (public)
+ * - POST /api/shared-links (authenticated)
+ * - DELETE /api/shared-links/:token (authenticated, owner-only)
+ */
+export async function handleSharedLinks(request, db, authenticate) {
+  const url = new URL(request.url);
+  const match = /^\/api\/shared-links(?:\/([a-zA-Z0-9_-]{1,80}))?\/?$/.exec(url.pathname);
+  if (!match) return json({ error: 'not_found' }, 404);
+  const method = request.method;
+  if (!['GET', 'POST', 'DELETE'].includes(method)) return json({ error: 'method_not_allowed' }, 405);
+  const urlToken = match[1];
+
+  if (method === 'GET') {
+    if (!urlToken) return json({ error: 'not_found' }, 404);
+    const row = await db.prepare(
+      'SELECT token, project_id, title, instrument, snapshot_json, revoked, created_at FROM shared_links WHERE token=?',
+    ).bind(urlToken).first();
+    if (!row) return json({ error: 'not_found' }, 404);
+    if (row.revoked !== 0) return json({ error: 'revoked' }, 410);
+    return json({
+      token: row.token,
+      project_id: row.project_id,
+      title: row.title,
+      instrument: row.instrument,
+      snapshot: JSON.parse(row.snapshot_json),
+      created_at: row.created_at,
+    });
+  }
+
+  const authResult = await authenticateRequest(request, authenticate);
+  if (authResult.error) return authResult.error;
+  const { identity } = authResult;
+
+  if (method === 'DELETE') {
+    if (!urlToken) return json({ error: 'not_found' }, 404);
+    const existing = await db.prepare('SELECT token, owner_id, revoked FROM shared_links WHERE token=?').bind(urlToken).first();
+    if (!existing) return json({ error: 'not_found' }, 404);
+    if (existing.owner_id !== identity.owner) return json({ error: 'forbidden' }, 403);
+    const now = new Date().toISOString();
+    const row = await db.prepare(
+      'UPDATE shared_links SET revoked=1, updated_at=? WHERE token=? AND owner_id=? RETURNING token',
+    ).bind(now, urlToken, identity.owner).first();
+    return row ? json({ ok: true, token: row.token }) : json({ error: 'not_found' }, 404);
+  }
+
+  // POST /api/shared-links
+  if (urlToken) return json({ error: 'not_found' }, 404);
+  let body;
+  try {
+    body = JSON.parse(await readBody(request));
+  } catch (e) {
+    return json({ error: e instanceof RangeError ? 'too_large' : 'invalid_json' }, e instanceof RangeError ? 413 : 400);
+  }
+  if (typeof body?.project_id !== 'string' || !ID.test(body.project_id)) return json({ error: 'invalid_project_id' }, 400);
+  if (typeof body?.title !== 'string' || !body.title.trim() || body.title.length > 120) return json({ error: 'invalid_title' }, 400);
+  if (typeof body?.instrument !== 'string' || !body.instrument.trim() || body.instrument.length > 40) return json({ error: 'invalid_instrument' }, 400);
+  if (!body?.snapshot || typeof body.snapshot !== 'object' || Array.isArray(body.snapshot) || !checkSafe(body.snapshot)) {
+    return json({ error: 'invalid_snapshot' }, 400);
+  }
+  const snapshotJson = JSON.stringify(body.snapshot);
+  if (new TextEncoder().encode(snapshotJson).length > MAX_BODY) return json({ error: 'too_large' }, 413);
+
+  const requestedToken = body.token;
+  if (requestedToken !== undefined && requestedToken !== null) {
+    if (typeof requestedToken !== 'string' || !SHARE_TOKEN.test(requestedToken)) {
+      return json({ error: 'invalid_token' }, 400);
+    }
+  }
+
+  const title = body.title.trim();
+  const instrument = body.instrument.trim();
+  const now = new Date().toISOString();
+
+  if (requestedToken) {
+    const existing = await db.prepare('SELECT token, owner_id, revoked, created_at FROM shared_links WHERE token=?').bind(requestedToken).first();
+    if (existing) {
+      if (existing.owner_id !== identity.owner) return json({ error: 'forbidden' }, 403);
+      if (existing.revoked !== 0) return json({ error: 'revoked' }, 410);
+      const updated = await db.prepare(
+        'UPDATE shared_links SET project_id=?, title=?, instrument=?, snapshot_json=?, updated_at=? WHERE token=? AND owner_id=? AND revoked=0 RETURNING token, project_id, created_at',
+      ).bind(body.project_id, title, instrument, snapshotJson, now, requestedToken, identity.owner).first();
+      return json({ token: updated.token, url: `/s/${updated.token}`, project_id: updated.project_id, created_at: updated.created_at }, 200);
+    }
+    const inserted = await db.prepare(
+      'INSERT INTO shared_links(token, owner_id, project_id, title, instrument, snapshot_json, revoked, created_at, updated_at) VALUES(?,?,?,?,?,?,0,?,?) RETURNING token, project_id, created_at',
+    ).bind(requestedToken, identity.owner, body.project_id, title, instrument, snapshotJson, now, now).first();
+    return json({ token: inserted.token, url: `/s/${inserted.token}`, project_id: inserted.project_id, created_at: inserted.created_at }, 201);
+  }
+
+  const active = await db.prepare(
+    'SELECT token, created_at FROM shared_links WHERE owner_id=? AND project_id=? AND revoked=0 ORDER BY created_at DESC LIMIT 1',
+  ).bind(identity.owner, body.project_id).first();
+  if (active) {
+    const updated = await db.prepare(
+      'UPDATE shared_links SET title=?, instrument=?, snapshot_json=?, updated_at=? WHERE token=? AND owner_id=? AND revoked=0 RETURNING token, project_id, created_at',
+    ).bind(title, instrument, snapshotJson, now, active.token, identity.owner).first();
+    return json({ token: updated.token, url: `/s/${updated.token}`, project_id: updated.project_id, created_at: updated.created_at }, 200);
+  }
+
+  const token = generateShareToken();
+  const inserted = await db.prepare(
+    'INSERT INTO shared_links(token, owner_id, project_id, title, instrument, snapshot_json, revoked, created_at, updated_at) VALUES(?,?,?,?,?,?,0,?,?) RETURNING token, project_id, created_at',
+  ).bind(token, identity.owner, body.project_id, title, instrument, snapshotJson, now, now).first();
+  return json({ token: inserted.token, url: `/s/${inserted.token}`, project_id: inserted.project_id, created_at: inserted.created_at }, 201);
+}
+
+/** Delete all D1 records belonging to an account owner. */
+export async function deleteAccountFromD1(db, owner) {
+  if (!db || typeof owner !== 'string' || !owner) return;
+  await db.prepare('DELETE FROM shared_links WHERE owner_id=?').bind(owner).all();
+  await db.prepare('DELETE FROM private_project_snapshots WHERE owner=?').bind(owner).all();
+  await db.prepare('DELETE FROM private_project_rate_limits WHERE owner=?').bind(owner).all();
 }

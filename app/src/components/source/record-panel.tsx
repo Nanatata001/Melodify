@@ -1,10 +1,10 @@
-import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
-import { useState } from 'react';
+import { AudioModule, RecordingPresets, createAudioPlayer, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
-import { Notice, Stack } from '@/components/ui/primitives';
+import { Notice, Row, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { fmtTime } from '@/lib/music';
 import { C, S } from '@/theme/tokens';
@@ -15,17 +15,45 @@ const BARS = 24;
 
 export type Recording = { uri: string; dur: number; name: string };
 
-/** Big mic button, timer and live level. Stopping hands the recording to onDone (whole clip selected by the parent). */
+/** Big mic button, timer, live level, and preview step before applying the recording. */
 export function RecordPanel({ onDone }: { onDone: (r: Recording) => void }) {
   const recorder = useAudioRecorder(OPTS);
   const st = useAudioRecorderState(recorder, 120);
   const [denied, setDenied] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<Recording | null>(null);
+  const [previewPlaying, setPreviewPlaying] = useState(false);
+  const previewPlayerRef = useRef<ReturnType<typeof createAudioPlayer> | null>(null);
+  const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const stopPreview = () => {
+    if (previewTimerRef.current) {
+      clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+    try { previewPlayerRef.current?.pause(); } catch { /* already paused */ }
+    setPreviewPlaying(false);
+  };
+
+  const releasePreview = () => {
+    stopPreview();
+    try { previewPlayerRef.current?.release(); } catch { /* already released */ }
+    previewPlayerRef.current = null;
+  };
+
+  useEffect(() => () => {
+    if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
+    try { previewPlayerRef.current?.pause(); } catch { /* already paused */ }
+    try { previewPlayerRef.current?.release(); } catch { /* already released */ }
+    previewPlayerRef.current = null;
+  }, []);
 
   const start = async () => {
     setMsg(null);
     setDenied(false);
+    releasePreview();
+    setPending(null);
     try {
       const perm = await AudioModule.requestRecordingPermissionsAsync();
       if (!perm.granted) { setDenied(true); return; }
@@ -46,7 +74,8 @@ export function RecordPanel({ onDone }: { onDone: (r: Recording) => void }) {
       const uri = recorder.uri;
       if (!uri || secs < 2) { setMsg('อัดสั้นเกินไป ลองอัดให้ยาวกว่า 2 วินาที'); return; }
       const dur = await readDuration(uri).catch(() => secs);
-      onDone({ uri, dur, name: recordingName() });
+      releasePreview();
+      setPending({ uri, dur, name: recordingName() });
     } catch {
       setMsg('บันทึกเสียงไม่สำเร็จ ลองอัดใหม่อีกครั้ง');
     } finally {
@@ -54,8 +83,74 @@ export function RecordPanel({ onDone }: { onDone: (r: Recording) => void }) {
     }
   };
 
+  const togglePreview = async () => {
+    if (!pending) return;
+    if (previewPlaying) {
+      stopPreview();
+      return;
+    }
+    try {
+      if (!previewPlayerRef.current) {
+        previewPlayerRef.current = createAudioPlayer({ uri: pending.uri });
+      }
+      try { await setAudioModeAsync({ playsInSilentMode: true }); } catch { /* web */ }
+      await previewPlayerRef.current.seekTo(0);
+      previewPlayerRef.current.play();
+      setPreviewPlaying(true);
+      previewTimerRef.current = setTimeout(stopPreview, pending.dur * 1000);
+    } catch {
+      setPreviewPlaying(false);
+    }
+  };
+
+  const useRecording = () => {
+    if (!pending) return;
+    const chosen = pending;
+    releasePreview();
+    setPending(null);
+    onDone(chosen);
+  };
+
+  const retryRecording = () => {
+    releasePreview();
+    setPending(null);
+    setMsg(null);
+  };
+
   const level = st.isRecording && typeof st.metering === 'number' ? Math.max(0, Math.min(1, (st.metering + 60) / 60)) : 0;
   const lit = Math.round(level * BARS);
+
+  if (pending) {
+    return (
+      <Stack gap={S.md}>
+        <View style={{ alignItems: 'center', gap: S.xs }}>
+          <T v="label" muted>ตัวอย่างเสียงที่อัด</T>
+          <T v="numLg">{fmtTime(pending.dur)}</T>
+          <T v="small" muted center>{`อัดเสร็จแล้ว · ยาว ${fmtTime(pending.dur)} กดฟังเพื่อตรวจก่อนใช้`}</T>
+        </View>
+        <Row wrap style={{ justifyContent: 'center' }}>
+          <Button
+            kind="soft"
+            icon={previewPlaying ? 'pause' : 'headphones'}
+            label={previewPlaying ? 'หยุดฟัง' : 'ฟังตัวอย่าง'}
+            onPress={togglePreview}
+          />
+          <Button
+            kind="primary"
+            icon="check"
+            label="ใช้เสียงนี้"
+            onPress={useRecording}
+          />
+          <Button
+            kind="ghost"
+            icon="mic"
+            label="อัดใหม่"
+            onPress={retryRecording}
+          />
+        </Row>
+      </Stack>
+    );
+  }
 
   return (
     <Stack gap={S.md}>

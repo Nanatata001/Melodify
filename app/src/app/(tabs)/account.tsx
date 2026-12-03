@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Switch, useWindowDimensions, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 
 import { ServerCard } from '@/components/account/server-card';
 import { LatencyControl } from '@/components/score/latency-control';
@@ -10,9 +10,10 @@ import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Badge, Card, Divider, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
-import { getState, recoverLegacyWorkspace, resetDraft, setShowVib, setState, useStore, wipeEverything } from '@/state/store';
-import { SIDEBAR_MIN_WIDTH } from '@/theme/layout';
-import { C, S, TOUCH } from '@/theme/tokens';
+import { useLayout } from '@/hooks/use-layout';
+import { clearPendingDraft } from '@/state/persistence';
+import { deleteAccountAndData, getState, recoverLegacyWorkspace, resetDraft, setShowVib, setState, useStore, wipeLocalData } from '@/state/store';
+import { C, R, S, shadow2, TOUCH } from '@/theme/tokens';
 
 function CommunityRankCard() {
   const user = useStore((s) => s.user);
@@ -64,28 +65,53 @@ function CommunityRankCard() {
 }
 
 export default function Account() {
-  const { width } = useWindowDimensions();
-  const wide = width >= 1180;
+  const { contentWidth, isCompact } = useLayout({ hasNav: true });
+  const wide = contentWidth >= 960;
   const user = useStore((s) => s.user);
   const legacyAvailable = useStore((s) => s.legacyAvailable);
   const serverBase = useStore((s) => s.serverBase);
   const tips = useStore((s) => s.tips);
   const showVib = useStore((s) => s.showVib);
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
   const [advanced, setAdvanced] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
-  const wipe = () =>
-    confirmAction('ลบงานทั้งหมดและบัญชี?', 'โปรเจกต์ ท่อน และลิงก์แชร์ทั้งหมดจะหายไป และกู้คืนไม่ได้', 'ลบทั้งหมด', () => {
-      void wipeEverything().then(() => {
-        resetDraft(null);
-        setNote('ลบงานทั้งหมดแล้ว');
-      });
+  const wipeLocal = () =>
+    confirmAction('ล้างข้อมูลในเครื่อง?', 'โปรเจกต์ ท่อน และไฟล์เสียงที่เก็บไว้ในเครื่องนี้จะถูกล้าง แต่บัญชีบนเซิร์ฟเวอร์จะยังคงอยู่', 'ล้างข้อมูลในเครื่อง', () => {
+      void wipeLocalData()
+        .then(() => clearPendingDraft().catch(() => undefined))
+        .then(() => {
+          resetDraft(null);
+          setNote({ tone: 'ok', text: 'ล้างข้อมูลในเครื่องแล้ว' });
+        });
+    });
+
+  const wipeAccount = () =>
+    confirmAction('ลบบัญชีและข้อมูลทั้งหมด?', 'บัญชี โปรเจกต์ ท่อน โน้ต และลิงก์แชร์ทั้งหมดทั้งในเครื่องและบนเซิร์ฟเวอร์จะถูกลบถาวร กู้คืนไม่ได้', 'ลบบัญชีถาวร', () => {
+      setDeleting(true);
+      setNote(null);
+      void deleteAccountAndData()
+        .then(async (res) => {
+          await clearPendingDraft().catch(() => undefined);
+          resetDraft(null);
+          setNote({
+            tone: 'ok',
+            text: res.status === 'pending'
+              ? 'ส่งคำขอลบบัญชีแล้ว ระบบกำลังทยอยลบข้อมูลบนเซิร์ฟเวอร์ให้ครบถ้วน และล้างข้อมูลในเครื่องแล้ว'
+              : 'ลบบัญชีและข้อมูลทั้งหมดแล้ว',
+          });
+        })
+        .catch((e: unknown) => {
+          setNote({ tone: 'err', text: e instanceof Error ? e.message : 'ลบบัญชีไม่สำเร็จ กรุณาลองอีกครั้ง' });
+        })
+        .finally(() => setDeleting(false));
     });
 
   return (
-    <Screen contentStyle={[styles.page, wide && styles.widePage]}>
+    <Screen hasNav contentStyle={[styles.page, wide && styles.widePage]}>
       <T v="h1" accessibilityRole="header">การตั้งค่า</T>
-      {width < SIDEBAR_MIN_WIDTH ? (
+      {isCompact ? (
         <Button label={user ? "จัดการบัญชี" : "เข้าสู่ระบบ"} icon="user" kind="ghost" onPress={() => router.push('/sign-in')} />
       ) : null}
       {legacyAvailable && (!serverBase || user) ? (
@@ -94,16 +120,17 @@ export default function Account() {
           <T v="small" muted>งานที่บันทึกก่อนปรับระบบบัญชียังอยู่ในเครื่อง แต่ไม่มีข้อมูลเจ้าของ กรุณาตรวจว่าคุณเป็นเจ้าของก่อนนำเข้า</T>
           <Button label="กู้คืนงานเดิม" kind="soft" onPress={() =>
             confirmAction('นำงานเดิมเข้าบัญชีนี้?', 'โปรดยืนยันว่าคุณเป็นเจ้าของงานเดิมบนเครื่องนี้ งานจะถูกนำเข้าในพื้นที่ที่ใช้อยู่', 'นำเข้างาน', () => {
-              if (recoverLegacyWorkspace()) setNote(
-                getState().legacyAvailable
+              if (recoverLegacyWorkspace()) setNote({
+                tone: 'ok',
+                text: getState().legacyAvailable
                   ? 'นำเข้าโปรเจกต์แล้ว ร่างเดิมยังเก็บไว้ ให้ล้างร่างปัจจุบันก่อนกู้คืนร่างเดิม'
                   : 'นำเข้างานเดิมแล้ว',
-              );
+              });
             })
           } />
         </Card>
       ) : null}
-      {note ? <Notice tone="ok">{note}</Notice> : null}
+      {note ? <Notice tone={note.tone}>{note.text}</Notice> : null}
       <CommunityRankCard />
 
       <View style={wide ? styles.columns : styles.group}>
@@ -151,7 +178,8 @@ export default function Account() {
             <T v="h3">เกี่ยวกับ</T>
             <Row style={{ justifyContent: 'space-between' }}><T>เวอร์ชัน</T><T v="num" muted>1.0.0</T></Row>
             <Divider />
-            <Pressable accessibilityRole="link" style={{ minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Pressable accessibilityRole="button" accessibilityLabel="เปิดนโยบายความเป็นส่วนตัว" onPress={() => setPrivacyOpen(true)}
+              style={{ minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
               <T>นโยบายความเป็นส่วนตัว</T>
               <Icon name="right" color={C.muted} />
             </Pressable>
@@ -159,13 +187,60 @@ export default function Account() {
 
           <Card style={{ borderColor: C.roseSoft }}>
             <Stack gap={S.sm}>
-              <T v="h3" color={C.roseInk}>ลบข้อมูล</T>
-              <T v="small" muted>ลบโปรเจกต์ ท่อน และลิงก์แชร์ทั้งหมด กู้คืนไม่ได้</T>
-              <Button label="ลบงานทั้งหมดและบัญชี" kind="danger" icon="trash" onPress={wipe} />
+              <T v="h3" color={C.roseInk}>ข้อมูลและบัญชี</T>
+              <T v="small" muted>ล้างข้อมูลเฉพาะในเครื่อง หรือลบบัญชีและข้อมูลทั้งหมดบนเซิร์ฟเวอร์อย่างถาวร</T>
+              <Button label="ล้างข้อมูลในเครื่อง" kind="soft" icon="trash" disabled={deleting} onPress={wipeLocal} />
+              <Button label="ลบบัญชีและข้อมูลทั้งหมด" kind="danger" icon="trash" busy={deleting} disabled={deleting} onPress={wipeAccount} />
             </Stack>
           </Card>
         </View>
       </View>
+
+      <Modal visible={privacyOpen} transparent animationType="fade" accessibilityLabel="นโยบายความเป็นส่วนตัว" onRequestClose={() => setPrivacyOpen(false)}>
+        <View style={styles.backdrop}>
+          <View style={styles.dialog} accessibilityViewIsModal>
+            <Row style={{ justifyContent: 'space-between', alignSelf: 'stretch' }}>
+              <T v="h2" accessibilityRole="header">นโยบายความเป็นส่วนตัว</T>
+              <Pressable accessibilityRole="button" accessibilityLabel="ปิดหน้าต่าง" onPress={() => setPrivacyOpen(false)} style={styles.closeBtn}>
+                <Icon name="x" size={20} color={C.muted} />
+              </Pressable>
+            </Row>
+            <ScrollView style={styles.privacyScroll} contentContainerStyle={{ gap: S.md }}>
+              <Stack gap={S.xs}>
+                <T v="bodyBold">1. การเก็บข้อมูลในเครื่อง</T>
+                <T v="small" muted>
+                  โปรเจกต์ ท่อนเพลง และโน้ตดนตรีของคุณจะถูกบันทึกไว้ในเครื่องนี้เป็นหลัก เพื่อให้ใช้งานและแก้ไขงานได้ต่อเนื่อง
+                </T>
+              </Stack>
+              <Stack gap={S.xs}>
+                <T v="bodyBold">2. การส่งเสียงไปประมวลผลตามความยินยอม</T>
+                <T v="small" muted>
+                  ไฟล์เสียงหรือเสียงที่อัดจะถูกส่งไปประมวลผลที่เซิร์ฟเวอร์ Melodify เฉพาะเมื่อคุณเลือกถอดโน้ตและยินยอมเท่านั้น
+                </T>
+              </Stack>
+              <Stack gap={S.xs}>
+                <T v="bodyBold">3. การเก็บเสียงชั่วคราว (สูงสุด 180 วัน)</T>
+                <T v="small" muted>
+                  หากคุณเลือกเก็บเสียงไว้กับท่อนเพลงหรือบัญชี ระบบอาจเก็บเสียงไว้สูงสุด 180 วัน เว้นแต่คุณจะลบออกก่อนกำหนด
+                </T>
+              </Stack>
+              <Stack gap={S.xs}>
+                <T v="bodyBold">4. ลิงก์แชร์สาธารณะ</T>
+                <T v="small" muted>
+                  ลิงก์แชร์สาธารณะจะเผยแพร่เฉพาะข้อมูลโน้ตดนตรีและชื่อผลงานเท่านั้น ไม่เปิดเผยไฟล์เสียงต้นฉบับหรืออีเมลของคุณ
+                </T>
+              </Stack>
+              <Stack gap={S.xs}>
+                <T v="bodyBold">5. การลบข้อมูลและบัญชี</T>
+                <T v="small" muted>
+                  คุณสามารถกด &ldquo;ล้างข้อมูลในเครื่อง&rdquo; เพื่อลบเฉพาะข้อมูลบนอุปกรณ์นี้ หรือกด &ldquo;ลบบัญชีและข้อมูลทั้งหมด&rdquo; ในหน้าการตั้งค่าเพื่อลบบัญชี งานบนคลาวด์ และเซสชันทั้งหมดอย่างถาวรได้ทุกเมื่อ
+                </T>
+              </Stack>
+            </ScrollView>
+            <Button label="ปิด" block onPress={() => setPrivacyOpen(false)} />
+          </View>
+        </View>
+      </Modal>
     </Screen>
   );
 }
@@ -178,4 +253,8 @@ const styles = StyleSheet.create({
   column: { flex: 1, minWidth: 0 },
   advanced: { paddingVertical: S.sm },
   advancedToggle: { flexDirection: 'row', alignItems: 'center', gap: S.sm, minHeight: TOUCH, paddingVertical: S.sm },
+  backdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: S.lg, backgroundColor: 'rgba(23,23,43,0.5)' },
+  dialog: { width: '100%', maxWidth: 480, maxHeight: '85%', gap: S.md, padding: S.xl, backgroundColor: C.surface, borderRadius: R.xl, ...shadow2 },
+  closeBtn: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
+  privacyScroll: { maxHeight: 360 },
 });

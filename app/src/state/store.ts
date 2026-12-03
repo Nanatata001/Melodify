@@ -7,7 +7,7 @@ import { useSyncExternalStore } from 'react';
 
 import { Alert, Platform } from 'react-native';
 
-import { checkHealth, checkLogin, DEV_LOGIN_TOKEN, forgetNativeSession, getApiBase, getConfiguredApiBase, isDemoMode, isUnreachable, restoreGoogleSession, restoreNativeGoogleSession, revokeGoogleSession, setApiBase, setSessionExpiredHandler, setToken, setWebSession, verifyGoogleSession, verifyNativeGoogleSession } from '@/lib/api';
+import { checkHealth, checkLogin, deleteAccount, DEV_LOGIN_TOKEN, forgetNativeSession, getApiBase, getConfiguredApiBase, hasToken, isDemoMode, isUnreachable, restoreGoogleSession, restoreNativeGoogleSession, revokeGoogleSession, setApiBase, setSessionExpiredHandler, setToken, setWebSession, verifyGoogleSession, verifyNativeGoogleSession, type DeleteAccountResult } from '@/lib/api';
 import { forgetAudio, keepAudio, restoreAudio } from '@/lib/audio-store';
 import { INSTR, reserveNoteIds, setScoreContext, type Instrument, type Note } from '@/lib/music';
 import { seedState } from './mock';
@@ -80,7 +80,7 @@ export type Project = {
 
 export type Draft = {
   projectId: string | null;
-  source: 'file' | 'record';
+  source: 'file' | 'record' | 'youtube';
   /** `video` = the picked file is a video clip, so the range picker shows its picture */
   audio: { uri: string; name: string; dur: number; video?: boolean } | null;
   audioHint?: { name: string; dur: number };
@@ -93,6 +93,22 @@ export type Draft = {
   separation: 'auto' | 'off' | 'on';
   consent: boolean;
   storeAudio: boolean;
+  youtubeUrl?: string;
+};
+
+export type ActiveJob = {
+  jobId: string;
+  sectionId: string;
+  projectId: string;
+  title: string;
+  instrument: Instrument;
+  apiBase: string;
+  lai: string;
+  tuning: string;
+  capo?: number;
+  separation: Draft['separation'];
+  audioStart: number;
+  startedAt: number;
 };
 
 export type User = { name: string; email: string; picture?: string } | null;
@@ -104,6 +120,7 @@ export type AppState = {
   sections: Record<string, Section>;
   /** most recently practised section, for "ฝึกต่อ" on the home screen */
   lastSectionId: string | null;
+  activeJob?: ActiveJob | null;
   draft: Draft;
   /** first-use coach tips on/off */
   tips: boolean;
@@ -125,14 +142,14 @@ const listeners = new Set<() => void>();
 let saveChain = Promise.resolve();
 let hydrated = false;
 
-type Workspace = Pick<AppState, 'projects' | 'sections' | 'lastSectionId' | 'draft'>;
+type Workspace = Pick<AppState, 'projects' | 'sections' | 'lastSectionId' | 'draft'> & { activeJob?: ActiveJob | null };
 type SavedWorkspace = Workspace;
 let workspaces: Record<string, SavedWorkspace> = {};
 let activeWorkspace = 'locked';
 
 function freshWorkspace(): Workspace {
   const seed = seedState();
-  return { projects: seed.projects, sections: seed.sections, lastSectionId: seed.lastSectionId, draft: seed.draft };
+  return { projects: seed.projects, sections: seed.sections, lastSectionId: seed.lastSectionId, activeJob: null, draft: seed.draft };
 }
 
 function workspaceFor(user: User, server: string): string {
@@ -145,6 +162,7 @@ function saveWorkspace() {
   const { audio, audioHint, consent, ...draftSettings } = state.draft;
   workspaces[activeWorkspace] = {
     projects: state.projects, sections: state.sections, lastSectionId: state.lastSectionId,
+    activeJob: state.activeJob ?? null,
     draft: { ...draftSettings, audio: null, consent: false, audioHint: audio ? { name: audio.name, dur: audio.dur } : audioHint },
   };
 }
@@ -155,7 +173,7 @@ function switchWorkspace(user: User, server: string) {
   saveWorkspace();
   activeWorkspace = target;
   const selected = workspaces[target] ?? freshWorkspace();
-  state = { ...state, ...selected, draft: { ...seedState().draft, ...selected.draft } };
+  state = { ...state, ...selected, activeJob: selected.activeJob ?? null, draft: { ...seedState().draft, ...selected.draft } };
   reserveNoteIds(Object.values(state.sections).flatMap((section) => [...section.notes, ...section.origNotes]));
   void restoreKeptAudio(target);
 }
@@ -474,6 +492,49 @@ function clearSignIn() {
   setState({ user: null });
 }
 
+export function setActiveJob(activeJob: ActiveJob | null) {
+  setState({ activeJob });
+}
+
+export function clearActiveJob() {
+  setState({ activeJob: null });
+}
+
+/** Delete every local project, section and kept audio in the current workspace, keeping the account signed in. */
+export async function wipeLocalData(): Promise<void> {
+  const seen = new Set<string>();
+  const removed = new Set(Object.keys(state.sections));
+  for (const sec of Object.values(getState().sections)) {
+    if (!sec.audioKey || seen.has(sec.audioKey)) continue;
+    seen.add(sec.audioKey);
+    if (audioReferencedElsewhere(sec.audioKey, removed)) continue;
+    await forgetAudio(sec.audioKey, sec.audioUri).catch(() => undefined);
+  }
+  setState({ projects: {}, sections: {}, lastSectionId: null, activeJob: null });
+}
+
+/** Permanently delete the server account (when signed in to a server) and wipe all local data & session. */
+export async function deleteAccountAndData(): Promise<DeleteAccountResult> {
+  let result: DeleteAccountResult = { ok: true, status: 'deleted' };
+  if (getApiBase() && hasToken()) {
+    result = await deleteAccount();
+  }
+  const seen = new Set<string>();
+  const removed = new Set(Object.keys(state.sections));
+  for (const sec of Object.values(getState().sections)) {
+    if (!sec.audioKey || seen.has(sec.audioKey)) continue;
+    seen.add(sec.audioKey);
+    if (audioReferencedElsewhere(sec.audioKey, removed)) continue;
+    await forgetAudio(sec.audioKey, sec.audioUri).catch(() => undefined);
+  }
+  if (activeWorkspace !== 'locked') delete workspaces[activeWorkspace];
+  await forgetNativeSession().catch(() => undefined);
+  setToken(null);
+  switchWorkspace(null, getApiBase());
+  setState({ projects: {}, sections: {}, lastSectionId: null, activeJob: null, user: null });
+  return result;
+}
+
 /** Delete every local project, section and kept audio, and end the session on this device. */
 export async function wipeEverything(): Promise<void> {
   const seen = new Set<string>();
@@ -486,7 +547,7 @@ export async function wipeEverything(): Promise<void> {
   }
   await revokeGoogleSession().catch(() => undefined);
   setToken(null);
-  setState({ projects: {}, sections: {}, lastSectionId: null, user: null });
+  setState({ projects: {}, sections: {}, lastSectionId: null, activeJob: null, user: null });
 }
 
 export async function signOut() {

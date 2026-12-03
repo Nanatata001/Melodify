@@ -5,34 +5,35 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { AccessibilityInfo, Alert, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, Alert, Keyboard, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
-import { NoteEditor } from '@/components/score/note-editor';
+import { NoteEditor, type ReviewStatus } from '@/components/score/note-editor';
 import { ScoreSheet, type SheetMode } from '@/components/score/sheet';
+import { ShortcutsModal } from '@/components/score/shortcuts-modal';
 import { Transport, type Listen } from '@/components/score/transport';
 import { Button, IconButton } from '@/components/ui/button';
 import { Mascot } from '@/components/ui/mascot';
 import { Badge, Card, Notice, Row, Segmented, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { TopBar } from '@/components/ui/top-bar';
+import { useLayout } from '@/hooks/use-layout';
 import { demoOriginal, notesRender } from '@/lib/demo-audio';
 import { makeNote, useEditHistory } from '@/lib/edit';
 import { useLatencyMs } from '@/lib/latency';
-import { INSTR, fretLabel, needsCheck, sylOf, type Note } from '@/lib/music';
-import { shiftBeats, shiftMs } from '@/lib/note-edit';
+import { INSTR, fretLabel, fretOf, needsCheck, sylOf, type Note } from '@/lib/music';
+import { confirmOk, setGuitarPosition, setString, shiftBeats, shiftMs, shiftSemitones, stringCount, toggleTag } from '@/lib/note-edit';
 import { useSectionPlayer, type Loop } from '@/lib/player';
 import { beatToMs, buildTimeMap, msPerBeat, noteStartMs } from '@/lib/time-map';
 import { samples } from '@/state/mock';
 import { getCachedCommunityProject } from '@/state/community-cache';
 import { attachAudio, getState, setPractice, setState, updateSection, useStore, type Practice, type Project, type Section, useSectionContext } from '@/state/store';
-import { C, R, S, shadow2 } from '@/theme/tokens';
+import { MAX_W_WORK, SCORE_MIN_HEIGHT_RATIO, SIDE_PANEL_W } from '@/theme/layout';
+import { C, R, S, TOUCH, shadow2 } from '@/theme/tokens';
 
 type Mode = SheetMode;
 const MODES: Mode[] = ['view', 'practice', 'edit'];
-const COL_W = 1080;
-const PANEL_W = 360;
 
 const announce = (msg: string) => AccessibilityInfo.announceForAccessibility(msg);
 const barsText = (l: Loop) => {
@@ -79,9 +80,11 @@ function NotFound() {
 
 function Workspace({ section, project, guest, sample, communityId, initialMode }: { section: Section; project: Project; guest: boolean; sample: boolean; communityId?: string; initialMode: Mode }) {
   const id = section.id;
-  const { width: winW, height: winH } = useWindowDimensions();
-  const wide = winW >= 1000;
+  const { height, isCompact, isExpanded } = useLayout();
   const tips = useStore((s) => s.tips);
+  const [expandedSelId, setExpandedSelId] = useState<number | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [kbHeight, setKbHeight] = useState(0);
 
   const composed = !!section.composed;
   const untranscribed = section.state === 'none' && !composed;
@@ -287,14 +290,14 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
     addAt(Math.min(totalBeats - 0.5, Math.round(h.beat * 2) / 2), h.ms);
   };
 
-  const nextFlag = () => {
+  const nextFlag = useCallback(() => {
     if (!flagged.length) return;
     const from = selected ? selected.beat : head.get().beat - 1e-6;
     const n = flagged.find((x) => x.beat > from + 1e-6) ?? flagged[0];
     setSelId(n.id);
     if (!player.playing) seekMs(noteStartMs(n, bpm));
     scrollToBeat(n.beat);
-  };
+  }, [flagged, selected, head, player.playing, seekMs, bpm, scrollToBeat]);
 
   const startReview = () => {
     setMode('edit');
@@ -306,13 +309,160 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
     }
   };
 
+  useEffect(() => {
+    const showSub = Keyboard.addListener('keyboardDidShow', (e) => {
+      setKbHeight(e.endCoordinates.height);
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      setKbHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (kbHeight > 0 && selected) scrollToBeat(selected.beat);
+  }, [kbHeight, selected, scrollToBeat]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const el = typeof document !== 'undefined' ? document.activeElement as HTMLElement | null : null;
+      const tag = el?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
+
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key;
+      const lower = key.toLowerCase();
+
+      if (key === '?' || (key === '/' && e.shiftKey)) {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+      if (key === 'Escape') {
+        e.preventDefault();
+        if (shortcutsOpen) setShortcutsOpen(false);
+        else setSelId(null);
+        return;
+      }
+      if (key === ' ' && !mod && !e.altKey) {
+        e.preventDefault();
+        player.toggle();
+        return;
+      }
+      if (lower === 'n' && !mod && !e.altKey) {
+        e.preventDefault();
+        nextFlag();
+        return;
+      }
+
+      if (mode !== 'edit' || guest) return;
+
+      if (mod && lower === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        hist.undo();
+        return;
+      }
+      if ((mod && lower === 'z' && e.shiftKey) || (e.ctrlKey && lower === 'y')) {
+        e.preventDefault();
+        hist.redo();
+        return;
+      }
+
+      if (!selected || mod || e.altKey) return;
+
+      const strings = stringCount(project.instrument);
+      const guitar = project.instrument === 'guitar';
+
+      if (key === 'ArrowUp' || key === 'ArrowDown') {
+        e.preventDefault();
+        const delta = key === 'ArrowUp' ? 1 : -1;
+        const edit = guitar
+          ? setGuitarPosition(selected, selected.s, fretOf(selected.midi, selected.s) + delta)
+          : shiftSemitones(selected, delta, strings);
+        if (edit) {
+          hist.apply((ns) => ns.map((n) => (n.id === edit.note.id ? edit.note : n)), edit.label);
+          previewMidi(edit.note.midi);
+        }
+        return;
+      }
+      if (/^[1-6]$/.test(key)) {
+        const s = Number(key);
+        if (s <= strings) {
+          e.preventDefault();
+          const edit = guitar
+            ? setGuitarPosition(selected, s, fretOf(selected.midi, selected.s))
+            : setString(selected, s, project.instrument);
+          if (edit) {
+            hist.apply((ns) => ns.map((n) => (n.id === edit.note.id ? edit.note : n)), edit.label);
+            if (guitar) previewMidi(edit.note.midi);
+          }
+        }
+        return;
+      }
+      if (lower === 'h' || lower === 'p') {
+        e.preventDefault();
+        const edit = toggleTag(selected, lower as 'h' | 'p');
+        hist.apply((ns) => ns.map((n) => (n.id === edit.note.id ? edit.note : n)), edit.label);
+        return;
+      }
+      if (key === '[' || key === ']') {
+        e.preventDefault();
+        const beats = key === '[' ? -0.5 : 0.5;
+        hist.apply(
+          (ns) => ns.map((n) => (n.id === selected.id ? shiftBeats(n, beats, bpm, totalBeats) : n)),
+          beats < 0 ? 'เลื่อนไปก่อน' : 'เลื่อนไปหลัง',
+        );
+        return;
+      }
+      if (key === 'Delete' || key === 'Backspace') {
+        e.preventDefault();
+        hist.apply((ns) => ns.filter((n) => n.id !== selected.id), 'ลบโน้ตแล้ว');
+        setSelId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [bpm, guest, hist, mode, nextFlag, player, previewMidi, project.instrument, selected, shortcutsOpen, totalBeats]);
+
   const copyToMine = () => notify('ต้องเข้าสู่ระบบก่อน', 'เข้าสู่ระบบเพื่อคัดลอกโน้ตนี้ไปเก็บและแก้ในโปรเจกต์ของคุณ');
 
-  const editor = mode === 'edit' && selected && !guest ? (
+  const flaggedIndex = selected ? flagged.findIndex((n) => n.id === selected.id) : -1;
+  const reviewStatus: ReviewStatus | undefined = flagged.length > 0 ? {
+    current: flaggedIndex >= 0 ? flaggedIndex + 1 : 1,
+    total: flagged.length,
+    onNext: nextFlag,
+    onConfirmNext: selected ? () => {
+      const confirmed = confirmOk(selected);
+      const nextNotes = confirmed
+        ? notes.map((n) => (n.id === selected.id ? confirmed.note : n))
+        : notes;
+      if (confirmed) {
+        hist.apply((ns) => ns.map((n) => (n.id === selected.id ? confirmed.note : n)), confirmed.label);
+      }
+      const remaining = nextNotes.filter(needsCheck);
+      if (remaining.length > 0) {
+        const next = remaining.find((x) => x.beat > selected.beat + 1e-6) ?? remaining[0];
+        setSelId(next.id);
+        if (!player.playing) seekMs(noteStartMs(next, bpm));
+        scrollToBeat(next.beat);
+      } else {
+        setSelId(null);
+        announce('ตรวจครบทุกจุดแล้ว');
+      }
+    } : undefined,
+  } : undefined;
+
+  const renderEditor = (compact = false) => (mode === 'edit' && selected && !guest ? (
     <NoteEditor
       note={selected}
       instrument={project.instrument}
       bpm={bpm}
+      compact={compact}
+      reviewStatus={reviewStatus}
       onChange={(next, label) => hist.apply((ns) => ns.map((n) => (n.id === next.id ? next : n)), label)}
       onNudge={(beats) => hist.apply(
         (ns) => ns.map((n) => (n.id === selected.id ? shiftBeats(n, beats, bpm, totalBeats) : n)),
@@ -329,7 +479,10 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
       onClose={() => setSelId(null)}
       onPreview={previewMidi}
     />
-  ) : null;
+  ) : null);
+
+  const editor = renderEditor(false);
+  const compactEditor = renderEditor(true);
 
   // ---------------------------------------------------------- header
   const modeOptions = [
@@ -376,10 +529,16 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
     );
   }
 
+  const sheetExpanded = selId != null && expandedSelId === selId;
+  const fullSheetMaxHeight = Math.max(180, Math.floor(height * (1 - SCORE_MIN_HEIGHT_RATIO) - 88 - kbHeight));
+
   return (
-    <SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
+    <SafeAreaView edges={['bottom']} style={styles.screen}>
       <TopBar
+        safeTop
+        maxWidth={MAX_W_WORK}
         overline={overline}
+        onOverlinePress={!guest ? () => router.push(`/project/${project.id}`) : undefined}
         title={title}
         right={composed ? undefined : (
           <Row gap={0}>
@@ -388,58 +547,60 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
           </Row>
         )}
       />
-      <ScrollView
-        ref={scrollRef}
-        testID="score-scroll"
-        style={{ flex: 1 }}
-        contentContainerStyle={styles.scroll}
-        scrollEventThrottle={64}
-        onScroll={(e) => {
-          geo.current.scrollY = e.nativeEvent.contentOffset.y;
-        }}
-        onLayout={(e) => {
-          geo.current.viewH = e.nativeEvent.layout.height;
-        }}
-        keyboardShouldPersistTaps="handled">
-        <View style={styles.col}>
-          <Row gap={S.sm} wrap style={{ justifyContent: 'space-between' }}>
-            <Segmented label="โหมด" value={mode} onChange={setMode} options={modeOptions} />
-            {guest && !sample ? <Button label="คัดลอกไปแก้" icon="copy" onPress={copyToMine} /> : null}
-          </Row>
-          <Row gap={S.xs} wrap>
-            <Badge label={INSTR[project.instrument].name} />
-            <Badge label={`♩ ${bpm}`} />
-            <Badge label={`${notes.length} โน้ต`} />
-          </Row>
+      <View style={styles.expandedBody}>
+        <ScrollView
+          ref={scrollRef}
+          testID="score-scroll"
+          style={{ flex: 1 }}
+          contentContainerStyle={styles.scroll}
+          scrollEventThrottle={64}
+          onScroll={(e) => {
+            geo.current.scrollY = e.nativeEvent.contentOffset.y;
+          }}
+          onLayout={(e) => {
+            geo.current.viewH = e.nativeEvent.layout.height;
+          }}
+          keyboardShouldPersistTaps="handled">
+          <View style={styles.col}>
+            <Row gap={S.sm} wrap style={{ justifyContent: 'space-between' }}>
+              <Segmented label="โหมด" value={mode} onChange={setMode} options={modeOptions} />
+              {guest && !sample ? <Button label="คัดลอกไปแก้" icon="copy" onPress={copyToMine} /> : null}
+            </Row>
+            <Row gap={S.xs} wrap>
+              <Badge label={INSTR[project.instrument].name} />
+              <Badge label={`♩ ${bpm}`} />
+              <Badge label={`${notes.length} โน้ต`} />
+            </Row>
 
-          {section.state === 'exp' ? (
-            <Notice tone="warn">เสียงต้นฉบับของท่อนนี้หมดอายุแล้ว ดูและแก้โน้ตได้ตามปกติ ปุ่มเล่นจะใช้เสียงจากโน้ตแทน</Notice>
-          ) : null}
-          {audioMissing && !guest ? (
-            <Notice tone="warn" icon="headphones">
-              <Stack gap={S.sm}>
-                <T v="small" color={C.amberInk}>ไฟล์เสียงต้นฉบับของท่อนนี้ไม่อยู่ในเครื่องแล้ว ตอนนี้ปุ่มเล่นใช้เสียงจากโน้ตแทน เลือกไฟล์เดิมอีกครั้งเพื่อฟังเสียงจริง</T>
-                <Button label="เลือกไฟล์เสียงอีกครั้ง" kind="soft" icon="upload" onPress={reattachAudio} style={{ alignSelf: 'flex-start' }} />
-              </Stack>
-            </Notice>
-          ) : null}
-          {player.error ? <Notice tone="err">{player.error}</Notice> : null}
+            {section.state === 'exp' ? (
+              <Notice tone="warn">เสียงต้นฉบับของท่อนนี้หมดอายุแล้ว ดูและแก้โน้ตได้ตามปกติ ปุ่มเล่นจะใช้เสียงจากโน้ตแทน</Notice>
+            ) : null}
+            {audioMissing && !guest ? (
+              <Notice tone="warn" icon="headphones">
+                <Stack gap={S.sm}>
+                  <T v="small" color={C.amberInk}>ไฟล์เสียงต้นฉบับของท่อนนี้ไม่อยู่ในเครื่องแล้ว ตอนนี้ปุ่มเล่นใช้เสียงจากโน้ตแทน เลือกไฟล์เดิมอีกครั้งเพื่อฟังเสียงจริง</T>
+                  <Button label="เลือกไฟล์เสียงอีกครั้ง" kind="soft" icon="upload" onPress={reattachAudio} style={{ alignSelf: 'flex-start' }} />
+                </Stack>
+              </Notice>
+            ) : null}
+            {player.error ? <Notice tone="err">{player.error}</Notice> : null}
 
-          <ModeStrip
-            mode={mode} guitar={project.instrument === 'guitar'} guest={guest} tips={tips} flagged={flagged.length} onStartReview={startReview}
-            pickRange={pickPracticeRange} hasRangeAnchor={!!rangeAnchor}
-            onToggleRange={() => {
-              setRangeAnchor(null);
-              setPickPracticeRange((active) => !active);
-              setSelId(null);
-              announce(pickPracticeRange ? 'ยกเลิกการเลือกช่วง' : 'แตะโน้ตเริ่มต้น แล้วแตะโน้ตปลายช่วง');
-            }}
-            canUndo={hist.canUndo} canRedo={hist.canRedo} onUndo={hist.undo} onRedo={hist.redo}
-            onAdd={addAtHead} onNextFlag={nextFlag}
-          />
+            <ModeStrip
+              mode={mode} guitar={project.instrument === 'guitar'} guest={guest} tips={tips} flagged={flagged.length} onStartReview={startReview}
+              pickRange={pickPracticeRange} hasRangeAnchor={!!rangeAnchor}
+              onToggleRange={() => {
+                setRangeAnchor(null);
+                setPickPracticeRange((active) => !active);
+                setSelId(null);
+                announce(pickPracticeRange ? 'ยกเลิกการเลือกช่วง' : 'แตะโน้ตเริ่มต้น แล้วแตะโน้ตปลายช่วง');
+              }}
+              canUndo={hist.canUndo} canRedo={hist.canRedo} onUndo={hist.undo} onRedo={hist.redo}
+              onAdd={addAtHead} onNextFlag={nextFlag}
+              showShortcuts={Platform.OS === 'web' && !isCompact}
+              onOpenShortcuts={() => setShortcutsOpen(true)}
+            />
 
-          <View style={styles.work}>
-            <View style={{ flex: 1, minWidth: 0, gap: S.md }}>
+            <View style={{ gap: S.md }}>
               {composed && !notes.length ? (
                 <Notice icon="pen">ยังไม่มีโน้ต แตะ + ในจังหวะว่าง หรือกด “+ โน้ต” เพื่อเริ่มเขียน</Notice>
               ) : null}
@@ -458,30 +619,47 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
               {project.instrument === 'guitar' && section.capo ? <T v="small" muted>คาโป้ช่อง {section.capo}</T> : null}
               <Legend guitar={project.instrument === 'guitar'} />
             </View>
-            {wide && mode === 'edit' && !guest ? (
-              <View testID="edit-panel" style={styles.sidePanel}>
-                {editor ?? (
-                  <Stack gap={S.xs}>
-                    <T v="h3">ยังไม่ได้เลือกโน้ต</T>
-                    <T v="small" muted>แตะโน้ตบนแผ่นเพื่อแก้ หรือกด “จุดที่ควรตรวจถัดไป”</T>
-                  </Stack>
-                )}
-              </View>
-            ) : null}
           </View>
-        </View>
-      </ScrollView>
+        </ScrollView>
+
+        {isExpanded && mode === 'edit' && !guest ? (
+          <View testID="edit-panel" style={styles.sidePanel}>
+            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sidePanelContent}>
+              {editor ?? (
+                <Stack gap={S.xs}>
+                  <T v="h3">ยังไม่ได้เลือกโน้ต</T>
+                  <T v="small" muted>แตะโน้ตบนแผ่นเพื่อแก้ หรือกด “จุดที่ควรตรวจถัดไป”</T>
+                </Stack>
+              )}
+            </ScrollView>
+          </View>
+        ) : null}
+      </View>
 
       <View testID="score-footer" style={styles.footer}>
         <View style={styles.footerCol}>
-          {editor && !wide ? (
-            <ScrollView style={{ maxHeight: winH * 0.55 }} contentContainerStyle={{ gap: S.sm }} keyboardShouldPersistTaps="handled">
-              <View style={styles.grip} />
-              {editor}
-            </ScrollView>
+          {editor && !isExpanded ? (
+            <View style={{ gap: S.xs }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={sheetExpanded ? 'ย่อตัวแก้โน้ต' : 'ขยายตัวแก้โน้ต'}
+                accessibilityState={{ expanded: sheetExpanded }}
+                onPress={() => setExpandedSelId((cur) => (cur === selId ? null : selId))}
+                style={styles.gripBtn}>
+                <View style={styles.grip} />
+                <T v="label" muted>{sheetExpanded ? 'ย่อ' : 'ตัวเลือกเพิ่ม'}</T>
+              </Pressable>
+              {sheetExpanded ? (
+                <ScrollView style={{ maxHeight: fullSheetMaxHeight }} contentContainerStyle={{ gap: S.sm }} keyboardShouldPersistTaps="handled">
+                  {editor}
+                </ScrollView>
+              ) : compactEditor}
+            </View>
           ) : transport}
         </View>
       </View>
+
+      <ShortcutsModal visible={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </SafeAreaView>
   );
 }
@@ -490,6 +668,7 @@ function ModeStrip(p: {
   mode: Mode; guitar: boolean; guest: boolean; tips: boolean; flagged: number; onStartReview: () => void;
   pickRange: boolean; hasRangeAnchor: boolean; onToggleRange: () => void;
   canUndo: boolean; canRedo: boolean; onUndo: () => void; onRedo: () => void; onAdd: () => void; onNextFlag: () => void;
+  showShortcuts: boolean; onOpenShortcuts: () => void;
 }) {
   if (p.mode === 'view') {
     return (
@@ -534,6 +713,8 @@ function ModeStrip(p: {
         <Button kind="ghost" icon="redo" label="ทำซ้ำ" disabled={!p.canRedo} onPress={p.onRedo} />
         <Button kind="ghost" icon="plus" label="+ โน้ต" accessibilityLabel="เพิ่มโน้ตที่ตำแหน่งเล่น" onPress={p.onAdd} />
         <Button kind="ghost" icon="flag" label={`จุดที่ควรตรวจถัดไป (${p.flagged})`} disabled={!p.flagged} onPress={p.onNextFlag} />
+        {p.showShortcuts ? <Button kind="ghost" label="?" accessibilityLabel="คีย์ลัดแป้นพิมพ์" onPress={p.onOpenShortcuts} /> : null}
+        {p.canUndo || p.canRedo ? <T v="label" color={C.mintInk}>บันทึกอัตโนมัติแล้ว</T> : null}
       </Row>
       {p.tips ? <Coach text="แตะโน้ตที่ผิดเพื่อแก้ แตะ + ในจังหวะว่างเพื่อเพิ่มโน้ต การแก้บันทึกให้อัตโนมัติ" /> : null}
     </Stack>
@@ -584,16 +765,18 @@ function Legend({ guitar }: { guitar: boolean }) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.bg },
+  expandedBody: { flex: 1, flexDirection: 'row', maxWidth: MAX_W_WORK, alignSelf: 'center', width: '100%' },
   scroll: { paddingBottom: S.xl },
-  col: { width: '100%', maxWidth: COL_W, alignSelf: 'center', padding: S.lg, gap: S.md },
+  col: { width: '100%', maxWidth: MAX_W_WORK, alignSelf: 'center', padding: S.lg, gap: S.md },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: S.xl },
-  work: { flexDirection: 'row', gap: S.lg, alignItems: 'flex-start' },
-  sidePanel: { width: PANEL_W, backgroundColor: C.surface, borderRadius: R.lg, borderWidth: 1, borderColor: C.line, padding: S.lg, ...shadow2 },
+  sidePanel: { width: SIDE_PANEL_W, marginVertical: S.md, marginRight: S.md, backgroundColor: C.surface, borderRadius: R.lg, borderWidth: 1, borderColor: C.line, ...shadow2 },
+  sidePanelContent: { padding: S.lg },
   summary: { backgroundColor: C.surface2, padding: S.md },
   bubble: { flex: 1, backgroundColor: C.surface, borderRadius: R.md, borderWidth: 1, borderColor: C.line, padding: S.sm },
   legend: { flexDirection: 'row', flexWrap: 'wrap', columnGap: S.md, rowGap: S.xs },
   sw: { width: 12, height: 12, borderRadius: 3 },
   footer: { borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.surface, ...shadow2 },
-  footerCol: { width: '100%', maxWidth: COL_W, alignSelf: 'center', paddingHorizontal: S.md, paddingVertical: S.md, gap: S.sm },
+  footerCol: { width: '100%', maxWidth: MAX_W_WORK, alignSelf: 'center', paddingHorizontal: S.md, paddingVertical: S.sm, gap: S.xs },
+  gripBtn: { height: TOUCH, alignItems: 'center', justifyContent: 'center', gap: 4 },
   grip: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: C.lineStrong },
 });

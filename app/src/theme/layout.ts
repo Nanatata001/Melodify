@@ -36,9 +36,6 @@ export const SHORT_H = 700;
 /** Fixed-height boxes scale with the system font up to this factor. */
 export const MAX_FONT_SCALE = 1.6;
 
-/** @deprecated Use `useLayout().windowClass`. Kept until the tab layout moves to the rail. */
-export const SIDEBAR_MIN_WIDTH = 760;
-
 export type LayoutInput = { width: number; height: number; fontScale: number };
 export type LayoutOptions = { /** Screen sits inside the (tabs) navigator, beside a rail/sidebar. */ hasNav?: boolean };
 

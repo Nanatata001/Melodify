@@ -1,9 +1,10 @@
-import { handlePrivateProjects } from './d1-projects.mjs';
+import { handlePrivateProjects, handleSharedLinks } from './d1-projects.mjs';
 import { createStorageAuthenticator } from './d1-session-auth.mjs';
 
 const API_ORIGIN = 'https://melodify-api-x8z0.onrender.com';
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
 const PRIVATE_PROJECTS_PATH = /^\/api\/private-projects(?:\/|$)/;
+const SHARED_LINKS_PATH = /^\/api\/shared-links(?:\/|$)/;
 const MIN_KEEPALIVE_MS = 4 * 60_000;
 const MAX_KEEPALIVE_MS = 10 * 60_000;
 const MAX_JITTER_MS = 25_000;
@@ -41,7 +42,7 @@ function withAllowedOrigin(response, origin, allowedOrigin) {
   headers.set('Access-Control-Allow-Origin', origin);
   headers.set('Access-Control-Allow-Credentials', 'true');
   headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Melodify-Session');
-  headers.set('Access-Control-Allow-Methods', 'GET, PUT, DELETE, OPTIONS');
+  headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   headers.append('Vary', 'Origin');
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
@@ -74,6 +75,35 @@ async function privateProjects(request, env) {
   }
 }
 
+async function sharedLinks(request, env) {
+  const jsonError = (status, error) => Response.json({ error }, {
+    status,
+    headers: { 'Cache-Control': 'no-store' },
+  });
+  if (!env.MELODIFY_DB) return jsonError(503, 'storage_unavailable');
+
+  const origin = request.headers.get('origin');
+  const browserOrigin = typeof env.MELODIFY_BROWSER_ORIGIN === 'string' ? env.MELODIFY_BROWSER_ORIGIN : null;
+  if (request.method === 'OPTIONS') {
+    if (!browserOrigin || origin !== browserOrigin) return jsonError(403, 'forbidden');
+    return withAllowedOrigin(new Response(null, { status: 204 }), origin, browserOrigin);
+  }
+
+  try {
+    const authenticate = browserOrigin
+      ? createStorageAuthenticator({
+          upstream: upstreamFor(env),
+          browserOrigin,
+          allowLocalhost: env.MELODIFY_LOCAL_DEV === 'true',
+        })
+      : async () => null;
+    const response = await handleSharedLinks(request, env.MELODIFY_DB, authenticate);
+    return browserOrigin ? withAllowedOrigin(response, origin, browserOrigin) : response;
+  } catch {
+    return jsonError(503, 'storage_unavailable');
+  }
+}
+
 export async function pingWithRetry(opts = {}) {
   const delay = opts.sleep ?? sleep;
   const maxAttempts = opts.maxAttempts ?? 3;
@@ -97,6 +127,9 @@ export default {
     const url = new URL(request.url);
     if (PRIVATE_PROJECTS_PATH.test(url.pathname)) {
       return privateProjects(request, env);
+    }
+    if (SHARED_LINKS_PATH.test(url.pathname)) {
+      return sharedLinks(request, env);
     }
     if (url.pathname !== '/api' && !url.pathname.startsWith('/api/')) {
       return env.ASSETS.fetch(request);

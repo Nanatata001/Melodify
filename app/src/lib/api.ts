@@ -53,7 +53,35 @@ export type Health = {
   dev_login?: boolean;
   device?: string;
   queue?: { queued: number; running: number; workers: number; avg_job_s: number };
+  youtube_import_enabled?: boolean;
 };
+
+export type DeleteAccountResult = {
+  ok: boolean;
+  status: 'deleted' | 'pending';
+  deleted_jobs?: number;
+  cancelled_queue_jobs?: number;
+};
+
+export type YoutubePreview = {
+  url: string;
+  video_id?: string;
+  title: string;
+  duration_s: number;
+  audio_url: string;
+  mime_type?: string;
+  thumbnail?: string;
+};
+
+export class YoutubeBotCheckError extends Error {
+  readonly code = 'YOUTUBE_BOT_CHECK';
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'YoutubeBotCheckError';
+    this.status = status;
+  }
+}
 
 export type CommunityRank = {
   level: number;
@@ -116,9 +144,14 @@ const NATIVE_SESSION_KEY = 'melodify.native.session';
 let token: string | { sessionId: string } | null = null;
 let sessionGeneration = 0;
 let onSessionExpired: (() => void) | undefined;
+let onQueueJobStarted: ((queueId: string) => void) | undefined;
 
 export function setSessionExpiredHandler(handler: () => void) {
   onSessionExpired = handler;
+}
+
+export function setQueueJobStartedHandler(handler: ((queueId: string) => void) | undefined) {
+  onQueueJobStarted = handler;
 }
 
 const LOCAL_HOST_RE = /^(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/i;
@@ -365,6 +398,67 @@ export function choosePhinLai(jobId: number, lai: PhinLai, signal: AbortSignal) 
   return authed(`/api/jobs/${jobId}/phin-lai/${lai}`, { method: 'POST', signal }).then(json<TranscriptionResult>);
 }
 
+/** Permanently delete the signed-in user's server account and all cloud/worker data. */
+export async function deleteAccount(): Promise<DeleteAccountResult> {
+  const res = await authed('/api/account', { method: 'DELETE', redirect: 'error' });
+  return json<DeleteAccountResult>(res);
+}
+
+export function isYoutubeImportEnabled(health?: Health | null): boolean {
+  if (health?.youtube_import_enabled === true) return true;
+  if (health?.youtube_import_enabled === false) return false;
+  const envFlag = (process.env.EXPO_PUBLIC_MELODIFY_YOUTUBE_IMPORT_ENABLED ?? process.env.MELODIFY_YOUTUBE_IMPORT_ENABLED ?? '').trim().toLowerCase();
+  return envFlag === '1' || envFlag === 'true' || envFlag === 'yes';
+}
+
+/** Fetch ad-free audio preview metadata & stream URL for a YouTube link (experimental). */
+export async function previewYoutube(url: string, signal?: AbortSignal): Promise<YoutubePreview> {
+  if (!base) throw new Error('กรุณาเชื่อมต่อเซิร์ฟเวอร์ก่อนใช้งานนำเข้า YouTube');
+  const init: RequestInit = {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url }),
+    signal,
+    redirect: 'error',
+  };
+  const res = hasToken()
+    ? await authed('/api/youtube/preview', init)
+    : await fetch(`${base}/api/youtube/preview`, { ...init, credentials: 'include' });
+
+  if (!res.ok) {
+    let msg = `เซิร์ฟเวอร์ตอบกลับ ${res.status}`;
+    let code = '';
+    try {
+      const body = (await res.json()) as { detail?: unknown; code?: unknown; error?: unknown };
+      if (typeof body.code === 'string') code = body.code;
+      else if (typeof body.error === 'string') code = body.error;
+      if (typeof body.detail === 'string') msg = body.detail;
+    } catch {
+      /* not JSON */
+    }
+    const isBotCheck = code === 'YOUTUBE_BOT_CHECK'
+      || /YOUTUBE_BOT_CHECK/i.test(msg)
+      || ((res.status === 422 || res.status === 503) && /bot.?check|confirm you.?re not a bot|sign in to confirm/i.test(msg));
+    if (isBotCheck) throw new YoutubeBotCheckError(msg, res.status);
+    throw new Error(msg);
+  }
+
+  const data = (await res.json()) as Partial<YoutubePreview> & { duration?: number; stream_url?: string };
+  const audioUrl = data.audio_url ?? data.stream_url ?? '';
+  const duration = typeof data.duration_s === 'number' ? data.duration_s : (typeof data.duration === 'number' ? data.duration : 0);
+  if (!audioUrl || duration <= 0) throw new Error('ไม่พบข้อมูลเสียงจากลิงก์ YouTube นี้');
+  const resolvedUrl = /^https?:\/\//i.test(audioUrl) ? audioUrl : `${base}${audioUrl.startsWith('/') ? '' : '/'}${audioUrl}`;
+  return {
+    url: data.url ?? url,
+    video_id: data.video_id,
+    title: data.title || 'YouTube Audio',
+    duration_s: duration,
+    audio_url: resolvedUrl,
+    mime_type: data.mime_type,
+    thumbnail: data.thumbnail,
+  };
+}
+
 export type SubmitInput = {
   /** file:// or blob: URI of the audio to send */
   uri: string;
@@ -444,7 +538,43 @@ export async function transcribe(input: SubmitInput, onProgress: (s: QueueStatus
     }).then(json<unknown>),
     true,
   );
-  let last: QueueStatus = submitted;
+  if (submitted.queue_id) onQueueJobStarted?.(submitted.queue_id);
+  return pollQueueStatus(submitted.queue_id!, submitted, onProgress, signal, jobToken, jobBase);
+}
+
+/** Resume polling an already-submitted queue job until it finishes. */
+export async function pollQueueJob(
+  queueId: string,
+  onProgress: (s: QueueStatus) => void,
+  signal?: AbortSignal,
+) {
+  const jobToken = token;
+  const jobBase = base;
+  const initial = queueStatus(
+    await retryWhileWaking(() => {
+      if (jobToken !== token || jobBase !== base) throw new Error('บัญชีหรือเซิร์ฟเวอร์เปลี่ยนระหว่างถอดเสียง');
+      return authed(`/api/queue/jobs/${encodeURIComponent(queueId)}`, { signal });
+    }, {
+      signal,
+      maxAttempts: isLocalServerUrl(jobBase) ? 1 : 3,
+    }).then(json<unknown>),
+  );
+  return pollQueueStatus(queueId, initial, onProgress, signal, jobToken, jobBase);
+}
+
+async function pollQueueStatus(
+  queueId: string,
+  initial: QueueStatus,
+  onProgress: (s: QueueStatus) => void,
+  signal: AbortSignal | undefined,
+  jobToken: typeof token,
+  jobBase: string,
+) {
+  const request = (path: string, options: RequestInit) => {
+    if (jobToken !== token || jobBase !== base) throw new Error('บัญชีหรือเซิร์ฟเวอร์เปลี่ยนระหว่างถอดเสียง');
+    return authed(path, options);
+  };
+  let last: QueueStatus = initial;
   for (;;) {
     if (jobToken !== token || jobBase !== base) throw new Error('บัญชีหรือเซิร์ฟเวอร์เปลี่ยนระหว่างถอดเสียง');
     onProgress(last);
@@ -455,7 +585,7 @@ export async function transcribe(input: SubmitInput, onProgress: (s: QueueStatus
     if (last.status === 'error') throw new Error(last.error || 'ถอดเสียงไม่สำเร็จ');
     await waitDelay(1200, signal);
     last = queueStatus(
-      await retryWhileWaking(() => request(`/api/queue/jobs/${encodeURIComponent(submitted.queue_id!)}`, { signal }), {
+      await retryWhileWaking(() => request(`/api/queue/jobs/${encodeURIComponent(queueId)}`, { signal }), {
         signal,
         maxAttempts: isLocalServerUrl(jobBase) ? 1 : 3,
       }).then(json<unknown>),

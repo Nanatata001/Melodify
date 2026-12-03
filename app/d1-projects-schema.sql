@@ -17,3 +17,17 @@ CREATE TABLE IF NOT EXISTS private_project_rate_limits (
   window_start INTEGER NOT NULL,
   writes INTEGER NOT NULL CHECK(writes > 0)
 );
+
+CREATE TABLE IF NOT EXISTS shared_links (
+  token TEXT PRIMARY KEY NOT NULL,
+  owner_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  instrument TEXT NOT NULL,
+  snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json)),
+  revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0, 1)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS shared_links_owner_project
+  ON shared_links(owner_id, project_id);

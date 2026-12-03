@@ -3,21 +3,26 @@ import { useMemo, useState } from 'react';
 import { View } from 'react-native';
 
 import { ProjectCard } from '@/components/project/card';
-import { Coach, MetaRow } from '@/components/project/common';
+import { CardGrid, Coach, MetaRow } from '@/components/project/common';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Mascot } from '@/components/ui/mascot';
 import { Card, Row, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
+import { useLayout } from '@/hooks/use-layout';
 import { speedLabel } from '@/lib/music';
 import { addProject, addSection, useStore, hideTip } from '@/state/store';
+import { listColumns } from '@/theme/layout';
 import { C, S } from '@/theme/tokens';
 
 export default function Home() {
+  const { isExpanded, contentWidth } = useLayout({ hasNav: true });
+  const cols = listColumns(contentWidth);
   const user = useStore((s) => s.user);
   const lastId = useStore((s) => s.lastSectionId);
   const sections = useStore((s) => s.sections);
   const projects = useStore((s) => s.projects);
+  const draft = useStore((s) => s.draft);
   const tips = useStore((s) => s.tips);
   const coachOff = useStore((s) => !!s.hiddenTips['home']);
   const [now] = useState(() => Date.now());
@@ -35,6 +40,7 @@ export default function Home() {
   const previous = lastId ? ready(lastId) : undefined;
   const last = previous ?? recent.flatMap((project) => project.sectionIds).map(ready).find(Boolean);
   const lastProject = last ? projects[last.projectId] : undefined;
+  const draftFile = draft.audio ?? draft.audioHint;
 
   const startNew = () => {
     router.push('/new');
@@ -45,45 +51,88 @@ export default function Home() {
     router.push(`/section/${sec.id}?mode=edit`);
   };
 
+  const greeting = (
+    <Row gap={S.md}>
+      <Mascot size={72} mood="happy" />
+      <View style={{ flex: 1 }}>
+        <T v="h2">สวัสดี{user ? ` ${user.name}` : ''} มาดีดพิณกัน</T>
+        <T v="small" muted>ถอดลายจากเสียง ฝึกช้าทีละท่อน แล้วแก้โน้ตให้ตรงกับที่เราเล่น</T>
+      </View>
+    </Row>
+  );
+
+  const continueCard = last && lastProject ? (
+    <Card style={{ borderColor: C.primary, borderWidth: 1.5 }}>
+      <T v="label" color={C.primaryInk}>{previous ? 'ฝึกต่อจากครั้งก่อน' : 'ท่อนพร้อมฝึก'}</T>
+      <View>
+        <T v="h2" numberOfLines={1}>{last.name}</T>
+        <T v="small" muted numberOfLines={1}>{lastProject.name}</T>
+      </View>
+      <MetaRow>
+        <Row gap={6}><Icon name="gauge" size={16} color={C.muted} /><T v="small" muted>{speedLabel(last.practice.speed)}</T></Row>
+        <Row gap={6}>
+          <Icon name="repeat" size={16} color={C.muted} />
+          <T v="small" muted>
+            {last.practice.loop.on
+              ? `วนซ้ำห้อง ${last.practice.loop.a + 1}–${last.practice.loop.b}`
+              : 'ไม่วนซ้ำ'}
+          </T>
+        </Row>
+      </MetaRow>
+      <Button big block icon="play" label={previous ? 'ฝึกต่อ' : 'เริ่มฝึก'} onPress={() => router.push(`/section/${last.id}?mode=practice`)} />
+    </Card>
+  ) : null;
+
+  const shortcuts = (
+    <Stack gap={S.sm}>
+      <Button big block icon="music" label="ถอดลายใหม่" kind={last ? 'soft' : 'primary'} onPress={startNew} />
+      {isExpanded || !last ? (
+        <Button block icon="headphones" kind="soft" label="ลองฝึกจากตัวอย่าง" onPress={() => router.navigate('/explore')} />
+      ) : null}
+      <Button block icon="pen" kind="ghost" label="เขียนโน้ตเอง" onPress={compose} />
+    </Stack>
+  );
+
   return (
-    <Screen>
-      <Row gap={S.md}>
-        <Mascot size={72} mood="happy" />
-        <View style={{ flex: 1 }}>
-          <T v="h2">สวัสดี{user ? ` ${user.name}` : ''} มาดีดพิณกัน</T>
-          <T v="small" muted>ถอดลายจากเสียง ฝึกช้าทีละท่อน แล้วแก้โน้ตให้ตรงกับที่เราเล่น</T>
+    <Screen hasNav widthPreset={cols > 1 ? 'list' : 'read'}>
+      {isExpanded ? (
+        <View style={{ flexDirection: 'row', gap: S.lg, alignItems: 'flex-start' }}>
+          <Stack gap={S.md} style={{ flex: 1.35, minWidth: 0 }}>
+            {greeting}
+            {continueCard}
+          </Stack>
+          <Stack gap={S.md} style={{ flex: 1, minWidth: 0 }}>
+            {shortcuts}
+          </Stack>
         </View>
-      </Row>
+      ) : (
+        <>
+          {greeting}
+          {continueCard}
+          {shortcuts}
+        </>
+      )}
+
+      {draftFile ? (
+        <Card style={{ borderColor: C.lineStrong }}>
+          <Row gap={S.md} style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <Row gap={S.sm} style={{ flex: 1, minWidth: 180 }}>
+              <Icon name="file" size={20} color={C.primaryInk} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <T v="smallBold">มีร่างที่ยังไม่ได้ถอด</T>
+                <T v="small" muted numberOfLines={1}>{draftFile.name}</T>
+              </View>
+            </Row>
+            <Button kind="soft" label="ทำร่างต่อ" iconRight="right" onPress={() => router.push('/new')} />
+          </Row>
+        </Card>
+      ) : null}
 
       {tips && !coachOff ? (
         <Coach onDismiss={() => hideTip('home')}>
           <T v="smallBold">เริ่มครั้งแรก? </T>ใช้คลิปพิณเดี่ยวที่ไม่มีเสียงพูดทับ ถอดทั้งเพลงหรือเลือกเฉพาะช่วงก็ได้ ช่วงสั้นถอดเสร็จเร็วกว่า
         </Coach>
       ) : null}
-
-      {last && lastProject ? (
-        <Card style={{ borderColor: C.primary, borderWidth: 1.5 }}>
-          <T v="label" color={C.primaryInk}>{previous ? 'ฝึกต่อจากครั้งก่อน' : 'ท่อนพร้อมฝึก'}</T>
-          <View>
-            <T v="h2" numberOfLines={1}>{last.name}</T>
-            <T v="small" muted numberOfLines={1}>{lastProject.name}</T>
-          </View>
-          <MetaRow>
-            <Row gap={6}><Icon name="gauge" size={16} color={C.muted} /><T v="small" muted>{speedLabel(last.practice.speed)}</T></Row>
-            <Row gap={6}>
-              <Icon name="repeat" size={16} color={C.muted} />
-              <T v="small" muted>{last.practice.loop.on ? 'วนซ้ำอยู่' : 'ไม่วนซ้ำ'}</T>
-            </Row>
-          </MetaRow>
-          <Button big block icon="play" label={previous ? 'ฝึกต่อ' : 'เริ่มฝึก'} onPress={() => router.push(`/section/${last.id}?mode=practice`)} />
-        </Card>
-      ) : null}
-
-      <Stack gap={S.sm}>
-        <Button big block icon="music" label="ถอดลายใหม่" kind={last ? 'soft' : 'primary'} onPress={startNew} />
-        {!last ? <Button block icon="headphones" kind="soft" label="ลองฝึกจากตัวอย่าง" onPress={() => router.navigate('/explore')} /> : null}
-        <Button block icon="pen" kind="ghost" label="เขียนโน้ตเอง" onPress={compose} />
-      </Stack>
 
       <Stack gap={S.sm}>
         <Row style={{ justifyContent: 'space-between' }}>
@@ -93,7 +142,12 @@ export default function Home() {
         {recent.length === 0 ? (
           <T v="small" muted>ยังไม่มีโปรเจกต์ เริ่มจากถอดลายใหม่ได้เลย</T>
         ) : (
-          recent.slice(0, 3).map((p) => <ProjectCard key={p.id} project={p} now={now} />)
+          <CardGrid
+            items={recent.slice(0, cols > 1 ? 6 : 3)}
+            cols={cols}
+            keyExtractor={(p) => p.id}
+            renderItem={(p) => <ProjectCard project={p} now={now} variant={cols > 1 ? 'tile' : 'row'} />}
+          />
         )}
       </Stack>
     </Screen>

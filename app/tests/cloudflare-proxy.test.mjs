@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import worker, { resetKeepAliveState } from '../cloudflare-worker.mjs';
 
@@ -172,4 +174,101 @@ test('scheduled cron pings Render at randomized 4-10 min intervals and retries 5
     await runTick(t0 + 8 * 60_000); // 8 min >= 7 min -> pings again
     assert.equal(calls.length, 3);
   } finally { globalThis.fetch = original; }
+});
+
+function setupDb() {
+  const sql = new DatabaseSync(':memory:');
+  sql.exec(readFileSync(new URL('../d1-projects-schema.sql', import.meta.url), 'utf8'));
+  const db = {
+    prepare: (text) => ({
+      bind: (...args) => ({
+        first: async () => sql.prepare(text).get(...args) ?? null,
+        all: async () => ({ results: sql.prepare(text).all(...args) }),
+      }),
+    }),
+  };
+  return { db, sql };
+}
+
+test('shared-links returns 503 without falling through to Render when MELODIFY_DB is unbound', async () => {
+  const original = globalThis.fetch;
+  let called = false;
+  try {
+    globalThis.fetch = async () => { called = true; throw new Error('must not wake Render'); };
+    const res = await worker.fetch(new Request('https://melodify.nanatata646.workers.dev/api/shared-links/abc123'), {});
+    assert.equal(res.status, 503);
+    assert.deepEqual(await res.json(), { error: 'storage_unavailable' });
+    assert.equal(called, false);
+  } finally { globalThis.fetch = original; }
+});
+
+test('shared-links routes to D1 even when MELODIFY_PRIVATE_PROJECTS_ENABLED is not true', async () => {
+  const { db, sql } = setupDb();
+  const original = globalThis.fetch;
+  const origin = 'https://melodify.nanatata646.workers.dev';
+  const env = {
+    MELODIFY_BROWSER_ORIGIN: origin,
+    MELODIFY_DB: db,
+  };
+  let currentOwner = 'google:alice';
+  let authCalls = 0;
+  try {
+    globalThis.fetch = async (url) => {
+      authCalls++;
+      assert.equal(String(url), 'https://melodify-api-x8z0.onrender.com/api/auth/storage-identity');
+      return Response.json({ kind: 'native', owner: currentOwner });
+    };
+
+    // Authenticated POST creates share link in D1
+    const createRes = await worker.fetch(new Request(`${origin}/api/shared-links`, {
+      method: 'POST',
+      headers: {
+        origin,
+        authorization: 'Bearer mn_abcdefghijklmnopqrstuvwxyz123456',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        project_id: 'p1',
+        title: 'ลายพิณ',
+        instrument: 'phin',
+        snapshot: { notes: [{ id: 1, midi: 60 }], bars: 4, bpm: 72 },
+      }),
+    }), env);
+    assert.equal(createRes.status, 201);
+    assert.equal(createRes.headers.get('access-control-allow-origin'), origin);
+    const created = await createRes.json();
+    assert.equal(authCalls, 1);
+
+    // Public GET does NOT call upstream auth
+    const getRes = await worker.fetch(new Request(`${origin}/api/shared-links/${created.token}`), env);
+    assert.equal(getRes.status, 200);
+    assert.equal(authCalls, 1);
+    const fetched = await getRes.json();
+    assert.equal(fetched.title, 'ลายพิณ');
+    assert.equal(fetched.snapshot.bpm, 72);
+
+    // Non-owner DELETE is rejected with 403
+    currentOwner = 'google:bob';
+    const forbiddenDel = await worker.fetch(new Request(`${origin}/api/shared-links/${created.token}`, {
+      method: 'DELETE',
+      headers: { origin, authorization: 'Bearer mn_abcdefghijklmnopqrstuvwxyz123456' },
+    }), env);
+    assert.equal(forbiddenDel.status, 403);
+
+    // Owner DELETE revokes link, subsequent public GET returns 410
+    currentOwner = 'google:alice';
+    const ownerDel = await worker.fetch(new Request(`${origin}/api/shared-links/${created.token}`, {
+      method: 'DELETE',
+      headers: { origin, authorization: 'Bearer mn_abcdefghijklmnopqrstuvwxyz123456' },
+    }), env);
+    assert.equal(ownerDel.status, 200);
+    assert.deepEqual(await ownerDel.json(), { ok: true, token: created.token });
+
+    const afterRevoke = await worker.fetch(new Request(`${origin}/api/shared-links/${created.token}`), env);
+    assert.equal(afterRevoke.status, 410);
+    assert.deepEqual(await afterRevoke.json(), { error: 'revoked' });
+  } finally {
+    globalThis.fetch = original;
+    sql.close();
+  }
 });

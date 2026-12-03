@@ -45,16 +45,16 @@ export function SettingsCard() {
       </Stack>
       <Stack gap={S.sm}>
         <T v="label" muted>{d.instrument === 'guitar' ? 'รูปแบบการเล่น' : 'ลาย'}</T>
-        <T v="small" muted>
-          {d.instrument === 'phin'
-            ? 'ลายใหญ่ใช้สายเปล่า E–A–E (ด = C) ลายเล็กเสียงต่ำลงหนึ่งเสียง ใช้ D–G–D (ด = B♭) เลือกให้ตรงกับการตั้งสายในคลิป'
-            : 'เล่นทั่วไปให้ระบบหาคีย์ หรือเลือกลายใหญ่และลายเล็กสำหรับกีตาร์ที่เล่นแบบพิณ'}
-        </T>
         <Row wrap>
           {Object.entries(cfg.lai).map(([k, [label]]) => (
             <Chip key={k} label={label} selected={d.lai === k} onPress={() => pickLai(k)} />
           ))}
         </Row>
+        <T v="small" muted>
+          {d.instrument === 'phin'
+            ? 'ลายใหญ่ E–A–E (ด = C) · ลายเล็ก D–G–D (ด = B♭) เลือกให้ตรงกับการตั้งสายในคลิป'
+            : 'เล่นทั่วไปให้ระบบหาคีย์ หรือเลือกลายใหญ่และลายเล็กสำหรับกีตาร์ที่เล่นแบบพิณ'}
+        </T>
       </Stack>
       <Stack gap={S.sm}>
         <T v="label" muted>ชื่อท่อน</T>

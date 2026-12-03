@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react';
 import { Alert, Platform, Pressable, View } from 'react-native';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Defs, Line, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { Icon, decorative } from '@/components/ui/icon';
 import { Mascot } from '@/components/ui/mascot';
@@ -50,18 +50,100 @@ export function Coach({ children, onDismiss }: { children: ReactNode; onDismiss?
   );
 }
 
-export function Cover({ colors, size = 56 }: { colors: [string, string]; size?: number }) {
-  const gid = `g${colors[0]}${colors[1]}`.replace(/#/g, "");
+export function Cover({
+  colors,
+  size = 56,
+  width,
+  height,
+  initial,
+}: {
+  colors: [string, string];
+  size?: number;
+  width?: number;
+  height?: number;
+  initial?: string;
+}) {
+  const w = width ?? size;
+  const h = height ?? size;
+  const gid = `g${colors[0]}${colors[1]}`.replace(/[^a-zA-Z0-9]/g, '');
+  const char = initial?.trim().charAt(0).toUpperCase();
+  const stringYs = [0.32, 0.5, 0.68].map((r) => Math.round(h * r));
   return (
-    <Svg width={size} height={size} {...decorative}>
-      <Defs>
-        <LinearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
-          <Stop offset="0" stopColor={colors[0]} />
-          <Stop offset="1" stopColor={colors[1]} />
-        </LinearGradient>
-      </Defs>
-      <Rect width={size} height={size} rx={14} fill={`url(#${gid})`} />
-    </Svg>
+    <View
+      style={{
+        width: w,
+        height: h,
+        borderRadius: 14,
+        overflow: 'hidden',
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+      {...decorative}>
+      <Svg width={w} height={h} style={{ position: 'absolute', top: 0, left: 0 }} {...decorative}>
+        <Defs>
+          <LinearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
+            <Stop offset="0" stopColor={colors[0]} />
+            <Stop offset="1" stopColor={colors[1]} />
+          </LinearGradient>
+        </Defs>
+        <Rect width={w} height={h} rx={14} fill={`url(#${gid})`} />
+        {stringYs.map((y, i) => (
+          <Line key={i} x1={0} y1={y} x2={w} y2={y} stroke="#ffffff" strokeOpacity={0.22} strokeWidth={1} />
+        ))}
+      </Svg>
+      {char ? (
+        <T v={h >= 72 ? 'h1' : 'h3'} color="#ffffff" style={{ opacity: 0.92 }}>
+          {char}
+        </T>
+      ) : null}
+    </View>
+  );
+}
+
+/** Responsive multi-column grid that stretches items in each row to equal width and height. */
+export function CardGrid<T>({
+  items,
+  cols,
+  gap = S.md,
+  keyExtractor,
+  renderItem,
+}: {
+  items: T[];
+  cols: number;
+  gap?: number;
+  keyExtractor: (item: T) => string;
+  renderItem: (item: T) => ReactNode;
+}) {
+  if (cols <= 1) {
+    return (
+      <View style={{ gap }}>
+        {items.map((item) => (
+          <View key={keyExtractor(item)}>{renderItem(item)}</View>
+        ))}
+      </View>
+    );
+  }
+  const rows: T[][] = [];
+  for (let i = 0; i < items.length; i += cols) {
+    rows.push(items.slice(i, i + cols));
+  }
+  return (
+    <View style={{ gap }}>
+      {rows.map((row, ri) => (
+        <View key={ri} style={{ flexDirection: 'row', gap, alignItems: 'stretch' }}>
+          {row.map((item) => (
+            <View key={keyExtractor(item)} style={{ flex: 1, minWidth: 0 }}>
+              {renderItem(item)}
+            </View>
+          ))}
+          {row.length < cols
+            ? Array.from({ length: cols - row.length }).map((_, si) => (
+                <View key={`empty-${ri}-${si}`} style={{ flex: 1, minWidth: 0 }} />
+              ))
+            : null}
+        </View>
+      ))}
+    </View>
   );
 }
 

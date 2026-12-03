@@ -2,19 +2,20 @@ import { useEvent, useEventListener } from 'expo';
 import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { useVideoPlayer, type VideoPlayer } from 'expo-video';
 import { useEffect, useMemo, useState } from 'react';
-import { PanResponder, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { PanResponder, Platform, Pressable, StyleSheet, TextInput, View, type LayoutChangeEvent } from 'react-native';
 
 import { Button } from '@/components/ui/button';
 import { Row } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { fmtTime } from '@/lib/music';
-import { C, R, S } from '@/theme/tokens';
-import { clampSel, defaultSel, MAX_SEL, readVideoAspect } from './source-utils';
+import { C, F, R, S, TOUCH } from '@/theme/tokens';
+import { clampSel, defaultSel, MAX_SEL, MIN_SEL, readVideoAspect } from './source-utils';
 import { VideoPreview } from './video-preview';
 
 const PAD = 22; // half of the 44px handle, so handles at the edges stay inside the touch area
 const H = 96;
 const NUDGE = 5;
+const WAVE_BARS = 44;
 /** Wait this long after the last drag before moving the video frame, so dragging stays smooth. */
 const SCRUB_MS = 120;
 /** Seconds between video time updates (playhead and end-of-range check). */
@@ -27,6 +28,98 @@ type Sel = [number, number];
 type Kind = 'a' | 'b' | 'w';
 
 const clampAspect = (r: number) => Math.max(ASPECT_MIN, Math.min(ASPECT_MAX, r));
+
+const FALLBACK_PEAKS = Array.from({ length: WAVE_BARS }, (_, i) =>
+  0.22 + 0.68 * Math.abs(Math.sin(i * 0.65) * Math.cos(i * 0.27)),
+);
+
+/** Parse `mm:ss` or plain seconds into a non-negative number of seconds, or null if invalid. */
+export function parseTimeInput(text: string): number | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  if (trimmed.includes(':')) {
+    const parts = trimmed.split(':');
+    if (parts.length !== 2) return null;
+    const [mStr, sStr] = parts;
+    if (!/^\d+$/.test(mStr) || !/^\d+(?:\.\d+)?$/.test(sStr)) return null;
+    const m = Number(mStr);
+    const s = Number(sStr);
+    if (!Number.isFinite(m) || !Number.isFinite(s) || s < 0 || s >= 60) return null;
+    return m * 60 + s;
+  }
+  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return null;
+  const val = Number(trimmed);
+  return Number.isFinite(val) && val >= 0 ? val : null;
+}
+
+/** Format seconds as `mm:ss` (zero-padded minutes and seconds). */
+export function formatPreciseTime(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return '00:00';
+  const total = Math.round(sec);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+/** Nudge either start or end edge by `delta` seconds, clamping within [0, duration], [minLen, MAX_SEL]. */
+export function nudgeEdge(
+  start: number,
+  end: number,
+  edge: 'start' | 'end',
+  delta: number,
+  duration: number,
+  minLen = MIN_SEL,
+): { start: number; end: number } {
+  const maxDur = Math.max(0, duration);
+  const min = Math.min(minLen, maxDur);
+  const clampedStart = Math.max(0, Math.min(start, maxDur));
+  const clampedEnd = Math.max(clampedStart, Math.min(end, maxDur));
+  if (edge === 'start') {
+    let nextStart = Math.max(0, Math.min(clampedStart + delta, clampedEnd - min));
+    if (clampedEnd - nextStart > MAX_SEL) nextStart = Math.max(0, clampedEnd - MAX_SEL);
+    return { start: nextStart, end: clampedEnd };
+  }
+  let nextEnd = Math.min(maxDur, Math.max(clampedEnd + delta, clampedStart + min));
+  if (nextEnd - clampedStart > MAX_SEL) nextEnd = Math.min(maxDur, clampedStart + MAX_SEL);
+  return { start: clampedStart, end: nextEnd };
+}
+
+/** Decode Web Audio peaks non-blocking on web when AudioContext is available. */
+async function decodeWebPeaks(uri: string, bars: number, signal: AbortSignal): Promise<number[] | null> {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
+  const Ctx = (window as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }).AudioContext
+    ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctx) return null;
+  try {
+    const res = await fetch(uri, { signal });
+    if (!res.ok || signal.aborted) return null;
+    const buf = await res.arrayBuffer();
+    if (signal.aborted) return null;
+    const ctx = new Ctx();
+    try {
+      const audio = await ctx.decodeAudioData(buf);
+      if (signal.aborted || audio.length === 0) return null;
+      const ch = audio.getChannelData(0);
+      const step = Math.max(1, Math.floor(ch.length / bars));
+      const raw: number[] = [];
+      let peak = 0.001;
+      for (let i = 0; i < bars; i++) {
+        const start = i * step;
+        const end = Math.min(ch.length, start + step);
+        let sum = 0;
+        for (let j = start; j < end; j++) sum += ch[j] * ch[j];
+        const rms = Math.sqrt(sum / Math.max(1, end - start));
+        raw.push(rms);
+        if (rms > peak) peak = rms;
+      }
+      return raw.map((v) => Math.max(0.15, Math.min(1, v / peak)));
+    } finally {
+      void ctx.close().catch(() => undefined);
+    }
+  } catch {
+    return null;
+  }
+}
 
 /** Seek a video player. expo-video seeks by assigning currentTime; kept out of the component body. */
 function seekVideo(player: VideoPlayer, t: number) {
@@ -55,7 +148,20 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
 }) {
   const [w, setW] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [peaks, setPeaks] = useState<number[] | null>(null);
+  const [editing, setEditing] = useState<'start' | 'end' | null>(null);
+  const [draftText, setDraftText] = useState('');
+  const [timeError, setTimeError] = useState<string | null>(null);
   const [a, b] = sel;
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const ctrl = new AbortController();
+    void decodeWebPeaks(uri, WAVE_BARS, ctrl.signal).then((p) => {
+      if (!ctrl.signal.aborted && p) setPeaks(p);
+    });
+    return () => ctrl.abort();
+  }, [uri]);
 
   // Mutable bag for gesture callbacks and the player: written in effects/handlers, never read in render.
   const [live] = useState(() => new LiveBag(duration, onChange, sel));
@@ -151,6 +257,38 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
     change([na, na + len]);
   };
   const step = (kind: 'a' | 'b', d: number) => change(kind === 'a' ? clampSel(a + d, b, duration, 'a') : clampSel(a, b + d, duration, 'b'));
+  const nudgePrecise = (edge: 'start' | 'end', delta: number) => {
+    setTimeError(null);
+    const next = nudgeEdge(a, b, edge, delta, duration);
+    change([next.start, next.end]);
+  };
+  const commitTime = (edge: 'start' | 'end') => {
+    const parsed = parseTimeInput(draftText);
+    setEditing(null);
+    if (parsed === null) {
+      setTimeError('รูปแบบเวลาไม่ถูกต้อง ใช้ mm:ss เช่น 01:30');
+      return;
+    }
+    if (parsed < 0 || parsed > duration) {
+      setTimeError('เวลาต้องอยู่ภายในความยาวคลิป');
+      return;
+    }
+    if (edge === 'start') {
+      if (parsed >= b) {
+        setTimeError('เวลาเริ่มต้องน้อยกว่าเวลาจบ');
+        return;
+      }
+      setTimeError(null);
+      change(clampSel(parsed, b, duration, 'a'));
+    } else {
+      if (parsed <= a) {
+        setTimeError('เวลาจบต้องมากกว่าเวลาเริ่ม');
+        return;
+      }
+      setTimeError(null);
+      change(clampSel(a, parsed, duration, 'b'));
+    }
+  };
 
   const playVideo = () => {
     seekVideo(vp, a);
@@ -204,6 +342,21 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
       ) : null}
       <View style={{ paddingHorizontal: PAD }}>
         <View style={styles.wave} onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)}>
+          <View style={styles.bars} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            {(peaks ?? FALLBACK_PEAKS).map((amp, i) => {
+              const barTime = duration > 0 ? ((i + 0.5) / WAVE_BARS) * duration : 0;
+              const inSel = barTime >= a && barTime <= b;
+              return (
+                <View
+                  key={i}
+                  style={[
+                    styles.bar,
+                    { height: Math.max(8, Math.round(amp * (H - 22))), backgroundColor: inSel ? C.primary : C.lineStrong, opacity: inSel ? 0.55 : 0.45 },
+                  ]}
+                />
+              );
+            })}
+          </View>
           <View style={styles.ruler} pointerEvents="none">
             {Array.from({ length: 9 }, (_, i) => <View key={i} style={styles.tick} />)}
           </View>
@@ -234,10 +387,69 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
         <T v="num" accessibilityLiveRegion="polite">{`${fmtTime(a)}–${fmtTime(b)} · ${Math.round(b - a)} วินาที`}</T>
         <T v="small" muted>{`ทั้งหมด ${fmtTime(duration)}`}</T>
       </Row>
+      <Row wrap style={{ gap: S.md }}>
+        <Row gap={S.xs}>
+          <T v="label" muted>เริ่ม</T>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="ลดเวลาเริ่ม 1 วินาที"
+            onPress={() => nudgePrecise('start', -1)}
+            style={({ pressed }) => [styles.stepBtn, pressed && { opacity: 0.7 }]}>
+            <T v="smallBold" color={C.ink}>−1 วิ</T>
+          </Pressable>
+          <TextInput
+            value={editing === 'start' ? draftText : formatPreciseTime(a)}
+            onFocus={() => { setEditing('start'); setDraftText(formatPreciseTime(a)); setTimeError(null); }}
+            onChangeText={setDraftText}
+            onSubmitEditing={() => commitTime('start')}
+            onBlur={() => { if (editing === 'start') commitTime('start'); }}
+            keyboardType="numbers-and-punctuation"
+            returnKeyType="done"
+            accessibilityLabel="เวลาเริ่ม (mm:ss)"
+            style={styles.timeInput}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="เพิ่มเวลาเริ่ม 1 วินาที"
+            onPress={() => nudgePrecise('start', 1)}
+            style={({ pressed }) => [styles.stepBtn, pressed && { opacity: 0.7 }]}>
+            <T v="smallBold" color={C.ink}>+1 วิ</T>
+          </Pressable>
+        </Row>
+        <Row gap={S.xs}>
+          <T v="label" muted>จบ</T>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="ลดเวลาจบ 1 วินาที"
+            onPress={() => nudgePrecise('end', -1)}
+            style={({ pressed }) => [styles.stepBtn, pressed && { opacity: 0.7 }]}>
+            <T v="smallBold" color={C.ink}>−1 วิ</T>
+          </Pressable>
+          <TextInput
+            value={editing === 'end' ? draftText : formatPreciseTime(b)}
+            onFocus={() => { setEditing('end'); setDraftText(formatPreciseTime(b)); setTimeError(null); }}
+            onChangeText={setDraftText}
+            onSubmitEditing={() => commitTime('end')}
+            onBlur={() => { if (editing === 'end') commitTime('end'); }}
+            keyboardType="numbers-and-punctuation"
+            returnKeyType="done"
+            accessibilityLabel="เวลาจบ (mm:ss)"
+            style={styles.timeInput}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="เพิ่มเวลาจบ 1 วินาที"
+            onPress={() => nudgePrecise('end', 1)}
+            style={({ pressed }) => [styles.stepBtn, pressed && { opacity: 0.7 }]}>
+            <T v="smallBold" color={C.ink}>+1 วิ</T>
+          </Pressable>
+        </Row>
+      </Row>
+      {timeError ? <T v="small" color={C.roseInk} accessibilityRole="alert">{timeError}</T> : null}
       <Row wrap>
         <Button kind="ghost" label="−5 วิ" icon="left" onPress={() => nudge(-NUDGE)} accessibilityLabel="เลื่อนช่วงย้อนกลับ 5 วินาที" />
         <Button kind="ghost" label="+5 วิ" iconRight="right" onPress={() => nudge(NUDGE)} accessibilityLabel="เลื่อนช่วงไปข้างหน้า 5 วินาที" />
-        <Button kind="ghost" label={duration > MAX_SEL ? `เลือกช่วงแรก ${MAX_SEL / 60} นาที` : 'ทั้งเพลง'} disabled={atDefaultRange} onPress={() => change(defaultSel(duration))} />
+        <Button kind="ghost" label={duration > MAX_SEL ? 'เลือกช่วงสูงสุด 10 นาที' : 'ทั้งเพลง'} disabled={atDefaultRange} onPress={() => change(defaultSel(duration))} />
         <Button kind="soft" label={listenLabel} icon={listenIcon} onPress={listen} />
       </Row>
     </View>
@@ -246,6 +458,8 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
 
 const styles = StyleSheet.create({
   wave: { height: H, justifyContent: 'center' },
+  bars: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 2 },
+  bar: { width: 3, borderRadius: 2 },
   ruler: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderColor: C.lineStrong },
   tick: { width: 1, height: 12, backgroundColor: C.lineStrong },
   win: {
@@ -255,4 +469,13 @@ const styles = StyleSheet.create({
   head: { position: 'absolute', top: 6, bottom: 6, width: 2, borderRadius: 1, backgroundColor: C.primaryInk },
   handle: { position: 'absolute', top: 0, bottom: 0, width: PAD * 2, alignItems: 'center', justifyContent: 'center' },
   grip: { width: 8, height: 52, borderRadius: R.pill, backgroundColor: C.primary, borderWidth: 2, borderColor: C.surface },
+  stepBtn: {
+    minHeight: TOUCH, minWidth: TOUCH, paddingHorizontal: S.sm, borderRadius: R.sm,
+    borderWidth: 1, borderColor: C.line, backgroundColor: C.surface, alignItems: 'center', justifyContent: 'center',
+  },
+  timeInput: {
+    minHeight: TOUCH, minWidth: 68, paddingHorizontal: S.sm, borderRadius: R.sm,
+    borderWidth: 1, borderColor: C.lineInput, backgroundColor: C.surface,
+    color: C.ink, fontFamily: F.num, fontSize: 14, textAlign: 'center',
+  },
 });

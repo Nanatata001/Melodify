@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, Share, TextInput, View } from 'react-native';
 
 import { Button } from '@/components/ui/button';
@@ -9,8 +9,12 @@ import { Badge, Card, Notice, Row, Screen, Stack } from '@/components/ui/primiti
 import { T } from '@/components/ui/text';
 import { TopBar } from '@/components/ui/top-bar';
 import { confirmAction, shareUrl } from '@/components/share/confirm';
+import { QrCode } from '@/components/share/qr-code';
+import { useLayout } from '@/hooks/use-layout';
 import { hasToken, publishCommunityProject, unpublishCommunityProject } from '@/lib/api';
-import { newShareToken, updateProject, useStore } from '@/state/store';
+import { createSharedLink, revokeSharedLink } from '@/lib/share-api';
+import { updateProject, useStore } from '@/state/store';
+import { MAX_W_READ, MAX_W_WORK, SIDE_PANEL_W } from '@/theme/layout';
 import { C, R, S, TOUCH } from '@/theme/tokens';
 
 function Option({ icon, title, hint, selected, disabled, badge, onPress }: {
@@ -34,6 +38,8 @@ function Option({ icon, title, hint, selected, disabled, badge, onPress }: {
 
 export default function ShareScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const { isExpanded } = useLayout();
+  const topBarMaxWidth = isExpanded ? MAX_W_WORK : MAX_W_READ;
   const project = useStore((s) => s.projects[id]);
   const sections = useStore((s) => s.sections);
   const user = useStore((s) => s.user);
@@ -43,19 +49,28 @@ export default function ShareScreen() {
   const [askingPublic, setAskingPublic] = useState(false);
   const [publicName, setPublicName] = useState(user?.name ?? '');
   const [asking, setAsking] = useState(false);
+  const [linkBusy, setLinkBusy] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
 
   if (!project) {
     return (
-      <Screen>
-        <TopBar title="แชร์" />
-        <Stack style={{ alignItems: 'center', padding: S.xl }}>
-          <Mascot size={96} mood="oops" />
-          <T v="h3" center>ไม่พบโปรเจกต์นี้</T>
-          <Button label="ไปหน้าหลัก" onPress={() => router.replace('/')} />
-        </Stack>
-      </Screen>
+      <View style={{ flex: 1, backgroundColor: C.bg }}>
+        <TopBar title="แชร์" safeTop maxWidth={topBarMaxWidth} />
+        <Screen edges={[]} maxWidth={topBarMaxWidth}>
+          <Stack style={{ alignItems: 'center', padding: S.xl }}>
+            <Mascot size={96} mood="oops" />
+            <T v="h3" center>ไม่พบโปรเจกต์นี้</T>
+            <Button label="ไปหน้าหลัก" onPress={() => router.replace('/')} />
+          </Stack>
+        </Screen>
+      </View>
     );
   }
 
@@ -64,13 +79,44 @@ export default function ShareScreen() {
   const publicId = project.share.publicId ?? null;
   const isPublic = vis === 'public' && !!publicId;
   const url = token ? shareUrl(token) : '';
+  const fullShareUrl = token ? `https://${url}` : '';
+  const publicUrl = publicId ? `https://melodify.app/community/${publicId}` : '';
   const everShared = !!token || project.share.revokedTokens.length > 0;
   const withRevoked = [...project.share.revokedTokens, ...(token ? [token] : [])];
 
-  const enable = () => {
-    updateProject(project.id, { share: { ...project.share, vis: 'link', token: newShareToken(), publicId: null } });
-    setAsking(false);
+  const enable = async () => {
+    if (!serverBase || !user || !hasToken()) {
+      setNote('กรุณาเข้าสู่ระบบ Google และเชื่อมต่อเซิร์ฟเวอร์ก่อนสร้างลิงก์แชร์ส่วนตัว');
+      return;
+    }
+    const shareSections = project.sectionIds
+      .map((sid) => sections[sid])
+      .filter(Boolean)
+      .map((section) => ({
+        id: section.id,
+        name: section.name,
+        bpm: section.bpm,
+        bars: section.bars,
+        state: section.state,
+        notes: section.notes,
+      }));
+    setLinkBusy(true);
     setNote(null);
+    try {
+      const created = await createSharedLink({
+        project_id: project.id,
+        title: project.name,
+        instrument: project.instrument,
+        snapshot: { instrument: project.instrument, sections: shareSections },
+      });
+      updateProject(project.id, { share: { ...project.share, vis: 'link', token: created.token, publicId: null } });
+      setAsking(false);
+      setNote('สร้างลิงก์แชร์ส่วนตัวแล้ว');
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'สร้างลิงก์แชร์ไม่สำเร็จ ลองอีกครั้ง');
+    } finally {
+      setLinkBusy(false);
+    }
   };
   const setPrivate = async () => {
     setAsking(false);
@@ -86,9 +132,17 @@ export default function ShareScreen() {
       }
       return;
     }
-    if (!isLink) return;
-    updateProject(project.id, { share: { vis: 'private', token: null, revokedTokens: withRevoked } });
-    setNote('ปิดการแชร์แล้ว ลิงก์เดิมใช้ไม่ได้');
+    if (!isLink || !token) return;
+    setLinkBusy(true);
+    try {
+      await revokeSharedLink(token);
+      updateProject(project.id, { share: { vis: 'private', token: null, revokedTokens: withRevoked } });
+      setNote('ปิดการแชร์แล้ว ลิงก์เดิมใช้ไม่ได้');
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'ยกเลิกลิงก์ไม่สำเร็จ ลองอีกครั้ง');
+    } finally {
+      setLinkBusy(false);
+    }
   };
   const chooseLink = async () => {
     if (isLink) return;
@@ -103,7 +157,7 @@ export default function ShareScreen() {
         return;
       }
     }
-    if (everShared || rights) enable();
+    if (everShared || rights) await enable();
     else setAsking(true);
   };
   const makePublic = async () => {
@@ -141,21 +195,38 @@ export default function ShareScreen() {
   };
   const revoke = () =>
     confirmAction('ยกเลิกลิงก์นี้?', 'คนที่มีลิงก์จะเปิดไม่ได้ทันที สำเนาที่คนอื่นคัดลอกไปแล้วจะยังเป็นของเขา', 'ยกเลิกลิงก์', () => {
-      updateProject(project.id, { share: { vis: 'private', token: null, revokedTokens: withRevoked } });
-      setNote('ยกเลิกลิงก์แล้ว');
+      if (!token) return;
+      setLinkBusy(true);
+      void revokeSharedLink(token)
+        .then(() => {
+          updateProject(project.id, { share: { vis: 'private', token: null, revokedTokens: withRevoked } });
+          setNote('ยกเลิกลิงก์แล้ว');
+        })
+        .catch((error) => {
+          setNote(error instanceof Error ? error.message : 'ยกเลิกลิงก์ไม่สำเร็จ ลองอีกครั้ง');
+        })
+        .finally(() => setLinkBusy(false));
     });
-  const copy = async () => {
+  const markCopied = () => {
+    setCopied(true);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
+  };
+  const copyText = async (targetUrl: string) => {
     try {
       if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
-        await navigator.clipboard.writeText(`https://${url}`);
+        await navigator.clipboard.writeText(targetUrl);
         setNote('คัดลอกลิงก์แล้ว');
+        markCopied();
       } else {
-        await Share.share({ message: `https://${url}` });
+        await Share.share({ message: targetUrl });
+        markCopied();
       }
     } catch {
       setNote('คัดลอกไม่สำเร็จ ลองกดค้างที่ลิงก์เพื่อคัดลอก');
     }
   };
+  const copy = () => copyText(fullShareUrl);
   const send = async () => {
     try {
       await Share.share({ message: `ฟังและฝึก “${project.name}” ใน Melodify: https://${url}` });
@@ -167,120 +238,146 @@ export default function ShareScreen() {
   const secs = project.sectionIds.map((sid) => sections[sid]).filter(Boolean);
   const publishableCount = secs.filter((section) => section.state !== 'none' && section.notes.length > 0).length;
 
+  const leftCard = (
+    <Card>
+      <T v="h3" accessibilityRole="header">ใครเห็นโปรเจกต์นี้</T>
+      <View accessibilityRole="radiogroup" style={{ gap: S.sm }}>
+        <Option icon="lock" title="ส่วนตัว" hint="เห็นเฉพาะคุณ" selected={!isLink && !isPublic && !asking && !askingPublic} onPress={() => void setPrivate()} />
+        <Option icon="link" title="ทุกคนที่มีลิงก์" hint="ดู ฟัง และฝึกได้เหมือนคุณ ไม่ต้องเข้าสู่ระบบ ไม่ขึ้นในหน้าค้นหา" selected={isLink || asking} onPress={() => void chooseLink()} />
+        <Option icon="compass" title="สาธารณะ" hint="ใครก็ค้นหา ดูโน้ต และฝึกต่อได้" badge="คลังชุมชน" selected={isPublic || askingPublic} onPress={() => { setAsking(false); setAskingPublic(true); }} />
+      </View>
+
+      {asking && !isLink ? (
+        <Stack>
+          <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: rights }} onPress={() => setRights((v) => !v)}
+            style={{ flexDirection: 'row', gap: S.md, alignItems: 'center', minHeight: TOUCH }}>
+            <View style={{ width: 26, height: 26, borderRadius: 8, borderWidth: 2, borderColor: rights ? C.primary : C.lineInput, backgroundColor: rights ? C.primary : C.surface, alignItems: 'center', justifyContent: 'center' }}>
+              {rights ? <Icon name="check" size={18} color={C.onPrimary} /> : null}
+            </View>
+            <T v="small" style={{ flex: 1 }}>ฉันมีสิทธิ์แชร์เสียงนี้ หรือเป็นเสียงที่ฉันเล่นเอง</T>
+          </Pressable>
+          <Button label="สร้างลิงก์แชร์ส่วนตัว" icon="link" busy={linkBusy} disabled={!rights || linkBusy} onPress={() => void enable()} />
+        </Stack>
+      ) : null}
+
+      {askingPublic ? (
+        <Stack>
+          <T v="small" muted>จะเผยแพร่เฉพาะโน้ต/แท็บของ {publishableCount} ท่อน ไม่ส่งเสียงต้นฉบับหรืออีเมลของคุณ</T>
+          <TextInput value={publicName || user?.name.slice(0, 32) || ''} onChangeText={setPublicName} maxLength={32} placeholder="ชื่อที่จะแสดงในคลัง" accessibilityLabel="ชื่อสาธารณะ"
+            style={{ minHeight: TOUCH, borderWidth: 1, borderColor: C.lineInput, borderRadius: R.md, paddingHorizontal: S.md, color: C.ink }} />
+          <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: publicRights }} onPress={() => setPublicRights((value) => !value)}
+            style={{ flexDirection: 'row', gap: S.md, alignItems: 'center', minHeight: TOUCH }}>
+            <View style={{ width: 26, height: 26, borderRadius: 8, borderWidth: 2, borderColor: publicRights ? C.primary : C.lineInput, backgroundColor: publicRights ? C.primary : C.surface, alignItems: 'center', justifyContent: 'center' }}>
+              {publicRights ? <Icon name="check" size={18} color={C.onPrimary} /> : null}
+            </View>
+            <T v="small" style={{ flex: 1 }}>ฉันมีสิทธิ์เผยแพร่โน้ต/แท็บนี้ และยืนยันให้แสดงในคลังสาธารณะ</T>
+          </Pressable>
+          <Button label={isPublic ? 'อัปเดตฉบับสาธารณะ' : 'เผยแพร่โน้ต'} icon="compass" busy={publishing} disabled={publishing || !(publicName.trim() || user?.name.trim())} onPress={() => void makePublic()} />
+          <Button label="ยกเลิก" kind="ghost" disabled={publishing} onPress={() => { setAskingPublic(false); setPublicRights(false); }} />
+        </Stack>
+      ) : null}
+
+      {isLink ? (
+        <Stack>
+          <View accessibilityLabel={`ลิงก์ ${url}`} style={{ padding: S.md, borderRadius: R.md, backgroundColor: C.surface2 }}>
+            <T v="num" selectable>{fullShareUrl}</T>
+          </View>
+          <View style={{ alignItems: 'center', paddingVertical: S.sm }}>
+            <QrCode value={fullShareUrl} size={180} />
+            <T v="label" muted style={{ marginTop: S.xs }}>สแกน QR Code เพื่อเปิดบนมือถือ</T>
+          </View>
+          <Row wrap>
+            <Button label={copied ? 'คัดลอกแล้ว' : 'คัดลอกลิงก์'} icon={copied ? 'check' : 'copy'} onPress={copy} />
+            <Button label="ส่งต่อ" kind="soft" icon="share" onPress={send} />
+            <Button label="ดูแบบที่ผู้รับเห็น" kind="ghost" icon="eye" onPress={() => router.push(`/s/${token}`)} />
+          </Row>
+        </Stack>
+      ) : null}
+    </Card>
+  );
+
+  const rightContent = isLink ? (
+    <>
+      <Card>
+        <T v="h3" accessibilityRole="header">ผู้เปิดลิงก์ทำอะไรได้</T>
+        {([
+          [true, 'ดูโน้ตและแท็บทุกท่อน'],
+          [true, 'ฟัง เล่นช้า และวนช่วง'],
+          [true, 'คัดลอกไปแก้ในบัญชีของตัวเอง (ต้องเข้าสู่ระบบ)'],
+          [false, 'แก้ต้นฉบับของคุณ'],
+          [false, 'เห็นโปรเจกต์อื่นหรือข้อมูลบัญชีของคุณ'],
+        ] as const).map(([y, t]) => (
+          <Row key={t} gap={S.md}>
+            <Icon name={y ? 'check' : 'x'} size={20} color={y ? C.mintInk : C.roseInk} />
+            <T v="small" style={{ flex: 1 }}>{t}</T>
+          </Row>
+        ))}
+      </Card>
+
+      <Card>
+        <T v="h3" accessibilityRole="header">เสียงที่ผู้รับได้ยิน</T>
+        <T v="small" muted>ท่อนที่เก็บเสียงต้นฉบับไว้ ผู้รับจะได้ยินเสียงต้นฉบับ ท่อนอื่นจะเล่นเป็นเสียงโน้ต</T>
+        {secs.map((s) => (
+          <Row key={s.id} gap={S.md}>
+            <Icon name={s.stored ? 'headphones' : 'music'} size={20} color={s.stored ? C.mintInk : C.muted} />
+            <T v="small" style={{ flex: 1 }}>{s.name}: {s.stored ? 'เสียงต้นฉบับ' : 'เสียงโน้ต'}</T>
+          </Row>
+        ))}
+      </Card>
+
+      <Card>
+        <T v="h3" accessibilityRole="header">ยกเลิกลิงก์</T>
+        <T v="small" muted>ใช้เมื่อส่งผิดคน หรือไม่อยากให้ใครเปิดแล้ว สำเนาที่คนอื่นคัดลอกไปก่อนหน้าจะไม่ถูกลบ</T>
+        <Button label="ยกเลิกลิงก์" kind="danger" icon="x" busy={linkBusy} disabled={linkBusy} onPress={revoke} />
+      </Card>
+    </>
+  ) : isPublic ? (
+    <>
+      <Card>
+        <T v="h3">อยู่ในคลังสาธารณะ</T>
+        <T v="small" muted>คนอื่นกดใจและเสนอแก้โน้ตเป็นจุด ๆ ได้ ข้อเสนอจะไม่เปลี่ยนฉบับนี้จนกว่าคุณจะยอมรับ</T>
+        <View style={{ padding: S.md, borderRadius: R.md, backgroundColor: C.surface2 }}>
+          <T v="num" selectable>{publicUrl}</T>
+        </View>
+        <View style={{ alignItems: 'center', paddingVertical: S.sm }}>
+          <QrCode value={publicUrl} size={180} />
+          <T v="label" muted style={{ marginTop: S.xs }}>สแกน QR Code เพื่อเปิดหน้าสาธารณะบนมือถือ</T>
+        </View>
+        <Row wrap>
+          <Button label={copied ? 'คัดลอกแล้ว' : 'คัดลอกลิงก์'} icon={copied ? 'check' : 'copy'} onPress={() => void copyText(publicUrl)} />
+          <Button label="ดูหน้าสาธารณะ" kind="soft" icon="eye" onPress={() => router.push({ pathname: '/community/[id]', params: { id: publicId } })} />
+          <Button label="อัปเดตฉบับสาธารณะ" kind="soft" icon="music" onPress={() => setAskingPublic(true)} />
+          <Button label="นำออกจากคลัง" kind="danger" icon="lock" onPress={() => void setPrivate()} />
+        </Row>
+      </Card>
+      <Card>
+        <T v="h3">ข้อเสนอแก้โน้ต</T>
+        <T v="small" muted>เปิดหน้าสาธารณะเพื่อดูและพิจารณาข้อเสนอจากชุมชน</T>
+        <Button label="ตรวจข้อเสนอ" kind="soft" icon="flag" onPress={() => router.push({ pathname: '/community/[id]', params: { id: publicId } })} />
+      </Card>
+    </>
+  ) : (
+    <Notice icon="lock">โปรเจกต์ส่วนตัวไม่มีลิงก์ ไม่มีใครเห็นนอกจากคุณ</Notice>
+  );
+
   return (
-    <Screen>
-      <TopBar title={project.name} overline="แชร์" />
-      <View style={{ paddingHorizontal: S.lg, gap: S.lg }}>
+    <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <TopBar title={project.name} overline="แชร์" safeTop maxWidth={topBarMaxWidth} />
+      <Screen edges={[]} maxWidth={topBarMaxWidth}>
         {note ? <Notice tone={note.includes('ไม่') || note.includes('ต้อง') ? 'warn' : 'ok'}>{note}</Notice> : null}
 
-        <Card>
-          <T v="h3" accessibilityRole="header">ใครเห็นโปรเจกต์นี้</T>
-          <View accessibilityRole="radiogroup" style={{ gap: S.sm }}>
-            <Option icon="lock" title="ส่วนตัว" hint="เห็นเฉพาะคุณ" selected={!isLink && !isPublic && !asking && !askingPublic} onPress={() => void setPrivate()} />
-            <Option icon="link" title="ทุกคนที่มีลิงก์" hint="ดู ฟัง และฝึกได้เหมือนคุณ ไม่ต้องเข้าสู่ระบบ ไม่ขึ้นในหน้าค้นหา" selected={isLink || asking} onPress={() => void chooseLink()} />
-            <Option icon="compass" title="สาธารณะ" hint="ใครก็ค้นหา ดูโน้ต และฝึกต่อได้" badge="คลังชุมชน" selected={isPublic || askingPublic} onPress={() => { setAsking(false); setAskingPublic(true); }} />
+        {isExpanded ? (
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: S.lg }}>
+            <View style={{ flex: 1, minWidth: 0, gap: S.lg }}>{leftCard}</View>
+            <View style={{ width: SIDE_PANEL_W, gap: S.lg }}>{rightContent}</View>
           </View>
-
-          {asking && !isLink ? (
-            <Stack>
-              <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: rights }} onPress={() => setRights((v) => !v)}
-                style={{ flexDirection: 'row', gap: S.md, alignItems: 'center', minHeight: TOUCH }}>
-                <View style={{ width: 26, height: 26, borderRadius: 8, borderWidth: 2, borderColor: rights ? C.primary : C.lineInput, backgroundColor: rights ? C.primary : C.surface, alignItems: 'center', justifyContent: 'center' }}>
-                  {rights ? <Icon name="check" size={18} color={C.onPrimary} /> : null}
-                </View>
-                <T v="small" style={{ flex: 1 }}>ฉันมีสิทธิ์แชร์เสียงนี้ หรือเป็นเสียงที่ฉันเล่นเอง</T>
-              </Pressable>
-              <Button label="สร้างลิงก์" icon="link" disabled={!rights} onPress={enable} />
-            </Stack>
-          ) : null}
-
-          {askingPublic ? (
-            <Stack>
-              <T v="small" muted>จะเผยแพร่เฉพาะโน้ต/แท็บของ {publishableCount} ท่อน ไม่ส่งเสียงต้นฉบับหรืออีเมลของคุณ</T>
-              <TextInput value={publicName || user?.name.slice(0, 32) || ''} onChangeText={setPublicName} maxLength={32} placeholder="ชื่อที่จะแสดงในคลัง" accessibilityLabel="ชื่อสาธารณะ"
-                style={{ minHeight: TOUCH, borderWidth: 1, borderColor: C.lineInput, borderRadius: R.md, paddingHorizontal: S.md, color: C.ink }} />
-              <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: publicRights }} onPress={() => setPublicRights((value) => !value)}
-                style={{ flexDirection: 'row', gap: S.md, alignItems: 'center', minHeight: TOUCH }}>
-                <View style={{ width: 26, height: 26, borderRadius: 8, borderWidth: 2, borderColor: publicRights ? C.primary : C.lineInput, backgroundColor: publicRights ? C.primary : C.surface, alignItems: 'center', justifyContent: 'center' }}>
-                  {publicRights ? <Icon name="check" size={18} color={C.onPrimary} /> : null}
-                </View>
-                <T v="small" style={{ flex: 1 }}>ฉันมีสิทธิ์เผยแพร่โน้ต/แท็บนี้ และยืนยันให้แสดงในคลังสาธารณะ</T>
-              </Pressable>
-              <Button label={isPublic ? 'อัปเดตฉบับสาธารณะ' : 'เผยแพร่โน้ต'} icon="compass" busy={publishing} disabled={publishing || !(publicName.trim() || user?.name.trim())} onPress={() => void makePublic()} />
-              <Button label="ยกเลิก" kind="ghost" disabled={publishing} onPress={() => { setAskingPublic(false); setPublicRights(false); }} />
-            </Stack>
-          ) : null}
-
-          {isLink ? (
-            <Stack>
-              <View accessibilityLabel={`ลิงก์ ${url}`} style={{ padding: S.md, borderRadius: R.md, backgroundColor: C.surface2 }}>
-                <T v="num" selectable>{url}</T>
-              </View>
-              <Row wrap>
-                <Button label="คัดลอก" icon="copy" onPress={copy} />
-                <Button label="ส่งต่อ" kind="soft" icon="share" onPress={send} />
-                <Button label="ดูแบบที่ผู้รับเห็น" kind="ghost" icon="eye" onPress={() => router.push(`/s/${token}`)} />
-              </Row>
-            </Stack>
-          ) : null}
-        </Card>
-
-        {isLink ? (
-          <>
-            <Card>
-              <T v="h3" accessibilityRole="header">ผู้เปิดลิงก์ทำอะไรได้</T>
-              {([
-                [true, 'ดูโน้ตและแท็บทุกท่อน'],
-                [true, 'ฟัง เล่นช้า และวนช่วง'],
-                [true, 'คัดลอกไปแก้ในบัญชีของตัวเอง (ต้องเข้าสู่ระบบ)'],
-                [false, 'แก้ต้นฉบับของคุณ'],
-                [false, 'เห็นโปรเจกต์อื่นหรือข้อมูลบัญชีของคุณ'],
-              ] as const).map(([y, t]) => (
-                <Row key={t} gap={S.md}>
-                  <Icon name={y ? 'check' : 'x'} size={20} color={y ? C.mintInk : C.roseInk} />
-                  <T v="small" style={{ flex: 1 }}>{t}</T>
-                </Row>
-              ))}
-            </Card>
-
-            <Card>
-              <T v="h3" accessibilityRole="header">เสียงที่ผู้รับได้ยิน</T>
-              <T v="small" muted>ท่อนที่เก็บเสียงต้นฉบับไว้ ผู้รับจะได้ยินเสียงต้นฉบับ ท่อนอื่นจะเล่นเป็นเสียงโน้ต</T>
-              {secs.map((s) => (
-                <Row key={s.id} gap={S.md}>
-                  <Icon name={s.stored ? 'headphones' : 'music'} size={20} color={s.stored ? C.mintInk : C.muted} />
-                  <T v="small" style={{ flex: 1 }}>{s.name}: {s.stored ? 'เสียงต้นฉบับ' : 'เสียงโน้ต'}</T>
-                </Row>
-              ))}
-            </Card>
-
-            <Card>
-              <T v="h3" accessibilityRole="header">ยกเลิกลิงก์</T>
-              <T v="small" muted>ใช้เมื่อส่งผิดคน หรือไม่อยากให้ใครเปิดแล้ว สำเนาที่คนอื่นคัดลอกไปก่อนหน้าจะไม่ถูกลบ</T>
-              <Button label="ยกเลิกลิงก์" kind="danger" icon="x" onPress={revoke} />
-            </Card>
-          </>
-        ) : isPublic ? (
-          <>
-            <Card>
-              <T v="h3">อยู่ในคลังสาธารณะ</T>
-              <T v="small" muted>คนอื่นกดใจและเสนอแก้โน้ตเป็นจุด ๆ ได้ ข้อเสนอจะไม่เปลี่ยนฉบับนี้จนกว่าคุณจะยอมรับ</T>
-              <Row wrap>
-                <Button label="ดูหน้าสาธารณะ" icon="eye" onPress={() => router.push({ pathname: '/community/[id]', params: { id: publicId } })} />
-                <Button label="อัปเดตฉบับสาธารณะ" kind="soft" icon="music" onPress={() => setAskingPublic(true)} />
-                <Button label="นำออกจากคลัง" kind="danger" icon="lock" onPress={() => void setPrivate()} />
-              </Row>
-            </Card>
-            <Card>
-              <T v="h3">ข้อเสนอแก้โน้ต</T>
-              <T v="small" muted>เปิดหน้าสาธารณะเพื่อดูและพิจารณาข้อเสนอจากชุมชน</T>
-              <Button label="ตรวจข้อเสนอ" kind="soft" icon="flag" onPress={() => router.push({ pathname: '/community/[id]', params: { id: publicId } })} />
-            </Card>
-          </>
         ) : (
-          <Notice icon="lock">โปรเจกต์ส่วนตัวไม่มีลิงก์ ไม่มีใครเห็นนอกจากคุณ</Notice>
+          <>
+            {leftCard}
+            {rightContent}
+          </>
         )}
-      </View>
-    </Screen>
+      </Screen>
+    </View>
   );
 }

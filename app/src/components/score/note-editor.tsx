@@ -13,7 +13,14 @@ import {
   type Edit,
 } from '@/lib/note-edit';
 import { TAG_TH, maxFret, fretOf, playable, noteName, oct, outOfScale, pc, SOLF, validString, type Instrument, type Note } from '@/lib/music';
-import { C, S } from '@/theme/tokens';
+import { C, S, TOUCH } from '@/theme/tokens';
+
+export type ReviewStatus = {
+  current: number;
+  total: number;
+  onNext?: () => void;
+  onConfirmNext?: () => void;
+};
 
 export type NoteEditorProps = {
   note: Note;
@@ -30,6 +37,10 @@ export type NoteEditorProps = {
   onClose: () => void;
   /** play this pitch once so the player can compare with the recording */
   onPreview: (midi: number) => void;
+  /** compact peek sheet on narrow screens */
+  compact?: boolean;
+  /** guided review progress for flagged notes */
+  reviewStatus?: ReviewStatus;
 };
 
 function Group({ label, children }: { label: string; children: ReactNode }) {
@@ -50,12 +61,25 @@ function reason(n: Note): string | null {
   return null;
 }
 
-export function NoteEditor({ note, instrument, bpm, onChange, onNudge, onNudgeMs, onDelete, onClose, onPreview }: NoteEditorProps) {
+export function NoteEditor({
+  note,
+  instrument,
+  bpm,
+  onChange,
+  onNudge,
+  onNudgeMs,
+  onDelete,
+  onClose,
+  onPreview,
+  compact = false,
+  reviewStatus,
+}: NoteEditorProps) {
   const strings = stringCount(instrument);
   const why = reason(note);
   const octave = oct(note.midi);
   const guitar = instrument === 'guitar';
   const currentFret = fretOf(note.midi, note.s);
+  const needsConfirm = note.unsure || note.tagUnsure || (note.vib && note.vibUnsure) || outOfScale(note);
 
   const commit = (e: Edit | null, preview = false) => {
     if (!e) return;
@@ -63,22 +87,72 @@ export function NoteEditor({ note, instrument, bpm, onChange, onNudge, onNudgeMs
     if (preview) onPreview(e.note.midi);
   };
 
+  const confirmButton = needsConfirm ? (
+    reviewStatus?.onConfirmNext ? (
+      <Button label="ยืนยัน → ถัดไป" kind="soft" icon="check" onPress={reviewStatus.onConfirmNext} />
+    ) : (
+      <Button label="ยืนยันว่าถูก" kind="soft" icon="check" onPress={() => commit(confirmOk(note))} />
+    )
+  ) : reviewStatus?.onNext ? (
+    <Button label={`จุดถัดไป (${reviewStatus.current}/${reviewStatus.total})`} kind="soft" icon="flag" onPress={reviewStatus.onNext} />
+  ) : null;
+
+  if (compact) {
+    return (
+      <View style={{ gap: S.sm }} accessibilityLabel="แผงแก้โน้ต">
+        <Row style={{ justifyContent: 'space-between' }}>
+          <Row gap={S.sm} wrap style={{ flex: 1 }}>
+            <T v="h2" accessibilityLiveRegion="polite">
+              {guitar ? `สาย ${note.s} ช่อง ${validString(note.midi, note.s) ? currentFret : 'เล่นไม่ได้'}` : noteName(note)}
+            </T>
+            {why ? <Badge label={why} tone={outOfScale(note) && !note.unsure && !note.tagUnsure ? 'err' : 'warn'} /> : null}
+            {reviewStatus ? <T v="label" muted>{`${reviewStatus.current}/${reviewStatus.total}`}</T> : null}
+          </Row>
+          <IconButton icon="x" label="ปิดแผงแก้โน้ต" onPress={onClose} />
+        </Row>
+
+        <Row gap={S.xs} wrap>
+          {confirmButton}
+          <IconButton
+            icon="down"
+            label={guitar ? 'ลดช่อง' : 'ต่ำลงครึ่งเสียง'}
+            kind="soft"
+            disabled={guitar ? currentFret <= 0 : false}
+            onPress={() => commit(guitar ? setGuitarPosition(note, note.s, currentFret - 1) : shiftSemitones(note, -1, strings), true)}
+          />
+          <IconButton
+            icon="up"
+            label={guitar ? 'เพิ่มช่อง' : 'สูงขึ้นครึ่งเสียง'}
+            kind="soft"
+            disabled={guitar ? currentFret >= maxFret() : false}
+            onPress={() => commit(guitar ? setGuitarPosition(note, note.s, currentFret + 1) : shiftSemitones(note, 1, strings), true)}
+          />
+          <IconButton icon="headphones" label="ฟังโน้ตนี้" kind="soft" onPress={() => onPreview(note.midi)} />
+          <IconButton icon="left" label="เลื่อนโน้ตไปก่อนครึ่งจังหวะ" kind="soft" onPress={() => onNudge(-0.5)} />
+          <IconButton icon="right" label="เลื่อนโน้ตไปหลังครึ่งจังหวะ" kind="soft" onPress={() => onNudge(0.5)} />
+          <IconButton icon="trash" label="ลบ" kind="danger" onPress={onDelete} />
+        </Row>
+      </View>
+    );
+  }
+
   return (
     <View style={{ gap: S.md }} accessibilityLabel="แผงแก้โน้ต">
       <Row style={{ justifyContent: 'space-between' }}>
         <View style={{ flex: 1, gap: 2 }}>
           <Row gap={S.sm} wrap>
-            <T v="h1" accessibilityLiveRegion="polite">{guitar ? `สาย ${note.s} ช่อง ${validString(note.midi, note.s) ? currentFret : "เล่นไม่ได้"}` : noteName(note)}</T>
+            <T v="h1" accessibilityLiveRegion="polite">{guitar ? `สาย ${note.s} ช่อง ${validString(note.midi, note.s) ? currentFret : 'เล่นไม่ได้'}` : noteName(note)}</T>
             {!guitar ? <T v="small" muted>{validString(note.midi, note.s) ? `สาย ${note.s} ช่อง ${fretOf(note.midi, note.s)}` : `สาย ${note.s} · เล่นไม่ได้`}</T> : null}
           </Row>
-          {why ? <Badge label={why} tone={outOfScale(note) && !note.unsure && !note.tagUnsure ? 'err' : 'warn'} /> : null}
+          <Row gap={S.xs} wrap>
+            {why ? <Badge label={why} tone={outOfScale(note) && !note.unsure && !note.tagUnsure ? 'err' : 'warn'} /> : null}
+            {reviewStatus ? <T v="label" muted>{`จุดที่ตรวจ ${reviewStatus.current}/${reviewStatus.total}`}</T> : null}
+          </Row>
         </View>
         <IconButton icon="x" label="ปิดแผงแก้โน้ต" onPress={onClose} />
       </Row>
 
-      {note.unsure || note.tagUnsure || (note.vib && note.vibUnsure) || outOfScale(note) ? (
-        <Button label="ยืนยันว่าถูก" kind="soft" icon="check" onPress={() => commit(confirmOk(note))} />
-      ) : null}
+      {confirmButton}
 
       {!guitar ? <Group label="เสียง">
         <Row gap={S.sm} wrap>
@@ -121,7 +195,7 @@ export function NoteEditor({ note, instrument, bpm, onChange, onNudge, onNudgeMs
                 if (edit) commit(edit, true);
                 else if (event.target && typeof event.target !== 'number') event.target.setNativeProps({ text: String(currentFret) });
               }}
-              style={{ minWidth: 56, minHeight: 44, textAlign: 'center', borderWidth: 1, borderColor: C.lineInput, borderRadius: 10, color: C.ink }} />
+              style={{ minWidth: 56, minHeight: TOUCH, textAlign: 'center', borderWidth: 1, borderColor: C.lineInput, borderRadius: 10, color: C.ink }} />
             <IconButton icon="up" label="เพิ่มช่อง" kind="soft" disabled={currentFret >= maxFret()}
               onPress={() => commit(setGuitarPosition(note, note.s, currentFret + 1), true)} />
           </Row>

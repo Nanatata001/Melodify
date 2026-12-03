@@ -12,28 +12,53 @@
  * re-render (they subscribe to the playhead store themselves).
  */
 import { createContext, memo, useContext, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Path, Text as SvgText } from 'react-native-svg';
 
 import { Icon } from '@/components/ui/icon';
 import { T } from '@/components/ui/text';
+import { useLayout } from '@/hooks/use-layout';
 import { fretLabel, openStrings, needsCheck, noteName, oct, outOfScale, sylOf, TAG_TH, type Note } from '@/lib/music';
 import { useHead, type HeadStore, type Loop } from '@/lib/player';
 import { SIMULTANEOUS_MS } from '@/lib/strings';
 import { useStore } from '@/state/store';
+import { MIN_NOTE_W } from '@/theme/layout';
 import { C, F, R, S, TOUCH } from '@/theme/tokens';
+
+import { barMinWidth, barsPerRow, densestSlots, needsHScroll } from './sheet-layout';
 
 export type SheetMode = 'view' | 'practice' | 'edit';
 
 const SYL_H = 52;
 const STR_H = 20;
+const GUTTER_W = 22;
 /** Phin has 3 strings; the section screen passes the instrument's count (guitar 6). */
 const DEFAULT_STRINGS = 3;
-const cellHeight = (strings: number) => SYL_H + STR_H * strings + 6;
-/** String count for the cells below; provided by ScoreSheet so cells need no prop threading. */
-const StringsContext = createContext(DEFAULT_STRINGS);
-const TabOnlyContext = createContext(false);
-const topOffset = (tabOnly: boolean) => tabOnly ? 24 : SYL_H;
+
+type SheetMetrics = {
+  strings: number;
+  tabOnly: boolean;
+  fontScale: number;
+  isCompact: boolean;
+  sylH: number;
+  strH: number;
+};
+
+const MetricsContext = createContext<SheetMetrics>({
+  strings: DEFAULT_STRINGS,
+  tabOnly: false,
+  fontScale: 1,
+  isCompact: true,
+  sylH: SYL_H,
+  strH: STR_H,
+});
+
+const topOffsetFor = (tabOnly: boolean, sylH: number, fontScale: number) =>
+  tabOnly ? Math.round(24 * fontScale) : sylH;
+const cellHeightFor = (strings: number, sylH: number, strH: number) =>
+  sylH + strH * strings + 6;
+const fretTopFor = (s: number, tabOnly: boolean, sylH: number, strH: number, fontScale: number) =>
+  topOffsetFor(tabOnly, sylH, fontScale) + (s - 1) * strH + 1;
 
 type Cell = { beat: number; notes: Note[]; covered: boolean };
 
@@ -170,16 +195,39 @@ function buildArcs(notes: Note[], legato: Legato, at: Map<number, Place>, bars: 
 
 export function ScoreSheet({ notes, bars, strings = DEFAULT_STRINGS, tabOnly = false, head, mode, selId, loop, onNotePress, onAddAt, onBarLoop, onBarLayout }: SheetProps) {
   const [width, setWidth] = useState(0);
+  const { fontScale, isCompact } = useLayout();
   const showVib = useStore((s) => s.showVib);
-  // A bar needs ~320px so a half-beat note stays ~40px wide (thumb-sized): 1 bar per row on phones.
-  const perRow = Math.max(1, Math.min(4, Math.floor(width / 320)));
+  const sylH = Math.round(SYL_H * fontScale);
+  const strH = Math.round(STR_H * fontScale);
+  const gutter = tabOnly ? GUTTER_W : 0;
 
   const cellsByBar = useMemo(() => buildCells(notes, bars), [notes, bars]);
   const legato = useMemo(() => buildLegato(notes), [notes]);
   const arcsByBar = useMemo(() => buildArcs(notes, legato, placeNotes(cellsByBar, tabOnly), bars, strings), [notes, legato, cellsByBar, bars, strings, tabOnly]);
 
+  const beatsMinWidths = useMemo(() => cellsByBar.map((cells) => {
+    const slotCounts = cells.map((c) => {
+      const hold = c.notes.length === 0 || c.notes[0].beat > c.beat + 1e-6 ? 1 : 0;
+      return noteColumns(c.notes, tabOnly).length + hold;
+    });
+    return barMinWidth(densestSlots(slotCounts), 4, MIN_NOTE_W, 0);
+  }), [cellsByBar, tabOnly]);
+
+  const minBarWidths = useMemo(
+    () => (gutter > 0 ? beatsMinWidths.map((w) => w + gutter) : beatsMinWidths),
+    [beatsMinWidths, gutter],
+  );
+
+  const innerWidth = width > 0 ? Math.max(0, width - S.sm * 2 - 2) : 0;
+  const perRow = barsPerRow(innerWidth, minBarWidths);
+
+  const metrics = useMemo<SheetMetrics>(
+    () => ({ strings, tabOnly, fontScale, isCompact, sylH, strH }),
+    [strings, tabOnly, fontScale, isCompact, sylH, strH],
+  );
+
   return (
-    <StringsContext.Provider value={strings}><TabOnlyContext.Provider value={tabOnly}>
+    <MetricsContext.Provider value={metrics}>
       <View
         style={styles.sheet}
         onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}
@@ -189,12 +237,12 @@ export function ScoreSheet({ notes, bars, strings = DEFAULT_STRINGS, tabOnly = f
           const sel = selId != null && cells.some((c) => c.notes.some((n) => n.id === selId)) ? selId : null;
           return (
             <BarView key={b} index={b} cells={cells} arcs={arcsByBar[b]} legato={legato} showVib={showVib} widthPct={100 / perRow}
-              inLoop={inLoop} selId={sel} mode={mode}
+              beatsMin={beatsMinWidths[b]} inLoop={inLoop} selId={sel} mode={mode}
               head={head} onNotePress={onNotePress} onAddAt={onAddAt} onBarLoop={onBarLoop} onBarLayout={onBarLayout} />
           );
         })}
       </View>
-    </TabOnlyContext.Provider></StringsContext.Provider>
+    </MetricsContext.Provider>
   );
 }
 
@@ -205,6 +253,7 @@ type BarProps = {
   legato: Legato;
   showVib: boolean;
   widthPct: number;
+  beatsMin: number;
   inLoop: boolean;
   selId: number | null;
   mode: SheetMode;
@@ -215,71 +264,86 @@ type BarProps = {
   onBarLayout?: (bar: number, y: number, h: number) => void;
 };
 
-const BarView = memo(function BarView({ index, cells, arcs, legato, showVib, widthPct, inLoop, selId, mode, head, onNotePress, onAddAt, onBarLoop, onBarLayout }: BarProps) {
+const BarView = memo(function BarView({ index, cells, arcs, legato, showVib, widthPct, beatsMin, inLoop, selId, mode, head, onNotePress, onAddAt, onBarLoop, onBarLayout }: BarProps) {
+  const [boxW, setBoxW] = useState(0);
   const [w, setW] = useState(0);
-  const strings = useContext(StringsContext);
-  const tabOnly = useContext(TabOnlyContext);
+  const { strings, tabOnly, fontScale, isCompact, sylH, strH } = useContext(MetricsContext);
+  const topOff = topOffsetFor(tabOnly, sylH, fontScale);
+  const tabTopOff = topOffsetFor(true, sylH, fontScale);
+  const hScroll = needsHScroll(boxW, beatsMin);
+
+  const beatsContent = (
+    <View
+      style={[styles.beats, { flex: 1 }, hScroll && { minWidth: beatsMin }, inLoop && { backgroundColor: C.mintSoft }]}
+      onLayout={(e) => setW(e.nativeEvent.layout.width)}>
+      <View pointerEvents="none" style={[styles.lines, { height: strH * strings, top: topOff }]}>
+        {Array.from({ length: strings }, (_, s) => <View key={s} style={[styles.line, { top: strH * s + strH / 2 }]} />)}
+      </View>
+      {cells.map((c, k) => (
+        <View key={c.beat} style={styles.beat}>
+          {c.notes.length === 0 || c.notes[0].beat > c.beat + 1e-6 ? (
+            <HoldCell beat={c.beat} bar={index} k={k} covered={c.covered} edit={mode === 'edit'} onAddAt={onAddAt} />
+          ) : null}
+          {noteColumns(c.notes, tabOnly).map((column) => (
+            <View key={column[0].id} style={{ flex: 1, minWidth: 0 }}>
+              {column.map((n) => (
+                <NoteCell key={n.id} note={n} stacked={column.length > 1}
+                  from={legato.get(n.id) ?? null} showVib={showVib} bar={index} k={k}
+                  selected={n.id === selId} head={head} onPress={onNotePress} />
+              ))}
+            </View>
+          ))}
+        </View>
+      ))}
+      {w > 0 && arcs.length ? <ArcLayer arcs={arcs} width={w} /> : null}
+    </View>
+  );
+
   return (
     <View
       style={[styles.bar, { width: `${widthPct}%` }]}
       onLayout={onBarLayout ? (e) => onBarLayout(index, e.nativeEvent.layout.y, e.nativeEvent.layout.height) : undefined}>
-      <View style={styles.barHead}>
+      <View style={[styles.barHead, { minHeight: Math.round(26 * fontScale) }]}>
         <T v="num" style={styles.barNo}>{index + 1}</T>
+        {hScroll ? <T style={styles.scrollHint}>เลื่อนดูในห้อง →</T> : null}
         {mode === 'practice' ? (
           <Pressable accessibilityRole="button" accessibilityLabel={`วนห้อง ${index + 1}`} accessibilityState={{ selected: inLoop }}
             onPress={() => onBarLoop(index)} hitSlop={8}
-            style={({ pressed }) => [styles.barLoop, inLoop && { backgroundColor: C.mintSoft }, pressed && { opacity: 0.6 }]}>
+            style={({ pressed }) => [styles.barLoop, isCompact && styles.barLoopCompact, inLoop && { backgroundColor: C.mintSoft }, pressed && { opacity: 0.6 }]}>
             <Icon name="repeat" size={16} color={inLoop ? C.mintInk : C.muted} />
           </Pressable>
         ) : null}
       </View>
       <View style={{ flexDirection: 'row' }}>
-        {tabOnly ? <View style={{ width: 22, paddingTop: topOffset(true) }}>
-          {Array.from({ length: strings }, (_, index) => {
+        {tabOnly ? <View style={{ width: GUTTER_W, paddingTop: tabTopOff }}>
+          {Array.from({ length: strings }, (_, sIdx) => {
             const names = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
-            const name = names[((openStrings(false)[index + 1] % 12) + 12) % 12];
-            return <T key={index} style={{ height: STR_H, fontSize: 11, color: C.muted }}>{index === 0 ? name.toLowerCase() : name}</T>;
+            const name = names[((openStrings(false)[sIdx + 1] % 12) + 12) % 12];
+            return <T key={sIdx} style={{ height: strH, fontSize: 12, color: C.muted }}>{sIdx === 0 ? name.toLowerCase() : name}</T>;
           })}
         </View> : null}
-      <View style={[styles.beats, { flex: 1 }, inLoop && { backgroundColor: C.mintSoft }]} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
-        <View pointerEvents="none" style={[styles.lines, { height: STR_H * strings, top: topOffset(tabOnly) }]}>
-          {Array.from({ length: strings }, (_, s) => <View key={s} style={[styles.line, { top: STR_H * s + STR_H / 2 }]} />)}
+        <View style={{ flex: 1, minWidth: 0 }} onLayout={(e) => setBoxW(e.nativeEvent.layout.width)}>
+          {hScroll ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator nestedScrollEnabled style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }}>
+              {beatsContent}
+            </ScrollView>
+          ) : beatsContent}
         </View>
-        {cells.map((c, k) => (
-          <View key={c.beat} style={styles.beat}>
-            {c.notes.length === 0 || c.notes[0].beat > c.beat + 1e-6 ? (
-              <HoldCell beat={c.beat} bar={index} k={k} covered={c.covered} edit={mode === 'edit'} onAddAt={onAddAt} />
-            ) : null}
-            {noteColumns(c.notes, tabOnly).map((column) => (
-              <View key={column[0].id} style={{ flex: 1, minWidth: 0 }}>
-                {column.map((n) => (
-                  <NoteCell key={n.id} note={n} stacked={column.length > 1}
-                    from={legato.get(n.id) ?? null} showVib={showVib} bar={index} k={k}
-                    selected={n.id === selId} head={head} onPress={onNotePress} />
-                ))}
-              </View>
-            ))}
-          </View>
-        ))}
-        {w > 0 && arcs.length ? <ArcLayer arcs={arcs} width={w} /> : null}
-      </View>
       </View>
     </View>
   );
 });
 
-/** Top of the fret box on string `s` inside the beat area. */
-const fretTop = (s: number, tabOnly: boolean) => topOffset(tabOnly) + (s - 1) * STR_H + 1;
 const RISE = 18;
 
 function ArcLayer({ arcs, width }: { arcs: ArcPiece[]; width: number }) {
-  const strings = useContext(StringsContext);
-  const tabOnly = useContext(TabOnlyContext);
+  const { strings, tabOnly, fontScale, sylH, strH } = useContext(MetricsContext);
+  const topOff = topOffsetFor(tabOnly, sylH, fontScale);
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill} aria-hidden importantForAccessibility="no-hide-descendants">
-      <Svg width={width} height={cellHeight(strings) - SYL_H + topOffset(tabOnly)} pointerEvents="none">
+      <Svg width={width} height={cellHeightFor(strings, sylH, strH) - sylH + topOff} pointerEvents="none">
         {arcs.map((a) => {
-          const y = fretTop(a.s, tabOnly);
+          const y = fretTopFor(a.s, tabOnly, sylH, strH, fontScale);
           const color = a.guess ? C.amberInk : a.tag === 'h' ? C.primary : C.blue;
           const dash = a.guess ? '4 3' : undefined;
           let d: string;
@@ -304,13 +368,13 @@ function ArcLayer({ arcs, width }: { arcs: ArcPiece[]; width: number }) {
           );
         })}
         {arcs.filter((a) => a.label).map((a) => {
-          const y = fretTop(a.s, tabOnly);
+          const y = fretTopFor(a.s, tabOnly, sylH, strH, fontScale);
           const color = a.guess ? C.amberInk : a.tag === 'h' ? C.primary : C.blue;
           const x = a.kind === 'full'
             ? (a.x1 * width + 7 + Math.max(a.x1 * width + 11, a.x2 * width - 7)) / 2
             : Math.max(8, (Math.max(6, a.x2 * width - 7) - 1) / 2);
           return (
-            <SvgText key={`${a.key}t`} x={x} y={y - RISE / 2 - 4} fill={color} fontSize={11} fontWeight="700" textAnchor="middle">
+            <SvgText key={`${a.key}t`} x={x} y={y - RISE / 2 - 4} fill={color} fontSize={12} fontWeight="700" textAnchor="middle">
               {`${a.tag.toUpperCase()}${a.guess ? '?' : ''}`}
             </SvgText>
           );
@@ -321,20 +385,20 @@ function ArcLayer({ arcs, width }: { arcs: ArcPiece[]; width: number }) {
 }
 
 function HoldCell({ beat, bar, k, covered, edit, onAddAt }: { beat: number; bar: number; k: number; covered: boolean; edit: boolean; onAddAt: (b: number) => void }) {
-  const strings = useContext(StringsContext);
-  const tabOnly = useContext(TabOnlyContext);
-  const cellMin = { minHeight: Math.max(TOUCH, cellHeight(strings) - SYL_H + topOffset(tabOnly)) };
+  const { strings, tabOnly, fontScale, sylH, strH } = useContext(MetricsContext);
+  const topOff = topOffsetFor(tabOnly, sylH, fontScale);
+  const cellMin = { minHeight: Math.max(TOUCH, cellHeightFor(strings, sylH, strH) - sylH + topOff) };
   if (!edit) {
     return (
       <View style={[styles.cell, cellMin]} aria-hidden>
-        {!tabOnly ? <View style={styles.sylBox}><T style={[styles.syl, { color: C.lineInput }]}>{covered ? '–' : '·'}</T></View> : null}
+        {!tabOnly ? <View style={[styles.sylBox, { height: sylH }]}><T style={[styles.syl, { color: C.lineInput }]}>{covered ? '–' : '·'}</T></View> : null}
       </View>
     );
   }
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`เพิ่มโน้ตที่ห้อง ${bar + 1} จังหวะ ${k + 1}`} onPress={() => onAddAt(beat)}
       style={({ pressed }) => [styles.cell, cellMin, pressed && { backgroundColor: C.surface2 }]}>
-      <View style={[styles.sylBox, tabOnly && { height: STR_H, marginTop: topOffset(true) + STR_H * 2 }]}>
+      <View style={[styles.sylBox, { height: sylH }, tabOnly && { height: strH, marginTop: topOffsetFor(true, sylH, fontScale) + strH * 2 }]}>
         <View style={styles.addDot}><Icon name="plus" size={16} color={C.primaryInk} /></View>
       </View>
     </Pressable>
@@ -366,9 +430,10 @@ function marksLabel(n: Note, from: Note | null, showVib: boolean, tabOnly: boole
 }
 
 const NoteCell = memo(function NoteCell({ note: n, stacked, from, showVib, bar, k, selected, head, onPress }: NoteCellProps) {
-  const strings = useContext(StringsContext);
-  const tabOnly = useContext(TabOnlyContext);
-  const cellMin = { minHeight: Math.max(TOUCH, cellHeight(strings) - SYL_H + topOffset(tabOnly)) };
+  const { strings, tabOnly, fontScale, sylH, strH } = useContext(MetricsContext);
+  const topOff = topOffsetFor(tabOnly, sylH, fontScale);
+  const tabTopOff = topOffsetFor(true, sylH, fontScale);
+  const cellMin = { minHeight: Math.max(TOUCH, cellHeightFor(strings, sylH, strH) - sylH + topOff) };
   const playing = useHead(head, (s) => s.noteId === n.id);
   const o = oct(n.midi);
   const fret = fretLabel(n.midi, n.s);
@@ -391,7 +456,8 @@ const NoteCell = memo(function NoteCell({ note: n, stacked, from, showVib, bar, 
   if (stacked) {
     return (
       <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} onPress={() => onPress(n)}
-        style={[styles.fret, { alignSelf: 'center', top: fretTop(n.s, true) - 1, backgroundColor: fretBg }, selected && styles.cellSel]}>
+        hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+        style={[styles.fret, { height: strH, alignSelf: 'center', top: fretTopFor(n.s, true, sylH, strH, fontScale) - 1, backgroundColor: fretBg }, selected && styles.cellSel]}>
         <T style={styles.fretTxt}>{fretText}{n.unsure ? '?' : ''}</T>
         {n.vib && showVib ? <VibWave guess={isVibGuess(n)} top={-8} /> : null}
       </Pressable>
@@ -401,19 +467,19 @@ const NoteCell = memo(function NoteCell({ note: n, stacked, from, showVib, bar, 
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} onPress={() => onPress(n)}
       style={[styles.cell, cellMin, { backgroundColor: bg }, selected && styles.cellSel]}>
-      {n.vib && showVib ? <VibWave guess={isVibGuess(n)} top={tabOnly ? topOffset(true) + (Math.max(1, Math.min(n.s, strings)) - 1) * STR_H - 9 : undefined} /> : null}
+      {n.vib && showVib ? <VibWave guess={isVibGuess(n)} top={tabOnly ? tabTopOff + (Math.max(1, Math.min(n.s, strings)) - 1) * strH - 9 : undefined} /> : null}
       {n.unsure ? (
         <View style={[styles.flag, { backgroundColor: C.amberSoft }]}><T style={[styles.flagTxt, { color: C.amberInk }]}>?</T></View>
       ) : out ? (
         <View style={[styles.flag, { backgroundColor: C.roseSoft }]}><T style={[styles.flagTxt, { color: C.roseInk }]}>!</T></View>
       ) : null}
-      {!tabOnly ? <View style={styles.sylBox}>
+      {!tabOnly ? <View style={[styles.sylBox, { height: sylH }]}>
         <View style={styles.dots}>{o > 0 ? Array.from({ length: dots }, (_, i) => <View key={i} style={[styles.dot, { backgroundColor: ink }]} />) : null}</View>
         <T style={[styles.syl, { color: ink }, playing && styles.sylPlaying]}>{sylOf(n.midi)}</T>
         <View style={styles.dots}>{o < 0 ? Array.from({ length: dots }, (_, i) => <View key={i} style={[styles.dot, { backgroundColor: ink }]} />) : null}</View>
-      </View> : <View style={{ height: topOffset(true) }} />}
-      <View style={[styles.strings, { height: STR_H * strings }]}>
-        <View style={[styles.fret, { top: (Math.max(1, Math.min(n.s, strings)) - 1) * STR_H, backgroundColor: fretBg }]}>
+      </View> : <View style={{ height: tabTopOff }} />}
+      <View style={[styles.strings, { height: strH * strings }]}>
+        <View style={[styles.fret, { height: strH, top: (Math.max(1, Math.min(n.s, strings)) - 1) * strH, backgroundColor: fretBg }]}>
           <T style={styles.fretTxt}>{fretText}</T>
         </View>
       </View>
@@ -427,9 +493,11 @@ const styles = StyleSheet.create({
     backgroundColor: C.surface, borderRadius: R.lg, borderWidth: 1, borderColor: C.line,
   },
   bar: { paddingHorizontal: 2, borderLeftWidth: 2, borderLeftColor: C.lineStrong },
-  barHead: { flexDirection: 'row', alignItems: 'center', height: 26, gap: S.xs, paddingHorizontal: S.xs },
+  barHead: { flexDirection: 'row', alignItems: 'center', minHeight: 26, gap: S.xs, paddingHorizontal: S.xs },
   barNo: { fontSize: 12, color: C.muted },
+  scrollHint: { fontSize: 12, color: C.muted },
   barLoop: { marginLeft: 'auto', minWidth: 32, height: 26, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  barLoopCompact: { minWidth: TOUCH, minHeight: TOUCH },
   beats: { flexDirection: 'row', borderRadius: R.sm },
   lines: { position: 'absolute', left: 0, right: 0, top: SYL_H },
   line: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: C.lineStrong },
@@ -446,6 +514,6 @@ const styles = StyleSheet.create({
   fret: { position: 'absolute', height: STR_H, paddingHorizontal: 3, borderRadius: 5, justifyContent: 'center' },
   fretTxt: { fontFamily: F.num, fontSize: 13, lineHeight: 16, color: C.ink },
   vib: { position: 'absolute', top: 1, alignSelf: 'center', zIndex: 1 },
-  flag: { position: 'absolute', top: 2, right: 0, zIndex: 1, width: 15, height: 15, borderRadius: 5, alignItems: 'center', justifyContent: 'center' },
-  flagTxt: { fontFamily: F.numBold, fontSize: 10, lineHeight: 13 },
+  flag: { position: 'absolute', top: 2, right: 0, zIndex: 1, width: 18, height: 18, borderRadius: 5, alignItems: 'center', justifyContent: 'center' },
+  flagTxt: { fontFamily: F.numBold, fontSize: 12, lineHeight: 15 },
 });

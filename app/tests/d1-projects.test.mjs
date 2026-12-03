@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { handlePrivateProjects } from '../d1-projects.mjs';
+import { deleteAccountFromD1, handlePrivateProjects, handleSharedLinks } from '../d1-projects.mjs';
 
 function setup() {
   const sql = new DatabaseSync(':memory:');
@@ -200,5 +200,145 @@ test('rejects missing authentication, unverified mutations and sensitive local f
     input.snapshot.sections[0].audioUri = 'file:///private.wav';
     assert.equal((await handlePrivateProjects(req('PUT', 'p1', input), db, auth('google:a'))).status, 400);
     assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM private_project_snapshots').get().n, 0);
+  } finally { sql.close(); }
+});
+
+function shareReq(method, token = '', body) {
+  return new Request(`https://example.test/api/shared-links${token ? '/' + token : ''}`, {
+    method,
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+test('shared links: create, public read without auth, reuse active token, and explicit token', async () => {
+  const { db, sql } = setup();
+  try {
+    const createRes = await handleSharedLinks(
+      shareReq('POST', '', { project_id: 'p1', title: 'ลายลำเพลิน', instrument: 'phin', snapshot: snapshot() }),
+      db,
+      auth('google:alice'),
+    );
+    assert.equal(createRes.status, 201);
+    const created = await createRes.json();
+    assert.match(created.token, /^[a-zA-Z0-9_-]{6,80}$/);
+    assert.equal(created.url, `/s/${created.token}`);
+    assert.equal(created.project_id, 'p1');
+    assert.ok(created.created_at);
+
+    // Public GET must work even if authenticate would fail/return null
+    const publicRes = await handleSharedLinks(
+      shareReq('GET', created.token),
+      db,
+      async () => { throw new Error('must not be called for public GET'); },
+    );
+    assert.equal(publicRes.status, 200);
+    const publicBody = await publicRes.json();
+    assert.equal(publicBody.token, created.token);
+    assert.equal(publicBody.project_id, 'p1');
+    assert.equal(publicBody.title, 'ลายลำเพลิน');
+    assert.equal(publicBody.instrument, 'phin');
+    assert.deepEqual(publicBody.snapshot, snapshot());
+    assert.equal(publicBody.owner_id, undefined);
+
+    // Second POST for same (owner_id, project_id) reuses active token and updates content
+    const updatedSnap = snapshot();
+    updatedSnap.sections[0].bpm = 96;
+    const reuseRes = await handleSharedLinks(
+      shareReq('POST', '', { project_id: 'p1', title: 'ลายลำเพลิน v2', instrument: 'phin', snapshot: updatedSnap }),
+      db,
+      auth('google:alice'),
+    );
+    assert.equal(reuseRes.status, 200);
+    const reused = await reuseRes.json();
+    assert.equal(reused.token, created.token);
+
+    const readUpdated = await (await handleSharedLinks(shareReq('GET', created.token), db, async () => null)).json();
+    assert.equal(readUpdated.title, 'ลายลำเพลิน v2');
+    assert.equal(readUpdated.snapshot.sections[0].bpm, 96);
+
+    // Explicit token creation and cross-owner protection
+    const explicitRes = await handleSharedLinks(
+      shareReq('POST', '', { project_id: 'p2', title: 'เพลงสอง', instrument: 'guitar', snapshot: { notes: [], bars: 4, bpm: 80 }, token: 'custom_token_1' }),
+      db,
+      auth('google:alice'),
+    );
+    assert.equal(explicitRes.status, 201);
+    assert.equal((await explicitRes.json()).token, 'custom_token_1');
+
+    const hijackRes = await handleSharedLinks(
+      shareReq('POST', '', { project_id: 'p2', title: 'hijack', instrument: 'guitar', snapshot: { notes: [] }, token: 'custom_token_1' }),
+      db,
+      auth('google:bob'),
+    );
+    assert.equal(hijackRes.status, 403);
+  } finally { sql.close(); }
+});
+
+test('shared links: missing 404, owner-only delete, revoked 410, and new token after revoke', async () => {
+  const { db, sql } = setup();
+  try {
+    assert.equal((await handleSharedLinks(shareReq('GET', 'missing_token'), db, async () => null)).status, 404);
+    assert.deepEqual(await (await handleSharedLinks(shareReq('GET', 'missing_token'), db, async () => null)).json(), { error: 'not_found' });
+
+    const created = await (await handleSharedLinks(
+      shareReq('POST', '', { project_id: 'p1', title: 'ลาย', instrument: 'phin', snapshot: snapshot() }),
+      db,
+      auth('google:alice'),
+    )).json();
+
+    // Unauthenticated or non-owner delete rejected
+    assert.equal((await handleSharedLinks(shareReq('DELETE', created.token), db, async () => null)).status, 401);
+    assert.equal((await handleSharedLinks(shareReq('DELETE', created.token), db, auth('google:bob'))).status, 403);
+
+    // Owner delete revokes the link
+    const delRes = await handleSharedLinks(shareReq('DELETE', created.token), db, auth('google:alice'));
+    assert.equal(delRes.status, 200);
+    assert.deepEqual(await delRes.json(), { ok: true, token: created.token });
+
+    // Public GET after revoke returns 410
+    const afterRevoke = await handleSharedLinks(shareReq('GET', created.token), db, async () => null);
+    assert.equal(afterRevoke.status, 410);
+    assert.deepEqual(await afterRevoke.json(), { error: 'revoked' });
+
+    // Creating a new share link for the same project after revoke mints a fresh token
+    const nextRes = await handleSharedLinks(
+      shareReq('POST', '', { project_id: 'p1', title: 'ลายใหม่', instrument: 'phin', snapshot: snapshot() }),
+      db,
+      auth('google:alice'),
+    );
+    assert.equal(nextRes.status, 201);
+    const nextCreated = await nextRes.json();
+    assert.notEqual(nextCreated.token, created.token);
+  } finally { sql.close(); }
+});
+
+test('shared links: rejects unauthenticated writes, forbidden private fields, and oversized snapshots', async () => {
+  const { db, sql } = setup();
+  try {
+    const valid = { project_id: 'p1', title: 'ลาย', instrument: 'phin', snapshot: snapshot() };
+    assert.equal((await handleSharedLinks(shareReq('POST', '', valid), db, async () => null)).status, 401);
+    assert.equal((await handleSharedLinks(shareReq('POST', '', valid), db, async () => ({ owner: 'google:a' }))).status, 403);
+    assert.equal((await handleSharedLinks(shareReq('POST', '', valid), db, async () => { throw new Error('down'); })).status, 503);
+
+    const badPrivate = { project_id: 'p1', title: 'ลาย', instrument: 'phin', snapshot: { notes: [], audioUri: 'file:///secret.wav' } };
+    assert.equal((await handleSharedLinks(shareReq('POST', '', badPrivate), db, auth('google:a'))).status, 400);
+
+    const huge = { project_id: 'p1', title: 'ลาย', instrument: 'phin', snapshot: { data: 'x'.repeat(513 * 1024) } };
+    assert.equal((await handleSharedLinks(shareReq('POST', '', huge), db, auth('google:a'))).status, 413);
+  } finally { sql.close(); }
+});
+
+test('deleteAccountFromD1 removes shared_links and private_project_snapshots for the owner', async () => {
+  const { db, sql } = setup();
+  try {
+    await handlePrivateProjects(req('PUT', 'p1', { revision: 0, snapshot: snapshot() }), db, auth('google:alice'));
+    await handleSharedLinks(shareReq('POST', '', { project_id: 'p1', title: 'A', instrument: 'phin', snapshot: snapshot() }), db, auth('google:alice'));
+    await handleSharedLinks(shareReq('POST', '', { project_id: 'p2', title: 'B', instrument: 'phin', snapshot: snapshot() }), db, auth('google:bob'));
+
+    await deleteAccountFromD1(db, 'google:alice');
+
+    assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM private_project_snapshots WHERE owner='google:alice'").get().n, 0);
+    assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM shared_links WHERE owner_id='google:alice'").get().n, 0);
+    assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM shared_links WHERE owner_id='google:bob'").get().n, 1);
   } finally { sql.close(); }
 });

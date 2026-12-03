@@ -1,29 +1,87 @@
-import { type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
-import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
+import { useState, type ReactNode } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import * as SafeArea from 'react-native-safe-area-context';
 
-import { C, MAX_W, R, S, shadow1 } from '@/theme/tokens';
+import { useLayout } from '@/hooks/use-layout';
+import { MAX_W_READ, MAX_W_WORK } from '@/theme/layout';
+import { C, R, S, TOUCH, shadow1 } from '@/theme/tokens';
 import { Icon, type IconName } from './icon';
 import { T } from './text';
 
+const { SafeAreaView } = SafeArea;
+const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
+const useSafeAreaInsetsSafe =
+  typeof SafeArea.useSafeAreaInsets === 'function' ? SafeArea.useSafeAreaInsets : () => ZERO_INSETS;
+
+export function useSafeInsets(): { top: number; right: number; bottom: number; left: number } {
+  return useSafeAreaInsetsSafe();
+}
+
+export type WidthPreset = 'read' | 'list' | 'work' | 'full';
+
+const PRESET_W: Record<WidthPreset, number | undefined> = {
+  read: MAX_W_READ,
+  list: 1200,
+  work: MAX_W_WORK,
+  full: undefined,
+};
+
+export function webFocusStyle(focused: boolean): ViewStyle | undefined {
+  if (Platform.OS === 'web' && focused) {
+    return { outlineWidth: 2, outlineColor: C.focus, outlineStyle: 'solid', outlineOffset: 2 } as ViewStyle;
+  }
+  return undefined;
+}
+
 /** Page wrapper: safe area, purple-tinted background, centred column on wide screens. */
-export function Screen({ children, scroll = true, edges = ['top'], footer, contentStyle }: {
-  children: ReactNode; scroll?: boolean; edges?: Edge[]; footer?: ReactNode; contentStyle?: StyleProp<ViewStyle>;
+export function Screen({
+  children,
+  scroll = true,
+  edges = ['top'],
+  footer,
+  contentStyle,
+  widthPreset,
+  maxWidth,
+  hasNav,
+}: {
+  children: ReactNode;
+  scroll?: boolean;
+  edges?: SafeArea.Edge[];
+  footer?: ReactNode;
+  contentStyle?: StyleProp<ViewStyle>;
+  widthPreset?: WidthPreset;
+  maxWidth?: number;
+  hasNav?: boolean;
 }) {
-  const inner = <View style={[styles.col, contentStyle]}>{children}</View>;
+  const { isExpanded, isMedium } = useLayout({ hasNav });
+  const insets = useSafeInsets();
+  const colMaxWidth = maxWidth ?? PRESET_W[widthPreset ?? 'read'];
+  const padX = isExpanded ? S.xl : isMedium ? 20 : S.lg;
+  const footerPadBottom = !edges.includes('bottom') ? insets.bottom : 0;
+  const inner = <View style={[styles.col, { maxWidth: colMaxWidth, paddingHorizontal: padX }, contentStyle]}>{children}</View>;
   return (
     <SafeAreaView edges={edges} style={styles.screen}>
       {scroll ? <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">{inner}</ScrollView> : inner}
-      {footer ? <View style={styles.footer}><View style={styles.colFooter}>{footer}</View></View> : null}
+      {footer ? (
+        <View style={[styles.footer, footerPadBottom > 0 && { paddingBottom: footerPadBottom }]}>
+          <View style={[styles.colFooter, { maxWidth: colMaxWidth }]}>{footer}</View>
+        </View>
+      ) : null}
     </SafeAreaView>
   );
 }
 
 export function Card({ children, style, onPress, label }: { children: ReactNode; style?: StyleProp<ViewStyle>; onPress?: () => void; label?: string }) {
+  const [focused, setFocused] = useState(false);
   if (onPress) {
     return (
-      <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
-        style={({ pressed }) => [styles.card, pressed && { transform: [{ scale: 0.99 }], opacity: 0.95 }, style]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        onPress={onPress}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        style={({ pressed }) => [styles.card, pressed && { transform: [{ scale: 0.99 }], opacity: 0.95 }, webFocusStyle(focused), style]}>
         {children}
       </Pressable>
     );
@@ -41,9 +99,16 @@ export function Stack({ children, gap = S.md, style }: { children: ReactNode; ga
 
 /** Selectable pill. Used for speed, instrument, lai and similar single-choice rows. */
 export function Chip({ label, selected, onPress, icon, disabled }: { label: string; selected?: boolean; onPress?: () => void; icon?: IconName; disabled?: boolean }) {
+  const [focused, setFocused] = useState(false);
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ selected: !!selected, disabled: !!disabled }} onPress={onPress} disabled={disabled}
-      style={({ pressed }) => [styles.chip, selected && styles.chipOn, pressed && { opacity: 0.8 }, disabled && { opacity: 0.45 }]}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: !!selected, disabled: !!disabled }}
+      onPress={onPress}
+      disabled={disabled}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      style={({ pressed }) => [styles.chip, selected && styles.chipOn, pressed && { opacity: 0.8 }, disabled && { opacity: 0.45 }, webFocusStyle(focused)]}>
       {icon ? <Icon name={icon} size={18} color={selected ? C.primaryInk : C.muted} /> : null}
       <T v="smallBold" color={selected ? C.primaryInk : C.ink}>{label}</T>
     </Pressable>
@@ -54,18 +119,35 @@ export function Chip({ label, selected, onPress, icon, disabled }: { label: stri
 export function Segmented<K extends string>({ options, value, onChange, label }: {
   options: { key: K; label: string; icon?: IconName }[]; value: K; onChange: (k: K) => void; label: string;
 }) {
+  const [containerW, setContainerW] = useState(0);
+  const [rowW, setRowW] = useState(0);
+  const [focusedKey, setFocusedKey] = useState<K | null>(null);
+  const stacked = containerW > 0 && (rowW > containerW || containerW < options.length * 92);
+
   return (
-    <View accessibilityRole="tablist" accessibilityLabel={label} style={styles.seg}>
-      {options.map((o) => {
-        const on = o.key === value;
-        return (
-          <Pressable key={o.key} accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => onChange(o.key)}
-            style={[styles.segBtn, on && styles.segOn]}>
-            {o.icon ? <Icon name={o.icon} size={18} color={on ? C.primaryInk : C.muted} /> : null}
-            <T v="smallBold" color={on ? C.primaryInk : C.muted}>{o.label}</T>
-          </Pressable>
-        );
-      })}
+    <View onLayout={(e) => setContainerW(e.nativeEvent.layout.width)}>
+      <View
+        accessibilityRole="tablist"
+        accessibilityLabel={label}
+        onLayout={!stacked ? (e) => setRowW(e.nativeEvent.layout.width) : undefined}
+        style={[styles.seg, stacked && styles.segStacked]}>
+        {options.map((o) => {
+          const on = o.key === value;
+          return (
+            <Pressable
+              key={o.key}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: on }}
+              onPress={() => onChange(o.key)}
+              onFocus={() => setFocusedKey(o.key)}
+              onBlur={() => setFocusedKey((cur) => (cur === o.key ? null : cur))}
+              style={[styles.segBtn, stacked && styles.segBtnStacked, on && styles.segOn, webFocusStyle(focusedKey === o.key)]}>
+              {o.icon ? <Icon name={o.icon} size={18} color={on ? C.primaryInk : C.muted} /> : null}
+              <T v="smallBold" color={on ? C.primaryInk : C.muted} numberOfLines={2}>{o.label}</T>
+            </Pressable>
+          );
+        })}
+      </View>
     </View>
   );
 }
@@ -105,14 +187,16 @@ export function Divider() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.bg },
   scroll: { paddingBottom: S.xxl * 2 },
-  col: { width: '100%', maxWidth: MAX_W, alignSelf: 'center', padding: S.lg, gap: S.lg },
+  col: { width: '100%', alignSelf: 'center', paddingVertical: S.lg, gap: S.lg },
   footer: { borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.surface },
-  colFooter: { width: '100%', maxWidth: MAX_W, alignSelf: 'center', padding: S.md, gap: S.sm },
+  colFooter: { width: '100%', alignSelf: 'center', padding: S.md, gap: S.sm },
   card: { backgroundColor: C.surface, borderRadius: R.lg, padding: S.lg, gap: S.md, borderWidth: 1, borderColor: C.line, ...shadow1 },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, paddingHorizontal: S.lg, borderRadius: R.pill, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.surface },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: TOUCH, paddingHorizontal: S.lg, borderRadius: R.pill, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.surface },
   chipOn: { borderColor: C.primary, backgroundColor: C.primarySoft },
   seg: { flexDirection: 'row', padding: 4, gap: 2, backgroundColor: C.surface2, borderRadius: R.pill, alignSelf: 'flex-start' },
-  segBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, paddingHorizontal: S.lg, borderRadius: R.pill },
+  segStacked: { flexDirection: 'column', alignSelf: 'stretch', borderRadius: R.lg },
+  segBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: TOUCH, paddingHorizontal: S.lg, borderRadius: R.pill },
+  segBtnStacked: { alignSelf: 'stretch', justifyContent: 'center' },
   segOn: { backgroundColor: C.surface, ...shadow1 },
   notice: { flexDirection: 'row', gap: S.sm, padding: S.md, borderRadius: R.md, alignItems: 'flex-start' },
   badge: { paddingHorizontal: 10, paddingVertical: 2, borderRadius: R.pill, alignSelf: 'flex-start' },
