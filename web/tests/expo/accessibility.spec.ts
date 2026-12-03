@@ -14,7 +14,7 @@ test('keyboard can navigate from a sample into the score and back', async ({ pag
   await expect(page.getByRole('button', { name: 'กลับ', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'กลับ', exact: true }).focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { name: 'คลังตัวอย่าง' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'คลังชุมชน' })).toBeVisible();
 });
 
 test('form exposes labelled inputs and required consent', async ({ page }) => {
