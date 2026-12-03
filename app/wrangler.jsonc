@@ -8,6 +8,17 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api", "/api/*"]
   },
+  "d1_databases": [
+    {
+      "binding": "MELODIFY_DB",
+      "database_name": "melodify-data",
+      "database_id": "d5fbcf4f-2432-4296-b2e7-436b729879c1"
+    }
+  ],
+  "vars": {
+    "MELODIFY_PRIVATE_PROJECTS_ENABLED": "true",
+    "MELODIFY_BROWSER_ORIGIN": "https://melodify.nanatata646.workers.dev"
+  },
   "triggers": {
     "crons": ["*/2 * * * *"]
   }
