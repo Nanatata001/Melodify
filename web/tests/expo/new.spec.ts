@@ -5,8 +5,11 @@ test("new transcription needs a file and consent", async ({ page }) => {
   await expect(page.getByText("ถอดลายใหม่")).toBeVisible();
   await expect(page.getByRole("tab", { name: "ไฟล์" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "อัดเสียง" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: /YouTube/ })).toHaveCount(0);
-  await expect(page.getByText(/ยังถอดจากลิงก์ YouTube โดยตรงไม่ได้/)).toBeVisible();
+  await expect(page.getByRole("tab", { name: "YouTube" })).toBeVisible();
+  await page.getByRole("tab", { name: "YouTube" }).click();
+  await expect(page.getByText(/ระบบจะไม่ดึงเสียงจาก YouTube/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /ถอดโน้ต/ })).toBeDisabled();
+  await page.getByRole("tab", { name: "ไฟล์" }).click();
   await expect(page.getByText("ลายใหญ่", { exact: true })).toBeVisible();
   await expect(page.getByText("ลายเล็ก", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /ถอดโน้ต/ })).toBeDisabled();
@@ -65,7 +68,7 @@ test("built-in samples open in practice without becoming the latest personal pro
   await page.goto("/");
   await expect(page.getByRole("button", { name: "ฝึกต่อ", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "ลองฝึกจากตัวอย่าง" }).click();
-  await expect(page.getByRole("heading", { name: "คลังตัวอย่าง" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "คลังชุมชน" })).toBeVisible();
   await page.getByRole("button", { name: "ฝึกอินโทร", exact: true }).click();
   await expect(page.getByRole("button", { name: "เล่น", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "คัดลอกไปแก้" })).toHaveCount(0);

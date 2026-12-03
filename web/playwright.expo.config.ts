@@ -16,7 +16,7 @@ export default defineConfig({
   webServer: {
     command: "npm --prefix ../app run web -- --port 4180 --offline",
     env: {
-      EXPO_PUBLIC_MELODIFY_API_BASE: "http://127.0.0.1:4321",
+      EXPO_PUBLIC_MELODIFY_API_BASE: "https://api.melodify.test",
       EXPO_PUBLIC_MELODIFY_GOOGLE_CLIENT_ID: "fixture.apps.googleusercontent.com",
     },
     url: "http://127.0.0.1:4180",

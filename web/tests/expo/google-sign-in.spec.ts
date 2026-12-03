@@ -29,10 +29,10 @@ test('Expo uses the identity verified by the worker and clears it on sign-out', 
     'Access-Control-Allow-Headers': 'Content-Type, X-Melodify-Session',
   };
   let ended = false;
-  await page.route('http://127.0.0.1:4321/api/auth/me', (route) => route.fulfill(
+  await page.route('https://api.melodify.test/api/auth/me', (route) => route.fulfill(
     calls === 2 && !ended ? { headers: cors, json: profile } : { status: 401, headers: cors },
   ));
-  await page.route('http://127.0.0.1:4321/api/auth/session', async (route) => {
+  await page.route('https://api.melodify.test/api/auth/session', async (route) => {
     const method = route.request().method();
     if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     if (method === 'DELETE') {
