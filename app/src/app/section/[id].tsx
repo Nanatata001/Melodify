@@ -390,6 +390,7 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
       />
       <ScrollView
         ref={scrollRef}
+        testID="score-scroll"
         style={{ flex: 1 }}
         contentContainerStyle={styles.scroll}
         scrollEventThrottle={64}
@@ -458,7 +459,7 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
               <Legend guitar={project.instrument === 'guitar'} />
             </View>
             {wide && mode === 'edit' && !guest ? (
-              <View style={styles.sidePanel}>
+              <View testID="edit-panel" style={styles.sidePanel}>
                 {editor ?? (
                   <Stack gap={S.xs}>
                     <T v="h3">ยังไม่ได้เลือกโน้ต</T>
@@ -471,7 +472,7 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
         </View>
       </ScrollView>
 
-      <View style={styles.footer}>
+      <View testID="score-footer" style={styles.footer}>
         <View style={styles.footerCol}>
           {editor && !wide ? (
             <ScrollView style={{ maxHeight: winH * 0.55 }} contentContainerStyle={{ gap: S.sm }} keyboardShouldPersistTaps="handled">
