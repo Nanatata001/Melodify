@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>แผนทดสอบ UI แบบ A กับ B</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=Noto+Sans+Thai+Looped:wght@400;600;700&display=swap">
+<style>
+/* Layout: one reading column (~68ch); a short header with a 3-string tab motif, then accordion groups. Brand: Phin Saffron fill + ink text, per the team's own brand board. */
+:root {
+  --paper: #FFFDF7;
+  --surface: #FFF4E3;
+  --ink: #1A1612;
+  --muted: #5E554C;
+  --line: #E6DCCD;
+  --saffron: #FF9A27;
+  --copper: #9B452D;
+  --good: #1F7A4D;
+  --bad: #B3261E;
+  --font-body: "Noto Sans Thai Looped", "Noto Sans Thai", "Leelawadee UI", Tahoma, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #13151C; --surface: #1C1F29; --ink: #F3EDE4; --muted: #B8AFA2; --line: #2E3240;
+    --saffron: #FF9A27; --copper: #FFB566; --good: #74D7A0; --bad: #FF8A80; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #13151C; --surface: #1C1F29; --ink: #F3EDE4; --muted: #B8AFA2; --line: #2E3240;
+  --saffron: #FF9A27; --copper: #FFB566; --good: #74D7A0; --bad: #FF8A80; color-scheme: dark;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 1.0625rem;
+  line-height: 1.75;
+}
+.wrap {
+  max-width: 46rem;
+  margin-inline: auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 2rem 4rem;
+  display: grid;
+  gap: 1.75rem;
+}
+
+/* Header */
+header { display: grid; gap: .6rem; }
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: .8125rem;
+  letter-spacing: .04em;
+  color: var(--copper);
+}
+h1 {
+  font-size: clamp(1.75rem, 1.2rem + 2.4vw, 2.4rem);
+  line-height: 1.3;
+  margin: 0;
+  text-wrap: balance;
+}
+.lead { margin: 0; font-size: 1.15rem; }
+.strings {
+  height: 22px;
+  margin-top: .4rem;
+  background:
+    linear-gradient(var(--line), var(--line)) 0 2px / 100% 2px no-repeat,
+    linear-gradient(var(--line), var(--line)) 0 10px / 100% 2px no-repeat,
+    linear-gradient(var(--line), var(--line)) 0 18px / 100% 2px no-repeat;
+  position: relative;
+}
+.strings span {
+  position: absolute;
+  font-family: var(--font-mono);
+  font-size: .75rem;
+  line-height: 1;
+  background: var(--paper);
+  padding-inline: .3rem;
+  color: var(--muted);
+}
+
+/* Key facts row */
+.facts { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+.facts li { border: 1px solid var(--line); border-radius: 999px; padding: .3rem .85rem; font-size: .95rem; }
+.facts b { font-family: var(--font-mono); font-weight: 500; }
+
+/* Section groups */
+section { display: grid; gap: .6rem; }
+h2 { font-size: 1.3rem; margin: 0; line-height: 1.4; text-wrap: balance; }
+.group-note { margin: 0; color: var(--muted); font-size: .98rem; }
+
+/* Toolbar */
+.toolbar { display: flex; flex-wrap: wrap; gap: .5rem; }
+button.tool {
+  font: inherit;
+  font-size: .95rem;
+  min-height: 44px;
+  padding-inline: 1rem;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  cursor: pointer;
+}
+button.tool:hover { background: var(--surface); }
+
+/* Accordion */
+.acc { display: grid; border-top: 1px solid var(--line); }
+details { border-bottom: 1px solid var(--line); }
+summary {
+  list-style: none;
+  cursor: pointer;
+  min-height: 52px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: .75rem;
+  padding-block: .7rem;
+  font-weight: 600;
+}
+summary::-webkit-details-marker { display: none; }
+summary::after {
+  content: "";
+  width: .6rem; height: .6rem;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+  margin-right: .35rem;
+  transition: transform .15s ease;
+}
+details[open] > summary::after { transform: rotate(-135deg); }
+summary .sub { display: block; font-weight: 400; color: var(--muted); font-size: .95rem; }
+.body { padding: 0 0 1.1rem; display: grid; gap: .7rem; min-width: 0; }
+.body p, .body ul, .body ol { margin: 0; }
+.body ul, .body ol { padding-left: 1.3rem; display: grid; gap: .3rem; }
+
+/* The one line to say out loud */
+.say { background: var(--saffron); color: #1A1612; border-radius: 10px; padding: .7rem .95rem; font-weight: 600; }
+.say::before { content: "พูดว่า: "; font-weight: 700; }
+mark { background: var(--saffron); color: #1A1612; padding: 0 .2em; border-radius: 3px; }
+.num { font-family: var(--font-mono); font-weight: 500; font-variant-numeric: tabular-nums; }
+.good { color: var(--good); font-weight: 600; }
+.bad { color: var(--bad); font-weight: 600; }
+
+/* Tables */
+.table-scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .97rem; }
+th, td { text-align: left; vertical-align: top; padding: .5rem .6rem; border-bottom: 1px solid var(--line); }
+th { font-weight: 600; background: var(--surface); }
+
+/* Checklists */
+.checks { list-style: none; padding: 0 !important; display: grid; gap: .15rem; }
+.checks label { display: flex; gap: .7rem; align-items: flex-start; min-height: 44px; padding-block: .45rem; cursor: pointer; }
+.checks input { width: 1.25rem; height: 1.25rem; margin-top: .3rem; accent-color: var(--copper); flex: none; }
+
+footer { color: var(--muted); font-size: .92rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+
+/* Focus: always visible for keyboard users */
+:focus-visible { outline: 3px solid var(--saffron); outline-offset: 3px; border-radius: 6px; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <span class="eyebrow">Melodify · ทีม Mr.Q · แผนทดสอบผู้ใช้</span>
+    <h1>แผนทดสอบ UI แบบ A กับ B</h1>
+    <p class="lead">ให้คนที่ไม่รู้จักแอปลองใช้จริง แล้วดูว่า<mark>แบบไหนใช้ง่ายกว่า</mark> ไม่ได้ดูว่าใครชอบแบบไหน</p>
+    <div class="strings" aria-hidden="true"><span style="left:8%;top:-3px">0</span><span style="left:30%;top:5px">3</span><span style="left:55%;top:13px">5</span></div>
+  </header>
+
+  <ul class="facts" aria-label="สรุปแผน">
+    <li>ผู้ทดสอบ <b>5–10</b> คน</li>
+    <li>ภารกิจ <b>3</b> อย่าง</li>
+    <li>ประมาณ <b>15</b> นาทีต่อคน</li>
+    <li>อัดคลิปทุกรอบ</li>
+    <li>ทดสอบเสร็จก่อน <b>15 ธ.ค.</b></li>
+  </ul>
+
+  <div class="toolbar">
+    <button class="tool" type="button" data-toggle-all="open">เปิดทุกหัวข้อ</button>
+    <button class="tool" type="button" data-toggle-all="close">ปิดทุกหัวข้อ</button>
+  </div>
+
+  <section aria-labelledby="why">
+    <h2 id="why">ทำไมต้องทดสอบ</h2>
+    <div class="acc">
+      <details open>
+        <summary><span>เลิกเถียงกันด้วยความรู้สึก<span class="sub">ให้ผู้ใช้เป็นคนตัดสิน ไม่ใช่เรากับเพื่อน</span></span></summary>
+        <div class="body">
+          <p>เราสองคนเห็นต่างกัน ถ้าเถียงต่อก็ไม่จบ ทางที่แฟร์ที่สุดคือให้คนจริงลองกด แล้วนับว่าใครทำได้ ใครหลง</p>
+          <p>ทั้งสองฝ่าย<mark>เซ็นตกลงเกณฑ์ก่อนทดสอบ</mark> ผลออกมาแบบไหนก็ยอมรับแบบนั้น รวมถึงฝั่งเราด้วยถ้าแพ้</p>
+        </div>
+      </details>
+      <details>
+        <summary><span>ข้อดีของการอัดคลิป (บอกเพื่อน)<span class="sub">ได้ของไปใช้ตอนพรีเซนต์ ไม่ใช่แค่จบเรื่องเถียง</span></span></summary>
+        <div class="body">
+          <ul>
+            <li><strong>กรรมการเห็นว่าเราตั้งใจ</strong> ทีมที่ไปคุยกับผู้ใช้จริงแล้วมีคลิปเป็นหลักฐาน ดูน่าเชื่อกว่าทีมที่บอกว่า "เราคิดว่าดี"</li>
+            <li><strong>ตรงกับ Pitch Hook ในบอร์ดของเพื่อนเอง</strong> บอร์ดเขียนไว้ว่าจะพิสูจน์ด้วย Before / After คลิปนี้คือหลักฐานชิ้นนั้น</li>
+            <li><strong>ตัดเป็นคลิปสั้น 30–60 วินาที</strong> ใส่ในสไลด์ได้เลย เช่น "คนแรกเปิดแอป หาปุ่มถอดลายเจอใน 3 วินาที"</li>
+            <li><strong>ไม่ต้องเถียงกันว่าใครพูดจริง</strong> ทุกคนดูคลิปเดียวกัน เห็นตรงกันว่าคนกดผิดตรงไหน</li>
+            <li><strong>ใช้แก้แอปต่อได้</strong> ดูซ้ำได้ว่าคนหยุดคิดตรงไหน แล้วแก้จุดนั้นก่อนวันจริง</li>
+          </ul>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section aria-labelledby="prep">
+    <h2 id="prep">เตรียมก่อนวันทดสอบ</h2>
+    <div class="acc">
+      <details>
+        <summary><span>เซ็นเกณฑ์ และเก็บของเดิมไว้ก่อน<span class="sub">ทำก่อนเริ่มอะไรทั้งหมด</span></span></summary>
+        <div class="body">
+          <ul>
+            <li>อ่านหัวข้อ "ตัดสินยังไง" ด้านล่างด้วยกัน แล้วเซ็นทั้งสองคน</li>
+            <li>เก็บโค้ดตอนนี้ไว้ด้วย git tag และ zip สำรองอีกชุด จะได้ย้อนกลับได้</li>
+          </ul>
+        </div>
+      </details>
+      <details>
+        <summary><span>ตั้งชื่อเป็น A กับ B<span class="sub">ไม่ให้ผู้ทดสอบรู้ว่าแบบไหนของใคร</span></span></summary>
+        <div class="body">
+          <ul>
+            <li><strong>แบบ A</strong> = แอป Melodify ตอนนี้ · <strong>แบบ B</strong> = หน้า Melody Studio ของเพื่อน</li>
+            <li>ห้ามพูดว่าใครทำ ห้ามใช้คำว่าดีหรือแย่ต่อหน้าผู้ทดสอบ</li>
+            <li>สลับลำดับ: คนเลขคี่เห็น A ก่อน คนเลขคู่เห็น B ก่อน</li>
+          </ul>
+        </div>
+      </details>
+      <details>
+        <summary><span>ของที่ต้องมี<span class="sub">มือถือ คลิปพิณ ใบยินยอม ใบจดผล</span></span></summary>
+        <div class="body">
+          <ul>
+            <li>มือถือเครื่องเดียวกันสำหรับทั้งสองแบบ เปิดหน้าแรกรอไว้</li>
+            <li>คลิปพิณตัวอย่าง 20–30 วินาที เก็บไว้ในเครื่อง</li>
+            <li>ใบยินยอมให้อัดคลิป (ดูหัวข้อ "อัดคลิปยังไง")</li>
+            <li>ใบจดผล 1 แผ่นต่อคน และนาฬิกาจับเวลา</li>
+          </ul>
+        </div>
+      </details>
+      <details>
+        <summary><span>หาใครมาทดสอบ<span class="sub">5–10 คน ไม่ใช่เพื่อนสนิทของใคร</span></span></summary>
+        <div class="body">
+          <ul>
+            <li>นักศึกษา มมส. ที่อยากหัดพิณหรือเคยเล่นกีตาร์ ผสมกัน</li>
+            <li>ไม่ใช่คนในทีม และไม่ใช่เพื่อนสนิทของเราหรือของเพื่อน</li>
+            <li>ไม่เคยเห็นแอปทั้งสองแบบมาก่อน</li>
+          </ul>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section aria-labelledby="run">
+    <h2 id="run">วันทดสอบ</h2>
+    <div class="acc">
+      <details>
+        <summary><span>3 ภารกิจ<span class="sub">ใช้ภารกิจเดิมกับทั้งสองแบบ</span></span></summary>
+        <div class="body">
+          <ol>
+            <li>"ส่งคลิปพิณนี้ เพื่อขอแท็บ"</li>
+            <li>"เปลี่ยนเป็นโหมดกีตาร์"</li>
+            <li>"แก้โน้ตที่ผิด 1 ตัว"</li>
+          </ol>
+          <p>แบบ B ยังไม่ต่อระบบ จึง<mark>วัดแค่ว่ากดถูกที่ไหมตั้งแต่ครั้งแรก และหาเจอในกี่วินาที</mark> ใช้วิธีวัดเดียวกันกับแบบ A ทุกข้อ จะได้แฟร์</p>
+        </div>
+      </details>
+      <details>
+        <summary><span>ขั้นตอนต่อ 1 คน (ประมาณ 15 นาที)<span class="sub">ทำเหมือนกันทุกคน</span></span></summary>
+        <div class="body">
+          <ol>
+            <li>บอกว่า "เราทดสอบแอป ไม่ได้ทดสอบคุณ กดผิดไม่เป็นไร"</li>
+            <li>ขอให้พูดสิ่งที่คิดออกมาดังๆ ระหว่างกด</li>
+            <li>ให้ทำ 3 ภารกิจกับแบบแรก จับเวลาแต่ละข้อ</li>
+            <li>ทำซ้ำกับอีกแบบ</li>
+            <li>ถามความยากของแต่ละภารกิจ 1–5</li>
+            <li>ถามท้ายสุดว่า "ชอบแบบไหน เพราะอะไร"</li>
+          </ol>
+        </div>
+      </details>
+      <details>
+        <summary><span>กฎของคนคุมการทดสอบ<span class="sub">ห้ามใบ้ ห้ามช่วย</span></span></summary>
+        <div class="body">
+          <ul>
+            <li>ห้ามชี้ ห้ามใบ้ ถ้าผู้ทดสอบถาม ให้ตอบว่า "ลองดูตามที่คิดเลย"</li>
+            <li>ถ้าเกิน 60 วินาทีแล้วยังหาไม่เจอ ให้นับว่า "ทำไม่ได้" แล้วไปข้อต่อไป</li>
+            <li>ให้คนที่ไม่ได้ทำแบบไหนเลยเป็นคนคุม ถ้าหาได้</li>
+          </ul>
+        </div>
+      </details>
+      <details>
+        <summary><span>อัดคลิปยังไง<span class="sub">ขออนุญาตก่อน เห็นแค่มือกับจอ</span></span></summary>
+        <div class="body">
+          <ul>
+            <li><strong>ขออนุญาตก่อนทุกครั้ง</strong> ให้เซ็นใบยินยอมว่าจะใช้คลิปในการพรีเซนต์ ถ้าไม่ยอมก็ไม่อัด แต่ยังทดสอบได้</li>
+            <li>อัดหน้าจอมือถือ และตั้งกล้องอีกตัวถ่ายมือกับจอ ไม่ต้องเห็นหน้า</li>
+            <li>ไม่พูดหรือโชว์ชื่อจริงในคลิป ใช้รหัสแทน เช่น P01</li>
+            <li>ตั้งชื่อไฟล์ <span class="num">P01-A.mp4</span>, <span class="num">P01-B.mp4</span></li>
+            <li>เลือกคลิปเด่นมา 2–3 ช่วง สำหรับใส่ในสไลด์</li>
+          </ul>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section aria-labelledby="score">
+    <h2 id="score">วัดอะไร และตัดสินยังไง</h2>
+    <div class="acc">
+      <details open>
+        <summary><span>สิ่งที่จดทุกคน<span class="sub">4 อย่างนับคะแนน 1 อย่างเป็นข้อมูลเสริม</span></span></summary>
+        <div class="body">
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>จดอะไร</th><th>นับคะแนนไหม</th></tr></thead>
+              <tbody>
+                <tr><td>ทำภารกิจได้ไหม</td><td class="good">นับ (สำคัญที่สุด)</td></tr>
+                <tr><td>ใช้กี่วินาที</td><td class="good">นับ</td></tr>
+                <tr><td>กดผิดกี่ครั้ง</td><td class="good">นับ</td></tr>
+                <tr><td>ความยาก 1–5</td><td class="good">นับ</td></tr>
+                <tr><td>ชอบแบบไหน</td><td class="bad">ไม่นับ ใช้ประกอบอย่างเดียว</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </details>
+      <details>
+        <summary><span>กติกาตัดสิน<span class="sub">ดูทีละข้อ ข้อแรกชนะขาด</span></span></summary>
+        <div class="body">
+          <ol>
+            <li>แบบที่<mark>คนทำภารกิจสำเร็จมากกว่า</mark> ชนะ</li>
+            <li>ถ้าเท่ากัน แบบที่ใช้เวลาน้อยกว่าชนะ</li>
+            <li>ถ้ายังเท่ากัน แบบที่กดผิดน้อยกว่าชนะ</li>
+          </ol>
+          <p>ผลออกมาแบบไหน ทั้งสองฝ่ายยอมรับ แล้วเอาข้อดีของแบบที่แพ้ไปใส่แบบที่ชนะ</p>
+        </div>
+      </details>
+      <details>
+        <summary><span>ใบจดผล (ตัวอย่าง)<span class="sub">1 แถวต่อ 1 ภารกิจ</span></span></summary>
+        <div class="body">
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>คน</th><th>แบบ</th><th>ภารกิจ</th><th>สำเร็จ</th><th>วินาที</th><th>กดผิด</th><th>ยาก 1–5</th></tr></thead>
+              <tbody>
+                <tr><td class="num">P01</td><td>A</td><td>ส่งคลิปพิณ</td><td>ใช่ / ไม่</td><td class="num">__</td><td class="num">__</td><td class="num">__</td></tr>
+                <tr><td class="num">P01</td><td>B</td><td>ส่งคลิปพิณ</td><td>ใช่ / ไม่</td><td class="num">__</td><td class="num">__</td><td class="num">__</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section aria-labelledby="when">
+    <h2 id="when">ไทม์ไลน์ (เสนอ)</h2>
+    <div class="acc">
+      <details>
+        <summary><span>2–8 ธ.ค. ทดสอบให้เสร็จ<span class="sub">เหลือเวลาแก้ก่อนทดสอบจริงวันที่ 15 ธ.ค.</span></span></summary>
+        <div class="body">
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>วัน</th><th>ทำอะไร</th></tr></thead>
+              <tbody>
+                <tr><td class="num">2–3 ธ.ค.</td><td>เซ็นเกณฑ์ เตรียมของ หาคน</td></tr>
+                <tr><td class="num">4–7 ธ.ค.</td><td>ทดสอบ 5–10 คน</td></tr>
+                <tr><td class="num">8 ธ.ค.</td><td>สรุปผล ตัดคลิปเด่น</td></tr>
+                <tr><td class="num">9–14 ธ.ค.</td><td>แก้แอปตามผล</td></tr>
+                <tr><td class="num">15 ธ.ค.</td><td>ทดสอบจริงกับนักศึกษาและอาจารย์</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>วันที่เป็นข้อเสนอ ปรับได้ตามที่ทีมตกลง</p>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section aria-labelledby="sign">
+    <h2 id="sign">ตกลงตามแผนนี้</h2>
+    <p class="group-note">เซ็นก่อนเริ่มทดสอบ ผลออกมาแบบไหน ทั้งสองฝ่ายยอมรับ</p>
+    <div class="table-scroll">
+      <table>
+        <tbody>
+          <tr><td>ชื่อ ____________________</td><td>วันที่ __________</td></tr>
+          <tr><td>ชื่อ ____________________</td><td>วันที่ __________</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>อ่านคู่กัน: "ข้ออ้างและคำตอบเรื่อง UI" และ "เช็กลิสต์ UI Melodify"</footer>
+</main>
+
+<script>
+// Open/close every accordion item, and remember ticked checklist boxes in this browser only.
+(function () {
+  const items = () => Array.from(document.querySelectorAll("details"));
+  document.querySelectorAll("[data-toggle-all]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const open = btn.dataset.toggleAll === "open";
+      items().forEach((d) => { d.open = open; });
+    });
+  });
+
+  const KEY = "melodify-ui-review:" + document.title;
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { saved = {}; }
+  document.querySelectorAll(".checks input[type=checkbox]").forEach((box) => {
+    if (saved[box.id]) box.checked = true;
+    box.addEventListener("change", () => {
+      saved[box.id] = box.checked;
+      try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) { /* storage blocked: ticks last for this visit only */ }
+    });
+  });
+})();
+</script>
+</body>
+</html>

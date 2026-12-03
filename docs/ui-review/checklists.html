@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>เช็กลิสต์ UI Melodify</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=Noto+Sans+Thai+Looped:wght@400;600;700&display=swap">
+<style>
+/* Layout: one reading column (~68ch); a short header with a 3-string tab motif, then accordion groups. Brand: Phin Saffron fill + ink text, per the team's own brand board. */
+:root {
+  --paper: #FFFDF7;
+  --surface: #FFF4E3;
+  --ink: #1A1612;
+  --muted: #5E554C;
+  --line: #E6DCCD;
+  --saffron: #FF9A27;
+  --copper: #9B452D;
+  --good: #1F7A4D;
+  --bad: #B3261E;
+  --font-body: "Noto Sans Thai Looped", "Noto Sans Thai", "Leelawadee UI", Tahoma, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #13151C; --surface: #1C1F29; --ink: #F3EDE4; --muted: #B8AFA2; --line: #2E3240;
+    --saffron: #FF9A27; --copper: #FFB566; --good: #74D7A0; --bad: #FF8A80; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #13151C; --surface: #1C1F29; --ink: #F3EDE4; --muted: #B8AFA2; --line: #2E3240;
+  --saffron: #FF9A27; --copper: #FFB566; --good: #74D7A0; --bad: #FF8A80; color-scheme: dark;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 1.0625rem;
+  line-height: 1.75;
+}
+.wrap {
+  max-width: 46rem;
+  margin-inline: auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 2rem 4rem;
+  display: grid;
+  gap: 1.75rem;
+}
+
+/* Header */
+header { display: grid; gap: .6rem; }
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: .8125rem;
+  letter-spacing: .04em;
+  color: var(--copper);
+}
+h1 {
+  font-size: clamp(1.75rem, 1.2rem + 2.4vw, 2.4rem);
+  line-height: 1.3;
+  margin: 0;
+  text-wrap: balance;
+}
+.lead { margin: 0; font-size: 1.15rem; }
+.strings {
+  height: 22px;
+  margin-top: .4rem;
+  background:
+    linear-gradient(var(--line), var(--line)) 0 2px / 100% 2px no-repeat,
+    linear-gradient(var(--line), var(--line)) 0 10px / 100% 2px no-repeat,
+    linear-gradient(var(--line), var(--line)) 0 18px / 100% 2px no-repeat;
+  position: relative;
+}
+.strings span {
+  position: absolute;
+  font-family: var(--font-mono);
+  font-size: .75rem;
+  line-height: 1;
+  background: var(--paper);
+  padding-inline: .3rem;
+  color: var(--muted);
+}
+
+/* Key facts row */
+.facts { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+.facts li { border: 1px solid var(--line); border-radius: 999px; padding: .3rem .85rem; font-size: .95rem; }
+.facts b { font-family: var(--font-mono); font-weight: 500; }
+
+/* Section groups */
+section { display: grid; gap: .6rem; }
+h2 { font-size: 1.3rem; margin: 0; line-height: 1.4; text-wrap: balance; }
+.group-note { margin: 0; color: var(--muted); font-size: .98rem; }
+
+/* Toolbar */
+.toolbar { display: flex; flex-wrap: wrap; gap: .5rem; }
+button.tool {
+  font: inherit;
+  font-size: .95rem;
+  min-height: 44px;
+  padding-inline: 1rem;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  cursor: pointer;
+}
+button.tool:hover { background: var(--surface); }
+
+/* Accordion */
+.acc { display: grid; border-top: 1px solid var(--line); }
+details { border-bottom: 1px solid var(--line); }
+summary {
+  list-style: none;
+  cursor: pointer;
+  min-height: 52px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: .75rem;
+  padding-block: .7rem;
+  font-weight: 600;
+}
+summary::-webkit-details-marker { display: none; }
+summary::after {
+  content: "";
+  width: .6rem; height: .6rem;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+  margin-right: .35rem;
+  transition: transform .15s ease;
+}
+details[open] > summary::after { transform: rotate(-135deg); }
+summary .sub { display: block; font-weight: 400; color: var(--muted); font-size: .95rem; }
+.body { padding: 0 0 1.1rem; display: grid; gap: .7rem; min-width: 0; }
+.body p, .body ul, .body ol { margin: 0; }
+.body ul, .body ol { padding-left: 1.3rem; display: grid; gap: .3rem; }
+
+/* The one line to say out loud */
+.say { background: var(--saffron); color: #1A1612; border-radius: 10px; padding: .7rem .95rem; font-weight: 600; }
+.say::before { content: "พูดว่า: "; font-weight: 700; }
+mark { background: var(--saffron); color: #1A1612; padding: 0 .2em; border-radius: 3px; }
+.num { font-family: var(--font-mono); font-weight: 500; font-variant-numeric: tabular-nums; }
+.good { color: var(--good); font-weight: 600; }
+.bad { color: var(--bad); font-weight: 600; }
+
+/* Tables */
+.table-scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .97rem; }
+th, td { text-align: left; vertical-align: top; padding: .5rem .6rem; border-bottom: 1px solid var(--line); }
+th { font-weight: 600; background: var(--surface); }
+
+/* Checklists */
+.checks { list-style: none; padding: 0 !important; display: grid; gap: .15rem; }
+.checks label { display: flex; gap: .7rem; align-items: flex-start; min-height: 44px; padding-block: .45rem; cursor: pointer; }
+.checks input { width: 1.25rem; height: 1.25rem; margin-top: .3rem; accent-color: var(--copper); flex: none; }
+
+footer { color: var(--muted); font-size: .92rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+
+/* Focus: always visible for keyboard users */
+:focus-visible { outline: 3px solid var(--saffron); outline-offset: 3px; border-radius: 6px; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <span class="eyebrow">Melodify · ทีม Mr.Q · ลิสต์ย่อย</span>
+    <h1>เช็กลิสต์ UI Melodify</h1>
+    <p class="lead">ตัวเลขที่วัดได้ สิ่งที่เพื่อนทำดี งานที่เหลือ และ<mark>เกณฑ์ที่ทุกหน้าต้องผ่าน</mark></p>
+    <div class="strings" aria-hidden="true"><span style="left:20%;top:-3px">5</span><span style="left:47%;top:5px">3</span><span style="left:74%;top:13px">0</span></div>
+  </header>
+
+  <div class="toolbar">
+    <button class="tool" type="button" data-toggle-all="open">เปิดทุกหัวข้อ</button>
+    <button class="tool" type="button" data-toggle-all="close">ปิดทุกหัวข้อ</button>
+  </div>
+
+  <section aria-labelledby="c1">
+    <h2 id="c1">ผลที่วัดได้</h2>
+    <div class="acc">
+      <details open>
+        <summary><span>แบบ B (ของเพื่อน) เทียบกับแบบ A (ของเรา)<span class="sub">วัดบนมือถือจอ 375 × 812 ด้วยเกณฑ์เดียวกัน</span></span></summary>
+        <div class="body">
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>เรื่อง</th><th>แบบ B</th><th>แบบ A</th></tr></thead>
+              <tbody>
+                <tr><td>ปุ่มหลักอยู่ในจอแรก</td><td class="bad">ไม่อยู่</td><td class="good">อยู่</td></tr>
+                <tr><td>จำนวนปุ่ม</td><td class="num bad">544</td><td class="num good">9</td></tr>
+                <tr><td>ปุ่มเล็กกว่า 44px</td><td class="num bad">45 / 116</td><td class="num good">0</td></tr>
+                <tr><td>ตัวหนังสือเล็กกว่า 12px</td><td class="num bad">264 จุด</td><td class="num good">0</td></tr>
+                <tr><td>ปุ่มไม่มีชื่อ</td><td class="num bad">21</td><td class="num good">0</td></tr>
+                <tr><td>เห็นว่าโฟกัสอยู่ปุ่มไหน</td><td class="bad">ไม่เห็น</td><td class="good">เห็น</td></tr>
+                <tr><td>จำนวนฟอนต์</td><td class="num bad">5</td><td class="num good">1</td></tr>
+                <tr><td>ของที่ไม่จริง / ป้าย debug</td><td class="bad">มี</td><td class="good">ไม่มี</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>แบบ A วัดแค่หน้าแรก หน้าอื่นต้องวัดด้วยเกณฑ์เดียวกันก่อนวันทดสอบ</p>
+        </div>
+      </details>
+      <details>
+        <summary><span>บอร์ดของเพื่อน เทียบกับหน้าแอปของเพื่อน<span class="sub">กฎเขียนไว้ถูก แต่หน้าแอปไม่ทำตาม</span></span></summary>
+        <div class="body">
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>บอร์ดเขียนว่า</th><th>หน้าแอปทำ</th></tr></thead>
+              <tbody>
+                <tr><td>"ก่อนเพิ่มอะไร ให้ลองเอาออกก่อน"</td><td>มี 544 ปุ่ม</td></tr>
+                <tr><td>"สีไม่เยอะ"</td><td>บอร์ดเองใช้ 12 สี</td></tr>
+                <tr><td>"Typography ชัด"</td><td>6 ฟอนต์ เนื้อหาไทยใช้ฟอนต์ลายมือ</td></tr>
+                <tr><td>พื้นส้มต้องใช้ตัวหนังสือดำ</td><td>ปุ่มหลักใช้ตัวขาวบนส้ม</td></tr>
+                <tr><td>ห้ามอ้างเกินจริง</td><td>โชว์ "192 kHz · Latency 2.4 ms"</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section aria-labelledby="c2">
+    <h2 id="c2">งาน Visual Brand Direction</h2>
+    <div class="acc">
+      <details>
+        <summary><span>สิ่งที่เพื่อนทำดี<span class="sub">ชมก่อนเริ่มคุย</span></span></summary>
+        <div class="body">
+          <ul>
+            <li>สีส้ม Phin Saffron กับโลโก้ M ลายไทย มีเอกลักษณ์ชัด</li>
+            <li>มีกฎว่าพื้นส้มต้องใช้ตัวหนังสือสีดำ ซึ่งถูกต้อง</li>
+            <li>มีโลโก้ 3 แบบ พร้อมขนาดเล็กสุดและพื้นที่ว่างรอบโลโก้</li>
+            <li>ขั้นตอน 4 ขั้น (รับเสียง → แยกเสียงพิณ → ถอดโน้ต → ฝึกและส่งออก) ตรงกับแอปพอดี</li>
+            <li>มีรายการควรทำและไม่ควรทำ</li>
+          </ul>
+        </div>
+      </details>
+      <details>
+        <summary><span>ผลเทียบเกณฑ์ "งานเสร็จ" 6 ข้อ<span class="sub">ผ่าน 2 · ครึ่งเดียว 1 · ไม่ผ่าน 2 · ยังไม่ตกลง 1</span></span></summary>
+        <div class="body">
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>เกณฑ์</th><th>ผล</th></tr></thead>
+              <tbody>
+                <tr><td>วิธีใช้โลโก้</td><td class="good">ผ่าน</td></tr>
+                <tr><td>ควรทำ / ไม่ควรทำ</td><td class="good">ผ่าน (ยังไม่มีภาพตัวอย่าง)</td></tr>
+                <tr><td>ชุดสีพร้อมคู่ที่อ่านออก</td><td>ครึ่งเดียว: อีก 10 สียังไม่บอกคู่</td></tr>
+                <tr><td>ฟอนต์ไม่เกิน 2 ตัว</td><td class="bad">ไม่ผ่าน: 6 ตัว</td></tr>
+                <tr><td>สไตล์ไอคอน</td><td class="bad">ไม่มี</td></tr>
+                <tr><td>วันส่งงาน</td><td>ยังไม่ตกลง</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </details>
+      <details>
+        <summary><span>งานที่เพื่อนต้องทำต่อ<span class="sub">3 อย่าง</span></span></summary>
+        <div class="body">
+          <ol>
+            <li>ลดเหลือ 2 ฟอนต์: ภาษาไทยอ่านง่าย 1 ตัว + ตัวเลขแท็บ 1 ตัว</li>
+            <li>ทำสไตล์ไอคอน: เส้นหรือทึบ ความหนาเท่าไร มุมมนแค่ไหน</li>
+            <li>บอกคู่สีให้ครบ ว่าสีไหนใช้กับสีไหนแล้วอ่านออก</li>
+          </ol>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section aria-labelledby="c3">
+    <h2 id="c3">เกณฑ์ที่ทุกหน้าต้องผ่าน</h2>
+    <p class="group-note">ใช้วัดทั้งแบบ A และแบบ B ติ๊กแล้วจำไว้ในเบราว์เซอร์นี้</p>
+    <div class="acc">
+      <details open>
+        <summary><span>UX พื้นฐาน 9 ข้อ<span class="sub">ไม่ผ่านข้อไหน แก้ข้อนั้นก่อนทดสอบ</span></span></summary>
+        <div class="body">
+          <ul class="checks">
+            <li><label for="ux1"><input type="checkbox" id="ux1"><span>เปิดบนมือถือแล้ว<strong>เห็นปุ่มหลักในจอแรก</strong></span></label></li>
+            <li><label for="ux2"><input type="checkbox" id="ux2"><span>1 หน้ามีปุ่มเด่นแค่ 1 ปุ่ม และเป็นงานหลักของหน้านั้น</span></label></li>
+            <li><label for="ux3"><input type="checkbox" id="ux3"><span>ปุ่มทุกปุ่มใหญ่อย่างน้อย 44 × 44 px</span></label></li>
+            <li><label for="ux4"><input type="checkbox" id="ux4"><span>กด Tab แล้วเห็นกรอบว่าอยู่ปุ่มไหน</span></label></li>
+            <li><label for="ux5"><input type="checkbox" id="ux5"><span>ปุ่มทุกปุ่มมีชื่อ (รวมปุ่มที่เป็นไอคอนอย่างเดียว)</span></label></li>
+            <li><label for="ux6"><input type="checkbox" id="ux6"><span>เนื้อหาตัวใหญ่อย่างน้อย 16px ไม่มีตัวไหนเล็กกว่า 12px</span></label></li>
+            <li><label for="ux7"><input type="checkbox" id="ux7"><span>ตัวหนังสือกับพื้นต่างกันอย่างน้อย 4.5 เท่า</span></label></li>
+            <li><label for="ux8"><input type="checkbox" id="ux8"><span>ไม่มีข้อมูลปลอม ป้าย debug หรือคำที่ผู้ใช้ไม่รู้จัก</span></label></li>
+            <li><label for="ux9"><input type="checkbox" id="ux9"><span>คนที่ปิดภาพเคลื่อนไหวในเครื่อง จะไม่เห็นอะไรขยับ</span></label></li>
+          </ul>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section aria-labelledby="c4">
+    <h2 id="c4">ก่อนคุยกับเพื่อน และก่อนวันทดสอบ</h2>
+    <div class="acc">
+      <details>
+        <summary><span>คุยกับเพื่อนยังไง<span class="sub">5 ขั้น เรียงตามนี้</span></span></summary>
+        <div class="body">
+          <ol>
+            <li>ชมบอร์ดก่อน (ดู "สิ่งที่เพื่อนทำดี")</li>
+            <li>ถามว่า "ทำไมหน้าแอปไม่ทำตามกฎที่นายเขียนเอง"</li>
+            <li>โชว์ตารางตัวเลข ไม่ต้องใส่ความเห็น</li>
+            <li>เสนอให้ทดสอบ A/B แล้วเซ็นเกณฑ์ด้วยกัน</li>
+            <li>แบ่งงาน: เพื่อนทำแบรนด์ เราทำหน้าแอป</li>
+          </ol>
+        </div>
+      </details>
+      <details>
+        <summary><span>เตรียมวันทดสอบ<span class="sub">ติ๊กได้</span></span></summary>
+        <div class="body">
+          <ul class="checks">
+            <li><label for="pr1"><input type="checkbox" id="pr1"><span>ทั้งสองฝ่ายเซ็นเกณฑ์แล้ว</span></label></li>
+            <li><label for="pr2"><input type="checkbox" id="pr2"><span>ทำ git tag และ zip สำรองแล้ว</span></label></li>
+            <li><label for="pr3"><input type="checkbox" id="pr3"><span>หาคนได้ 5–10 คน ไม่ใช่เพื่อนสนิทของใคร</span></label></li>
+            <li><label for="pr4"><input type="checkbox" id="pr4"><span>เตรียมใบยินยอมอัดคลิปแล้ว</span></label></li>
+            <li><label for="pr5"><input type="checkbox" id="pr5"><span>มือถือเครื่องเดียว เปิดแบบ A และ B รอไว้</span></label></li>
+            <li><label for="pr6"><input type="checkbox" id="pr6"><span>มีคลิปพิณตัวอย่าง 20–30 วินาทีในเครื่อง</span></label></li>
+            <li><label for="pr7"><input type="checkbox" id="pr7"><span>พิมพ์ใบจดผลแล้ว และมีนาฬิกาจับเวลา</span></label></li>
+            <li><label for="pr8"><input type="checkbox" id="pr8"><span>ตั้งกล้องถ่ายมือกับจอได้ ไม่เห็นหน้า</span></label></li>
+          </ul>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <footer>อ่านคู่กัน: "แผนทดสอบ UI แบบ A กับ B" และ "ข้ออ้างและคำตอบเรื่อง UI"</footer>
+</main>
+
+<script>
+// Open/close every accordion item, and remember ticked checklist boxes in this browser only.
+(function () {
+  const items = () => Array.from(document.querySelectorAll("details"));
+  document.querySelectorAll("[data-toggle-all]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const open = btn.dataset.toggleAll === "open";
+      items().forEach((d) => { d.open = open; });
+    });
+  });
+
+  const KEY = "melodify-ui-review:" + document.title;
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { saved = {}; }
+  document.querySelectorAll(".checks input[type=checkbox]").forEach((box) => {
+    if (saved[box.id]) box.checked = true;
+    box.addEventListener("change", () => {
+      saved[box.id] = box.checked;
+      try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) { /* storage blocked: ticks last for this visit only */ }
+    });
+  });
+})();
+</script>
+</body>
+</html>

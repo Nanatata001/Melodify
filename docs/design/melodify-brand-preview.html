@@ -1,0 +1,403 @@
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap');
+
+  #melodify-direction {
+    --studio: light-dark(#f3efe7, #1d1c19);
+    --paper: light-dark(#fffcf6, #26241f);
+    --ink: light-dark(#252820, #f1ede3);
+    --muted: light-dark(#625f55, #bcb4a5);
+    --line: light-dark(#d8d1c4, #49443a);
+    --staff: light-dark(#b8b0a0, #635b4c);
+    --copper: light-dark(#9b452d, #efac8e);
+    --on-copper: light-dark(#fffaf5, #251c17);
+    --selection: light-dark(#f2ded2, #493328);
+    --amber: light-dark(#77520d, #f1c670);
+    --amber-wash: light-dark(#f5e9c9, #3b301d);
+    --rose: light-dark(#8c3a54, #f4a7c1);
+    --rose-wash: light-dark(#f7e6ed, #492a35);
+    --sans: 'Noto Sans Thai', 'Leelawadee UI', Tahoma, sans-serif;
+    --brand: 'DM Sans', system-ui, sans-serif;
+    --mono: ui-monospace, Consolas, monospace;
+    color-scheme: light dark;
+    container-type: inline-size;
+    color: var(--ink);
+    font: 400 14px/1.55 var(--sans);
+  }
+  #melodify-direction * { box-sizing: border-box; }
+  #melodify-direction [hidden] { display: none !important; }
+  #melodify-direction :where(h2, h3, p, figure, dl, dd) { margin: 0; }
+  #melodify-direction :where(button, input, select) { font: inherit; color: inherit; }
+  #melodify-direction :where(button, summary, select, input[type=range], input[type=checkbox]) { cursor: pointer; }
+  #melodify-direction :where(button, input, select, summary):focus-visible { outline: 2px solid var(--copper); outline-offset: 3px; }
+  #melodify-direction [data-lucide], #melodify-direction .icon { width: 17px; height: 17px; flex: none; }
+  #melodify-direction .window { background: var(--studio); border: 1px solid var(--line); border-radius: 12px; }
+  #melodify-direction .shellbar { min-height: 64px; padding: 0 clamp(14px, 3cqw, 32px); display: flex; align-items: stretch; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line); }
+  #melodify-direction .wordmark { display: inline-flex; align-items: center; gap: 10px; font: 700 clamp(19px, 2.5cqw, 23px)/1 var(--brand); letter-spacing: -.05em; }
+  #melodify-direction .strings { position: relative; display: grid; align-content: center; gap: 4px; width: 25px; height: 27px; color: var(--copper); }
+  #melodify-direction .strings i { inline-size: 100%; border-top: 2px solid currentColor; }
+  #melodify-direction .strings::after { content: ''; position: absolute; left: 56%; top: 4px; bottom: 4px; border-left: 2px solid currentColor; }
+  #melodify-direction .navigation { display: flex; gap: clamp(6px, 2cqw, 22px); }
+  #melodify-direction .navigation button { min-height: 44px; margin-bottom: -1px; padding: 4px 2px; white-space: nowrap; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); font-size: 13px; }
+  #melodify-direction .navigation button[aria-current=page] { border-color: var(--copper); color: var(--ink); font-weight: 700; }
+  #melodify-direction .surface { padding: clamp(16px, 3cqw, 32px); }
+  #melodify-direction .intro { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+  #melodify-direction .intro h2 { color: var(--ink); font: 700 clamp(28px, 4.4cqw, 45px)/1.22 var(--sans); letter-spacing: -.025em; }
+  #melodify-direction .intro p { margin-top: 6px; color: var(--muted); }
+  #melodify-direction .plain, #melodify-direction .primary { min-height: 44px; padding: 7px 12px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); color: var(--ink); font-weight: 600; }
+  #melodify-direction .primary { background: var(--copper); border-color: var(--copper); color: var(--on-copper); }
+  #melodify-direction .plain:hover, #melodify-direction summary:hover { border-color: var(--copper); }
+  #melodify-direction .primary:hover { background: color-mix(in srgb, var(--copper) 89%, var(--ink)); }
+  #melodify-direction button:disabled { cursor: default; background: var(--studio); color: var(--muted); border-color: var(--line); }
+  #melodify-direction .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(205px, 24%); align-items: start; gap: clamp(16px, 2.6cqw, 28px); }
+  #melodify-direction .sheet { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: clamp(10px, 2.1cqw, 23px); }
+  #melodify-direction .sheet-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px; margin-bottom: 22px; }
+  #melodify-direction .sheet-header h3, #melodify-direction .side h3, #melodify-direction .source h3 { color: var(--ink); font: 700 17px/1.45 var(--sans); }
+  #melodify-direction .digits { font: 500 12px/1.5 var(--mono); font-variant-numeric: tabular-nums; }
+  #melodify-direction .quiet { color: var(--muted); }
+  #melodify-direction .notation { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 25px; }
+  #melodify-direction .measure { min-width: 0; padding-left: 10px; border-left: 1px solid var(--staff); }
+  #melodify-direction .measure-no { display: block; color: var(--muted); margin-bottom: 5px; }
+  #melodify-direction .phrase { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #melodify-direction .note { position: relative; display: grid; grid-template-rows: 42px repeat(3, 15px); justify-items: center; padding: 0 0 6px; min-width: 0; border: 0; border-radius: 4px; background: none; }
+  #melodify-direction .note:hover { background: var(--studio); }
+  #melodify-direction .note[aria-pressed=true] { background: var(--selection); box-shadow: inset 0 0 0 1.5px var(--copper); }
+  #melodify-direction .note[data-playing] { border-bottom: 3px solid var(--copper); padding-bottom: 3px; }
+  #melodify-direction .note-name { display: grid; place-items: center; position: relative; font-size: 23px; line-height: 1; font-weight: 600; }
+  #melodify-direction .note-name[data-low]::after { content: '·'; position: absolute; bottom: -1px; font-weight: 700; }
+  #melodify-direction .fret { position: relative; display: grid; place-items: center; width: 100%; }
+  #melodify-direction .fret::before { content: ''; position: absolute; left: 0; right: 0; border-top: 1px solid var(--staff); }
+  #melodify-direction .fret span { position: relative; padding: 0 4px; background: var(--paper); }
+  #melodify-direction .note[aria-pressed=true] .fret span { background: var(--selection); }
+  #melodify-direction .mark-review { position: absolute; top: 2px; right: 4px; display: grid; place-items: center; width: 15px; height: 15px; font: 700 11px/1 var(--brand); border-radius: 3px; color: var(--amber); background: var(--amber-wash); }
+  #melodify-direction .mark-review.scale { color: var(--rose); background: var(--rose-wash); }
+  #melodify-direction .sheet-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 19px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+  #melodify-direction .sheet-legend b { color: var(--amber); }
+  #melodify-direction .sheet-legend span + span b { color: var(--rose); }
+  #melodify-direction .side { min-width: 0; }
+  #melodify-direction .review-head { margin-bottom: 10px; }
+  #melodify-direction .side .plain { text-align: start; justify-content: space-between; width: 100%; }
+  #melodify-direction .editor { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+  #melodify-direction .note-detail { display: flex; align-items: center; gap: 12px; margin: 10px 0 13px; }
+  #melodify-direction .selected-glyph { font: 700 31px/1.1 var(--sans); color: var(--copper); min-width: 22px; }
+  #melodify-direction .selected-flag { color: var(--amber); font-size: 13px; }
+  #melodify-direction .selected-flag.scale { color: var(--rose); }
+  #melodify-direction .note-name-controls { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-top: 6px; }
+  #melodify-direction .note-name-controls button { min-height: 40px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); font-weight: 600; }
+  #melodify-direction .note-name-controls button[aria-pressed=true] { color: var(--copper); border-color: var(--copper); background: var(--selection); }
+  #melodify-direction .transport { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 9px 14px; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
+  #melodify-direction .transport .plain[aria-pressed=true] { border-color: var(--copper); color: var(--copper); background: var(--selection); }
+  #melodify-direction .play { width: 44px; padding-inline: 0; }
+  #melodify-direction .seek { width: 100%; min-width: 0; margin: 0; accent-color: var(--copper); }
+  #melodify-direction .export-menu { position: relative; }
+  #melodify-direction .export-menu summary { list-style: none; }
+  #melodify-direction .export-menu summary::-webkit-details-marker { display: none; }
+  #melodify-direction .formats { position: absolute; z-index: 1; top: calc(100% + 6px); right: 0; min-width: 135px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
+  #melodify-direction .formats p { margin: 0; padding: 5px 0; }
+  #melodify-direction .formats p + p { border-top: 1px solid var(--line); }
+  #melodify-direction .source { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: clamp(11px, 2.2cqw, 23px); }
+  #melodify-direction .file-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px 10px; margin-bottom: 15px; }
+  #melodify-direction .file-name { overflow-wrap: anywhere; }
+  #melodify-direction .wave { display: block; width: 100%; height: 102px; color: var(--staff); background: var(--studio); }
+  #melodify-direction .wave .range-wash { fill: var(--selection); }
+  #melodify-direction .wave .range-edges { stroke: var(--copper); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+  #melodify-direction .axis { display: flex; justify-content: space-between; margin-top: 6px; }
+  #melodify-direction .time-fields { display: flex; align-items: end; flex-wrap: wrap; gap: 9px 12px; margin-top: 15px; }
+  #melodify-direction .time-fields label { display: grid; gap: 3px; }
+  #melodify-direction input[type=number], #melodify-direction select { min-height: 44px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
+  #melodify-direction input[type=number] { inline-size: 76px; font: 500 13px var(--mono); }
+  #melodify-direction .range-error { color: var(--rose); margin-top: 9px; }
+  #melodify-direction .setup { display: grid; gap: 10px; margin: 9px 0 12px; }
+  #melodify-direction .setup label { display: grid; gap: 3px; }
+  #melodify-direction .setup select { width: 100%; }
+  #melodify-direction .permission { display: grid; grid-template-columns: 17px minmax(0, 1fr); align-items: start; gap: 8px; padding: 12px 0; border-top: 1px solid var(--line); font-size: 13px; }
+  #melodify-direction .permission input { margin: 4px 0 0; width: 16px; height: 16px; accent-color: var(--copper); }
+  #melodify-direction .recipe .primary { width: 100%; }
+
+  @container (max-width: 740px) {
+    #melodify-direction .workspace { grid-template-columns: minmax(0, 1fr); }
+    #melodify-direction .side .plain { width: auto; }
+    #melodify-direction .score-aside { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+    #melodify-direction .editor { margin-top: 0; padding-top: 0; border-top: 0; }
+    #melodify-direction .recipe .setup { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @container (max-width: 540px) {
+    #melodify-direction .score-aside { display: block; }
+    #melodify-direction .editor { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+    #melodify-direction .transport { grid-template-columns: auto 1fr auto; }
+    #melodify-direction .seek { grid-column: 1 / -1; grid-row: 2; min-height: 30px; }
+  }
+  @container (max-width: 450px) {
+    #melodify-direction .notation { grid-template-columns: minmax(0, 1fr); row-gap: 12px; }
+    #melodify-direction .sheet-header { margin-bottom: 13px; }
+  }
+  @media (pointer: coarse) {
+    #melodify-direction .note-name-controls button { min-height: 44px; }
+    #melodify-direction .seek { min-height: 44px; }
+  }
+</style>
+
+<div id="melodify-direction" lang="th">
+  <div class="window">
+    <header class="shellbar">
+      <span class="wordmark"><span class="strings" aria-hidden="true"><i></i><i></i><i></i></span>Melodify</span>
+      <nav class="navigation" aria-label="หน้าตัวอย่าง Melodify">
+        <button type="button" data-screen="source">เลือกเสียง</button>
+        <button type="button" data-screen="score" aria-current="page">แผ่นโน้ต</button>
+      </nav>
+    </header>
+
+    <section class="surface" data-page="score" aria-labelledby="melodify-score-title">
+      <div class="intro">
+        <div>
+          <h2 id="melodify-score-title">ลายใหญ่ · ท่อนเกริ่น</h2>
+          <p>พิณ 3 สาย <span aria-hidden="true">·</span> <span class="digits">E4 / A3 / E3</span> <span aria-hidden="true">·</span> ด = C</p>
+        </div>
+        <details class="export-menu">
+          <summary class="plain"><i data-lucide="download" aria-hidden="true"></i> ส่งออก <i data-lucide="chevron-down" aria-hidden="true"></i></summary>
+          <div class="formats"><p>PDF</p><p>Word</p><p>ข้อความ .txt</p></div>
+        </details>
+      </div>
+
+      <div class="workspace">
+        <figure class="sheet" aria-labelledby="melodify-sheet-label">
+          <div class="sheet-header">
+            <h3 id="melodify-sheet-label">โน้ตไทย + แท็บ 3 สาย</h3>
+            <span class="digits quiet">4/4 &nbsp; ♩ = 96</span>
+          </div>
+          <div class="notation" data-notation></div>
+          <figcaption class="sheet-legend"><span><b>?</b> &nbsp;เสียงที่ควรฟังซ้ำ</span><span><b>!</b> &nbsp;โน้ตนอกลาย</span></figcaption>
+        </figure>
+
+        <aside class="side score-aside" aria-label="ตรวจและแก้โน้ต">
+          <div>
+            <h3 class="review-head" data-review-count>ควรตรวจ 2 จุด</h3>
+            <button type="button" class="plain" data-review>ไปจุดถัดไป <i data-lucide="arrow-right" aria-hidden="true"></i></button>
+          </div>
+          <section class="editor" aria-labelledby="melodify-edit-label">
+            <h3 id="melodify-edit-label">แก้โน้ต</h3>
+            <div class="note-detail" aria-live="polite">
+              <span class="selected-glyph" data-glyph></span>
+              <div><p class="quiet" data-position></p><p class="selected-flag" data-flag></p></div>
+            </div>
+            <p class="quiet" id="melodify-name-label">ชื่อโน้ต</p>
+            <div class="note-name-controls" role="group" aria-labelledby="melodify-name-label" data-letter-controls></div>
+          </section>
+        </aside>
+      </div>
+
+      <div class="transport" aria-label="ควบคุมการเล่นตัวอย่าง">
+        <button type="button" class="primary play" data-play aria-label="เล่นตำแหน่งตัวอย่าง">
+          <span class="icon" data-play-icon aria-hidden="true"><i data-lucide="play" aria-hidden="true"></i></span>
+          <span class="icon" data-pause-icon hidden aria-hidden="true"><i data-lucide="pause" aria-hidden="true"></i></span>
+        </button>
+        <span class="digits" data-time>0:03 / 0:10</span>
+        <input class="seek" type="range" min="0" max="15" value="5" aria-label="ตำแหน่งในแผ่นโน้ต" data-seek>
+        <button type="button" class="plain" data-loop aria-pressed="false"><i data-lucide="repeat-2" aria-hidden="true"></i> วนห้องนี้</button>
+      </div>
+    </section>
+
+    <section class="surface" data-page="source" aria-labelledby="melodify-source-title" hidden>
+      <div class="intro">
+        <div><h2 id="melodify-source-title">ถอดเสียงเป็นโน้ตไทย</h2><p>เลือกช่วงเสียงพิณหรือกีตาร์ที่ต้องการถอด</p></div>
+      </div>
+      <div class="workspace">
+        <section class="source" aria-labelledby="melodify-range-title">
+          <div class="file-row">
+            <div><h3 id="melodify-range-title">ช่วงเสียงที่จะถอด</h3><p class="quiet file-name">phin-yai-intro.wav</p></div>
+            <span class="digits quiet" data-duration>10.0 วินาที / สูงสุด 30</span>
+          </div>
+          <svg class="wave" viewBox="0 0 480 102" preserveAspectRatio="none" role="img" aria-label="รูปคลื่นไฟล์เสียงตัวอย่าง ยาว 24 วินาที">
+            <rect class="range-wash" data-range-wash x="80" y="0" width="200" height="102" />
+            <path data-wave fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" />
+            <path class="range-edges" data-range-edges fill="none" d="M80 0V102 M280 0V102" />
+          </svg>
+          <div class="axis digits quiet" aria-hidden="true"><span>0:00</span><span>0:06</span><span>0:12</span><span>0:18</span><span>0:24</span></div>
+          <div class="time-fields">
+            <label>เริ่ม (วินาที)<input data-start type="number" min="0" max="24" step="0.1" value="4.0"></label>
+            <label>จบ (วินาที)<input data-end type="number" min="0" max="24" step="0.1" value="14.0"></label>
+          </div>
+          <p class="range-error" role="alert" data-range-error hidden>เลือกเวลาเริ่มและจบให้อยู่ในคลิป โดยเวลาจบต้องมากกว่าเวลาเริ่ม</p>
+        </section>
+        <section class="side recipe" aria-labelledby="melodify-settings-title">
+          <h3 id="melodify-settings-title">ตั้งค่าการถอด</h3>
+          <div class="setup">
+            <label>เครื่องดนตรี<select data-instrument><option>พิณ 3 สาย</option><option>กีตาร์</option></select></label>
+            <label data-lai-field>ลายพิณ<select><option>ลายใหญ่</option><option>ลายเล็ก</option></select></label>
+          </div>
+          <label class="permission"><input type="checkbox" data-consent> <span>ยินยอมส่งเฉพาะช่วงที่เลือกเพื่อถอดโน้ต</span></label>
+          <label class="permission"><input type="checkbox"> <span>เก็บเสียงไว้ในงานของฉันเพื่อฟังย้อนหลัง (เลือกได้)</span></label>
+          <button type="button" class="primary" data-convert disabled>ดูตัวอย่างผลถอด <i data-lucide="arrow-right" aria-hidden="true"></i></button>
+        </section>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+  (() => {
+    const root = document.getElementById('melodify-direction');
+    const by = (part) => root.querySelector(`[data-${part}]`);
+    const notes = [
+      ['ล', 2, 0, '', true], ['ด', 2, 3], ['ร', 2, 5], ['ม', 1, 0],
+      ['ซ', 1, 3], ['ล', 1, 5, '?'], ['ซ', 1, 3], ['ม', 1, 0],
+      ['ร', 2, 5], ['ด', 2, 3], ['ท', 1, 7, '!'], ['ซ', 1, 3],
+      ['ม', 1, 0], ['ร', 2, 5], ['ด', 2, 3], ['ล', 2, 0, '', true]
+    ];
+    const pitches = { ล: [1, 5], ท: [1, 7], ด: [2, 3], ร: [2, 5], ม: [1, 0], ฟ: [1, 1], ซ: [1, 3] };
+    const flags = { '?': 'เสียงที่ควรฟังซ้ำ', '!': 'โน้ตนอกลาย' };
+    const letters = ['ด', 'ร', 'ม', 'ฟ', 'ซ', 'ล', 'ท'];
+    const seek = by('seek');
+    let selected = 5;
+    let playhead = selected;
+    let loopStart = null;
+    let playback = null;
+    const bars = Array.from({ length: 4 }, (_, i) => {
+      const bar = document.createElement('div');
+      bar.className = 'measure';
+      bar.innerHTML = `<span class="measure-no digits">${String(i + 1).padStart(2, '0')}</span><div class="phrase" role="group" aria-label="ห้อง ${i + 1}"></div>`;
+      by('notation').append(bar);
+      return bar.querySelector('.phrase');
+    });
+    const noteButtons = notes.map((_, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'note';
+      button.addEventListener('click', () => selectNote(index));
+      bars[Math.floor(index / 4)].append(button);
+      return button;
+    });
+    const letterButtons = letters.map((letter) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = letter;
+      button.addEventListener('click', () => {
+        if (notes[selected][0] === letter) return;
+        notes[selected] = [letter, ...pitches[letter], ['ฟ', 'ท'].includes(letter) ? '!' : ''];
+        render();
+      });
+      by('letter-controls').append(button);
+      return button;
+    });
+
+    function render() {
+      const [letter, string, fret, flag] = notes[selected];
+      noteButtons.forEach((button, index) => {
+        const [name, s, f, mark, low] = notes[index];
+        button.setAttribute('aria-pressed', String(selected === index));
+        button.setAttribute('aria-label', `${name}${low ? ' เสียงต่ำ' : ''}, สาย ${s} ช่อง ${f}${mark ? `, ${flags[mark]}` : ''}`);
+        button.innerHTML = `<span aria-hidden="true" class="note-name"${low ? ' data-low' : ''}>${name}</span>` +
+          [1, 2, 3].map((course) => `<span aria-hidden="true" class="fret digits">${course === s ? `<span>${f}</span>` : ''}</span>`).join('') +
+          (mark ? `<span aria-hidden="true" class="mark-review${mark === '!' ? ' scale' : ''}">${mark}</span>` : '');
+      });
+      letterButtons.forEach((button) => button.setAttribute('aria-pressed', String(button.textContent === letter)));
+      by('glyph').textContent = letter;
+      by('position').textContent = `สาย ${string} · ช่อง ${fret}`;
+      by('flag').textContent = flags[flag] || '';
+      by('flag').classList.toggle('scale', flag === '!');
+      const remaining = notes.filter((note) => note[3]).length;
+      by('review-count').textContent = remaining ? `ควรตรวจ ${remaining} จุด` : 'ตรวจครบแล้ว';
+      by('review').disabled = !remaining;
+      renderPlayhead();
+    }
+
+    function renderPlayhead() {
+      noteButtons.forEach((button, index) => button.toggleAttribute('data-playing', index === playhead && playback !== null));
+      seek.value = playhead;
+      const seconds = Math.floor(playhead * 0.625);
+      by('time').textContent = `0:${String(seconds).padStart(2, '0')} / 0:10`;
+      seek.setAttribute('aria-valuetext', `${seconds} วินาที ห้อง ${Math.floor(playhead / 4) + 1}`);
+    }
+
+    function selectNote(index) {
+      selected = index;
+      playhead = index;
+      if (loopStart !== null) loopStart = index - index % 4;
+      render();
+    }
+
+    function setPlaying(playing) {
+      window.clearInterval(playback);
+      playback = null;
+      by('play-icon').hidden = playing;
+      by('pause-icon').hidden = !playing;
+      by('play').setAttribute('aria-label', playing ? 'หยุดตำแหน่งตัวอย่าง' : 'เล่นตำแหน่งตัวอย่าง');
+      if (!playing) { renderPlayhead(); return; }
+      playback = window.setInterval(() => {
+        if (loopStart !== null && playhead === loopStart + 3) {
+          playhead = loopStart;
+        } else if (playhead === notes.length - 1) {
+          setPlaying(false);
+          return;
+        } else {
+          playhead += 1;
+        }
+        renderPlayhead();
+      }, 625);
+      renderPlayhead();
+    }
+
+    function showPage(page) {
+      setPlaying(false);
+      root.querySelectorAll('[data-page]').forEach((section) => { section.hidden = section.dataset.page !== page; });
+      root.querySelectorAll('[data-screen]').forEach((button) => {
+        if (button.dataset.screen === page) button.setAttribute('aria-current', 'page');
+        else button.removeAttribute('aria-current');
+      });
+    }
+
+    function renderRange() {
+      const start = by('start');
+      const end = by('end');
+      const valid = start.validity.valid && end.validity.valid && Number.isFinite(start.valueAsNumber) &&
+        Number.isFinite(end.valueAsNumber) && end.valueAsNumber > start.valueAsNumber;
+      by('range-error').hidden = valid;
+      by('convert').disabled = !valid || !by('consent').checked;
+      by('range-wash').toggleAttribute('hidden', !valid);
+      by('range-edges').toggleAttribute('hidden', !valid);
+      by('duration').textContent = valid ? `${(end.valueAsNumber - start.valueAsNumber).toFixed(1)} วินาที / สูงสุด 30` : 'สูงสุด 30 วินาที';
+      if (!valid) return;
+      const from = start.valueAsNumber * 20;
+      const to = end.valueAsNumber * 20;
+      by('range-wash').setAttribute('x', from);
+      by('range-wash').setAttribute('width', to - from);
+      by('range-edges').setAttribute('d', `M${from} 0V102 M${to} 0V102`);
+    }
+
+    const wavePath = Array.from({ length: 120 }, (_, i) => {
+      const envelope = 9 + 26 * Math.pow(Math.sin(i * 0.086), 2) + 7 * Math.sin(i * 0.22);
+      const amplitude = 3 + envelope * (0.24 + 0.76 * Math.pow(Math.sin(i * 0.72 + 1), 2));
+      return `M${i * 4 + 2} ${(51 - amplitude).toFixed(1)}V${(51 + amplitude).toFixed(1)}`;
+    }).join(' ');
+    by('wave').setAttribute('d', wavePath);
+    by('review').addEventListener('click', () => {
+      for (let step = 1; step <= notes.length; step += 1) {
+        const next = (selected + step) % notes.length;
+        if (notes[next][3]) { selectNote(next); break; }
+      }
+    });
+    seek.addEventListener('input', () => {
+      playhead = Number(seek.value);
+      if (loopStart !== null) loopStart = playhead - playhead % 4;
+      renderPlayhead();
+    });
+    by('loop').addEventListener('click', () => {
+      loopStart = loopStart === null ? playhead - playhead % 4 : null;
+      by('loop').setAttribute('aria-pressed', String(loopStart !== null));
+    });
+    by('play').addEventListener('click', () => {
+      if (playback === null && playhead === notes.length - 1 && loopStart === null) playhead = 0;
+      setPlaying(playback === null);
+    });
+    root.querySelectorAll('[data-screen]').forEach((button) => {
+      button.addEventListener('click', () => showPage(button.dataset.screen));
+    });
+    by('instrument').addEventListener('change', () => { by('lai-field').hidden = by('instrument').selectedIndex !== 0; });
+    [by('start'), by('end'), by('consent')].forEach((input) => input.addEventListener('input', renderRange));
+    by('convert').addEventListener('click', () => {
+      showPage('score');
+      root.querySelector('[data-screen="score"]').focus();
+    });
+    renderRange();
+    render();
+  })();
+</script>
