@@ -2,7 +2,13 @@
 // and expected browser origin are fixed by trusted deployment configuration.
 const DIGEST = /^[a-f0-9]{64}$/;
 const SESSION = /^[a-zA-Z0-9._-]{20,8192}$/;
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
 export class StorageAuthUnavailable extends Error {}
+
+// Local development only: plain http on a loopback host, given verbatim.
+function localHttpOrigin(url, raw) {
+  return url.protocol === 'http:' && LOCAL_HOSTS.has(url.hostname) && url.origin === raw;
+}
 
 function cookieSession(header) {
   const values = header.split(';').map(part => part.trim()).filter(part => part.startsWith('melodify_session='));
@@ -12,11 +18,11 @@ function cookieSession(header) {
 }
 
 /** Return null for invalid sessions; upstream failures throw a 503-class error. */
-export function createStorageAuthenticator({ upstream, browserOrigin, fetchImpl = fetch }) {
+export function createStorageAuthenticator({ upstream, browserOrigin, allowLocalhost = false, fetchImpl = fetch }) {
   const api = new URL(upstream);
-  if (api.protocol !== 'https:' || api.pathname !== '/' || api.search || api.hash || api.username || api.password) throw new TypeError('Invalid upstream');
+  if ((api.protocol !== 'https:' && !(allowLocalhost && localHttpOrigin(api, upstream))) || api.pathname !== '/' || api.search || api.hash || api.username || api.password) throw new TypeError('Invalid upstream');
   const browser = new URL(browserOrigin);
-  if (browser.protocol !== 'https:' || browser.origin !== browserOrigin) throw new TypeError('Invalid browser origin');
+  if ((browser.protocol !== 'https:' && !(allowLocalhost && localHttpOrigin(browser, browserOrigin))) || browser.origin !== browserOrigin) throw new TypeError('Invalid browser origin');
   const identityUrl = new URL('/api/auth/storage-identity', api);
   return async request => {
     const authorization = request.headers.get('authorization');

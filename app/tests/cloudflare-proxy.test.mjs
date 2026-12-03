@@ -88,6 +88,60 @@ test('private project auth distinguishes an invalid session from an upstream out
   } finally { globalThis.fetch = original; }
 });
 
+test('local API origin is used only when local development is enabled and loopback', async () => {
+  const original = globalThis.fetch;
+  const calls = [];
+  const request = () => new Request('https://melodify.nanatata646.workers.dev/api/health?x=1');
+  const render = 'https://melodify-api-x8z0.onrender.com/api/health?x=1';
+  try {
+    globalThis.fetch = async (req) => {
+      calls.push(req.url);
+      return new Response('ok');
+    };
+    await worker.fetch(request(), { MELODIFY_LOCAL_DEV: 'true', MELODIFY_API_ORIGIN: 'http://localhost:8000' });
+    assert.equal(calls.at(-1), 'http://localhost:8000/api/health?x=1');
+    await worker.fetch(request(), { MELODIFY_LOCAL_DEV: 'true', MELODIFY_API_ORIGIN: 'http://127.0.0.1:8000' });
+    assert.equal(calls.at(-1), 'http://127.0.0.1:8000/api/health?x=1');
+    await worker.fetch(request(), { MELODIFY_LOCAL_DEV: 'true', MELODIFY_API_ORIGIN: 'http://attacker.example' });
+    assert.equal(calls.at(-1), render);
+    await worker.fetch(request(), { MELODIFY_API_ORIGIN: 'http://localhost:8000' });
+    assert.equal(calls.at(-1), render);
+    await worker.fetch(request(), { MELODIFY_LOCAL_DEV: 'true', MELODIFY_API_ORIGIN: 'http://localhost:8000/api' });
+    assert.equal(calls.at(-1), render);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('local development sends private project auth to the local upstream', async () => {
+  const original = globalThis.fetch;
+  const env = {
+    MELODIFY_PRIVATE_PROJECTS_ENABLED: 'true',
+    MELODIFY_LOCAL_DEV: 'true',
+    MELODIFY_API_ORIGIN: 'http://localhost:8000',
+    MELODIFY_BROWSER_ORIGIN: 'http://localhost:8787',
+    MELODIFY_DB: {},
+  };
+  try {
+    globalThis.fetch = async (url) => {
+      assert.equal(String(url), 'http://localhost:8000/api/auth/storage-identity');
+      return new Response('unauthorized', { status: 401 });
+    };
+    const request = new Request(`${env.MELODIFY_BROWSER_ORIGIN}/api/private-projects`, {
+      headers: {
+        origin: env.MELODIFY_BROWSER_ORIGIN,
+        cookie: 'melodify_session=abcdefghijklmnopqrstuvwxyz123456',
+        'x-melodify-session': 'a'.repeat(64),
+      },
+    });
+    const denied = await worker.fetch(request, env);
+    assert.equal(denied.status, 401);
+    assert.equal(denied.headers.get('access-control-allow-origin'), env.MELODIFY_BROWSER_ORIGIN);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test('scheduled cron pings Render at randomized 4-10 min intervals and retries 503', async () => {
   resetKeepAliveState();
   const original = globalThis.fetch;

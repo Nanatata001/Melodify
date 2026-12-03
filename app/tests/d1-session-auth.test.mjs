@@ -52,3 +52,29 @@ test('invalid sessions return null but upstream outages and invalid responses th
   await assert.rejects(() => create(async () => { throw new Error('network'); })(req));
   assert.throws(() => createStorageAuthenticator({ upstream: 'http://evil.test', browserOrigin: ORIGIN }));
 });
+
+test('http localhost is accepted only when local development is explicitly allowed', async () => {
+  const local = {
+    upstream: 'http://localhost:8000',
+    browserOrigin: 'http://localhost:8787',
+    fetchImpl: async url => {
+      assert.equal(String(url), 'http://localhost:8000/api/auth/storage-identity');
+      return verified('native');
+    },
+  };
+  assert.throws(() => createStorageAuthenticator(local), TypeError);
+  assert.throws(() => createStorageAuthenticator({ ...local, upstream: 'http://127.0.0.1:8000' }), TypeError);
+  const authenticate = createStorageAuthenticator({ ...local, allowLocalhost: true });
+  const req = new Request('http://localhost:8787/api/private-projects/p1', { headers: { authorization: `Bearer ${NATIVE}` } });
+  assert.deepEqual(await authenticate(req), { owner: 'google:111', mutationAllowed: true });
+});
+
+test('http non-localhost and malformed local origins stay rejected even when allowed', () => {
+  const base = { upstream: 'https://api.example.test', browserOrigin: ORIGIN, allowLocalhost: true };
+  assert.throws(() => createStorageAuthenticator({ ...base, upstream: 'http://evil.test' }), TypeError);
+  assert.throws(() => createStorageAuthenticator({ ...base, upstream: 'http://localhost.evil.test' }), TypeError);
+  assert.throws(() => createStorageAuthenticator({ ...base, browserOrigin: 'http://evil.test' }), TypeError);
+  assert.throws(() => createStorageAuthenticator({ ...base, upstream: 'http://localhost:8000/' }), TypeError);
+  assert.throws(() => createStorageAuthenticator({ ...base, upstream: 'http://localhost:8000/api' }), TypeError);
+  assert.throws(() => createStorageAuthenticator({ ...base, browserOrigin: 'http://localhost:8787/app' }), TypeError);
+});
