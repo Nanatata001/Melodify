@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import csv
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -98,13 +99,21 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="P6 separation benchmark")
     ap.add_argument("--eval-dir", type=Path, default=Path(__file__).resolve().parents[2] / "eval")
     ap.add_argument("--interference", type=Path, required=True, help="song with singing + band (source of stems)")
-    ap.add_argument("--methods", default=",".join(S.SEPARATORS))
+    ap.add_argument("--methods", default=None,
+                    help="comma list; default depends on --separator")
+    ap.add_argument("--separator", choices=list(S.BACKENDS), default="htdemucs",
+                    help="backend for the default method list; roformer_guitar is evaluation-only (no weight license)")
     ap.add_argument("--conditions", default=",".join(CONDITIONS))
     ap.add_argument("--device", choices=["cuda", "cpu", "auto"], default="cpu")
     args = ap.parse_args(argv)
     if not S.available():
         print("ต้องลง demucs ก่อน: pip install -e \".[sep]\"")
         return 1
+    if args.separator == S.ROFORMER_GUITAR and not S.roformer_available():
+        print("ต้องลง audio-separator ก่อน (ดู docstring ของ separate.py: --no-deps)")
+        return 1
+    if args.methods is None:
+        args.methods = ",".join(["none", S.ROFORMER_METHOD] if args.separator == S.ROFORMER_GUITAR else S.SEPARATORS)
 
     eval_dir = args.eval_dir
     items, _ = load_eval_set(eval_dir)
@@ -112,28 +121,42 @@ def main(argv: list[str] | None = None) -> int:
     stems = load_stems(eval_dir, args.interference)
     methods = args.methods.split(",")
     conds = args.conditions.split(",")
-    cache = eval_dir / ".cache" / "sep"
+    # A fresh cache per run keeps cache hits from masquerading as inference speed.
+    # The reusable mix and interference caches remain untouched.
+    run_cache = tempfile.TemporaryDirectory(prefix="melodify-sepbench-")
+    cache = Path(run_cache.name)
     rows = []
-    for cond in conds:
-        for method in methods:
+    import torch
+
+    for cond_idx, cond in enumerate(conds):
+        for method_idx, method in enumerate(methods):
             scores, secs, audio_s = [], 0.0, 0.0
+            devices, peak_vram = set(), 0
+            method_cache = cache / f"{cond_idx}-{method_idx}"
             for clip, cdir in clips:
                 audio = next(cdir.glob(Path(clip.audio_name).stem + ".*"))
                 mix = audio if cond == "solo" else make_mix(eval_dir, audio, cond, stems)
+                if torch.cuda.is_available():
+                    torch.cuda.reset_peak_memory_stats()
                 t0 = time.perf_counter()
-                wav = S.isolate(mix, cache, method, device=args.device)
+                wav = S.isolate(mix, method_cache, method, device=args.device)
                 secs += time.perf_counter() - t0
+                if method != "none":
+                    devices.add((S.last_run_info() or {}).get("device", "unknown"))
+                    if torch.cuda.is_available():
+                        peak_vram = max(peak_vram, torch.cuda.max_memory_allocated())
                 audio_s += sf.info(mix).duration
                 res = transcribe(wav, "phin", clip.meta.get("lai"), clip.meta.get("tuning"), PipelineConfig())
                 scores.append(score_clip(clip, res))
             c = aggregate(scores)
             rows.append({"condition": cond, "method": method, "f1": round(c.f1, 4), "precision": round(c.precision, 4),
                          "recall": round(c.recall, 4), "octave": round(c.octave_rate, 4), "sep_s": round(secs, 1),
-                         "device": (S.last_run_info() or {}).get("device", args.device),
-                         "realtime_x": round(audio_s / secs, 2) if secs else 0.0})
+                         "device": "+".join(sorted(devices)) if devices else "none",
+                         "realtime_x": round(audio_s / secs, 2) if secs else 0.0,
+                         "vram_peak_mb": round(peak_vram / 2**20)})
             print(f"{cond:12s} {method:32s} F1 {c.f1:6.1%}  P {c.precision:6.1%}  R {c.recall:6.1%}  "
                   f"oct {c.octave_rate:5.1%}  sep {secs:6.1f}s  "
-                  f"[{rows[-1]['device']}, {rows[-1]['realtime_x']}x realtime]", flush=True)
+                  f"[{rows[-1]['device']}, {rows[-1]['realtime_x']}x realtime, {rows[-1]['vram_peak_mb']} MiB peak]", flush=True)
     out = eval_dir / "reports" / f"sepbench-{time.strftime('%Y%m%d-%H%M%S')}.csv"
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w", newline="", encoding="utf-8") as f:
@@ -141,6 +164,7 @@ def main(argv: list[str] | None = None) -> int:
         w.writeheader()
         w.writerows(rows)
     print(f"\nผล: {out}")
+    run_cache.cleanup()
     return 0
 
 
