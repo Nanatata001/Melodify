@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { TextInput, View } from 'react-native';
 
 import { ProjectCard } from '@/components/project/card';
+import { RestoreProjectsControl } from '@/components/project/cloud-backup-controls';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Mascot } from '@/components/ui/mascot';
@@ -33,6 +34,7 @@ export default function Projects() {
         <T v="h1">โปรเจกต์ของฉัน</T>
       </Row>
       <Button block icon="plus" label="โปรเจกต์ใหม่" onPress={create} />
+      <RestoreProjectsControl />
 
       <Row gap={S.sm} style={{ minHeight: TOUCH, borderRadius: R.pill, borderWidth: 1.5, borderColor: C.lineInput, backgroundColor: C.surface, paddingHorizontal: S.lg }}>
         <Icon name="search" size={18} color={C.muted} />

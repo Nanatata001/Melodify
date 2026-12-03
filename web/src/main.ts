@@ -1348,7 +1348,8 @@ $("deleteAccountBtn").addEventListener("click", async () => {
     state.jobId = null;
     state.sha = null;
     signOut.click();
-    status(`ลบข้อมูลบัญชีทั้งหมดออกจากเซิร์ฟเวอร์แล้ว (${res.deleted_jobs} งาน)`, "ok");
+    if (res.ok) status(`ลบข้อมูลบัญชีทั้งหมดออกจากเซิร์ฟเวอร์แล้ว (${res.deleted_jobs ?? 0} งาน)`, "ok");
+    else status("ออกจากระบบแล้ว และกำลังลบข้อมูลที่เหลือ ระบบจะลบต่อให้อัตโนมัติ", "ok");
   } catch (e) {
     status(`ลบข้อมูลบัญชีไม่สำเร็จ: ${(e as Error).message}`, "err");
   } finally {

@@ -1,4 +1,9 @@
+import { handlePrivateProjects } from './d1-projects.mjs';
+import { createStorageAuthenticator } from './d1-session-auth.mjs';
+
 const API_ORIGIN = 'https://melodify-api-x8z0.onrender.com';
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
+const PRIVATE_PROJECTS_PATH = /^\/api\/private-projects(?:\/|$)/;
 const MIN_KEEPALIVE_MS = 4 * 60_000;
 const MAX_KEEPALIVE_MS = 10 * 60_000;
 const MAX_JITTER_MS = 25_000;
@@ -6,6 +11,16 @@ const RETRY_STATUSES = new Set([502, 503, 504]);
 
 let lastPingAt = 0;
 let nextGapMs = MIN_KEEPALIVE_MS;
+
+// Local development only: an explicitly configured loopback API origin.
+function upstreamFor(env) {
+  if (env.MELODIFY_LOCAL_DEV !== 'true') return API_ORIGIN;
+  try {
+    const url = new URL(env.MELODIFY_API_ORIGIN);
+    if ((url.protocol === 'http:' || url.protocol === 'https:') && LOCAL_HOSTS.has(url.hostname) && url.pathname === '/' && !url.search && !url.hash && !url.username && !url.password) return url.origin;
+  } catch {}
+  return API_ORIGIN;
+}
 
 function randomGapMs(rand = Math.random) {
   return MIN_KEEPALIVE_MS + Math.floor(rand() * (MAX_KEEPALIVE_MS - MIN_KEEPALIVE_MS + 1));
@@ -18,6 +33,45 @@ function sleep(ms) {
 export function resetKeepAliveState() {
   lastPingAt = 0;
   nextGapMs = MIN_KEEPALIVE_MS;
+}
+
+function withAllowedOrigin(response, origin, allowedOrigin) {
+  if (!origin || origin !== allowedOrigin) return response;
+  const headers = new Headers(response.headers);
+  headers.set('Access-Control-Allow-Origin', origin);
+  headers.set('Access-Control-Allow-Credentials', 'true');
+  headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Melodify-Session');
+  headers.set('Access-Control-Allow-Methods', 'GET, PUT, DELETE, OPTIONS');
+  headers.append('Vary', 'Origin');
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+async function privateProjects(request, env) {
+  const jsonError = (status, error) => Response.json({ error }, {
+    status,
+    headers: { 'Cache-Control': 'no-store' },
+  });
+  if (env.MELODIFY_PRIVATE_PROJECTS_ENABLED !== 'true') return jsonError(503, 'storage_unavailable');
+  if (!env.MELODIFY_DB || typeof env.MELODIFY_BROWSER_ORIGIN !== 'string') return jsonError(503, 'storage_unavailable');
+
+  const origin = request.headers.get('origin');
+  if (request.method === 'OPTIONS') {
+    if (origin !== env.MELODIFY_BROWSER_ORIGIN) return jsonError(403, 'forbidden');
+    return withAllowedOrigin(new Response(null, { status: 204 }), origin, env.MELODIFY_BROWSER_ORIGIN);
+  }
+
+  try {
+    const authenticate = createStorageAuthenticator({
+      upstream: upstreamFor(env),
+      browserOrigin: env.MELODIFY_BROWSER_ORIGIN,
+      allowLocalhost: env.MELODIFY_LOCAL_DEV === 'true',
+    });
+    const response = await handlePrivateProjects(request, env.MELODIFY_DB, authenticate);
+    return withAllowedOrigin(response, origin, env.MELODIFY_BROWSER_ORIGIN);
+  } catch {
+    // Avoid exposing SQL, account, upstream, or D1 errors to an unauthenticated caller.
+    return jsonError(503, 'storage_unavailable');
+  }
 }
 
 export async function pingWithRetry(opts = {}) {
@@ -41,10 +95,13 @@ export async function pingWithRetry(opts = {}) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (PRIVATE_PROJECTS_PATH.test(url.pathname)) {
+      return privateProjects(request, env);
+    }
     if (url.pathname !== '/api' && !url.pathname.startsWith('/api/')) {
       return env.ASSETS.fetch(request);
     }
-    const target = new URL(url.pathname + url.search, API_ORIGIN);
+    const target = new URL(url.pathname + url.search, upstreamFor(env));
     return fetch(new Request(target, request), { redirect: 'manual' });
   },
 

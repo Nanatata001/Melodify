@@ -46,7 +46,10 @@ from .share_routes import create_share_router
 from .community import CommunityStore
 from .community_routes import create_community_router
 from .tools import find_ffmpeg
-from .web_session import COOKIE, REMEMBER_SECONDS, WebSessions
+from .web_session import COOKIE, REMEMBER_SECONDS
+from .account_deletion import AccountDeletion
+from .session_factory import make_session_store
+from .d1_sessions import SessionRegistryUnavailable
 
 ROOT = Path(__file__).resolve().parents[2]
 PIPELINE_VERSION = "p2.4"  # bump when pipeline output changes, to invalidate the cache
@@ -89,7 +92,7 @@ class _RateLimiter:
     def __init__(self, limit: int, window_s: float = 60.0):
         self.limit = limit
         self.window_s = window_s
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._hits: dict[str, deque[float]] = {}
 
     def check_and_record(self, key: str) -> bool:
@@ -117,7 +120,7 @@ class Store:
         for sub in ("uploads", "cache", "wav"):
             (data / sub).mkdir(parents=True, exist_ok=True)
         self.db_path = data / "jobs.sqlite"
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._active_uploads: set[tuple[str, str]] = set()
         self._hmac_key = self._load_hmac_key(data, hmac_secret)
         with self._db() as db:
@@ -381,17 +384,18 @@ class Store:
         return removed
 
     def sweep_orphan_caches(self) -> int:
-        with self._db() as db:
-            referenced = {row[0] for row in db.execute("select distinct cache_key from jobs")}
-        removed = 0
-        for cache in (self.data / "cache").glob("*.json"):
-            if cache.stem not in referenced:
-                try:
-                    cache.unlink()
-                    removed += 1
-                except OSError:
-                    log.warning("could not remove unreferenced cache %s", cache)
-        return removed
+        with self._lock:
+            with self._db() as db:
+                referenced = {row[0] for row in db.execute("select distinct cache_key from jobs")}
+            removed = 0
+            for cache in (self.data / "cache").glob("*.json"):
+                if cache.stem not in referenced:
+                    try:
+                        cache.unlink()
+                        removed += 1
+                    except OSError:
+                        log.warning("could not remove unreferenced cache %s", cache)
+            return removed
 
     def set_edited(self, job_id: int, edited: dict) -> None:
         with self._lock, self._db() as db:
@@ -509,6 +513,10 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                     store.sweep_orphan_caches()
                 except Exception:
                     log.exception("audio retention sweep failed")
+                try:
+                    deletion.resume_all()
+                except Exception:
+                    log.error("account deletion periodic resume failed")
                 retention_stop.wait(60)
 
         retention_thread = threading.Thread(target=retention_loop, name="melodify-retention", daemon=True)
@@ -527,12 +535,16 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
     app.state.store = store
     app.state.rate_limiter = rate_limiter
     projects = ProjectStore(store.db_path)
-    sessions = WebSessions(store.db_path, f"{cfg.google_client_id}\0{cfg.allowed_domain}", secret=cfg.hmac_secret)
+    sessions = make_session_store(store.db_path, f"{cfg.google_client_id}\0{cfg.allowed_domain}", cfg.hmac_secret, os.environ)
+    durable_sessions = os.environ.get("MELODIFY_SESSION_BACKEND", "sqlite").strip().lower() == "d1"
     app.include_router(create_project_router(projects, store))
     shares = ShareStore(projects)
     app.include_router(create_share_router(shares, projects, store))
     community = CommunityStore(projects.path)
     app.include_router(create_community_router(community))
+    deletion = AccountDeletion(store.db_path, sessions=sessions, store=store, projects=projects, shares=shares,
+                               community=community, queue=lambda: app.state.queue)
+    app.state.account_deletion = deletion
 
     def auth_error(request: Request, detail: str, status_code: int) -> JSONResponse:
         response = JSONResponse({"detail": detail}, status_code=status_code, headers={"Cache-Control": "no-store"})
@@ -542,6 +554,10 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             response.headers["Access-Control-Allow-Credentials"] = "true"
             response.headers["Vary"] = "Origin"
         return response
+
+    @app.exception_handler(SessionRegistryUnavailable)
+    async def session_registry_unavailable(request: Request, _exc: SessionRegistryUnavailable):
+        return auth_error(request, "ระบบเข้าสู่ระบบไม่พร้อมใช้งาน กรุณาลองอีกครั้ง", 503)
 
     def allowed_browser_origin(request: Request) -> bool:
         origin = request.headers.get("origin")
@@ -563,7 +579,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             profile["picture"] = picture
         return owner, email, profile
 
-    if cfg.dev_login_email:
+    if cfg.dev_login_email and not durable_sessions:
         log.warning("MELODIFY_DEV_LOGIN_EMAIL is set: 'Bearer dev-login' signs in as %s from private-network "
                     "clients. Development only; unset it before exposing this server.", cfg.dev_login_email)
 
@@ -582,7 +598,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         if path.startswith("/api/") and path not in ("/api/health", "/api/auth/session") and not (path == "/api/auth/native/session" and request.method == "POST") and request.method != "OPTIONS" and not guest_share and (not public_community or optional_community_auth):
             authorization = request.headers.get("authorization", "")
             scheme, _, token = authorization.partition(" ")
-            if cfg.dev_login_email and scheme.lower() == "bearer" and token.strip() == DEV_LOGIN_TOKEN:
+            if not durable_sessions and cfg.dev_login_email and scheme.lower() == "bearer" and token.strip() == DEV_LOGIN_TOKEN:
                 client = request.client.host if request.client else ""
                 if not _is_private_client(client):
                     return auth_error(request, "dev-login ใช้ได้เฉพาะเครือข่ายในบ้านหรือเครื่องนี้", 403)
@@ -591,8 +607,13 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             if not cfg.google_client_id or not cfg.allowed_domain:
                 return auth_error(request, "ระบบยังไม่ได้ตั้งค่า Google OAuth client", 503)
             if not authorization and (session_token := request.cookies.get(COOKIE)) and not session_token.startswith("mn_"):
-                member = sessions.lookup(session_token)
+                try:
+                    member = await run_in_threadpool(sessions.lookup, session_token)
+                except SessionRegistryUnavailable:
+                    return auth_error(request, "ระบบเข้าสู่ระบบไม่พร้อมใช้งาน กรุณาลองอีกครั้ง", 503)
                 if member:
+                    if await run_in_threadpool(deletion.is_pending, member[0]):
+                        return auth_error(request, "กรุณาเข้าสู่ระบบใหม่", 401)
                     session_id = sessions.digest(session_token)
                     if path != "/api/auth/me" and request.headers.get("x-melodify-session") != session_id:
                         return auth_error(request, "กรุณาเข้าสู่ระบบใหม่", 401)
@@ -607,18 +628,26 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             if token.startswith("mn_"):
                 if request.url.scheme != "https" and request.url.hostname not in ("localhost", "127.0.0.1", "::1"):
                     return auth_error(request, "การเข้าสู่ระบบต้องใช้ HTTPS", 400)
-                member = sessions.lookup(token)
-                if not member:
+                try:
+                    member = await run_in_threadpool(sessions.lookup, token)
+                except SessionRegistryUnavailable:
+                    return auth_error(request, "ระบบเข้าสู่ระบบไม่พร้อมใช้งาน กรุณาลองอีกครั้ง", 503)
+                if not member or await run_in_threadpool(deletion.is_pending, member[0]):
                     return auth_error(request, "กรุณาเข้าสู่ระบบใหม่", 401)
                 request.state.user_email, request.state.contact_email, name, picture = member
                 request.state.profile = {key: value for key, value in (("name", name), ("picture", picture)) if value}
                 request.state.native_session = token
                 return await call_next(request)
+            if durable_sessions:
+                # Only revocable registered sessions may access protected APIs.
+                return auth_error(request, "กรุณาเข้าสู่ระบบใหม่", 401)
             try:
                 if cfg.allowed_domain == "*":
                     request.state.user_email, request.state.contact_email, _ = await run_in_threadpool(google_member, token.strip())
                 else:
                     request.state.user_email = await run_in_threadpool(verify_google_id_token, token.strip(), cfg.google_client_id, cfg.allowed_domain)
+            except SessionRegistryUnavailable:
+                return auth_error(request, "ระบบเข้าสู่ระบบไม่พร้อมใช้งาน กรุณาลองอีกครั้ง", 503)
             except RuntimeError:
                 return auth_error(request, "ระบบยังไม่ได้ตั้งค่า Google OAuth client", 503)
             except ImportError:
@@ -626,6 +655,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                 return auth_error(request, "เซิร์ฟเวอร์ยังไม่ได้ติดตั้ง google-auth", 503)
             except Exception:
                 return auth_error(request, "Google ID token ไม่ถูกต้องหรือไม่มีสิทธิ์ใช้งาน", 401)
+            if await run_in_threadpool(deletion.is_pending, request.state.user_email):
+                return auth_error(request, "กรุณาเข้าสู่ระบบใหม่", 401)
         return await call_next(request)
 
     @app.get("/api/health")
@@ -637,7 +668,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         return {
             "ok": True,
             "auth_configured": bool(cfg.google_client_id and cfg.allowed_domain),
-            "dev_login": bool(cfg.dev_login_email),
+            "dev_login": bool(cfg.dev_login_email and not durable_sessions),
             "queue": app.state.queue.stats(),
             "device": device,
         }
@@ -651,6 +682,19 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             payload["session_id"] = session_id
             payload.update(request.state.profile)
         return JSONResponse(payload,
+                            headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/auth/storage-identity")
+    def api_storage_identity(request: Request):
+        """Return the verified storage owner only to an authenticated session."""
+        if getattr(request.state, "session_id", None):
+            kind = "cookie"
+        elif getattr(request.state, "native_session", None):
+            kind = "native"
+        else:
+            # Development tokens and direct Google ID tokens are not storage sessions.
+            raise HTTPException(401, "กรุณาเข้าสู่ระบบใหม่")
+        return JSONResponse({"owner": request.state.user_email, "kind": kind},
                             headers={"Cache-Control": "no-store"})
 
     @app.post("/api/auth/session")
@@ -671,6 +715,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         except ImportError as exc:
             log.error("google-auth dependency is missing")
             raise HTTPException(503, "เซิร์ฟเวอร์ยังไม่ได้ติดตั้ง google-auth") from exc
+        if deletion.is_pending(owner):
+            raise HTTPException(409, "บัญชีนี้อยู่ระหว่างการลบ กรุณารอสักครู่แล้วลองใหม่")
         session_token = sessions.create(owner, email, body.remember, request.cookies.get(COOKIE), **profile)
         response = JSONResponse({"email": email, "session_id": sessions.digest(session_token), **profile},
                                 headers={"Cache-Control": "no-store"})
@@ -692,6 +738,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             raise HTTPException(401, "Google ID token ไม่ถูกต้องหรือไม่มีสิทธิ์ใช้งาน") from exc
         except ImportError as exc:
             raise HTTPException(503, "เซิร์ฟเวอร์ยังไม่ได้ติดตั้ง google-auth") from exc
+        if deletion.is_pending(owner):
+            raise HTTPException(409, "บัญชีนี้อยู่ระหว่างการลบ กรุณารอสักครู่แล้วลองใหม่")
         token = sessions.create(owner, email, body.remember, None, native=True, **profile)
         return JSONResponse({"email": email, "token": token, **profile}, headers={"Cache-Control": "no-store"})
 
@@ -775,13 +823,15 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                 raise RuntimeError("งานถูกยกเลิกตามคำขอลบบัญชี")
             temp_cache = cache_file.with_name(f"{cache_file.stem}.{uuid.uuid4().hex}.tmp")
             temp_cache.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
-            temp_cache.replace(cache_file)
-        job_id = store.add_job(filename=p["filename"], sha=p["sha"], ext=p["ext"], start_s=p["start"], end_s=p["end"],
-                               instrument=p["instrument"], lai=p["lai"], tuning=p["tuning"], cache_key=p["cache_key"],
-                               owner_email=job.owner, keep_audio_days=cfg.keep_audio_days,
-                               consent_audio=p["consent_audio"], consent_store_audio=p["consent_store_audio"],
-                               consent_version=p["consent_version"], consent_at=p["consent_at"],
-                               cancelled=lambda: job.cancel_requested)
+        with store._lock:
+            if not cached:
+                temp_cache.replace(cache_file)
+            job_id = store.add_job(filename=p["filename"], sha=p["sha"], ext=p["ext"], start_s=p["start"], end_s=p["end"],
+                                   instrument=p["instrument"], lai=p["lai"], tuning=p["tuning"], cache_key=p["cache_key"],
+                                   owner_email=job.owner, keep_audio_days=cfg.keep_audio_days,
+                                   consent_audio=p["consent_audio"], consent_store_audio=p["consent_store_audio"],
+                                   consent_version=p["consent_version"], consent_at=p["consent_at"],
+                                   cancelled=lambda: job.cancel_requested)
         store.sweep_expired_audio(app.state.queue.active_uploads(exclude_job_id=job.id))
         response = {"job_id": job_id, "sha": p["sha"], "cached": cached, "result": result_for_lai(result, p["lai"])}
         if result.get("alternate_phin_result"):
@@ -889,10 +939,12 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                     result = await run_in_threadpool(work)
                 except subprocess.CalledProcessError as e:
                     raise HTTPException(422, "อ่านไฟล์เสียงนี้ไม่ได้ ลองเลือกไฟล์เสียงอื่นหรือแปลงเป็น WAV แล้วลองใหม่") from e
-                cache_file.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
-            job_id = store.add_job(filename=name, sha=sha, ext=ext, start_s=start, end_s=end, instrument=instrument,
-                                   lai=lai, tuning=tuning, cache_key=cache_key, owner_email=owner_email,
-                                   keep_audio_days=cfg.keep_audio_days, **consent)
+            with store._lock:
+                if not cached:
+                    cache_file.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+                job_id = store.add_job(filename=name, sha=sha, ext=ext, start_s=start, end_s=end, instrument=instrument,
+                                       lai=lai, tuning=tuning, cache_key=cache_key, owner_email=owner_email,
+                                       keep_audio_days=cfg.keep_audio_days, **consent)
             return {"job_id": job_id, "sha": sha, "cached": cached, "result": result}
         finally:
             store.unmark_upload_active(sha, ext)
@@ -1009,18 +1061,13 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
 
     @app.delete("/api/account")
     def api_delete_account(request: Request):
-        owner_email = request.state.user_email
-        sessions.revoke_owner(owner_email)
-        cancelled = app.state.queue.cancel_owner(owner_email)
-        for project in projects.list_projects(owner_email):
-            projects.delete_project(owner_email, project["id"])
-        owned_jobs = store.jobs(owner_email, limit=1_000_000)
-        for job in owned_jobs:
-            store.delete_job(job["id"], owner_email)
-        store.delete_owner_corrections(owner_email)
-        store.sweep_orphan_caches()
-        store.sweep_expired_audio(app.state.queue.active_uploads())
-        return {"ok": True, "deleted_jobs": len(owned_jobs), "cancelled_queue_jobs": cancelled}
+        # Resumable multi-store deletion; the session is revoked first, and any
+        # interrupted run is retried periodically in the background loop.
+        result = deletion.run(request.state.user_email)
+        if result["status"] != "deleted":
+            return JSONResponse({"ok": False, "status": "pending"}, status_code=202, headers={"Cache-Control": "no-store"})
+        return {"ok": True, "status": "deleted", "deleted_jobs": result["deleted_jobs"],
+                "cancelled_queue_jobs": result["cancelled_queue_jobs"]}
 
     @app.get("/api/audio/{sha}")
     def api_audio(sha: str, request: Request):

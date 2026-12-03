@@ -154,3 +154,13 @@ class WebSessions:
         with sqlite3.connect(self.path) as db:
             db.execute("delete from web_sessions where owner=?", (owner,))
             db.execute("insert or replace into revoked_owners values (?, ?)", (owner, now))
+
+    def delete_owner_storage(self, owner: str) -> None:
+        """No cloud storage exists for SQLite-backed owners; durable backends override this."""
+        return None
+
+    def delete_identity(self, owner: str) -> None:
+        """Forget the subject->owner mapping so the person can later sign up fresh."""
+        with sqlite3.connect(self.path) as db:
+            db.execute("delete from google_members where owner=?", (owner,))
+            db.execute("delete from web_sessions where owner=?", (owner,))

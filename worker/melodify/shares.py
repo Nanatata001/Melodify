@@ -204,3 +204,10 @@ class ShareStore:
             return None
         return {"owner": row["owner"], "job_id": row["job_id"],
                 "start_s": row["start_s"], "end_s": row["end_s"]}
+
+    def delete_owner_shares(self, owner: str) -> int:
+        """Delete every share link of the owner's projects (idempotent)."""
+        owner = self.projects._owner(owner)
+        with self.projects._connect() as db:
+            return db.execute("""DELETE FROM project_shares WHERE project_id IN
+                (SELECT id FROM projects WHERE owner=?)""", (owner,)).rowcount
