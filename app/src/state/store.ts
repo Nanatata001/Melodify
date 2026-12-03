@@ -343,9 +343,17 @@ export function addSection(projectId: string, init: Partial<Section> & Pick<Sect
   return sec;
 }
 
+/** Saved workspaces can share an audio key after work is recovered or copied. */
+function audioReferencedElsewhere(key: string, removedIds: Set<string>): boolean {
+  if (Object.values(state.sections).some((section) => !removedIds.has(section.id) && section.audioKey === key)) return true;
+  return Object.entries(workspaces).some(([workspaceId, workspace]) =>
+    workspaceId !== activeWorkspace && Object.values(workspace.sections).some((section) => section.audioKey === key));
+}
+
 export function removeSection(id: string) {
   const gone = state.sections[id];
-  if (gone?.audioKey && !Object.values(state.sections).some((x) => x.id !== id && x.audioKey === gone.audioKey)) {
+  if (!gone) return;
+  if (gone.audioKey && !audioReferencedElsewhere(gone.audioKey, new Set([id]))) {
     void forgetAudio(gone.audioKey, gone.audioUri);
   }
   setState((s) => {
@@ -365,10 +373,9 @@ export function removeProject(id: string) {
   const project = state.projects[id];
   if (!project) return;
   const removed = new Set(Object.values(state.sections).filter((section) => section.projectId === id).map((section) => section.id));
-  const remaining = Object.values(state.sections).filter((section) => !removed.has(section.id));
   const audio = new Map<string, string | null>();
   for (const section of Object.values(state.sections)) {
-    if (removed.has(section.id) && section.audioKey && !remaining.some((other) => other.audioKey === section.audioKey)) {
+    if (removed.has(section.id) && section.audioKey && !audioReferencedElsewhere(section.audioKey, removed)) {
       audio.set(section.audioKey, section.audioUri);
     }
   }
@@ -470,9 +477,11 @@ function clearSignIn() {
 /** Delete every local project, section and kept audio, and end the session on this device. */
 export async function wipeEverything(): Promise<void> {
   const seen = new Set<string>();
+  const removed = new Set(Object.keys(state.sections));
   for (const sec of Object.values(getState().sections)) {
     if (!sec.audioKey || seen.has(sec.audioKey)) continue;
     seen.add(sec.audioKey);
+    if (audioReferencedElsewhere(sec.audioKey, removed)) continue;
     await forgetAudio(sec.audioKey, sec.audioUri).catch(() => undefined);
   }
   await revokeGoogleSession().catch(() => undefined);

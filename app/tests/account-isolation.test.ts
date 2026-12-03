@@ -8,13 +8,14 @@ const mockRestore = jest.fn();
 const mockRevoke = jest.fn();
 const mockRestoreAudio = jest.fn();
 const mockKeepAudio = jest.fn();
+const mockForgetAudio = jest.fn();
 let mockBase = 'https://api.example.org';
 let mockExpired: (() => void) | undefined;
 jest.mock('@/state/persistence', () => ({
   readSavedState: () => mockRead(), writeSavedState: (value: string) => mockWrite(value),
 }));
 jest.mock('@/lib/audio-store', () => ({
-  forgetAudio: jest.fn(), keepAudio: (...args: unknown[]) => mockKeepAudio(...args), restoreAudio: (...args: unknown[]) => mockRestoreAudio(...args),
+  forgetAudio: (...args: unknown[]) => mockForgetAudio(...args), keepAudio: (...args: unknown[]) => mockKeepAudio(...args), restoreAudio: (...args: unknown[]) => mockRestoreAudio(...args),
 }));
 jest.mock('@/lib/api', () => ({
   getApiBase: () => mockBase,
@@ -41,7 +42,32 @@ beforeEach(() => {
   mockVerify.mockReset();
   mockRestoreAudio.mockReset().mockResolvedValue(null);
   mockKeepAudio.mockReset();
+  mockForgetAudio.mockReset().mockResolvedValue(undefined);
   Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
+});
+
+test.each(['section', 'project', 'wipe'] as const)('keeps shared audio in another workspace when deleting %s', async (action) => {
+  const section = { id: 's', projectId: 'p', notes: [], origNotes: [], audioUri: 'file://shared', audioKey: 'shared' };
+  const workspace = { projects: { p: { id: 'p', name: 'Work', sectionIds: ['s'], instrument: 'phin' } },
+    sections: { s: section }, lastSectionId: null, draft: { projectId: null } };
+  mockRead.mockResolvedValue(JSON.stringify({ serverBase: mockBase, projects: {}, sections: {}, workspaces: {
+    'account:https://api.example.org:a@example.org': workspace,
+    'account:https://api.example.org:b@example.org': workspace,
+  } }));
+  mockRestore.mockResolvedValue({ email: 'a@example.org', session_id: 'a' });
+  const store = require('../src/state/store') as typeof import('../src/state/store');
+  await store.hydrateState();
+  if (action === 'section') store.removeSection('s');
+  if (action === 'project') store.removeProject('p');
+  if (action === 'wipe') await store.wipeEverything();
+  expect(mockForgetAudio).not.toHaveBeenCalled();
+  await store.signOut();
+  mockVerify.mockResolvedValue({ email: 'b@example.org', session_id: 'b' });
+  await store.signInWithGoogle('credential', true, new AbortController().signal);
+  expect(store.getState().sections.s.audioKey).toBe('shared');
+  store.removeProject('p');
+  expect(mockForgetAudio).toHaveBeenCalledTimes(1);
+  expect(mockForgetAudio.mock.calls[0][0]).toBe('shared');
 });
 
 test('separates projects and drafts between accounts, and restores the first account on return', async () => {
