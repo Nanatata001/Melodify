@@ -47,6 +47,7 @@ from .community import CommunityStore
 from .community_routes import create_community_router
 from .tools import find_ffmpeg
 from .web_session import COOKIE, REMEMBER_SECONDS
+from .account_deletion import AccountDeletion
 from .session_factory import make_session_store
 from .d1_sessions import SessionRegistryUnavailable
 
@@ -511,6 +512,10 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                     store.sweep_orphan_caches()
                 except Exception:
                     log.exception("audio retention sweep failed")
+                try:
+                    deletion.resume_all()
+                except Exception:
+                    log.error("account deletion periodic resume failed")
                 retention_stop.wait(60)
 
         retention_thread = threading.Thread(target=retention_loop, name="melodify-retention", daemon=True)
@@ -536,6 +541,9 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
     app.include_router(create_share_router(shares, projects, store))
     community = CommunityStore(projects.path)
     app.include_router(create_community_router(community))
+    deletion = AccountDeletion(store.db_path, sessions=sessions, store=store, projects=projects, shares=shares,
+                               community=community, queue=lambda: app.state.queue)
+    app.state.account_deletion = deletion
 
     def auth_error(request: Request, detail: str, status_code: int) -> JSONResponse:
         response = JSONResponse({"detail": detail}, status_code=status_code, headers={"Cache-Control": "no-store"})
@@ -603,6 +611,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                 except SessionRegistryUnavailable:
                     return auth_error(request, "ระบบเข้าสู่ระบบไม่พร้อมใช้งาน กรุณาลองอีกครั้ง", 503)
                 if member:
+                    if await run_in_threadpool(deletion.is_pending, member[0]):
+                        return auth_error(request, "กรุณาเข้าสู่ระบบใหม่", 401)
                     session_id = sessions.digest(session_token)
                     if path != "/api/auth/me" and request.headers.get("x-melodify-session") != session_id:
                         return auth_error(request, "กรุณาเข้าสู่ระบบใหม่", 401)
@@ -621,7 +631,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                     member = await run_in_threadpool(sessions.lookup, token)
                 except SessionRegistryUnavailable:
                     return auth_error(request, "ระบบเข้าสู่ระบบไม่พร้อมใช้งาน กรุณาลองอีกครั้ง", 503)
-                if not member:
+                if not member or await run_in_threadpool(deletion.is_pending, member[0]):
                     return auth_error(request, "กรุณาเข้าสู่ระบบใหม่", 401)
                 request.state.user_email, request.state.contact_email, name, picture = member
                 request.state.profile = {key: value for key, value in (("name", name), ("picture", picture)) if value}
@@ -644,6 +654,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                 return auth_error(request, "เซิร์ฟเวอร์ยังไม่ได้ติดตั้ง google-auth", 503)
             except Exception:
                 return auth_error(request, "Google ID token ไม่ถูกต้องหรือไม่มีสิทธิ์ใช้งาน", 401)
+            if await run_in_threadpool(deletion.is_pending, request.state.user_email):
+                return auth_error(request, "กรุณาเข้าสู่ระบบใหม่", 401)
         return await call_next(request)
 
     @app.get("/api/health")
@@ -702,6 +714,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         except ImportError as exc:
             log.error("google-auth dependency is missing")
             raise HTTPException(503, "เซิร์ฟเวอร์ยังไม่ได้ติดตั้ง google-auth") from exc
+        if deletion.is_pending(owner):
+            raise HTTPException(409, "บัญชีนี้อยู่ระหว่างการลบ กรุณารอสักครู่แล้วลองใหม่")
         session_token = sessions.create(owner, email, body.remember, request.cookies.get(COOKIE), **profile)
         response = JSONResponse({"email": email, "session_id": sessions.digest(session_token), **profile},
                                 headers={"Cache-Control": "no-store"})
@@ -723,6 +737,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             raise HTTPException(401, "Google ID token ไม่ถูกต้องหรือไม่มีสิทธิ์ใช้งาน") from exc
         except ImportError as exc:
             raise HTTPException(503, "เซิร์ฟเวอร์ยังไม่ได้ติดตั้ง google-auth") from exc
+        if deletion.is_pending(owner):
+            raise HTTPException(409, "บัญชีนี้อยู่ระหว่างการลบ กรุณารอสักครู่แล้วลองใหม่")
         token = sessions.create(owner, email, body.remember, None, native=True, **profile)
         return JSONResponse({"email": email, "token": token, **profile}, headers={"Cache-Control": "no-store"})
 
@@ -1040,22 +1056,13 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
 
     @app.delete("/api/account")
     def api_delete_account(request: Request):
-        if durable_sessions:
-            # D1 snapshots and SQLite/audio cleanup need a resumable, multi-store
-            # deletion workflow before account erasure can be reported as done.
-            raise HTTPException(503, "ระบบลบบัญชียังไม่พร้อมใช้งาน กรุณาลองใหม่ภายหลัง")
-        owner_email = request.state.user_email
-        sessions.revoke_owner(owner_email)
-        cancelled = app.state.queue.cancel_owner(owner_email)
-        for project in projects.list_projects(owner_email):
-            projects.delete_project(owner_email, project["id"])
-        owned_jobs = store.jobs(owner_email, limit=1_000_000)
-        for job in owned_jobs:
-            store.delete_job(job["id"], owner_email)
-        store.delete_owner_corrections(owner_email)
-        store.sweep_orphan_caches()
-        store.sweep_expired_audio(app.state.queue.active_uploads())
-        return {"ok": True, "deleted_jobs": len(owned_jobs), "cancelled_queue_jobs": cancelled}
+        # Resumable multi-store deletion; the session is revoked first, and any
+        # interrupted run is retried periodically in the background loop.
+        result = deletion.run(request.state.user_email)
+        if result["status"] != "deleted":
+            return JSONResponse({"ok": False, "status": "pending"}, status_code=202, headers={"Cache-Control": "no-store"})
+        return {"ok": True, "status": "deleted", "deleted_jobs": result["deleted_jobs"],
+                "cancelled_queue_jobs": result["cancelled_queue_jobs"]}
 
     @app.get("/api/audio/{sha}")
     def api_audio(sha: str, request: Request):

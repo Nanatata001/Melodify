@@ -238,7 +238,7 @@ export function useAsTruth(jobId: number, body: { events: PitchContourEvent[]; t
 
 export const deleteAccount = () =>
   authorizedFetch("/api/account", { method: "DELETE" }).then(
-    json<{ ok: boolean; deleted_jobs: number; cancelled_queue_jobs: number }>,
+    json<{ ok: boolean; status?: "deleted" | "pending"; deleted_jobs?: number; cancelled_queue_jobs?: number }>,
   );
 
 export const checkHealth = () =>

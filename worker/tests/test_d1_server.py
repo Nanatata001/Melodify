@@ -70,15 +70,17 @@ def test_d1_outage_is_generic_503_and_does_not_log_credentials(tmp_path, monkeyp
     assert 'sensitive-credential' not in caplog.text and cookie not in caplog.text
 
 
-def test_account_deletion_fails_closed_until_all_storage_is_supported(tmp_path, monkeypatch):
+def test_account_deletion_revokes_sessions_and_frees_identity(tmp_path, monkeypatch):
     db = MemoryD1()
+    db.db.executescript('CREATE TABLE private_project_snapshots (owner TEXT); CREATE TABLE private_project_rate_limits (owner TEXT);')
     client = TestClient(make_app(tmp_path / 'one', monkeypatch, db), base_url='https://api.example.test')
     login = client.post('/api/auth/native/session', json={'credential': 'test', 'remember': True})
     token = login.json()['token']
     headers = {'Authorization': f'Bearer {token}'}
-    assert client.delete('/api/account', headers=headers).status_code == 503
+    assert client.delete('/api/account', headers=headers).status_code == 200
     fresh = TestClient(make_app(tmp_path / 'two', monkeypatch, db), base_url='https://api.example.test')
-    assert fresh.get('/api/auth/me', headers=headers).status_code == 200
+    assert fresh.get('/api/auth/me', headers=headers).status_code == 401
+    assert db.db.execute('select count(*) from auth_members').fetchone()[0] == 0
 
 
 def test_slow_registry_lookup_does_not_block_health_request(tmp_path, monkeypatch):

@@ -131,3 +131,16 @@ class D1Sessions(WebSessions):
             ("UPDATE auth_members SET disabled=1 WHERE owner=?", (owner,)),
             ("DELETE FROM auth_active_sessions WHERE owner=?", (owner,)),
         ])
+
+    def delete_owner_storage(self, owner: str) -> None:
+        """Remove the owner's D1 project snapshots and rate-limit rows (idempotent)."""
+        self._client.batch([
+            ("DELETE FROM private_project_snapshots WHERE owner=?", (owner,)),
+            ("DELETE FROM private_project_rate_limits WHERE owner=?", (owner,)),
+        ])
+
+    def delete_identity(self, owner: str) -> None:
+        self._client.batch([
+            ("DELETE FROM auth_active_sessions WHERE owner=?", (owner,)),
+            ("DELETE FROM auth_members WHERE owner=?", (owner,)),
+        ])

@@ -453,3 +453,18 @@ class CommunityStore:
             "author_name": (db.execute("SELECT display_name FROM community_profiles WHERE owner=?", (row["author"],)).fetchone() or {"display_name": "ผู้ใช้ชุมชน"})["display_name"],
             "author_rank": self._rank(db, row["author"]),
         }
+
+    def delete_owner(self, owner: str) -> dict[str, int]:
+        """Erase an owner's publications, profile, likes and suggestions (idempotent).
+
+        Reviewer/editor attribution on other people's content is anonymised.
+        """
+        owner = self._owner(owner)
+        with self._connect() as db:
+            publications = db.execute("DELETE FROM community_publications WHERE owner=?", (owner,)).rowcount
+            db.execute("DELETE FROM community_likes WHERE actor=?", (owner,))
+            suggestions = db.execute("DELETE FROM community_suggestions WHERE author=?", (owner,)).rowcount
+            db.execute("UPDATE community_suggestions SET reviewer='deleted' WHERE reviewer=?", (owner,))
+            db.execute("UPDATE community_versions SET editor='deleted' WHERE editor=?", (owner,))
+            profiles = db.execute("DELETE FROM community_profiles WHERE owner=?", (owner,)).rowcount
+            return {"publications": publications, "suggestions": suggestions, "profiles": profiles}
