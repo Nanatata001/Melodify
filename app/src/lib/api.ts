@@ -23,6 +23,10 @@ export type PitchContourEvent = {
   legato_marker: LegatoMarker;
   legato_confidence?: number | null;
   legato_source?: 'ai' | 'user' | null;
+  /** Which player/instrument line (e.g. two guitars); parts are fingered independently. */
+  part?: number | null;
+  /** 'pair': one of two strings plucked together an octave apart (phin lai). */
+  voice_role?: 'pair' | null;
 };
 
 export type TranscriptionResult = {

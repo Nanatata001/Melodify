@@ -98,6 +98,8 @@ export function convertResult(res: TranscriptionResult, instrument: Instrument, 
       if (guess) note.vibUnsure = true;
     }
     if (m) note.tagBy = byUser ? 'user' : 'ai';
+    if (e.part != null) note.part = e.part;
+    if (e.voice_role) note.voiceRole = e.voice_role;
     return note;
   });
   // one Viterbi pass over the phrase: few hand moves, h/p stay on one string

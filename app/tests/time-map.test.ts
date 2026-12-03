@@ -23,3 +23,12 @@ test('repeated notes light up at their real onset and stop at their real end', (
   expect(headMsAt(map, 510)).toBe(510);
   expect(msToBeat(map, 510)).toBe(1);
 });
+
+test('a lead-in does not highlight a note before its recorded onset', () => {
+  const map = buildTimeMap([note(1, 0, 2500, 2900), note(2, 1, 3100, 3500)], 120, 4);
+  expect(noteAtMs(map, 0)).toBeUndefined();
+  expect(noteAtMs(map, 2499)).toBeUndefined();
+  expect(noteAtMs(map, 2500)?.id).toBe(1);
+  expect(noteAtMs(map, 2900)).toBeUndefined();
+  expect(noteAtMs(map, 3100)?.id).toBe(2);
+});

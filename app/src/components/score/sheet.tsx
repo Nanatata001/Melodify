@@ -19,6 +19,7 @@ import { Icon } from '@/components/ui/icon';
 import { T } from '@/components/ui/text';
 import { fretLabel, openStrings, needsCheck, noteName, oct, outOfScale, sylOf, TAG_TH, type Note } from '@/lib/music';
 import { useHead, type HeadStore, type Loop } from '@/lib/player';
+import { SIMULTANEOUS_MS } from '@/lib/strings';
 import { useStore } from '@/state/store';
 import { C, F, R, S, TOUCH } from '@/theme/tokens';
 
@@ -93,12 +94,18 @@ function buildCells(notes: Note[], bars: number): Cell[][] {
   return out;
 }
 
-/** Notes with the same displayed onset can share a tab column if each has its own string. */
-function noteColumns(notes: Note[], tabOnly: boolean): Note[][] {
+/** Same onset as the column's first note: within SIMULTANEOUS_MS (web tabsheet.ts), or the same beat for notes without real times. */
+export function sameOnset(note: Note, first: Note): boolean {
+  if (note.startMs !== undefined && first.startMs !== undefined) return note.startMs - first.startMs <= SIMULTANEOUS_MS;
+  return note.beat === first.beat;
+}
+
+/** Notes plucked together share a tab column if each has its own string (stacked on their string lines). */
+export function noteColumns(notes: Note[], tabOnly: boolean): Note[][] {
   const columns: Note[][] = [];
   for (const note of notes) {
     const last = columns.at(-1);
-    if (tabOnly && last && note.s > 0 && note.beat === last[0].beat &&
+    if (tabOnly && last && note.s > 0 && sameOnset(note, last[0]) &&
       last.every((other) => other.s > 0 && other.s !== note.s)) {
       last.push(note);
     } else columns.push([note]);
