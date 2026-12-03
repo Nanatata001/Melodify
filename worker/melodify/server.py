@@ -92,7 +92,7 @@ class _RateLimiter:
     def __init__(self, limit: int, window_s: float = 60.0):
         self.limit = limit
         self.window_s = window_s
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._hits: dict[str, deque[float]] = {}
 
     def check_and_record(self, key: str) -> bool:
@@ -120,7 +120,7 @@ class Store:
         for sub in ("uploads", "cache", "wav"):
             (data / sub).mkdir(parents=True, exist_ok=True)
         self.db_path = data / "jobs.sqlite"
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._active_uploads: set[tuple[str, str]] = set()
         self._hmac_key = self._load_hmac_key(data, hmac_secret)
         with self._db() as db:
@@ -384,17 +384,18 @@ class Store:
         return removed
 
     def sweep_orphan_caches(self) -> int:
-        with self._db() as db:
-            referenced = {row[0] for row in db.execute("select distinct cache_key from jobs")}
-        removed = 0
-        for cache in (self.data / "cache").glob("*.json"):
-            if cache.stem not in referenced:
-                try:
-                    cache.unlink()
-                    removed += 1
-                except OSError:
-                    log.warning("could not remove unreferenced cache %s", cache)
-        return removed
+        with self._lock:
+            with self._db() as db:
+                referenced = {row[0] for row in db.execute("select distinct cache_key from jobs")}
+            removed = 0
+            for cache in (self.data / "cache").glob("*.json"):
+                if cache.stem not in referenced:
+                    try:
+                        cache.unlink()
+                        removed += 1
+                    except OSError:
+                        log.warning("could not remove unreferenced cache %s", cache)
+            return removed
 
     def set_edited(self, job_id: int, edited: dict) -> None:
         with self._lock, self._db() as db:
@@ -822,13 +823,15 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                 raise RuntimeError("งานถูกยกเลิกตามคำขอลบบัญชี")
             temp_cache = cache_file.with_name(f"{cache_file.stem}.{uuid.uuid4().hex}.tmp")
             temp_cache.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
-            temp_cache.replace(cache_file)
-        job_id = store.add_job(filename=p["filename"], sha=p["sha"], ext=p["ext"], start_s=p["start"], end_s=p["end"],
-                               instrument=p["instrument"], lai=p["lai"], tuning=p["tuning"], cache_key=p["cache_key"],
-                               owner_email=job.owner, keep_audio_days=cfg.keep_audio_days,
-                               consent_audio=p["consent_audio"], consent_store_audio=p["consent_store_audio"],
-                               consent_version=p["consent_version"], consent_at=p["consent_at"],
-                               cancelled=lambda: job.cancel_requested)
+        with store._lock:
+            if not cached:
+                temp_cache.replace(cache_file)
+            job_id = store.add_job(filename=p["filename"], sha=p["sha"], ext=p["ext"], start_s=p["start"], end_s=p["end"],
+                                   instrument=p["instrument"], lai=p["lai"], tuning=p["tuning"], cache_key=p["cache_key"],
+                                   owner_email=job.owner, keep_audio_days=cfg.keep_audio_days,
+                                   consent_audio=p["consent_audio"], consent_store_audio=p["consent_store_audio"],
+                                   consent_version=p["consent_version"], consent_at=p["consent_at"],
+                                   cancelled=lambda: job.cancel_requested)
         store.sweep_expired_audio(app.state.queue.active_uploads(exclude_job_id=job.id))
         response = {"job_id": job_id, "sha": p["sha"], "cached": cached, "result": result_for_lai(result, p["lai"])}
         if result.get("alternate_phin_result"):
@@ -936,10 +939,12 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                     result = await run_in_threadpool(work)
                 except subprocess.CalledProcessError as e:
                     raise HTTPException(422, "อ่านไฟล์เสียงนี้ไม่ได้ ลองเลือกไฟล์เสียงอื่นหรือแปลงเป็น WAV แล้วลองใหม่") from e
-                cache_file.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
-            job_id = store.add_job(filename=name, sha=sha, ext=ext, start_s=start, end_s=end, instrument=instrument,
-                                   lai=lai, tuning=tuning, cache_key=cache_key, owner_email=owner_email,
-                                   keep_audio_days=cfg.keep_audio_days, **consent)
+            with store._lock:
+                if not cached:
+                    cache_file.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+                job_id = store.add_job(filename=name, sha=sha, ext=ext, start_s=start, end_s=end, instrument=instrument,
+                                       lai=lai, tuning=tuning, cache_key=cache_key, owner_email=owner_email,
+                                       keep_audio_days=cfg.keep_audio_days, **consent)
             return {"job_id": job_id, "sha": sha, "cached": cached, "result": result}
         finally:
             store.unmark_upload_active(sha, ext)
