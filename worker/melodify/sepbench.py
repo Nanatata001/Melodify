@@ -126,7 +126,10 @@ def main(argv: list[str] | None = None) -> int:
     run_cache = tempfile.TemporaryDirectory(prefix="melodify-sepbench-")
     cache = Path(run_cache.name)
     rows = []
-    import torch
+    try:
+        import torch
+    except ImportError:
+        torch = None
 
     for cond_idx, cond in enumerate(conds):
         for method_idx, method in enumerate(methods):
@@ -136,14 +139,14 @@ def main(argv: list[str] | None = None) -> int:
             for clip, cdir in clips:
                 audio = next(cdir.glob(Path(clip.audio_name).stem + ".*"))
                 mix = audio if cond == "solo" else make_mix(eval_dir, audio, cond, stems)
-                if torch.cuda.is_available():
+                if torch is not None and torch.cuda.is_available():
                     torch.cuda.reset_peak_memory_stats()
                 t0 = time.perf_counter()
                 wav = S.isolate(mix, method_cache, method, device=args.device)
                 secs += time.perf_counter() - t0
                 if method != "none":
                     devices.add((S.last_run_info() or {}).get("device", "unknown"))
-                    if torch.cuda.is_available():
+                    if torch is not None and torch.cuda.is_available():
                         peak_vram = max(peak_vram, torch.cuda.max_memory_allocated())
                 audio_s += sf.info(mix).duration
                 res = transcribe(wav, "phin", clip.meta.get("lai"), clip.meta.get("tuning"), PipelineConfig())
