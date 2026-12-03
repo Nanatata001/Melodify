@@ -12,6 +12,7 @@ import { mapSheet, type Sheet } from "./notemapper/mapper";
 import { mod12 } from "./notemapper/pitch";
 import { openStrings } from "./notemapper/positions";
 import { PROFILES } from "./notemapper/profile";
+import { partVisible, splitVoices, type VoiceView } from "./notemapper/voices";
 import { isLegatoUnsure, isUnsure, markPlaying, needsReview, noteFlag, type PosMode } from "./sheetview";
 import { renderTabSheet, setScorePlayhead } from "./tabsheet";
 import { clampLatency, defaultLatencyMs, lastOnsetAt, LATENCY_STEP_MS, soundingIndex, soundingTimeMs } from "./timing";
@@ -806,12 +807,38 @@ posSel.value = recall("view") === "none" ? "none" : "doc";
 const posMode = () => (posSel.value === "doc" ? "tab" : posSel.value) as PosMode;
 let lastSelected: number | null = null;
 
+// Two-guitar high/low split: off by default, guitar only, view-only (nothing is saved to the server).
+const voiceSplit = $<HTMLInputElement>("voiceSplit");
+const voiceView = $<HTMLSelectElement>("voiceView");
+function syncVoiceControls() {
+  const guitar = instrumentSel.value === "guitar";
+  $("voiceGroup").hidden = !guitar;
+  voiceView.hidden = !(guitar && voiceSplit.checked);
+}
+voiceSplit.onchange = () => { syncVoiceControls(); rerender(); };
+voiceView.onchange = () => rerender();
+instrumentSel.addEventListener("change", syncVoiceControls);
+syncVoiceControls();
+
+/** Hide notes of the other voice from bars/lines while keeping note indexes stable for editing. */
+function hideOtherVoice(sheet: Sheet, parts: (number | null | undefined)[], view: VoiceView): Sheet {
+  if (view === "both") return sheet;
+  const keep = (i: number) => partVisible(parts[i], view);
+  return {
+    ...sheet,
+    bars: sheet.bars && sheet.bars.map((b) => ({ ...b, cells: b.cells.map((c) => ({ ...c, notes: c.notes.filter(keep) })) })),
+    lines: sheet.lines && sheet.lines.map((l) => l.filter(keep)).filter((l) => l.length),
+  };
+}
+
 function rerender() {
   if (!state.result) return;
   const p = PROFILES[instrumentSel.value];
   const bpm = Number($<HTMLInputElement>("bpm").value) || null;
   const auto = p.lai[laiSel.value]?.do == null;
-  state.sheet = mapSheet(editor.events, {
+  const voiced = p.id === "guitar" && voiceSplit.checked;
+  const mapped = voiced ? splitVoices(editor.events) : editor.events;
+  const mappedSheet = mapSheet(mapped, {
     profile: p,
     lai: laiSel.value,
     tuning: tuningSel.value,
@@ -819,6 +846,12 @@ function rerender() {
     doPc: auto && state.result.detected_root_midi != null ? mod12(state.result.detected_root_midi) : undefined,
     bpm: $<HTMLInputElement>("free").checked ? null : bpm,
   });
+  const view = voiced ? (voiceView.value as VoiceView) : "both";
+  state.sheet = hideOtherVoice(
+    mappedSheet,
+    [...mapped].sort((x, y) => x.start_ms - y.start_ms || x.midi_pitch - y.midi_pitch).map((e) => e.part),
+    view,
+  );
   const sheet = state.sheet;
   renderScore(sheet, p);
   const segMs = (state.segEnd - state.segStart) * 1000;

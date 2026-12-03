@@ -11,6 +11,31 @@ import type { InstrumentProfile } from "./profile";
 /** Cost of an h/p pair changing strings: far above any fret-distance saving, so the same string wins when playable. */
 export const LEGATO_STRING_PENALTY = 20;
 
+/**
+ * Left-hand cost model. Guitar keeps the original costs (its chords are refit by fitGuitarChords);
+ * phin uses the stricter model below. Mirrored in app/src/lib/strings.ts: change both together.
+ */
+export interface HandModel {
+  legatoPenalty: number; // h/p note on another string than the note before it
+  maxSpan: number; // fretted notes of one onset group must span at most this many frets (open strings excluded)
+  scaledMove: boolean; // fret-distance move cost shrinks higher on the neck: x 1/(1 + meanFret/12)
+  highFretFrom: number; // frets above this cost extra
+  highFretCost: number; // per fret above highFretFrom
+}
+export const BASE_HAND: HandModel = { legatoPenalty: LEGATO_STRING_PENALTY, maxSpan: Infinity, scaledMove: false, highFretFrom: Infinity, highFretCost: 0 };
+/** Legato penalty large enough to act as a hard constraint; when no same-string option exists every path pays it equally. */
+export const PHIN_HAND: HandModel = { legatoPenalty: 1000, maxSpan: 4, scaledMove: true, highFretFrom: 7, highFretCost: 0.3 };
+const handModelFor = (profile: InstrumentProfile): HandModel => (profile.id === "phin" ? PHIN_HAND : BASE_HAND);
+
+/** Cost of moving the hand from position a to position b (b carries the legato tag). */
+export function moveCost(a: Pos, b: Pos, tag: LegatoMarker, hand: HandModel): number {
+  let c = 0;
+  if (a.string !== b.string) c += 0.6;
+  if (a.fret > 0 && b.fret > 0) c += Math.abs(a.fret - b.fret) * 0.3 * (hand.scaledMove ? 1 / (1 + (a.fret + b.fret) / 24) : 1);
+  if ((tag === "h" || tag === "p") && a.string !== b.string) c += hand.legatoPenalty; // legato needs the same string
+  return c;
+}
+
 export const SOLFEGE = ["ด", "ด#", "ร", "ร#", "ม", "ฟ", "ฟ#", "ซ", "ซ#", "ล", "ล#", "ท"];
 
 export interface MapOptions {
@@ -124,6 +149,7 @@ interface GroupState {
   pos: (Pos | null)[]; // aligned with the group's members
   rep: Pos; // position of the representative (highest-pitch placed) member
   emit: number;
+  span: number; // fretted span (open strings excluded)
 }
 
 /** Consecutive notes starting within SIMULTANEOUS_MS of the group's first note (single notes when not grouped/untimed). */
@@ -173,14 +199,8 @@ function assignStringsCore(notes: StringInput[], profile: InstrumentProfile, tun
     const forced = ps.filter((p) => p.string === stringHint);
     return forced.length ? forced : ps;
   });
-  const emit = (p: Pos) => p.fret * 0.08 + (melody.has(p.string) ? 0 : 1.0);
-  const move = (a: Pos, b: Pos, tag: LegatoMarker) => {
-    let c = 0;
-    if (a.string !== b.string) c += 0.6;
-    if (a.fret > 0 && b.fret > 0) c += Math.abs(a.fret - b.fret) * 0.3;
-    if ((tag === "h" || tag === "p") && a.string !== b.string) c += LEGATO_STRING_PENALTY; // legato needs the same string
-    return c;
-  };
+  const hand = handModelFor(profile);
+  const emit = (p: Pos) => p.fret * 0.08 + (melody.has(p.string) ? 0 : 1.0) + Math.max(0, p.fret - hand.highFretFrom) * hand.highFretCost;
 
   // Guitar chords are refit afterwards by fitGuitarChords, so guitar notes stay single-note groups here.
   const groups = onsetGroups(notes, profile.id !== "guitar");
@@ -210,18 +230,23 @@ function assignStringsCore(notes: StringInput[], profile: InstrumentProfile, tun
     };
     visit(0, 0, [], 0);
     const fewest = Math.min(...found.map((f) => f.skipped));
-    return found
-      .filter((f) => f.skipped === fewest)
+    const spanOf = (pos: (Pos | null)[]) => {
+      const frets = pos.filter((p): p is Pos => p !== null && p.fret > 0).map((p) => p.fret);
+      return frets.length > 1 ? Math.max(...frets) - Math.min(...frets) : 0;
+    };
+    const fewestSkipped = found.filter((f) => f.skipped === fewest);
+    // Hard hand-span limit; when every fingering exceeds it (no reachable shape) keep them all.
+    const reachable = fewestSkipped.filter((f) => spanOf(f.pos) <= hand.maxSpan);
+    return (reachable.length ? reachable : fewestSkipped)
       .map(({ pos, skipped }) => {
         let repAt = -1;
         pos.forEach((p, k) => {
           if (p && (repAt < 0 || notes[mem[k]].midi > notes[mem[repAt]].midi)) repAt = k;
         });
         const placed = pos.filter((p): p is Pos => p !== null);
-        const frets = placed.filter((p) => p.fret > 0).map((p) => p.fret);
-        const span = frets.length > 1 ? Math.max(...frets) - Math.min(...frets) : 0;
+        const span = spanOf(pos);
         const e = placed.reduce((s, p) => s + emit(p), 0) + span * GROUP_SPAN_COST + skipped * SKIP_COST;
-        return { pos, rep: pos[repAt] as Pos, emit: e };
+        return { pos, rep: pos[repAt] as Pos, emit: e, span };
       })
       .filter((s) => s.rep);
   };
@@ -243,7 +268,7 @@ function assignStringsCore(notes: StringInput[], profile: InstrumentProfile, tun
         best = Infinity;
         const tag = tagOf(members[gi]);
         prev.forEach((q, j) => {
-          const c = prevCost[j] + move(q.rep, s.rep, tag);
+          const c = prevCost[j] + moveCost(q.rep, s.rep, tag, hand);
           if (c < best) {
             best = c;
             bestJ = j;

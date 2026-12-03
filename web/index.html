@@ -281,6 +281,14 @@
             <option value="doc">โน้ตไทย + แท็บ</option>
             <option value="none">โน้ตไทยอย่างเดียว</option>
           </select>
+          <span class="group" id="voiceGroup" hidden>
+            <label><input id="voiceSplit" type="checkbox" /> แนวสูง/แนวต่ำ</label>
+            <select id="voiceView" aria-label="แนวที่แสดง" hidden>
+              <option value="both">ทั้งสองแนว</option>
+              <option value="high">แนวสูง (H)</option>
+              <option value="low">แนวต่ำ (L)</option>
+            </select>
+          </span>
         </div>
         <p id="meta" class="muted small"></p>
         <button class="ghost iconbtn" type="button" popovertarget="adjustPop" popovertargetaction="hide"><svg class="i"><use href="#i-x" /></svg><span class="label">ปิด</span></button>
