@@ -29,8 +29,9 @@ from pathlib import Path
 
 import numpy as np
 
-from .legato import energy_envelope, find_octave_partner, highpass, is_trill, note_gate, reattack_frames
+from .legato import band_energy, energy_envelope, find_octave_partner, hfc_hit, highpass, is_trill, note_gate, reattack_frames
 from .events import PhinLai, PitchContourEvent, TranscriptionResult
+from .speech import mask_speech, normalize_loudness, speech_intervals
 from .profiles import resolve
 
 log = logging.getLogger(__name__)
@@ -80,6 +81,10 @@ class PipelineConfig:
     legato_gap_ms: float = 40.0
     model_onset_thresh: float = 0.3
     legato_envelope: bool = True  # also require no RMS re-attack; flux/envelope disagreement -> conf 0.35
+    legato_hfc: bool = False  # experimental extra 2–8 kHz re-attack cue
+    legato_hfc_db: float = 3.0
+    legato_model: bool = False  # experimental synthetic-trained model; requires explicit local artifact
+    legato_model_path: str = ""
     reattack_db: float = 2.0  # re-attack: mean energy 30 ms after t exceeds the 30 ms before by this many dB
     legato_max_step_same_string: int = 5  # semitones; the general limit stays 4 when no single string fits
     protect_trills: bool = True  # do not merge 2-pitch alternation (1-2 semitones) of notes >= trill_min_note_ms
@@ -96,10 +101,24 @@ class PipelineConfig:
     note_gate: bool = False  # drop notes with amp < note_gate_amp AND shorter than note_gate_min_ms
     note_gate_amp: float = 0.35
     note_gate_min_ms: int = 80
+    # W2-2 noise robustness pre-processing (both off by default; no denoiser, no HPSS)
+    normalize_audio: bool = False  # scale decoded audio to normalize_rms_db, capped so the peak stays <= normalize_peak_db
+    normalize_rms_db: float = -20.0
+    normalize_peak_db: float = -1.0
+    speech_mask: bool = False  # Silero VAD (melodify/speech.py): damp notes under speech, drop short ones
+    speech_amp_scale: float = 0.6
+    speech_min_ms: float = 120.0
     # phin octave double-stops (melody_line keeps an octave partner, voice_role "pair")
     octave_pairs: bool = False
     pair_min_amp_ratio: float = 0.6
     pair_min_frame: float = 0.3
+    # W2-4: octave-pair harmonic check (legato.harmonic_check); only used with octave_pairs
+    pair_harmonic_check: bool = True
+    pair_salience_ms: float = 70.0  # salience = mean posteriorgram over this much of the attack
+    pair_low_salience_ratio: float = 0.5  # salience(low) >= this x salience(high), else sub-harmonic ghost
+    pair_high_salience_ratio: float = 0.5  # high partner: salience(high) >= this x salience(low), else 2nd harmonic
+    pair_min_onset: float = 0.5  # high partner needs its own model onset activation of at least this
+    pair_max_onset_ms: float = 30.0  # partner must start within this of the melody note
     # performance
     gpu: bool = False
 
@@ -286,7 +305,8 @@ def _attach_pairs(chosen: list[Note], groups: list[list[Note]], cfg: PipelineCon
     result: list[Note] = []
     for i, (n, group) in enumerate(zip(chosen, groups)):
         result.append(n)
-        m = find_octave_partner(n, group, cfg, frames, prof, lambda x: _model_onset_strength(x, onset_gram))
+        strength = None if onset_gram is None else (lambda x: _model_onset_strength(x, onset_gram))
+        m = find_octave_partner(n, group, cfg, frames, prof, strength)
         if m is None:
             continue
         m.start = n.start  # struck together
@@ -511,7 +531,8 @@ def _step_allowed(a: Note, b: Note, cfg: PipelineConfig, strings: list[int] | No
 
 def tag_legato(notes: list[Note], onsets: np.ndarray, cfg: PipelineConfig, onset_gram: np.ndarray | None = None,
                strings: list[int] | None = None, max_fret: int | None = None,
-               reattack: np.ndarray | None = None) -> list[Note]:
+               reattack: np.ndarray | None = None, hfc: np.ndarray | None = None,
+               times: np.ndarray | None = None, sr: int = 22050) -> list[Note]:
     """(h)/(p) when neither high-band flux nor the model's onset head saw a clear pluck,
     recording AI confidence (including low-confidence candidates on borderline model onsets).
     With `strings` (open-string MIDIs) and `max_fret`, pairs no single string can play are
@@ -529,6 +550,8 @@ def tag_legato(notes: list[Note], onsets: np.ndarray, cfg: PipelineConfig, onset
             continue
         if b.start - a.end > gap:
             continue
+        if cfg.legato_hfc and hfc is not None and times is not None and hfc_hit(hfc, times, b.start, sr, cfg.legato_hfc_db, win / 2):
+            continue
         flux_hit = _plucked(b.start, onsets, win)
         env_hit = use_env and _plucked(b.start, reattack, win / 2)
         if flux_hit and (env_hit or not use_env):
@@ -545,6 +568,58 @@ def tag_legato(notes: list[Note], onsets: np.ndarray, cfg: PipelineConfig, onset
         elif onset_gram is not None and abs(b.pitch - a.pitch) <= 3 and onset_val < cfg.model_onset_thresh * 1.4:
             b.tag, b.legato_conf = direction, 0.35
     return notes
+
+
+def _tag_legato_model(notes, cfg, strings, max_fret, y, sr, times, model, hfc=None,
+                      onsets=None, reattack=None, onset_gram=None):
+    """Classify eligible pairs, preserving strong pluck evidence and review confidence."""
+    from .legato_model import features, predict
+
+    melodic = [n for n in notes if not n.pair]
+    for a, b in zip(melodic, melodic[1:]):
+        if b.tag not in (None, "h", "p") or b.pitch == a.pitch or a.paired or b.paired:
+            continue
+        if not _step_allowed(a, b, cfg, strings, max_fret) or b.start - a.end > cfg.legato_gap_ms / 1000 * FPS:
+            continue
+        if min(a.start, a.end, b.start) < 0 or max(a.start, a.end, b.start) >= len(times):
+            continue
+        win = cfg.legato_window_ms / 1000 * FPS
+        flux_hit = onsets is not None and _plucked(b.start, onsets, win)
+        env_hit = cfg.legato_envelope and reattack is not None and _plucked(b.start, reattack, win / 2)
+        strong_head = onset_gram is not None and _model_onset_strength(b, onset_gram) >= cfg.model_onset_thresh * 1.4
+        if (flux_hit and (env_hit or not cfg.legato_envelope or reattack is None)) or strong_head:
+            b.tag, b.legato_conf = None, None
+            continue
+        if cfg.legato_hfc and hfc is not None and hfc_hit(hfc, times, b.start, sr, cfg.legato_hfc_db,
+                                                        cfg.legato_window_ms / 1000 * FPS / 2):
+            b.tag, b.legato_conf = None, None
+            continue
+        x = features(y, sr, float(times[b.start]), a.pitch, b.pitch,
+                     float(times[b.start] - times[a.start]), float(times[a.end] - times[a.start]),
+                     a.amp, b.amp)
+        probability = predict(model, x)
+        b.tag = ("h" if b.pitch > a.pitch else "p") if probability >= 0.5 else None
+        # Synthetic model scores are not calibrated against real recordings.
+        b.legato_conf = 0.35 if b.tag else None
+    return notes
+
+
+def _load_legato_classifier(cfg):
+    """Return an explicit, valid experimental model, otherwise keep the rules."""
+    if not cfg.legato or not cfg.legato_model:
+        return None
+    import json
+    from .legato_model import validate_model
+
+    try:
+        if not cfg.legato_model_path:
+            raise ValueError("legato_model_path is empty")
+        model = json.loads(Path(cfg.legato_model_path).read_text(encoding="utf-8"))
+        validate_model(model)
+        return model
+    except (OSError, ValueError, KeyError, TypeError, IndexError, OverflowError, AttributeError) as exc:
+        log.warning("legato_model unavailable (%s); using rule-based detection", exc)
+        return None
 
 
 MAJOR = (0, 2, 4, 5, 7, 9, 11)
@@ -643,10 +718,17 @@ def transcribe(wav: Path, instrument: str = "phin", lai: str | None = None, tuni
 
     y, sr = librosa.load(str(wav), sr=22050, mono=True)
     lap("load")
+    speech = None  # W2-2: speech intervals (s), None = mask off or VAD unavailable
+    if cfg.speech_mask:
+        speech = speech_intervals(y, sr)
+        lap("vad")
     if cfg.highpass_hz > 0:
         y = highpass(y, sr, cfg.highpass_hz)
+    if cfg.normalize_audio:
+        y = normalize_loudness(y, cfg.normalize_rms_db, cfg.normalize_peak_db)
+    if cfg.highpass_hz > 0 or cfg.normalize_audio:
         with tempfile.TemporaryDirectory() as d:
-            p = Path(d) / "highpassed.wav"
+            p = Path(d) / "preprocessed.wav"
             sf.write(p, y, sr)
             out = run_model(p, cfg.gpu)
     else:
@@ -671,6 +753,8 @@ def transcribe(wav: Path, instrument: str = "phin", lai: str | None = None, tuni
     lap("notes")
     detected = detect_phin_lai(raw_notes) if cfg.check_phin_lai and instrument == "phin" else None
     times = frame_times(out["contour"].shape[0]) / stretch  # back to original time
+    if speech:
+        raw_notes = mask_speech(raw_notes, speech, times, cfg.speech_amp_scale, cfg.speech_min_ms)
     onsets = np.array([])
     env = peaks = None
     if cfg.vibrato or cfg.legato or cfg.onset_refine:
@@ -681,6 +765,8 @@ def transcribe(wav: Path, instrument: str = "phin", lai: str | None = None, tuni
     reattack = None
     if cfg.legato and cfg.legato_envelope:
         reattack = reattack_frames(energy_envelope(y, sr), times, sr, cfg.reattack_db)
+    hfc = band_energy(y, sr) if cfg.legato and cfg.legato_hfc else None
+    legato_classifier = _load_legato_classifier(cfg)
     attacks = attack_times(env, peaks, sr, cfg.onset_refine_lag_ms / 1000) if cfg.onset_refine and env is not None else None
     lap("onset_analysis")
     bpm = estimate_bpm(y, sr)
@@ -704,7 +790,10 @@ def transcribe(wav: Path, instrument: str = "phin", lai: str | None = None, tuni
             notes = merge_vibrato(notes, onsets, cfg)
         if cfg.legato:
             strings = prof["strings"] if cfg.legato_same_string else None
-            notes = tag_legato(notes, onsets, cfg, out["onset"], strings, prof["max_fret"], reattack)
+            notes = tag_legato(notes, onsets, cfg, out["onset"], strings, prof["max_fret"], reattack, hfc, times, sr)
+            if legato_classifier is not None:
+                notes = _tag_legato_model(notes, cfg, strings, prof["max_fret"], y, sr, times,
+                                          legato_classifier, hfc, onsets, reattack, out["onset"])
         lap("tags")
         last = len(times) - 1
         starts = [float(times[n.start]) for n in notes]

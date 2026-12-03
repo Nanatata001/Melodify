@@ -251,14 +251,38 @@ def test_octave_pairs_off_matches_plain_melody_line():
 
 def test_octave_pairs_on_keeps_both_voices():
     cfg = PipelineConfig(octave_pairs=True)
-    out = melody_line(_pair_notes(), PHIN["scale_pcs"], cfg, _frames(p76=0.8), PHIN)
+    act, onset = _frames(p64=0.8, p76=0.8), _frames(p76=0.7)  # both sound; 76 has its own pluck
+    out = melody_line(_pair_notes(), PHIN["scale_pcs"], cfg, act, PHIN, onset)
     assert [(n.pitch, n.pair) for n in out] == [(64, False), (76, True), (67, False)]
     assert out[1].start == out[0].start and out[1].end <= 20 and out[0].paired
-    lonely = melody_line(_pair_notes(), PHIN["scale_pcs"], cfg, _frames(p76=0.1), PHIN)  # no activation
-    assert [n.pitch for n in lonely] == [64, 67]
+    lonely = melody_line(_pair_notes(), PHIN["scale_pcs"], cfg, _frames(p64=0.8, p76=0.1), PHIN, onset)
+    assert [n.pitch for n in lonely] == [64, 67]  # no activation
     quiet = _pair_notes()
     quiet[1].amp = 0.4  # < 0.6 x 0.9
-    assert [n.pitch for n in melody_line(quiet, PHIN["scale_pcs"], cfg, _frames(p76=0.8), PHIN)] == [64, 67]
+    assert [n.pitch for n in melody_line(quiet, PHIN["scale_pcs"], cfg, act, PHIN, onset)] == [64, 67]
+    loose = PipelineConfig(octave_pairs=True, pair_harmonic_check=False)  # Wave 1 behaviour
+    assert len(melody_line(_pair_notes(), PHIN["scale_pcs"], loose, _frames(p76=0.8), PHIN)) == 3
+
+
+def test_octave_pair_harmonic_check():
+    cfg = PipelineConfig(octave_pairs=True)
+
+    def run(act: np.ndarray, onset: np.ndarray | None, notes: list[Note] | None = None) -> list[int]:
+        return [n.pitch for n in melody_line(notes or _pair_notes(), PHIN["scale_pcs"], cfg, act, PHIN, onset)]
+
+    # high partner with no pluck of its own = the low note's 2nd harmonic
+    assert run(_frames(p64=0.8, p76=0.8), _frames()) == [64, 67]
+    # high partner far weaker than the low note = 2nd harmonic (0.35 < 0.5 x 0.9)
+    assert run(_frames(p64=0.9, p76=0.35), _frames(p76=0.7)) == [64, 67]
+    # without an onset posteriorgram only the salience tests apply
+    assert run(_frames(p64=0.8, p76=0.8), None) == [64, 76, 67]
+    # low partner much weaker than the melody note = sub-harmonic ghost (0.35 < 0.5 x 0.9)
+    low = [Note(0, 10, 69, 0.9), Note(1, 10, 57, 0.6), Note(20, 30, 67, 0.8)]
+    assert run(_frames(p69=0.9, p57=0.35), _frames(), low) == [69, 67]
+    assert run(_frames(p69=0.9, p57=0.7), _frames(), low) == [69, 57, 67]  # low partner needs no onset
+    # partner starting 3 frames (35 ms) after the melody note is not struck together
+    late = [Note(0, 10, 69, 0.9), Note(3, 10, 57, 0.7), Note(20, 30, 67, 0.8)]
+    assert run(_frames(p69=0.9, p57=0.7), _frames(), late) == [69, 67]
 
 
 def test_octave_pair_on_drone_pitch_needs_model_onset():
@@ -267,9 +291,10 @@ def test_octave_pair_on_drone_pitch_needs_model_onset():
     def notes() -> list[Note]:
         return [Note(0, 10, 64, 0.9), Note(0, 10, 52, 0.8)]
 
-    assert len(melody_line(notes(), PHIN["scale_pcs"], cfg, _frames(p52=0.9), PHIN)) == 1
+    act = _frames(p52=0.9, p64=0.9)
+    assert len(melody_line(notes(), PHIN["scale_pcs"], cfg, act, PHIN)) == 1
     onset = _frames(p52=0.9)
-    assert len(melody_line(notes(), PHIN["scale_pcs"], cfg, _frames(p52=0.9), PHIN, onset)) == 2
+    assert len(melody_line(notes(), PHIN["scale_pcs"], cfg, act, PHIN, onset)) == 2
 
 
 def test_octave_pair_needs_two_playable_strings():

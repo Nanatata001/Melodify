@@ -29,6 +29,9 @@ dev = ["pytest>=8", "httpx"]
 gpu = ["onnxruntime-directml", "onnx"]
 # P6 source separation (Demucs). Install torch first from the CPU index; see docs/SETUP.md
 sep = ["torch>=2.4", "torchaudio>=2.4", "demucs==4.1.0"]
+# W2-2 speech_mask: melodify/speech.py only reads the bundled silero_vad.onnx through onnxruntime.
+# The package metadata requires torch; on a machine without torch use `pip install --no-deps silero-vad==6.3`.
+vad = ["silero-vad==6.3"]
 
 [build-system]
 requires = ["setuptools>=68,<81"]
