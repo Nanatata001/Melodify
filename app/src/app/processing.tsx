@@ -5,8 +5,8 @@ import { AccessibilityInfo, Modal, ScrollView, View } from 'react-native';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Mascot } from '@/components/ui/mascot';
-import { Bob, ProgressBar, Pulse } from '@/components/ui/motion';
-import { Card, Notice, Screen, Stack } from '@/components/ui/primitives';
+import { Bob, ProgressBar, Pulse, ShimmerBar } from '@/components/ui/motion';
+import { Card, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { useLayout } from '@/hooks/use-layout';
 import { INSTR, needsCheck } from '@/lib/music';
@@ -28,6 +28,7 @@ export default function Processing() {
   const styles = useThemedStyles((colors, isDark) => ({
     row: { flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 32 },
     progRow: { flexDirection: 'row', alignItems: 'center', gap: S.sm },
+    skelCard: { alignSelf: 'stretch', gap: S.sm, padding: S.md, borderRadius: R.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.bg },
     dot: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: colors.lineStrong, alignItems: 'center', justifyContent: 'center' },
     backdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: S.lg, backgroundColor: colors.scrim },
     dialog: { width: '100%', maxWidth: 420, maxHeight: '85%', backgroundColor: colors.surface, borderRadius: R.xl, overflow: 'hidden', ...shadowsFor(isDark).shadow2 },
@@ -259,10 +260,26 @@ export default function Processing() {
                     {done ? <Icon name="check" size={14} color={C.onPrimary} strokeWidth={2.6} /> : null}
                   </View>
                   <T v={now ? 'bodyBold' : 'body'} color={done || now ? C.ink : C.muted}>{STEP_LABEL[k]}</T>
+                  {now ? <ShimmerBar height={6} style={{ width: 52, marginLeft: 'auto' }} /> : null}
                 </View>
               );
             })}
           </Stack>
+        ) : null}
+
+        {status === 'running' ? (
+          <View style={styles.skelCard} aria-hidden>
+            <Row gap={S.sm}>
+              <ShimmerBar height={10} style={{ flex: 1.2 }} />
+              <ShimmerBar height={10} style={{ flex: 0.9 }} />
+              <ShimmerBar height={10} style={{ flex: 1.4 }} />
+            </Row>
+            <Row gap={S.sm}>
+              <ShimmerBar height={8} style={{ flex: 0.7 }} />
+              <ShimmerBar height={8} style={{ flex: 1.5 }} />
+              <ShimmerBar height={8} style={{ flex: 1 }} />
+            </Row>
+          </View>
         ) : null}
 
         {status === 'running' ? (

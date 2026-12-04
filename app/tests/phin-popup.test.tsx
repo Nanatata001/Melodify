@@ -16,7 +16,7 @@ jest.mock('@/lib/transcribe', () => ({
 }));
 jest.mock('@/components/ui/motion', () => ({
   Bob: ({ children }: { children: React.ReactNode }) => children,
-  ProgressBar: () => null, Pulse: () => null,
+  ProgressBar: () => null, Pulse: () => null, ShimmerBar: () => null,
 }));
 jest.mock('@/components/ui/mascot', () => ({ Mascot: () => null }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: ({ children }: { children: React.ReactNode }) => children }));

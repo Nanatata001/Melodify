@@ -228,8 +228,8 @@ def extract_transient_features(
             flux_peaks=empty_i, flux_peak_times_ms=empty_f, lag_ms=lag_ms,
         )
 
-    S = np.abs(librosa.stft(arr, n_fft=n_fft, hop_length=hop))
-    power = S.astype(np.float64) ** 2
+    S = np.abs(librosa.stft(arr, n_fft=n_fft, hop_length=hop)).astype(np.float32, copy=False)
+    power = S * S
     freqs = librosa.fft_frequencies(sr=sr, n_fft=n_fft)
 
     hf_mask = (freqs >= 3000.0) & (freqs <= 9000.0)
@@ -237,16 +237,24 @@ def extract_transient_features(
     sfm_mask = (freqs >= 2500.0) & (freqs <= 9000.0)
     flux_mask = freqs >= flux_fmin
 
-    hf_power = power[hf_mask].sum(axis=0) if hf_mask.any() else np.zeros(power.shape[1], dtype=np.float64)
-    low_power = power[low_mask].sum(axis=0) if low_mask.any() else np.zeros(power.shape[1], dtype=np.float64)
-    broadband_rms = np.sqrt(power.sum(axis=0))
+    hf_power = power[hf_mask].sum(axis=0, dtype=np.float64) if hf_mask.any() else np.zeros(power.shape[1], dtype=np.float64)
+    low_power = power[low_mask].sum(axis=0, dtype=np.float64) if low_mask.any() else np.zeros(power.shape[1], dtype=np.float64)
+    broadband_rms = np.sqrt(power.sum(axis=0, dtype=np.float64))
 
     if sfm_mask.any():
-        eps = 1e-12
+        eps = np.float32(1e-12)
         sfm_band = power[sfm_mask] + eps
-        hf_sfm = np.clip(np.exp(np.mean(np.log(sfm_band), axis=0)) / np.mean(sfm_band, axis=0), 0.0, 1.0)
+        hf_sfm = np.clip(
+            np.exp(np.mean(np.log(sfm_band), axis=0, dtype=np.float64)) / np.mean(sfm_band, axis=0, dtype=np.float64),
+            0.0,
+            1.0,
+        )
+        del sfm_band
     else:
         hf_sfm = np.zeros(power.shape[1], dtype=np.float64)
+
+    n_frames = power.shape[1]
+    del power
 
     S_flux = S[flux_mask] if flux_mask.any() else S
     high_flux = librosa.onset.onset_strength(
@@ -255,8 +263,7 @@ def extract_transient_features(
         hop_length=hop,
         center=False,
     ).astype(np.float64)
-
-    n_frames = power.shape[1]
+    del S, S_flux
     if len(high_flux) < n_frames:
         high_flux = np.pad(high_flux, (0, n_frames - len(high_flux)))
     elif len(high_flux) > n_frames:

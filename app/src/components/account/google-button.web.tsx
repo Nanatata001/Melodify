@@ -57,6 +57,7 @@ function loadIdentity() {
 export function GoogleButton() {
   const { C, isDark } = useTheme();
   const styles = useThemedStyles((colors) => ({
+    gsiPill: { borderRadius: R.pill, overflow: 'hidden' },
     remember: { minHeight: TOUCH, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: S.md },
     rememberText: { flex: 1, minWidth: 0 },
     loading: { minHeight: TOUCH, paddingHorizontal: S.md, borderRadius: R.md, backgroundColor: colors.surface2 },
@@ -126,8 +127,17 @@ export function GoogleButton() {
 
   if (!clientId) return <T v="small" muted>ยังไม่ได้ตั้งค่า Google Sign-In สำหรับแอปนี้</T>;
   return <Stack gap={S.md}>
-    <View>
-      <div ref={element} style={{ width: '100%', minHeight: ready ? TOUCH : undefined }} />
+    <View style={ready ? styles.gsiPill : undefined}>
+      <div
+        ref={element}
+        style={{
+          width: '100%',
+          minHeight: ready ? TOUCH : undefined,
+          colorScheme: 'light',
+          borderRadius: R.pill,
+          overflow: 'hidden',
+        }}
+      />
       {!ready && !error ? <Row style={styles.loading}>
         <ActivityIndicator color={C.primary} />
         <T v="small" muted accessibilityLiveRegion="polite">กำลังโหลดปุ่ม Google</T>

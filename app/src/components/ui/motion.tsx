@@ -46,11 +46,41 @@ function useLoop(on: boolean, ms: number, pingPong = true) {
   return v;
 }
 
-/** Gentle up-and-down float (6 px) — the mascot "listening". */
+/** Playful rhythmic bounce + tilt (950 ms) — the mascot actively "listening & grooving". */
 export function Bob({ active, children }: { active: boolean; children: ReactNode }) {
   const reduced = useReducedMotion();
-  const v = useLoop(active && !reduced, 1600);
-  return <Animated.View style={{ transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, -6] }) }] }}>{children}</Animated.View>;
+  const [v] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    if (!active || reduced) {
+      v.stopAnimation();
+      Animated.timing(v, { toValue: 0, duration: 180, useNativeDriver: native }).start();
+      return;
+    }
+    const ease = Easing.inOut(Easing.sin);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(v, { toValue: 1, duration: 240, easing: ease, useNativeDriver: native }),
+        Animated.timing(v, { toValue: 0, duration: 235, easing: ease, useNativeDriver: native }),
+        Animated.timing(v, { toValue: -1, duration: 240, easing: ease, useNativeDriver: native }),
+        Animated.timing(v, { toValue: 0, duration: 235, easing: ease, useNativeDriver: native }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [active, reduced, v]);
+
+  return (
+    <Animated.View
+      style={{
+        transform: [
+          { translateY: v.interpolate({ inputRange: [-1, 0, 1], outputRange: [-9, 0, -9] }) },
+          { rotate: v.interpolate({ inputRange: [-1, 0, 1], outputRange: ['-5deg', '0deg', '5deg'] }) },
+          { scale: v.interpolate({ inputRange: [-1, 0, 1], outputRange: [1.05, 1, 1.05] }) },
+        ],
+      }}>
+      {children}
+    </Animated.View>
+  );
 }
 
 /** Soft ring that breathes around the current step's dot. */
@@ -81,10 +111,10 @@ export function ProgressBar({ pct, working, style }: { pct: number; working: boo
   const reduced = useReducedMotion();
   const [w] = useState(() => new Animated.Value(pct));
   const [trackW, setTrackW] = useState(0);
-  const sheen = useLoop(working && !reduced && trackW > 0, 1400, false);
+  const sheen = useLoop(working && !reduced && trackW > 0, 820, false);
   useEffect(() => {
     // width can't use the native driver
-    Animated.timing(w, { toValue: pct, duration: reduced ? 0 : 400, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
+    Animated.timing(w, { toValue: pct, duration: reduced ? 0 : 350, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
   }, [pct, reduced, w]);
   const fillW = w.interpolate({ inputRange: [0, 100], outputRange: ['0%', '100%'] });
   return (
@@ -93,7 +123,28 @@ export function ProgressBar({ pct, working, style }: { pct: number; working: boo
       {working && !reduced && trackW > 0 ? (
         <Animated.View
           pointerEvents="none"
-          style={[styles.sheen, { width: trackW * 0.25, transform: [{ translateX: sheen.interpolate({ inputRange: [0, 1], outputRange: [-trackW * 0.25, trackW] }) }] }]}
+          style={[styles.sheen, { width: trackW * 0.35, transform: [{ translateX: sheen.interpolate({ inputRange: [0, 1], outputRange: [-trackW * 0.35, trackW] }) }] }]}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+/** Fast-flowing skeleton shimmer bar indicating active background work. */
+export function ShimmerBar({ active = true, height = 10, style }: { active?: boolean; height?: number; style?: StyleProp<ViewStyle> }) {
+  const styles = useThemedStyles(makeStyles);
+  const reduced = useReducedMotion();
+  const [barW, setBarW] = useState(0);
+  const sweep = useLoop(active && !reduced && barW > 0, 760, false);
+  return (
+    <View style={[styles.skelTrack, { height }, style]} onLayout={(e) => setBarW(e.nativeEvent.layout.width)}>
+      {active && !reduced && barW > 0 ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.skelBeam, {
+            width: Math.max(28, barW * 0.42),
+            transform: [{ translateX: sweep.interpolate({ inputRange: [0, 1], outputRange: [-Math.max(28, barW * 0.42), barW] }) }],
+          }]}
         />
       ) : null}
     </View>
@@ -103,5 +154,7 @@ export function ProgressBar({ pct, working, style }: { pct: number; working: boo
 const makeStyles = (C: Colors, isDark: boolean) => ({
   track: { alignSelf: 'stretch' as const, height: 10, borderRadius: R.pill, backgroundColor: C.surface2, overflow: 'hidden' as const },
   fill: { height: '100%' as const, borderRadius: R.pill, backgroundColor: C.primary },
-  sheen: { position: 'absolute' as const, top: 0, bottom: 0, left: 0, borderRadius: R.pill, backgroundColor: isDark ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.45)' },
+  sheen: { position: 'absolute' as const, top: 0, bottom: 0, left: 0, borderRadius: R.pill, backgroundColor: isDark ? 'rgba(255,255,255,0.34)' : 'rgba(255,255,255,0.55)' },
+  skelTrack: { alignSelf: 'stretch' as const, borderRadius: R.pill, backgroundColor: C.surface2, overflow: 'hidden' as const },
+  skelBeam: { position: 'absolute' as const, top: 0, bottom: 0, left: 0, borderRadius: R.pill, backgroundColor: isDark ? 'rgba(116,103,255,0.42)' : 'rgba(91,76,240,0.22)' },
 });
