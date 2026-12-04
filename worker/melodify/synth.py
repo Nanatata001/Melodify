@@ -80,6 +80,14 @@ def render_legato(segments: list[tuple[float, float]], total_s: float, decay: fl
     return 0.9 * y / (np.abs(y).max() or 1)
 
 
+def _check_start(start_s: float, total_s: float | None) -> None:
+    """Reject a start time that is negative or not inside the output buffer."""
+    if start_s < 0:
+        raise ValueError("start_s must be non-negative")
+    if total_s is not None and start_s >= total_s:
+        raise ValueError(f"start_s ({start_s}) must be less than total_s ({total_s})")
+
+
 def render_legato_chain(
     pitches: list[float],
     step_s: float = 0.14,
@@ -95,8 +103,7 @@ def render_legato_chain(
         raise ValueError(f"legato chain needs 2-4 pitches, got {len(pitches)}")
     if step_s <= 0 or tail_s <= 0:
         raise ValueError("step_s and tail_s must be positive")
-    if start_s < 0:
-        raise ValueError("start_s must be non-negative")
+    _check_start(start_s, total_s)
     chain_dur = step_s * (len(pitches) - 1) + tail_s
     out_s = start_s + chain_dur if total_s is None else total_s
     segments = [(i * step_s, float(m)) for i, m in enumerate(pitches)]
@@ -123,8 +130,7 @@ def render_tremolo(
     with realistic broadband pick transient energy on each stroke."""
     if dur_s <= 0 or rate_hz <= 0:
         raise ValueError("dur_s and rate_hz must be positive")
-    if start_s < 0:
-        raise ValueError("start_s must be non-negative")
+    _check_start(start_s, total_s)
     out_s = start_s + dur_s if total_s is None else total_s
     sr = SR * OVERSAMPLE
     n_total = int(out_s * sr)

@@ -216,7 +216,14 @@ def test_health_readiness_payload_and_unavailable_device(tmp_path, monkeypatch):
     r = client.get("/api/health")
     assert r.status_code == 200
     body = r.json()
-    assert set(body) == {"ok", "auth_configured", "dev_login", "queue", "device"}
+    assert set(body) == {
+        "ok",
+        "auth_configured",
+        "dev_login",
+        "queue",
+        "device",
+        "youtube_import_enabled",
+    }
     assert body["ok"] is True
     assert body["auth_configured"] is True
     assert set(body["queue"]) == {"queued", "running", "workers", "avg_job_s"}

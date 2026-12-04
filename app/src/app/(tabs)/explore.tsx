@@ -39,35 +39,38 @@ export default function Explore() {
   const [query, setQuery] = useState('');
   const [instrument, setInstrument] = useState<InstrumentFilter>('all');
   const [sort, setSort] = useState<SortKey>('recent');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [actionError, setError] = useState<string | null>(null);
+  // Loading and fetch errors are derived from which request last finished, so the effect
+  // never sets state synchronously (no stale "empty" state while the first fetch runs).
+  const [doneKey, setDoneKey] = useState<string | null>(null);
+  const [fetchError, setFetchError] = useState<{ key: string; message: string } | null>(null);
+  // The query last submitted (Enter / ค้นหา / clear). Filter & sort refetches reuse it so the
+  // results always match what the search box shows; `searchNonce` re-runs an identical search.
+  const [submitted, setSubmitted] = useState('');
+  const [searchNonce, setSearchNonce] = useState(0);
 
-  const search = async (term: string, inst: InstrumentFilter = instrument, sortBy: SortKey = sort) => {
-    setLoading(true);
-    setError(null);
-    try {
-      setRows(await listCommunityProjects({
-        q: term.trim(),
-        instrument: inst === 'all' ? undefined : inst,
-        sort: sortBy,
-      }));
-    } catch (e) { setError(e instanceof Error ? e.message : 'โหลดคลังชุมชนไม่สำเร็จ'); }
-    finally { setLoading(false); }
+  const search = (term: string) => {
+    setSubmitted(term.trim());
+    setSearchNonce((n) => n + 1);
   };
+
+  const fetchKey = `${serverBase}|${instrument}|${sort}|${searchNonce}|${submitted}`;
+  const loading = doneKey !== fetchKey;
+  const error = actionError ?? (fetchError?.key === fetchKey ? fetchError.message : null);
 
   useEffect(() => {
     let active = true;
     listCommunityProjects({
-      q: '',
+      q: submitted,
       instrument: instrument === 'all' ? undefined : instrument,
       sort,
     }).then((items) => {
       if (active) setRows(items);
     }).catch((e: unknown) => {
-      if (active) setError(e instanceof Error ? e.message : 'โหลดคลังชุมชนไม่สำเร็จ');
-    }).finally(() => { if (active) setLoading(false); });
+      if (active) setFetchError({ key: fetchKey, message: e instanceof Error ? e.message : 'โหลดคลังชุมชนไม่สำเร็จ' });
+    }).finally(() => { if (active) setDoneKey(fetchKey); });
     return () => { active = false; };
-  }, [serverBase, instrument, sort]);
+  }, [fetchKey, instrument, sort, submitted]);
 
   const like = async (project: CommunitySummary) => {
     if (!serverBase || !user || !hasToken()) {
@@ -94,7 +97,7 @@ export default function Explore() {
             value={query}
             onChangeText={setQuery}
             returnKeyType="search"
-            onSubmitEditing={() => void search(query)}
+            onSubmitEditing={() => search(query)}
             placeholder="ค้นหาชื่อเพลงหรือผู้สร้าง"
             placeholderTextColor={C.muted}
             accessibilityLabel="ค้นหาในคลังชุมชน"
@@ -105,11 +108,11 @@ export default function Explore() {
               icon="x"
               label="ล้างคำค้นหา"
               size={TOUCH}
-              onPress={() => { setQuery(''); void search(''); }}
+              onPress={() => { setQuery(''); search(''); }}
             />
           ) : null}
         </Row>
-        <Button label="ค้นหา" icon="compass" onPress={() => void search(query)} />
+        <Button label="ค้นหา" icon="compass" onPress={() => search(query)} />
       </Row>
 
       <Row wrap gap={S.xs} style={{ justifyContent: 'space-between' }}>
@@ -126,7 +129,12 @@ export default function Explore() {
       </Row>
 
       {error ? <Notice tone="warn">{error}</Notice> : null}
-      {loading ? <ActivityIndicator color={C.primary} /> : null}
+      {loading ? (
+        <Row gap={S.sm} style={{ justifyContent: 'center' }}>
+          <ActivityIndicator color={C.primary} />
+          <T v="small" muted accessibilityLiveRegion="polite">กำลังโหลด…</T>
+        </Row>
+      ) : null}
       {!loading && !error && rows.length === 0 ? <Notice>ยังไม่มีผลงานสาธารณะตรงกับคำค้น ลองค้นคำอื่นหรือกลับมาดูภายหลัง</Notice> : null}
 
       <CardGrid

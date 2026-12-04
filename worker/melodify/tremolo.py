@@ -16,6 +16,23 @@ from .legato import HOP, TransientFeatures, pick_attack_probability
 DEFAULT_FPS = 22050.0 / HOP
 DEFAULT_BEAT_MS = 500.0
 
+# Pick tremolo is ~10-16 Hz. A burst only counts as tremolo when its median stroke
+# interval is clearly faster than the clip's 16th-note grid (deliberate repeated 16ths
+# must stay separate notes) and never slower than ~9.5 Hz, whatever the tempo.
+TREMOLO_MAX_MEDIAN_IOI_MS = 105.0  # ~9.5 Hz
+TREMOLO_MIN_MEDIAN_IOI_MS = 55.0  # ~18 Hz (faster than a human pick)
+TREMOLO_SIXTEENTH_FRACTION = 0.85
+TREMOLO_FASTEST_MEDIAN_IOI_MS = 62.5  # 16 Hz is always accepted, even at fast tempos
+TREMOLO_IOI_JITTER = 1.3  # per-stroke slack around the median bound
+PASS2_MIN_RATE_HZ = 9.0
+PASS2_MAX_RATE_HZ = 18.0
+
+
+def tremolo_median_ioi_bound_ms(beat_ms: float) -> float:
+    """Largest median stroke interval (ms) that still counts as pick tremolo at this tempo."""
+    sixteenth_bound = TREMOLO_SIXTEENTH_FRACTION * beat_ms / 4.0
+    return max(TREMOLO_FASTEST_MEDIAN_IOI_MS, min(TREMOLO_MAX_MEDIAN_IOI_MS, sixteenth_bound))
+
 
 def _frame_to_ms(frame: int, times: np.ndarray | None, fps: float) -> float:
     if times is not None and len(times) > 0:
@@ -32,6 +49,7 @@ def _burst_is_valid(
     min_ioi_ms: float,
     max_ioi_ms: float,
     transient_feats: TransientFeatures | None,
+    max_median_ioi_ms: float = TREMOLO_MAX_MEDIAN_IOI_MS,
 ) -> tuple[bool, int, float, float]:
     """Validate a Pass-1 tremolo burst candidate.
 
@@ -83,6 +101,9 @@ def _burst_is_valid(
         return False, 0, 0.0, 0.0
 
     median_ioi = float(np.median(iois))
+    # Rate gate: repeated deliberate picks at the 16th grid (or slower) are not tremolo.
+    if not (TREMOLO_MIN_MEDIAN_IOI_MS <= median_ioi <= max_median_ioi_ms):
+        return False, 0, 0.0, 0.0
 
     # Interior pluck evidence: >= 75% of interior transitions show pick attack or local flux peak
     if transient_feats is not None and transient_feats.frame_times_ms.size > 0:
@@ -166,7 +187,7 @@ def _detect_sustained_tremolo(
 
     median_ioi = float(np.median(iois))
     rate_hz = 1000.0 / median_ioi
-    if not (8.0 <= rate_hz <= 20.0):
+    if not (PASS2_MIN_RATE_HZ <= rate_hz <= PASS2_MAX_RATE_HZ):
         return False, 0.0, 0, 0.0
 
     # Strong HF flatness / flux / non-decaying energy verification (guards against plain sustained notes)
@@ -231,7 +252,8 @@ def collapse_tremolo(
     b_ms = float(beat_ms) if beat_ms is not None and beat_ms > 0 else DEFAULT_BEAT_MS
     min_notes = max(4, int(getattr(cfg, "tremolo_min_notes", 4)))
     min_ioi_ms = 40.0
-    max_ioi_ms = min(165.0, max(110.0, 0.38 * b_ms))
+    max_median_ioi_ms = tremolo_median_ioi_bound_ms(b_ms)
+    max_ioi_ms = TREMOLO_IOI_JITTER * max_median_ioi_ms
 
     # Pass 1: multi-note burst collapse
     out: list = []
@@ -278,7 +300,8 @@ def collapse_tremolo(
                     trimmed_ends.pop()
 
         ok, p_0, median_ioi, conf = _burst_is_valid(
-            trimmed_run, trimmed_starts, trimmed_ends, min_notes, min_ioi_ms, max_ioi_ms, transient_feats
+            trimmed_run, trimmed_starts, trimmed_ends, min_notes, min_ioi_ms, max_ioi_ms, transient_feats,
+            max_median_ioi_ms=max_median_ioi_ms,
         )
         if ok:
             collapsed = replace(
@@ -304,7 +327,12 @@ def collapse_tremolo(
     # Pass 2: sustained-note super-fast tremolo (> 14 Hz or fused single note)
     if transient_feats is not None and transient_feats.high_flux.size > 0:
         for k, n in enumerate(out):
-            if getattr(n, "tremolo", False) or getattr(n, "pair", False) or getattr(n, "paired", False):
+            if (
+                getattr(n, "tremolo", False)
+                or getattr(n, "pair", False)
+                or getattr(n, "paired", False)
+                or getattr(n, "tag", None) == "~"
+            ):
                 continue
             s_ms = _frame_to_ms(n.start, times, fps)
             e_ms = _frame_to_ms(n.end, times, fps)
@@ -365,6 +393,18 @@ def group_legato_chains(
             and not getattr(melodic[j], "paired", False)
         ):
             chain.append(melodic[j])
+            j += 1
+
+        # Fail closed on overflow: a 5th+ h/p follower cannot belong to a single-pluck
+        # chain, so drop its tag rather than leave a tagged note with no group.
+        while (
+            j < len(melodic)
+            and melodic[j].tag in ("h", "p")
+            and not getattr(melodic[j], "tremolo", False)
+            and not getattr(melodic[j], "paired", False)
+        ):
+            melodic[j].tag = None
+            melodic[j].legato_conf = None
             j += 1
 
         if 2 <= len(chain) <= 4:

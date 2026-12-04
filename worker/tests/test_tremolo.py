@@ -70,6 +70,32 @@ def test_hard_negative_fast_melodic_runs_and_trills_never_collapsed():
     assert all(not n.tremolo for n in out_t)
 
 
+@pytest.mark.parametrize("ioi_ms", [160.0, 150.0, 125.0, 120.0])
+def test_hard_negative_deliberate_repeated_picks_at_16th_grid_never_collapsed(ioi_ms):
+    """Four deliberate same-pitch picks at (or slower than) 16ths at 120 BPM stay separate notes."""
+    cfg = PipelineConfig()
+    notes = [Note(_f(i * ioi_ms), _f(i * ioi_ms + 0.8 * ioi_ms), 64, 0.6) for i in range(6)]
+    out = collapse_tremolo(notes, None, beat_ms=500.0, cfg=cfg)
+    assert len(out) == len(notes)
+    assert all(not n.tremolo for n in out)
+
+
+def test_hard_negative_repeated_16ths_at_fast_tempo_never_collapsed():
+    """At 150 BPM a 16th is 100 ms: repeated 16th picks are not tremolo there."""
+    cfg = PipelineConfig()
+    notes = [Note(_f(i * 100), _f(i * 100 + 80), 64, 0.7) for i in range(6)]
+    out = collapse_tremolo(notes, None, beat_ms=400.0, cfg=cfg)
+    assert len(out) == len(notes)
+    assert all(not n.tremolo for n in out)
+
+
+def test_sixteen_hz_tremolo_still_collapses_at_fast_tempo():
+    cfg = PipelineConfig()
+    notes = [Note(_f(i * 62), _f(i * 62 + 55), 64, 0.75) for i in range(8)]
+    out = collapse_tremolo(notes, None, beat_ms=333.0, cfg=cfg)
+    assert len(out) == 1 and out[0].tremolo is True
+
+
 def test_hard_negative_decaying_ghost_bounces_rejected():
     cfg = PipelineConfig()
     # Second half amp drops below 45% of first half -> decaying bounce, not pick tremolo
@@ -169,3 +195,15 @@ def test_group_legato_chains_breaks_at_tremolo_notes():
     ]
     group_legato_chains(notes, beat_ms=500.0)
     assert [n.legato_group_id for n in notes] == [1, 1, None]
+
+
+def test_group_legato_chains_clears_overflow_followers_instead_of_orphaning():
+    """A 5th+ h/p follower can't be in a single-pluck chain: its tag is dropped, never left ungrouped."""
+    pitches = [64, 66, 68, 69, 71, 72]
+    notes = [Note(i * 10, i * 10 + 10, p, 0.8) for i, p in enumerate(pitches)]
+    for n in notes[1:]:
+        n.tag, n.legato_conf = "h", 0.85
+    group_legato_chains(notes, beat_ms=500.0)
+    assert [n.legato_group_id for n in notes[:4]] == [1, 1, 1, 1]
+    assert all(n.tag is None and n.legato_conf is None and n.legato_group_id is None for n in notes[4:])
+    assert all(n.legato_group_id is not None for n in notes if n.tag in ("h", "p"))

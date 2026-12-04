@@ -54,9 +54,22 @@ export function setGuitarPosition(n: Note, string: number, fret: number): Edit |
   };
 }
 
+/** Tremolo fields for a note whose tremolo the player just removed. */
+const TREMOLO_OFF = { tremolo: false, tremoloBy: 'user' as const, tremoloUnsure: false, tremoloRateHz: undefined };
+/** Tag fields for a note whose h/p the player just removed (a tremolo note is re-plucked, never slurred). */
+const TAG_OFF = { tag: null, tagUnsure: false, tagBy: 'user' as const };
+
+/**
+ * h/p on/off. Adding h/p removes a tremolo on the same note (the sheet cannot show both). Removing the
+ * tag may break the note's legato chain; normalizeLegato (run on every edit) repairs the group.
+ */
 export function toggleTag(n: Note, t: Exclude<Tag, null>): Edit {
   const tag: Tag = n.tag === t ? null : t;
-  return { note: { ...n, tag, tagUnsure: false, tagBy: 'user' }, label: tag ? `ใส่${t === 'h' ? 'ตีขึ้น' : 'ดึงลง'}` : 'เอาเทคนิคออก' };
+  const tremoloOff = tag && n.tremolo ? TREMOLO_OFF : {};
+  return {
+    note: { ...n, ...tremoloOff, tag, tagUnsure: false, tagBy: 'user' },
+    label: tag ? `ใส่${t === 'h' ? 'ตีขึ้น' : 'ดึงลง'}` : 'เอาเทคนิคออก',
+  };
 }
 
 /** Vibrato (~) on/off. Set by the player, so it is no longer a guess. */
@@ -65,13 +78,17 @@ export function toggleVib(n: Note): Edit {
   return { note: { ...n, vib, vibUnsure: false, tagBy: 'user' }, label: vib ? 'ใส่สั่นสาย' : 'เอาสั่นสายออก' };
 }
 
-/** Tremolo (/// กรอปิ๊ก) on/off. Set by the player, so it is no longer an AI guess. */
+/**
+ * Tremolo (/// กรอปิ๊ก) on/off. Set by the player, so it is no longer an AI guess. Turning it on
+ * removes an h/p on the same note (a tremolo note is re-plucked, not slurred).
+ */
 export function toggleTremolo(n: Note): EditResult {
   const tremolo = !n.tremolo;
   if (tremolo) {
     return {
       note: {
         ...n,
+        ...(n.tag ? TAG_OFF : {}),
         tremolo: true,
         tremoloBy: 'user',
         tremoloUnsure: false,
@@ -81,23 +98,18 @@ export function toggleTremolo(n: Note): EditResult {
     };
   }
   return {
-    note: {
-      ...n,
-      tremolo: false,
-      tremoloBy: 'user',
-      tremoloUnsure: false,
-      tremoloRateHz: undefined,
-    },
+    note: { ...n, ...TREMOLO_OFF },
     label: 'ถอดกรอปิ๊ก',
   };
 }
 
-/** Set tremolo stroke speed in Hz (e.g. 8, 12, 16) and mark tremolo active by user. */
+/** Set tremolo stroke speed in Hz (e.g. 8, 12, 16) and mark tremolo active by user (clears h/p). */
 export function setTremoloRate(n: Note, rateHz: number): EditResult {
   const rate = Number.isFinite(rateHz) ? Math.max(6, Math.min(20, rateHz)) : 12;
   return {
     note: {
       ...n,
+      ...(n.tag ? TAG_OFF : {}),
       tremolo: true,
       tremoloRateHz: rate,
       tremoloBy: 'user',
@@ -156,6 +168,82 @@ export function confirmOk(n: Note): Edit {
     },
     label: 'ยืนยันว่าโน้ตนี้ถูกแล้ว',
   };
+}
+
+/** Rapid legato clusters drawn compressed on the sheet hold 2–4 notes (server-result packing). */
+const MAX_CLUSTER = 4;
+const isSlur = (n: Note) => n.tag === 'h' || n.tag === 'p';
+const partOf = (n: Note) => n.part ?? null;
+/** A note of the same line that would sound between two legato members (an octave pair is not one). */
+const breaksChain = (n: Note, member: Note) => n.voiceRole !== 'pair' && partOf(n) === partOf(member);
+
+/** Split one group's members (in time order) into runs that can still be played as one legato chain. */
+function legatoRuns(memberIdx: number[], sorted: Note[]): number[][] {
+  const runs: number[][] = [];
+  for (const idx of memberIdx) {
+    const cur = runs.at(-1);
+    const prevIdx = cur?.at(-1);
+    const n = sorted[idx];
+    const joins = prevIdx !== undefined
+      && isSlur(n)
+      && n.s === sorted[prevIdx].s
+      && !sorted.slice(prevIdx + 1, idx).some((x) => x.legatoGroupId !== n.legatoGroupId && breaksChain(x, n));
+    if (cur && joins) cur.push(idx);
+    else runs.push([idx]);
+  }
+  return runs;
+}
+
+/**
+ * Repair legato groups after an edit (pure: changed notes are new objects, others keep identity).
+ * A group is re-split into runs that are still one chain in time order: every follower keeps an h/p,
+ * stays on the previous member's string, and no other melody note of its line sits in between.
+ * Runs of one note lose legatoGroupId/legatoCluster; a second valid run gets a fresh group id; a
+ * run longer than a cluster (2–4) keeps its group but is no longer drawn as a compressed cluster.
+ */
+export function normalizeLegato(notes: Note[]): Note[] {
+  if (!notes.some((n) => n.legatoGroupId != null)) return notes;
+  const order = notes.map((_, i) => i).sort((a, b) =>
+    notes[a].beat - notes[b].beat || (notes[a].startMs ?? 0) - (notes[b].startMs ?? 0) || a - b);
+  const sorted = order.map((i) => notes[i]);
+  const groups = new Map<number, number[]>();
+  sorted.forEach((n, idx) => {
+    if (n.legatoGroupId == null) return;
+    groups.set(n.legatoGroupId, [...(groups.get(n.legatoGroupId) ?? []), idx]);
+  });
+
+  let nextGid = Math.max(...groups.keys()) + 1;
+  const patch = new Map<number, { legatoGroupId?: number; legatoCluster?: boolean }>();
+  for (const [gid, memberIdx] of groups) {
+    let kept = 0;
+    for (const run of legatoRuns(memberIdx, sorted)) {
+      if (run.length < 2) {
+        patch.set(run[0], { legatoGroupId: undefined, legatoCluster: undefined });
+        continue;
+      }
+      const runGid = kept++ === 0 ? gid : nextGid++;
+      const cluster = run.length <= MAX_CLUSTER;
+      for (const idx of run) {
+        const n = sorted[idx];
+        const wantCluster = n.legatoCluster && cluster ? true : undefined;
+        if (n.legatoGroupId !== runGid || n.legatoCluster !== wantCluster) {
+          patch.set(idx, { legatoGroupId: runGid, legatoCluster: wantCluster });
+        }
+      }
+    }
+  }
+  if (!patch.size) return notes;
+
+  const out = [...notes];
+  for (const [idx, p] of patch) {
+    const next: Note = { ...sorted[idx] };
+    delete next.legatoGroupId;
+    delete next.legatoCluster;
+    if (p.legatoGroupId !== undefined) next.legatoGroupId = p.legatoGroupId;
+    if (p.legatoCluster) next.legatoCluster = true;
+    out[order[idx]] = next;
+  }
+  return out;
 }
 
 export function stringCount(instrument: Instrument): number {

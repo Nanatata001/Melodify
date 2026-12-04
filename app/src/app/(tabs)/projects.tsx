@@ -68,19 +68,19 @@ export default function Projects() {
       {isCompact ? (
         <>
           <Row style={{ justifyContent: 'space-between' }}>
-            <T v="h1">โปรเจกต์ของฉัน</T>
+            <T v="h1" accessibilityRole="header">โปรเจกต์ของฉัน</T>
           </Row>
           <Button block icon="plus" label="โปรเจกต์ใหม่" onPress={create} />
         </>
       ) : (
         <Row style={{ justifyContent: 'space-between' }}>
-          <T v="h1">โปรเจกต์ของฉัน</T>
+          <T v="h1" accessibilityRole="header">โปรเจกต์ของฉัน</T>
           <Button icon="plus" label="โปรเจกต์ใหม่" onPress={create} />
         </Row>
       )}
       <RestoreProjectsControl />
 
-      <Row gap={S.sm} style={{ minHeight: TOUCH, borderRadius: R.pill, borderWidth: 1.5, borderColor: C.lineInput, backgroundColor: C.surface, paddingLeft: S.lg, paddingRight: S.xs }}>
+      <Row gap={S.sm} style={{ minHeight: TOUCH, borderRadius: R.pill, borderWidth: 1, borderColor: C.lineInput, backgroundColor: C.surface, paddingLeft: S.lg, paddingRight: S.xs }}>
         <Icon name="search" size={18} color={C.muted} />
         <TextInput
           value={q}

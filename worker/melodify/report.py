@@ -50,7 +50,8 @@ def _t(x: float | None) -> str:
 def _hp_sure_cell(c: Counts) -> str:
     if c.hp_sure_precision is None and c.hp_sure_recall is None and c.hp_sure_fp_rate is None:
         return "–"
-    return f"{_pct(c.hp_sure_precision)} / {_pct(c.hp_sure_recall)} / {_pct(c.hp_sure_fp_rate)}"
+    cell = f"{_pct(c.hp_sure_precision)} / {_pct(c.hp_sure_recall)} / {_pct(c.hp_sure_fp_rate)}"
+    return cell + _extra_suffix(c.hp_sure_fp_extra)
 
 
 def _chain_cell(c: Counts) -> str:
@@ -61,12 +62,17 @@ def _chain_cell(c: Counts) -> str:
     return f"{_pct(c.chain_exact_f1)} (3–4: {_pct(c.chain_len3_4_recall)})"
 
 
+def _extra_suffix(n: int) -> str:
+    """Spurious tags on extra (unmatched) predicted notes; kept out of the FP rates."""
+    return f" +{n} เกิน" if n else ""
+
+
 def _tremolo_cell(c: Counts) -> str:
     if c.tremolo_f1 is None and c.tremolo_false_collapse_rate is None:
         return "–"
     if c.tremolo_false_collapse_rate is None:
         return _pct(c.tremolo_f1)
-    return f"{_pct(c.tremolo_f1)} (FC {_pct(c.tremolo_false_collapse_rate)})"
+    return f"{_pct(c.tremolo_f1)} (FC {_pct(c.tremolo_false_collapse_rate)}{_extra_suffix(c.tremolo_fp_extra)})"
 
 
 def _density_cell(c: Counts) -> str:

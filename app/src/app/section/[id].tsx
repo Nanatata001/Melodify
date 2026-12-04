@@ -21,6 +21,7 @@ import { T } from '@/components/ui/text';
 import { TopBar } from '@/components/ui/top-bar';
 import { useLayout } from '@/hooks/use-layout';
 import { demoOriginal, notesRender } from '@/lib/demo-audio';
+import { isDialogOpen } from '@/lib/dialog-queue';
 import { makeNote, useEditHistory } from '@/lib/edit';
 import { useLatencyMs } from '@/lib/latency';
 import { INSTR, fretLabel, fretOf, needsCheck, sylOf, type Note } from '@/lib/music';
@@ -45,6 +46,43 @@ const barsText = (l: Loop) => {
 };
 
 const WAVEFORM_BINS = 72;
+/** follow-scroll stops when the page moved this far from where the animation last put it */
+const USER_SCROLL_EPS_PX = 2;
+/** after the user scrolls, follow-scroll waits this long before moving the page again */
+const USER_SCROLL_PAUSE_MS = 3500;
+
+type DecodedAudio = { uri: string; ch: Float32Array; sr: number };
+
+/** Peak level per bin of the decoded recording over [startSec, startSec + durSec], or null when silent. */
+function waveformBins(audio: DecodedAudio, startSecRaw: number, durationMs: number): number[] | null {
+  const { ch, sr } = audio;
+  const startSec = Math.max(0, startSecRaw);
+  const durSec = Math.max(0.1, durationMs / 1000);
+  const startSample = Math.min(ch.length, Math.floor(startSec * sr));
+  const endSample = Math.min(ch.length, Math.max(startSample + 1, Math.floor((startSec + durSec) * sr)));
+  const sliceLen = endSample - startSample;
+  if (sliceLen <= 0) return null;
+
+  const raw = new Array<number>(WAVEFORM_BINS).fill(0);
+  let maxPeak = 0;
+  for (let i = 0; i < WAVEFORM_BINS; i++) {
+    const s0 = startSample + Math.floor((i * sliceLen) / WAVEFORM_BINS);
+    const s1 = startSample + Math.max(s0 - startSample + 1, Math.floor(((i + 1) * sliceLen) / WAVEFORM_BINS));
+    const step = Math.max(1, Math.floor((s1 - s0) / 256));
+    let peak = 0;
+    for (let j = s0; j < s1 && j < endSample; j += step) {
+      const amp = Math.abs(ch[j]);
+      if (amp > peak) peak = amp;
+    }
+    raw[i] = peak;
+    if (peak > maxPeak) maxPeak = peak;
+  }
+  if (maxPeak < 1e-4) return null;
+  return raw.map((p) => {
+    const v = p / maxPeak;
+    return v < 0.08 ? 0.06 : Math.min(1, v);
+  });
+}
 
 export default function SectionRoute() {
   const params = useLocalSearchParams<{ id: string; mode?: string; guest?: string; sample?: string; community?: string }>();
@@ -164,11 +202,15 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
     }
     return bins;
   }, [notes, totalBeats]);
-  const audioWaveKey = Platform.OS === 'web' && audioUri ? `${audioUri}|${audioStart ?? 0}|${timeMap.durationMs}` : '';
-  const [audioWaveState, setAudioWaveState] = useState<{ key: string; bins: number[] } | null>(null);
-  const audioWaveform = audioWaveKey && audioWaveState?.key === audioWaveKey ? audioWaveState.bins : null;
+  // Decode the recording once per file (web only); editing notes only changes the window we bin.
+  const decodeUri = Platform.OS === 'web' && audioUri ? audioUri : '';
+  const [decodedAudio, setDecodedAudio] = useState<DecodedAudio | null>(null);
+  const audioWaveform = useMemo(
+    () => (decodeUri && decodedAudio?.uri === decodeUri ? waveformBins(decodedAudio, audioStart ?? 0, timeMap.durationMs) : null),
+    [decodeUri, decodedAudio, audioStart, timeMap.durationMs],
+  );
   useEffect(() => {
-    if (!audioWaveKey || !audioUri) return;
+    if (!decodeUri) return;
     const g = globalThis as unknown as {
       AudioContext?: typeof AudioContext;
       webkitAudioContext?: typeof AudioContext;
@@ -182,42 +224,13 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
 
     (async () => {
       try {
-        const res = await fetch(audioUri, { signal: ac.signal });
+        const res = await fetch(decodeUri, { signal: ac.signal });
         if (!res.ok) return;
         const buf = await res.arrayBuffer();
         if (cancelled) return;
         ctx = new AudioCtx();
         const decoded = await ctx.decodeAudioData(buf);
-        if (cancelled) return;
-        const ch = decoded.getChannelData(0);
-        const sr = decoded.sampleRate;
-        const startSec = Math.max(0, audioStart ?? 0);
-        const durSec = Math.max(0.1, timeMap.durationMs / 1000);
-        const startSample = Math.min(ch.length, Math.floor(startSec * sr));
-        const endSample = Math.min(ch.length, Math.max(startSample + 1, Math.floor((startSec + durSec) * sr)));
-        const sliceLen = endSample - startSample;
-        if (sliceLen <= 0) return;
-
-        const raw = new Array<number>(WAVEFORM_BINS).fill(0);
-        let maxPeak = 0;
-        for (let i = 0; i < WAVEFORM_BINS; i++) {
-          const s0 = startSample + Math.floor((i * sliceLen) / WAVEFORM_BINS);
-          const s1 = startSample + Math.max(s0 - startSample + 1, Math.floor(((i + 1) * sliceLen) / WAVEFORM_BINS));
-          const step = Math.max(1, Math.floor((s1 - s0) / 256));
-          let peak = 0;
-          for (let j = s0; j < s1 && j < endSample; j += step) {
-            const amp = Math.abs(ch[j]);
-            if (amp > peak) peak = amp;
-          }
-          raw[i] = peak;
-          if (peak > maxPeak) maxPeak = peak;
-        }
-        if (maxPeak < 1e-4) return;
-        const norm = raw.map((p) => {
-          const v = p / maxPeak;
-          return v < 0.08 ? 0.06 : Math.min(1, v);
-        });
-        if (!cancelled) setAudioWaveState({ key: audioWaveKey, bins: norm });
+        if (!cancelled) setDecodedAudio({ uri: decodeUri, ch: decoded.getChannelData(0), sr: decoded.sampleRate });
       } catch {
         // Seamlessly fall back to noteWaveform
       } finally {
@@ -230,7 +243,7 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
       ac.abort();
       ctx?.close().catch(() => {});
     };
-  }, [audioWaveKey, audioUri, audioStart, timeMap.durationMs]);
+  }, [decodeUri]);
   const latencyMs = useLatencyMs();
   const player = useSectionPlayer({ timeMap, speed: practice.speed, loop, latencyMs, resolveSource });
   const { head, seek, seekMs, previewMidi, resetLoops } = player;
@@ -387,14 +400,26 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
         const startTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
         const node = scrollNode;
         g.animTarget = targetY;
+        let lastWritten = startY;
 
         const step = (now: number) => {
+          // The user scrolled (wheel, scrollbar, keys) since our last frame: stop following and let
+          // the normal user-scroll pause apply instead of overwriting their position every frame.
+          if (Math.abs(node.scrollTop - lastWritten) > USER_SCROLL_EPS_PX) {
+            g.animRaf = null;
+            g.animTarget = null;
+            g.autoUntil = 0;
+            g.userPauseUntil = Date.now() + USER_SCROLL_PAUSE_MS;
+            return;
+          }
           const t = Math.min(1, (now - startTime) / duration);
           const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
           const nextY = startY + delta * eased;
           g.autoUntil = Date.now() + 200;
           g.scrollY = nextY;
           node.scrollTop = nextY;
+          // the browser may round/clamp the value; compare against what it actually stored
+          lastWritten = node.scrollTop;
           if (t < 1) {
             g.animRaf = requestAnimationFrame(step);
           } else {
@@ -505,6 +530,8 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
   useEffect(() => {
     if (Platform.OS !== 'web') return;
     const onKeyDown = (e: KeyboardEvent) => {
+      // a themed alert/confirm owns the keyboard (it handles its own Escape)
+      if (isDialogOpen()) return;
       const el = typeof document !== 'undefined' ? document.activeElement as HTMLElement | null : null;
       const tag = el?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
@@ -516,9 +543,12 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
       const isZ = code === 'KeyZ' || lower === 'z';
       const isY = code === 'KeyY' || lower === 'y';
 
-      if (key === '?' || (key === '/' && e.shiftKey)) {
+      const isHelp = key === '?' || (key === '/' && e.shiftKey);
+      // While the shortcuts sheet is open only ? and Escape act; nothing edits the score behind it.
+      if (shortcutsOpen && !isHelp && key !== 'Escape') return;
+      if (isHelp) {
         e.preventDefault();
-        setShortcutsOpen((v) => !v);
+        if (!e.repeat) setShortcutsOpen((v) => !v);
         return;
       }
       if (key === 'Escape') {
@@ -543,12 +573,12 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
       }
       if (key === ' ' && !mod && !e.altKey) {
         e.preventDefault();
-        player.toggle();
+        if (!e.repeat) player.toggle();
         return;
       }
       if ((code === 'KeyN' || lower === 'n') && !mod && !e.altKey) {
         e.preventDefault();
-        nextFlag();
+        if (!e.repeat) nextFlag();
         return;
       }
 
@@ -575,6 +605,7 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
         const s = Number(key);
         if (s <= strings) {
           e.preventDefault();
+          if (e.repeat) return;
           const edit = guitar
             ? setGuitarPosition(selected, s, fretOf(selected.midi, selected.s))
             : setString(selected, s, project.instrument);
@@ -587,6 +618,8 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
       }
       if (code === 'KeyH' || code === 'KeyP' || lower === 'h' || lower === 'p') {
         e.preventDefault();
+        // holding the key must not flip the tag on/off and flood the undo history
+        if (e.repeat) return;
         const tag = code === 'KeyH' || lower === 'h' ? 'h' : 'p';
         const edit = toggleTag(selected, tag);
         hist.apply((ns) => ns.map((n) => (n.id === edit.note.id ? edit.note : n)), edit.label);
@@ -594,6 +627,7 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
       }
       if (code === 'KeyT' || lower === 't') {
         e.preventDefault();
+        if (e.repeat) return;
         const edit = toggleTremolo(selected);
         hist.apply((ns) => ns.map((n) => (n.id === edit.note.id ? edit.note : n)), edit.label);
         return;
@@ -609,6 +643,7 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
       }
       if (key === 'Delete' || key === 'Backspace') {
         e.preventDefault();
+        if (e.repeat) return;
         hist.apply((ns) => ns.filter((n) => n.id !== selected.id), 'ลบโน้ตแล้ว');
         setSelId(null);
       }
@@ -751,8 +786,8 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
           <Row gap={0}>
             {mode === 'edit' && !guest ? (
               <>
-                <IconButton icon="undo" label="ย้อนกลับ (Ctrl+Z)" disabled={!hist.canUndo} onPress={hist.undo} />
-                <IconButton icon="redo" label="ทำซ้ำ (Ctrl+Shift+Z)" disabled={!hist.canRedo} onPress={hist.redo} />
+                <IconButton icon="undo" label="เลิกทำ" disabled={!hist.canUndo} onPress={hist.undo} />
+                <IconButton icon="redo" label="ทำซ้ำ" disabled={!hist.canRedo} onPress={hist.redo} />
               </>
             ) : null}
             {composed ? null : (
@@ -773,7 +808,7 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
           scrollEventThrottle={64}
           onScrollBeginDrag={() => {
             cancelScrollAnim();
-            geo.current.userPauseUntil = Date.now() + 3500;
+            geo.current.userPauseUntil = Date.now() + USER_SCROLL_PAUSE_MS;
           }}
           onScroll={(e) => {
             const nextY = e.nativeEvent.contentOffset.y;
@@ -781,7 +816,7 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
             geo.current.scrollY = nextY;
             if (Date.now() > geo.current.autoUntil && Math.abs(nextY - prevY) > 4) {
               cancelScrollAnim();
-              geo.current.userPauseUntil = Date.now() + 3500;
+              geo.current.userPauseUntil = Date.now() + USER_SCROLL_PAUSE_MS;
             }
           }}
           onLayout={(e) => {
@@ -946,7 +981,7 @@ function ModeStrip(p: {
   return (
     <Stack gap={S.sm}>
       <Row gap={S.sm} wrap>
-        <Button kind="ghost" icon="undo" label="ย้อน" disabled={!p.canUndo} onPress={p.onUndo} />
+        <Button kind="ghost" icon="undo" label="เลิกทำ" disabled={!p.canUndo} onPress={p.onUndo} />
         <Button kind="ghost" icon="redo" label="ทำซ้ำ" disabled={!p.canRedo} onPress={p.onRedo} />
         <Button kind="ghost" icon="plus" label="+ โน้ต" accessibilityLabel="เพิ่มโน้ตที่ตำแหน่งเล่น" onPress={p.onAdd} />
         <Button kind="ghost" icon="flag" label={`จุดที่ควรตรวจถัดไป (${p.flagged})`} disabled={!p.flagged} onPress={p.onNextFlag} />
@@ -1002,7 +1037,7 @@ function Legend({ guitar }: { guitar: boolean }) {
     <View style={styles.legend} accessibilityLabel="คำอธิบายสัญลักษณ์">
       <Row gap={4}>{sw(C.amberSoft, C.amberInk)}<T v="label" muted>? ควรตรวจ</T></Row>
       {!guitar ? <Row gap={4}>{sw(C.roseSoft, C.roseInk)}<T v="label" muted>! นอกบันไดเสียง</T></Row> : null}
-      <Row gap={4}>{sw(C.mintSoft)}<T v="label" muted>กำลังเล่น</T></Row>
+      <Row gap={4}>{sw(C.playBg, C.playBorder)}<T v="label" muted>กำลังเล่น</T></Row>
       <Row gap={4}><Arc color={C.primary} /><T v="label" muted>H ตีขึ้น</T></Row>
       <Row gap={4}><Arc color={C.blue} /><T v="label" muted>P ดึงลง</T></Row>
       <Row gap={4}><Arc color={C.amberInk} dashed /><T v="label" muted>H? P? AI เดา</T></Row>

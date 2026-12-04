@@ -6,8 +6,10 @@ import argparse
 import csv
 import datetime as dt
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -37,16 +39,30 @@ def _fmt_opt_pct(x: float | None) -> str:
     return "n/a" if x is None else f"{x:.1%}"
 
 
+def _write_csv_atomic(path: Path, fieldnames: list[str], rows: list[dict]) -> None:
+    """Write a whole CSV to a temp file in the same directory, then os.replace it in,
+    so a crash mid-write never leaves a truncated history.csv."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(rows)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
+
+
 def _append_history(hist: Path, new_rows: list[dict]) -> None:
     """Append rows to history.csv, gracefully preserving/upgrading existing CSV columns."""
     if not new_rows:
         return
     if not hist.exists() or hist.stat().st_size == 0:
-        hist.parent.mkdir(parents=True, exist_ok=True)
-        with open(hist, "w", newline="", encoding="utf-8") as f:
-            w = csv.DictWriter(f, fieldnames=HISTORY_FIELDS, extrasaction="ignore")
-            w.writeheader()
-            w.writerows(new_rows)
+        _write_csv_atomic(hist, HISTORY_FIELDS, new_rows)
         return
 
     with open(hist, "r", newline="", encoding="utf-8") as f:
@@ -61,13 +77,8 @@ def _append_history(hist: Path, new_rows: list[dict]) -> None:
         return
 
     merged_fields = existing_fields + [k for k in HISTORY_FIELDS if k not in existing_fields]
-    with open(hist, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=merged_fields, extrasaction="ignore")
-        w.writeheader()
-        for row in existing_rows or []:
-            row.pop(None, None)
-            w.writerow(row)
-        w.writerows(new_rows)
+    kept_rows = [{k: v for k, v in row.items() if k is not None} for row in existing_rows or []]
+    _write_csv_atomic(hist, merged_fields, kept_rows + new_rows)
 
 
 def _git_commit(root: Path) -> str:
@@ -318,14 +329,14 @@ def run(argv: list[str] | None = None) -> int:
             print(f"{'':14s} onset |error| median {onset_med:5.1f} ms (matched notes, timed clips)")
         if any(v is not None for v in (c.hp_f1, c.hp_fp_rate, c.hp_sure_precision, c.hp_sure_recall, c.chain_exact_f1)):
             print(
-                f"{'':14s} H/P F1 {_fmt_opt_pct(c.hp_f1)}  FPR {_fmt_opt_pct(c.hp_fp_rate)}  "
+                f"{'':14s} H/P F1 {_fmt_opt_pct(c.hp_f1)}  FPR {_fmt_opt_pct(c.hp_fp_rate)} (+{c.hp_fp_extra} on extras)  "
                 f"sure P/R/FPR {_fmt_opt_pct(c.hp_sure_precision)}/{_fmt_opt_pct(c.hp_sure_recall)}/{_fmt_opt_pct(c.hp_sure_fp_rate)}  "
                 f"chain F1 {_fmt_opt_pct(c.chain_exact_f1)}  3-4R {_fmt_opt_pct(c.chain_len3_4_recall)}"
             )
         if any(v is not None for v in (c.tremolo_f1, c.tremolo_false_collapse_rate)):
             print(
                 f"{'':14s} tremolo P/R/F1 {_fmt_opt_pct(c.tremolo_precision)}/{_fmt_opt_pct(c.tremolo_recall)}/{_fmt_opt_pct(c.tremolo_f1)}  "
-                f"false_collapse {_fmt_opt_pct(c.tremolo_false_collapse_rate)}"
+                f"false_collapse {_fmt_opt_pct(c.tremolo_false_collapse_rate)} (+{c.tremolo_fp_extra} on extras)"
             )
         if c.max_beat_slots > 0:
             print(f"{'':14s} bar density max_weighted_slots {c.max_weighted_slots_per_bar:.1f}  max_beat_slots {c.max_beat_slots}")

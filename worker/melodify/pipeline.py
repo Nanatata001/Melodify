@@ -717,7 +717,10 @@ def tag_legato(notes: list[Note], onsets: np.ndarray, cfg: PipelineConfig, onset
             base = max(0.6, min(0.98, 1.0 - 0.35 * (onset_val / max(cfg.model_onset_thresh, 0.01))))
             conf = min(0.98, base + 0.05) if use_env else base
 
-        if conf < cfg.legato_min_conf:
+        # When the independent librosa pluck detector fires, two detectors disagree:
+        # only a "sure" score may still tag it (never a 0.55-0.69 "unsure" guess).
+        min_conf = cfg.legato_sure_conf if flux_hit else cfg.legato_min_conf
+        if conf < min_conf:
             chain_pitches = [b.pitch]
             continue
 
@@ -729,12 +732,15 @@ def tag_legato(notes: list[Note], onsets: np.ndarray, cfg: PipelineConfig, onset
 
 def _tag_legato_model(notes, cfg, strings, max_fret, y, sr, times, model, hfc=None,
                       onsets=None, reattack=None, onset_gram=None):
-    """Classify eligible pairs, preserving strong pluck evidence and review confidence."""
+    """Fail-closed second opinion on rule-tagged H/P: the experimental classifier may only
+    remove a tag (its scores are not calibrated, so it never adds one below legato_min_conf)."""
     from .legato_model import features, predict
 
     melodic = [n for n in notes if not n.pair]
     for a, b in zip(melodic, melodic[1:]):
-        if b.tag not in (None, "h", "p") or b.pitch == a.pitch or a.paired or b.paired:
+        if b.tag not in ("h", "p") or b.pitch == a.pitch or a.paired or b.paired:
+            continue
+        if a.tremolo or b.tremolo or a.tag == "~":
             continue
         if not _step_allowed(a, b, cfg, strings, max_fret) or b.start - a.end > cfg.legato_gap_ms / 1000 * FPS:
             continue
@@ -754,10 +760,8 @@ def _tag_legato_model(notes, cfg, strings, max_fret, y, sr, times, model, hfc=No
         x = features(y, sr, float(times[b.start]), a.pitch, b.pitch,
                      float(times[b.start] - times[a.start]), float(times[a.end] - times[a.start]),
                      a.amp, b.amp)
-        probability = predict(model, x)
-        b.tag = ("h" if b.pitch > a.pitch else "p") if probability >= 0.5 else None
-        # Synthetic model scores are not calibrated against real recordings.
-        b.legato_conf = 0.35 if b.tag else None
+        if predict(model, x) < 0.5:
+            b.tag, b.legato_conf = None, None
     return notes
 
 

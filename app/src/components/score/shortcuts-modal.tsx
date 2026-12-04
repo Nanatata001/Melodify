@@ -1,5 +1,4 @@
-import { useEffect } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/ui/button';
 import { Row, Stack } from '@/components/ui/primitives';
@@ -23,10 +22,10 @@ const SHORTCUTS: { section: string; items: { key: string; desc: string }[] }[] =
       { key: '↑ / ↓', desc: 'ปรับระดับเสียง ±1 ครึ่งเสียง (หรือช่องกีตาร์ ±1)' },
       { key: '1–3 / 1–6', desc: 'ย้ายสาย' },
       { key: 'H / P', desc: 'ใส่หรือเอาออก ตีขึ้น (H) / ดึงลง (P)' },
-      { key: 'T', desc: 'ใส่/ถอด กรอปิ๊ก (Tremolo)' },
+      { key: 'T', desc: 'ใส่หรือเอาออก กรอปิ๊ก' },
       { key: '[ / ]', desc: 'เลื่อนจังหวะ ±0.5 จังหวะ' },
       { key: 'Delete / Backspace', desc: 'ลบโน้ตที่เลือก' },
-      { key: 'Ctrl/Cmd + Z', desc: 'ย้อนกลับ' },
+      { key: 'Ctrl/Cmd + Z', desc: 'เลิกทำ' },
       { key: 'Ctrl/Cmd + Shift + Z / Ctrl + Y', desc: 'ทำซ้ำ' },
     ],
   },
@@ -35,18 +34,6 @@ const SHORTCUTS: { section: string; items: { key: string; desc: string }[] }[] =
 export function ShortcutsModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const { C } = useTheme();
   const styles = useThemedStyles(makeStyles);
-
-  useEffect(() => {
-    if (!visible || Platform.OS !== 'web') return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [visible, onClose]);
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -117,6 +104,8 @@ const makeStyles = (C: Colors, isDark: boolean) => ({
     borderRadius: R.sm,
     paddingHorizontal: S.sm,
     paddingVertical: 4,
+    maxWidth: '50%' as const,
+    flexShrink: 1,
   },
   desc: {
     flex: 1,

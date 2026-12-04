@@ -12,6 +12,9 @@ import { RAIL_W, SIDEBAR_W } from '@/theme/layout';
 import { F, R, S, TOUCH } from '@/theme/tokens';
 import { useTheme, useThemedStyles, type Colors } from '@/theme/use-theme';
 
+/** Pressable state; `hovered` is provided by react-native-web (undefined on native). */
+type TabPressState = { pressed: boolean; hovered?: boolean };
+
 const TABS: { name: string; title: string; icon: IconName }[] = [
   { name: 'index', title: 'หน้าหลัก', icon: 'home' },
   { name: 'projects', title: 'โปรเจกต์', icon: 'folder' },
@@ -52,7 +55,7 @@ function IconRail({ state, emitter, navigateToTab, insets, fontScale }: SidebarP
               accessibilityRole="tab"
               accessibilityState={{ selected }}
               aria-selected={selected}
-              style={[styles.railTab, { minHeight: tabMinH }, selected && styles.selected]}
+              style={({ pressed, hovered }: TabPressState) => [styles.railTab, { minHeight: tabMinH }, selected ? styles.selected : (pressed || hovered) && styles.feedback]}
               onPress={() => {
                 const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
                 if (!selected && !event.defaultPrevented) navigateToTab(route.key);
@@ -98,7 +101,7 @@ function Sidebar({ state, emitter, navigateToTab, insets }: SidebarProps) {
           const color = selected ? C.primaryInk : C.muted;
           return (
             <Pressable key={route.key} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
-              style={[styles.tab, selected && styles.selected]}
+              style={({ pressed, hovered }: TabPressState) => [styles.tab, selected ? styles.selected : (pressed || hovered) && styles.feedback]}
               onPress={() => {
                 const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
                 if (!selected && !event.defaultPrevented) navigateToTab(route.key);
@@ -153,6 +156,7 @@ const makeStyles = (C: Colors) => ({
   tabs: { marginTop: S.lg, gap: S.xs },
   tab: { minHeight: 48, paddingHorizontal: S.md, flexDirection: 'row' as const, alignItems: 'center' as const, gap: S.sm, borderRadius: R.md },
   selected: { backgroundColor: C.primarySoft },
+  feedback: { backgroundColor: C.surface2 },
   bottomBar: { backgroundColor: C.surface, borderTopColor: C.line, paddingTop: 6 },
   bottomLabel: { fontFamily: F.semibold, fontSize: 12 },
 });

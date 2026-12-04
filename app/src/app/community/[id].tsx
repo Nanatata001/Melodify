@@ -194,7 +194,10 @@ export default function CommunityProjectScreen() {
       <View style={styles.root}>
         <TopBar safeTop title="คลังชุมชน" maxWidth={topBarMaxWidth} />
         <Screen edges={[]} maxWidth={topBarMaxWidth}>
-          <ActivityIndicator color={C.primary} />
+          <Stack style={{ alignItems: 'center', padding: S.xl, paddingTop: S.xxl }} gap={S.md}>
+            <ActivityIndicator size="large" color={C.primary} />
+            <T muted accessibilityLiveRegion="polite">กำลังโหลด…</T>
+          </Stack>
         </Screen>
       </View>
     );

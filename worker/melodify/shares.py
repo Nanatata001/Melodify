@@ -20,6 +20,8 @@ _CONTENT_KEYS = {
     "time_signature", "tuning", "capo", "profile", "start_ms", "end_ms",
     "midi_pitch", "pitch", "confidence", "legato_marker",
     "legato_confidence", "legato_source", "string_hint",
+    "tremolo", "tremolo_confidence", "tremolo_source", "tremolo_rate_hz",
+    "tremolo_strokes", "legato_group_id", "legato_cluster",
     "duration_ms", "velocity", "string", "fret", "beat", "duration_beats",
     # Complete editor snapshots used to reopen a saved section. These names
     # are still allowlisted recursively; arbitrary metadata remains private.

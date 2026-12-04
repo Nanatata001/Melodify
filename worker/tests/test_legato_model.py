@@ -61,11 +61,26 @@ def test_classifier_respects_direction_and_unplayable_pairs():
     # Portable tree-free model with a high base score is deterministic.
     model = {'version': 1, 'features': FEATURES, 'base': 2, 'learning_rate': .1, 'trees': []}
     times = np.arange(50) / FPS
-    notes = [Note(0, 10, 64, .8), Note(10, 20, 62, .8), Note(20, 30, 70, .8)]
+    notes = [Note(0, 10, 64, .8), Note(10, 20, 62, .8, tag='p', legato_conf=.8), Note(20, 30, 70, .8)]
     _tag_legato_model(notes, PipelineConfig(), [60], 10, np.zeros(22050), 22050, times, model)
-    assert notes[1].tag == 'p'
-    assert notes[1].legato_conf == .35  # scores are not calibrated on real instruments
+    assert notes[1].tag == 'p'  # agreeing classifier keeps the rule tag and its confidence
+    assert notes[1].legato_conf == .8
     assert notes[2].tag is None  # step exceeds the allowed legato range
+
+
+def test_classifier_is_fail_closed_never_adds_and_can_veto():
+    from melodify.pipeline import FPS, Note, PipelineConfig, _tag_legato_model
+
+    times = np.arange(50) / FPS
+    accept = {'version': 1, 'features': FEATURES, 'base': 2, 'learning_rate': .1, 'trees': []}
+    untagged = [Note(0, 10, 64, .8), Note(10, 20, 62, .8)]
+    _tag_legato_model(untagged, PipelineConfig(), [60], 10, np.zeros(22050), 22050, times, accept)
+    assert untagged[1].tag is None  # uncalibrated scores never add an H/P below legato_min_conf
+
+    reject = {'version': 1, 'features': FEATURES, 'base': -2, 'learning_rate': .1, 'trees': []}
+    tagged = [Note(0, 10, 64, .8), Note(10, 20, 62, .8, tag='p', legato_conf=.8)]
+    _tag_legato_model(tagged, PipelineConfig(), [60], 10, np.zeros(22050), 22050, times, reject)
+    assert tagged[1].tag is None and tagged[1].legato_conf is None
 
 
 def test_classifier_cannot_restore_hfc_or_corroborated_reattack():

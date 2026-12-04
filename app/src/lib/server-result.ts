@@ -58,6 +58,22 @@ export function chooseDoMidi(midis: number[], doPc: number): number {
   return best;
 }
 
+/**
+ * Tremolo stroke rate in Hz: the worker's tremolo_rate_hz, else tremolo_strokes over the note's
+ * length, else undefined (the player then uses its 12 Hz default).
+ */
+export function tremoloRateOf(e: PitchContourEvent): number | undefined {
+  if (typeof e.tremolo_rate_hz === 'number' && Number.isFinite(e.tremolo_rate_hz) && e.tremolo_rate_hz > 0) {
+    return e.tremolo_rate_hz;
+  }
+  const durSec = (e.end_ms - e.start_ms) / 1000;
+  const strokes = e.tremolo_strokes;
+  if (typeof strokes === 'number' && Number.isFinite(strokes) && strokes > 0 && durSec > 0) {
+    return Math.round((strokes / durSec) * 10) / 10;
+  }
+  return undefined;
+}
+
 export type Converted = {
   notes: Note[];
   bpm: number;
@@ -108,9 +124,8 @@ export function convertResult(res: TranscriptionResult, instrument: Instrument, 
       if (!tremByUser && (e.tremolo_confidence ?? 1) < TREMOLO_UNSURE) {
         note.tremoloUnsure = true;
       }
-      if (typeof e.tremolo_rate_hz === 'number' && Number.isFinite(e.tremolo_rate_hz)) {
-        note.tremoloRateHz = e.tremolo_rate_hz;
-      }
+      const rate = tremoloRateOf(e);
+      if (rate !== undefined) note.tremoloRateHz = rate;
     }
     if (typeof e.legato_group_id === 'number' && Number.isFinite(e.legato_group_id)) {
       note.legatoGroupId = e.legato_group_id;
@@ -134,7 +149,11 @@ export function convertResult(res: TranscriptionResult, instrument: Instrument, 
     let j = i + 1;
     while (j < notes.length && notes[j].legatoCluster && notes[j].legatoGroupId === gid) j++;
     const m = j - i;
-    if (m >= 2 && m <= 4) {
+    if (m < 2 || m > 4) {
+      // a lone member (group split by another voice) or a long chain is not a compact cluster:
+      // keep its legato group but draw it at normal width
+      for (let k = i; k < j; k++) delete notes[k].legatoCluster;
+    } else {
       const beat0 = first.beat;
       const step = 0.25 / m;
       for (let k = 0; k < m; k++) {
@@ -160,6 +179,10 @@ export function convertResult(res: TranscriptionResult, instrument: Instrument, 
     }
     i = j;
   }
+
+  // Packing moves cluster notes to earlier beats, which can pass a note of another voice: restore
+  // beat order (stable, so equal beats keep their onset order) before strings and the sheet see it.
+  notes.sort((a, b) => a.beat - b.beat);
 
   // one Viterbi pass over the phrase: few hand moves, h/p stay on one string
   const strings = assignStrings(notes);

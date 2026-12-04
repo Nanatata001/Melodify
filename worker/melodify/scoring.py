@@ -63,21 +63,28 @@ class Counts:
     hp_tp: int = 0  # hammer-on/pull-off: right note, right direction (hp_annotated clips only)
     hp_fp: int = 0  # predicted h/p that is not a true positive
     hp_fn: int = 0  # truth h/p that is not a true positive
-    hp_tn: int = 0  # non-h/p truth notes without predicted h/p (hp_annotated clips only)
+    hp_tn: int = 0  # matched (ok) non-h/p truth notes without predicted h/p (hp_annotated clips only)
+    hp_fp_neg: int = 0  # predicted h/p on matched (ok) non-h/p truth notes (hp_fp_rate numerator)
+    hp_fp_extra: int = 0  # predicted h/p on extra events with no truth note (in hp_fp, not in hp_fp_rate)
     hp_sure_tp: int = 0  # sure (legato_confidence >= LEGATO_SURE_CONF) h/p true positives
     hp_sure_fp: int = 0  # sure h/p false positives
     hp_sure_fn: int = 0  # truth h/p missed by sure predictions
-    hp_sure_tn: int = 0  # non-h/p truth notes without sure h/p prediction
+    hp_sure_tn: int = 0  # matched (ok) non-h/p truth notes without sure h/p prediction
+    hp_sure_fp_neg: int = 0  # sure h/p on matched (ok) non-h/p truth notes (hp_sure_fp_rate numerator)
+    hp_sure_fp_extra: int = 0  # sure h/p on extra events with no truth note
     chain_tp: int = 0  # exact-match contiguous legato chains (hp_annotated clips only)
     chain_fp: int = 0  # predicted legato chains not matching truth
     chain_fn: int = 0  # truth legato chains not matched by prediction
     chain34_tp: int = 0  # exact-match 3-4 note truth legato chains
     chain34_fn: int = 0  # missed 3-4 note truth legato chains
-    tremolo_tp: int = 0  # tremolo true positives (tremolo_annotated or truth has (tr))
-    tremolo_fp: int = 0  # tremolo false positives
+    # Tremolo: full metrics on tremolo_annotated clips; on unannotated clips that still
+    # carry (tr) marks only tp/fn are counted (unmarked notes are not known negatives).
+    tremolo_tp: int = 0  # tremolo true positives
+    tremolo_fp: int = 0  # tremolo false positives (tremolo_annotated clips only)
     tremolo_fn: int = 0  # tremolo false negatives
-    tremolo_tn: int = 0  # non-tremolo truth notes not predicted as tremolo
-    tremolo_false_collapse: int = 0  # non-tremolo notes falsely collapsed into tremolo
+    tremolo_tn: int = 0  # matched (ok) non-tremolo truth notes not predicted as tremolo
+    tremolo_false_collapse: int = 0  # matched (ok) non-tremolo truth notes predicted as tremolo
+    tremolo_fp_extra: int = 0  # tremolo predicted on extra events with no truth note
     max_weighted_slots_per_bar: float = 0.0  # peak weighted slots in any 4-beat bar
     max_beat_slots: int = 0  # peak slots in any single beat
 
@@ -135,8 +142,9 @@ class Counts:
 
     @property
     def hp_fp_rate(self) -> float | None:
-        n = self.hp_fp + self.hp_tn
-        return self.hp_fp / n if n else None
+        """FP rate over truth-matched negatives; spurious extras are in hp_fp_extra."""
+        n = self.hp_fp_neg + self.hp_tn
+        return self.hp_fp_neg / n if n else None
 
     @property
     def hp_sure_precision(self) -> float | None:
@@ -150,8 +158,8 @@ class Counts:
 
     @property
     def hp_sure_fp_rate(self) -> float | None:
-        n = self.hp_sure_fp + self.hp_sure_tn
-        return self.hp_sure_fp / n if n else None
+        n = self.hp_sure_fp_neg + self.hp_sure_tn
+        return self.hp_sure_fp_neg / n if n else None
 
     @property
     def chain_exact_f1(self) -> float | None:
@@ -333,7 +341,8 @@ def score_clip(truth: TruthClip, result: TranscriptionResult) -> ClipScore:
 
     drone = _drone_pcs(truth)
     hp_on = truth.hp_annotated
-    tremolo_on = truth.tremolo_annotated or any(n.tremolo for n in truth.notes)
+    tremolo_full = truth.tremolo_annotated
+    tremolo_on = tremolo_full or any(n.tremolo for n in truth.notes)
     c = Counts(n_truth=len(truth.notes), n_pred=len(events))
     t_to_p: dict[int, int] = {}
     rows: list[Row] = []
@@ -368,20 +377,27 @@ def score_clip(truth: TruthClip, result: TranscriptionResult) -> ClipScore:
             c.hp_tp += tp
             c.hp_fp += fp
             c.hp_fn += fn
-            if tn is not None and tn.tag not in _HP and not (ev is not None and ev.legato_marker in _HP):
-                c.hp_tn += 1
-            s_tp, s_fp, s_fn, s_tn = _hp_sure_outcome(tn, ev, kind)
+            neg_fp, neg_tn, extra_fp = _negative_outcome(tn, ev, kind, tn is not None and tn.tag in _HP,
+                                                         ev is not None and ev.legato_marker in _HP)
+            c.hp_fp_neg += neg_fp
+            c.hp_tn += neg_tn
+            c.hp_fp_extra += extra_fp
+            s_tp, s_fp, s_fn, s_neg_fp, s_tn, s_extra = _hp_sure_outcome(tn, ev, kind)
             c.hp_sure_tp += s_tp
             c.hp_sure_fp += s_fp
             c.hp_sure_fn += s_fn
+            c.hp_sure_fp_neg += s_neg_fp
             c.hp_sure_tn += s_tn
+            c.hp_sure_fp_extra += s_extra
         if tremolo_on:
-            t_tp, t_fp, t_fn, t_tn, t_fc = _tremolo_outcome(tn, ev, kind)
+            t_tp, t_fp, t_fn, t_tn, t_fc, t_extra = _tremolo_outcome(tn, ev, kind)
             c.tremolo_tp += t_tp
-            c.tremolo_fp += t_fp
             c.tremolo_fn += t_fn
-            c.tremolo_tn += t_tn
-            c.tremolo_false_collapse += t_fc
+            if tremolo_full:
+                c.tremolo_fp += t_fp
+                c.tremolo_tn += t_tn
+                c.tremolo_false_collapse += t_fc
+                c.tremolo_fp_extra += t_extra
         rows.append(
             Row(
                 kind=kind,
@@ -438,14 +454,28 @@ def _is_sure_hp(ev) -> bool:
     return ev.legato_confidence >= LEGATO_SURE_CONF
 
 
-def _hp_sure_outcome(tn, ev, kind: str) -> tuple[int, int, int, int]:
-    """(tp, fp, fn, tn) for sure H/P predictions."""
+def _negative_outcome(tn, ev, kind: str, truth_pos: bool, pred_pos: bool) -> tuple[int, int, int]:
+    """(fp_on_negative, tn, fp_extra) for one aligned pair.
+
+    A truth negative only counts when it was matched to a correct predicted note
+    (kind == "ok"); missing or mis-pitched notes are neither tn nor fp_on_negative,
+    so an empty prediction cannot produce a flattering 0% FP rate. A positive on an
+    extra event (no truth note) is reported separately as fp_extra."""
+    if tn is None:
+        return 0, 0, int(pred_pos)
+    if kind != "ok" or truth_pos:
+        return 0, 0, 0
+    return int(pred_pos), int(not pred_pos), 0
+
+
+def _hp_sure_outcome(tn, ev, kind: str) -> tuple[int, int, int, int, int, int]:
+    """(tp, fp, fn, fp_on_negative, tn, fp_extra) for sure H/P predictions."""
     truth_hp = tn is not None and tn.tag in _HP
     pred_sure = _is_sure_hp(ev)
+    neg_fp, is_tn, extra = _negative_outcome(tn, ev, kind, truth_hp, pred_sure)
     if truth_hp and pred_sure and kind == "ok" and tn.tag == ev.legato_marker:
-        return 1, 0, 0, 0
-    is_tn = tn is not None and not truth_hp and not pred_sure
-    return 0, int(pred_sure), int(truth_hp), int(is_tn)
+        return 1, 0, 0, 0, 0, 0
+    return 0, int(pred_sure), int(truth_hp), neg_fp, is_tn, extra
 
 
 def _is_pred_tremolo(ev) -> bool:
@@ -454,15 +484,17 @@ def _is_pred_tremolo(ev) -> bool:
     return bool(getattr(ev, "tremolo", False))
 
 
-def _tremolo_outcome(tn, ev, kind: str) -> tuple[int, int, int, int, int]:
-    """(tp, fp, fn, tn, false_collapse) for one aligned pair on a tremolo-annotated clip."""
+def _tremolo_outcome(tn, ev, kind: str) -> tuple[int, int, int, int, int, int]:
+    """(tp, fp, fn, tn, false_collapse, fp_extra) for one aligned pair.
+
+    false_collapse / tn are over truth-matched non-tremolo notes only; fp (for
+    precision) still includes tremolo predicted on extra events."""
     truth_tr = tn is not None and bool(tn.tremolo)
     pred_tr = _is_pred_tremolo(ev)
     if truth_tr and pred_tr and kind == "ok":
-        return 1, 0, 0, 0, 0
-    is_tn = tn is not None and not truth_tr and not pred_tr
-    is_false_collapse = pred_tr and not truth_tr
-    return 0, int(pred_tr), int(truth_tr), int(is_tn), int(is_false_collapse)
+        return 1, 0, 0, 0, 0, 0
+    false_collapse, is_tn, extra = _negative_outcome(tn, ev, kind, truth_tr, pred_tr)
+    return 0, int(pred_tr), int(truth_tr), is_tn, false_collapse, extra
 
 
 def _extract_chains(items, *, is_truth: bool) -> list[list[int]]:

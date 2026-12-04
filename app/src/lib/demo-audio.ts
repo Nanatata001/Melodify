@@ -80,6 +80,13 @@ function pluckInto(
   }
 }
 
+/** Upper bound on re-attacks per tremolo note (20 s at the 20 Hz maximum rate). */
+export const MAX_TREMOLO_STROKES = 400;
+/** Fade applied to a stroke cut short by the note end. */
+const TREMOLO_RELEASE_SEC = 0.006;
+/** A last stroke shorter than this is not worth starting. */
+const TREMOLO_MIN_STROKE_SEC = 0.008;
+
 /**
  * Render rapid Phin tremolo ("กรอปิ๊ก") re-attacks at `rateHz` (clamped 6..20 Hz) across `durSec`
  * with a crisp pick-click transient envelope and alternating down/up stroke dynamics.
@@ -108,9 +115,10 @@ export function tremoloInto(
   }
   const rate = Math.max(6, Math.min(20, Number.isFinite(rateHz) ? rateHz : 12));
   const period = 1 / rate;
-  const strokes = Math.max(1, Math.ceil(durSec * rate));
+  const strokes = Math.min(MAX_TREMOLO_STROKES, Math.max(1, Math.ceil(durSec * rate)));
   const clickLen = Math.max(1, Math.round(0.0025 * sampleRate));
   const attack = Math.max(1, Math.round(0.002 * sampleRate));
+  const releaseLen = Math.max(1, Math.round(TREMOLO_RELEASE_SEC * sampleRate));
   let clickSeed = 37;
   const nextNoise = () => {
     clickSeed = (clickSeed * 1103515245 + 12345) & 0x7fffffff;
@@ -121,11 +129,16 @@ export function tremoloInto(
     const relStart = s * period;
     if (relStart >= durSec && s > 0) break;
     const t0 = startSec + relStart;
-    const remaining = Math.max(0.03, durSec - relStart);
-    const strokeDur = Math.min(period * 1.35, remaining + 0.045);
+    // Each stroke rings into the next one but never past the note's end (that would bleed into the
+    // following note); a stroke cut by the note end fades out over a short release instead of clicking.
+    const remaining = durSec - relStart;
+    if (s > 0 && remaining < TREMOLO_MIN_STROKE_SEC) break;
+    const strokeDur = Math.min(period * 1.35, remaining);
+    const truncated = strokeDur < period * 1.35;
     const startIdx = Math.max(0, Math.round(t0 * sampleRate));
     const n = Math.min(buf.length - startIdx, Math.ceil(strokeDur * sampleRate));
     if (n <= 0) continue;
+    const release = truncated ? Math.min(releaseLen, n) : 0;
 
     // Alternating down/up pick dynamics for authentic Phin tremolo texture
     const strokeGain = gain * (s % 2 === 0 ? 1 : 0.84);
@@ -148,7 +161,8 @@ export function tremoloInto(
       let phase = 0;
       let env = amp;
       for (let i = 0; i < n; i++) {
-        const a = i < attack ? (amp * i) / attack : env;
+        let a = i < attack ? (amp * i) / attack : env;
+        if (release > 0 && i >= n - release) a *= (n - i) / release;
         buf[startIdx + i] += a * SINE[(phase | 0) & (TBL - 1)];
         phase += step;
         if (i >= attack) env *= dec;

@@ -280,7 +280,7 @@ export default function ShareScreen() {
             </View>
             <T v="small" style={{ flex: 1 }}>ฉันมีสิทธิ์เผยแพร่โน้ต/แท็บนี้ และยืนยันให้แสดงในคลังสาธารณะ</T>
           </Pressable>
-          <Button label={isPublic ? 'อัปเดตฉบับสาธารณะ' : 'เผยแพร่โน้ต'} icon="compass" busy={publishing} disabled={publishing || !(publicName.trim() || user?.name.trim())} onPress={() => void makePublic()} />
+          <Button label={isPublic ? 'อัปเดตฉบับสาธารณะ' : 'เผยแพร่โน้ต'} icon="compass" busy={publishing} disabled={publishing || !publicRights || !(publicName.trim() || user?.name.trim())} onPress={() => void makePublic()} />
           <Button label="ยกเลิก" kind="ghost" disabled={publishing} onPress={() => { setAskingPublic(false); setPublicRights(false); }} />
         </Stack>
       ) : null}

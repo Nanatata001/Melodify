@@ -5,7 +5,7 @@
  */
 import { useSyncExternalStore } from 'react';
 
-import { showAlert } from '@/components/ui/dialog';
+import { showAlert } from '@/lib/dialog-queue';
 
 import { checkHealth, checkLogin, deleteAccount, DEV_LOGIN_TOKEN, forgetNativeSession, getApiBase, getConfiguredApiBase, hasToken, isDemoMode, isUnreachable, restoreGoogleSession, restoreNativeGoogleSession, revokeGoogleSession, setApiBase, setSessionExpiredHandler, setToken, setWebSession, verifyGoogleSession, verifyNativeGoogleSession, type DeleteAccountResult } from '@/lib/api';
 import { forgetAudio, keepAudio, restoreAudio } from '@/lib/audio-store';

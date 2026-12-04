@@ -6,11 +6,13 @@ import { Button } from '@/components/ui/button';
 import { Row } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { signInWithNativeGoogle } from '@/state/store';
-import { C, S } from '@/theme/tokens';
+import { S } from '@/theme/tokens';
+import { useTheme } from '@/theme/use-theme';
 
 const webClientId = process.env.EXPO_PUBLIC_MELODIFY_GOOGLE_CLIENT_ID?.trim();
 
 export function GoogleButton() {
+  const { C } = useTheme();
   const [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -37,7 +39,7 @@ export function GoogleButton() {
   return <View style={{ gap: S.md }}>
     <Button label="ดำเนินการต่อด้วย Google" icon="user" block busy={busy} disabled={busy || !webClientId} onPress={() => { void signIn(); }} />
     {!webClientId ? <T v="small" muted>ยังไม่ได้ตั้งค่า Google Sign-In สำหรับแอป</T> : null}
-    {error ? <T v="small">{error}</T> : null}
+    {error ? <T v="small" color={C.roseInk}>{error}</T> : null}
     <Row gap={S.md}>
       <View style={{ flex: 1 }}>
         <T v="small">จำการเข้าสู่ระบบ 30 วัน</T>

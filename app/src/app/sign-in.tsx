@@ -39,6 +39,7 @@ export default function SignIn() {
   const serverBase = useStore((s) => s.serverBase);
   const [authError, setAuthError] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
 
   const returnTarget = resolveReturnTarget(from, projectId);
   const goBack = () => {
@@ -99,7 +100,10 @@ export default function SignIn() {
                 : 'เลือกวิธีเข้าใช้งานเพื่อเริ่มถอดเสียงเป็นโน้ตไทย'}</T>
             </Stack>
             {serverBase && !isLocalServerUrl(serverBase) && (Platform.OS === 'web' || Platform.OS === 'android') ? <GoogleButton key={serverBase} /> : (
-              <Button label={serverBase ? 'เชื่อมต่อบัญชีทดสอบ' : 'เข้าโหมดสาธิต'} icon="user" block onPress={() => { void signIn(); }} />
+              <Button label={serverBase ? 'เชื่อมต่อบัญชีทดสอบ' : 'เข้าโหมดสาธิต'} icon="user" block busy={signingIn} disabled={signingIn} onPress={async () => {
+                setSigningIn(true);
+                try { await signIn(); } finally { setSigningIn(false); }
+              }} />
             )}
           </Card>
         )}

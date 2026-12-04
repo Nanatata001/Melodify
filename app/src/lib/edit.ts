@@ -5,6 +5,7 @@
 import { useCallback, useState } from 'react';
 
 import { defString, nextNoteId, type Note } from './music';
+import { normalizeLegato } from './note-edit';
 
 export type EditHistory = {
   notes: Note[];
@@ -27,9 +28,10 @@ export function useEditHistory(initial: Note[], onCommit?: (notes: Note[]) => vo
 
   const apply = useCallback((fn: (n: Note[]) => Note[], label: string) => {
     setH((cur) => {
-      const next = fn(cur.now.map((n) => ({ ...n }))).sort(
+      // every edit (tag, string, move, delete…) goes through normalizeLegato so broken chains are repaired
+      const next = normalizeLegato(fn(cur.now.map((n) => ({ ...n }))).sort(
         (x, y) => x.beat - y.beat || (x.startMs ?? 0) - (y.startMs ?? 0),
-      );
+      ));
       onCommit?.(next);
       return { past: [...cur.past, cur.now], now: next, future: [], label };
     });
@@ -40,7 +42,7 @@ export function useEditHistory(initial: Note[], onCommit?: (notes: Note[]) => vo
       if (!cur.past.length) return cur;
       const prev = cur.past[cur.past.length - 1];
       onCommit?.(prev);
-      return { past: cur.past.slice(0, -1), now: prev, future: [cur.now, ...cur.future], label: 'ย้อนแล้ว' };
+      return { past: cur.past.slice(0, -1), now: prev, future: [cur.now, ...cur.future], label: 'เลิกทำแล้ว' };
     });
   }, [onCommit]);
 

@@ -61,7 +61,7 @@ from .youtube_import import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-PIPELINE_VERSION = "p2.5"  # bump when pipeline output changes, to invalidate the cache
+PIPELINE_VERSION = "p2.6"  # bump when pipeline output changes, to invalidate the cache
 MAX_UPLOAD = 120 * 1024 * 1024
 MAX_SEGMENT_S = 600.0
 DEV_LOGIN_TOKEN = "dev-login"

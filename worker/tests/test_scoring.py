@@ -327,14 +327,17 @@ def test_tremolo_metrics_and_false_collapse_rate():
     assert c_bad.tremolo_f1 == 0.0
     assert c_bad.tremolo_false_collapse_rate == pytest.approx(1 / 3)
 
-    # Implicitly enabled when truth has (tr) even without tremolo_annotated header
+    # Without the tremolo_annotated header, (tr) marks only give recall (tp/fn):
+    # unmarked notes are not known negatives, so no fp / tn / false-collapse.
     truth_implicit = parse_truth_text("tonic: A3\nbpm: 120\n---\nด ร(tr) ม", "tr2")
     c_imp = score_clip(truth_implicit, TranscriptionResult([
         tr_event(0, 400, 57, False),
         tr_event(500, 900, 59, True),
         tr_event(1000, 1400, 61, False),
     ])).counts
-    assert c_imp.tremolo_f1 == 1.0 and c_imp.tremolo_false_collapse_rate == 0.0
+    assert (c_imp.tremolo_tp, c_imp.tremolo_fn) == (1, 0)
+    assert c_imp.tremolo_recall == 1.0
+    assert c_imp.tremolo_false_collapse_rate is None
 
     # Legacy clip without tremolo_annotated and without (tr) leaves all tremolo metrics None
     legacy = parse_truth_text("tonic: A3\nbpm: 120\n---\nด ร ม", "legacy")
@@ -343,6 +346,73 @@ def test_tremolo_metrics_and_false_collapse_rate():
     assert c_leg.tremolo_recall is None
     assert c_leg.tremolo_f1 is None
     assert c_leg.tremolo_false_collapse_rate is None
+
+
+def test_unannotated_tremolo_clip_counts_only_recall_never_false_positives():
+    # Arrange: (tr) marks but no tremolo_annotated header; prediction marks every note tremolo
+    truth = parse_truth_text("tonic: A3\nbpm: 120\n---\nด ร(tr) ม ซ(tr)", "tr-unann")
+    pred = TranscriptionResult([
+        PitchContourEvent(0, 400, 57, 0.9, tremolo=True),     # unmarked note: not a known negative
+        PitchContourEvent(500, 900, 59, 0.9, tremolo=True),   # TP
+        PitchContourEvent(1000, 1400, 61, 0.9, tremolo=True), # unmarked note: not a known negative
+        PitchContourEvent(1500, 1900, 64, 0.9, tremolo=None), # FN
+        PitchContourEvent(2500, 2900, 50, 0.9, tremolo=True), # extra event
+    ])
+    # Act
+    c = score_clip(truth, pred).counts
+    # Assert
+    assert (c.tremolo_tp, c.tremolo_fn) == (1, 1)
+    assert (c.tremolo_fp, c.tremolo_tn, c.tremolo_false_collapse, c.tremolo_fp_extra) == (0, 0, 0, 0)
+    assert c.tremolo_recall == pytest.approx(0.5)
+    assert c.tremolo_false_collapse_rate is None
+
+
+def test_empty_prediction_on_annotated_clip_gives_no_fp_rates():
+    # Arrange: fully annotated clip, nothing predicted -> no truth note is matched
+    header = "tonic: A3\nbpm: 120\ngrid: 1\nhp_annotated: yes\ntremolo_annotated: yes\n---\n"
+    truth = parse_truth_text(header + "ด ร(h) ม(tr) ซ ล(p)", "empty")
+    # Act
+    c = score_clip(truth, TranscriptionResult([])).counts
+    # Assert: missing notes are not true negatives
+    assert (c.hp_tn, c.hp_sure_tn, c.tremolo_tn) == (0, 0, 0)
+    assert c.hp_fp_rate is None
+    assert c.hp_sure_fp_rate is None
+    assert c.tremolo_false_collapse_rate is None
+    s = c.summary()
+    assert s["hp_fp_rate"] is None and s["hp_sure_fp_rate"] is None and s["tremolo_false_collapse_rate"] is None
+
+
+def test_spurious_tagged_extras_are_reported_separately_from_fp_rates():
+    # Arrange: 2 plain truth notes matched correctly + 5 h-tagged / tremolo extras
+    header = "tonic: A3\nbpm: 120\ngrid: 1\nhp_annotated: yes\ntremolo_annotated: yes\n---\n"
+    truth = parse_truth_text(header + "ด ร", "extras")
+    pred = TranscriptionResult(
+        [PitchContourEvent(0, 400, 57, 0.9), PitchContourEvent(500, 900, 59, 0.9)]
+        + [PitchContourEvent(2000 + i * 500, 2400 + i * 500, 62, 0.9, "h", legato_confidence=0.9, tremolo=True)
+           for i in range(5)]
+    )
+    # Act
+    c = score_clip(truth, pred).counts
+    # Assert: extras still hurt precision but do not inflate the rate's numerator
+    assert (c.hp_fp, c.hp_fp_neg, c.hp_fp_extra, c.hp_tn) == (5, 0, 5, 2)
+    assert c.hp_precision == 0.0
+    assert c.hp_fp_rate == 0.0
+    assert (c.hp_sure_fp, c.hp_sure_fp_neg, c.hp_sure_fp_extra, c.hp_sure_tn) == (5, 0, 5, 2)
+    assert c.hp_sure_fp_rate == 0.0
+    assert (c.tremolo_fp, c.tremolo_false_collapse, c.tremolo_fp_extra, c.tremolo_tn) == (5, 0, 5, 2)
+    assert c.tremolo_false_collapse_rate == 0.0
+    assert c.summary()["hp_fp_extra"] == 5
+
+
+def test_fp_rate_counts_tag_on_matched_negative_note():
+    # Arrange: one of two plain notes wrongly tagged h -> rate 1/2, no extras
+    truth = parse_truth_text(TIMED + "ด ร", "neg")
+    pred = events_at([(0.0, 57, None), (0.5, 59, "h")])
+    # Act
+    c = score_clip(truth, pred).counts
+    # Assert
+    assert (c.hp_fp, c.hp_fp_neg, c.hp_fp_extra, c.hp_tn) == (1, 1, 0, 1)
+    assert c.hp_fp_rate == pytest.approx(0.5)
 
 
 def test_bar_density_max_weighted_slots_and_aggregate_max():
@@ -389,6 +459,44 @@ def test_synth_tremolo_and_legato_chain_helpers():
         render_legato_chain([60])
     with pytest.raises(ValueError):
         render_legato_chain([60, 62, 64, 65, 67])
+
+
+@pytest.mark.parametrize("start_s,total_s", [(1.0, 1.0), (1.5, 1.0), (0.5, -1.0)])
+def test_synth_helpers_reject_start_at_or_after_total(start_s, total_s):
+    from melodify.synth import render_legato_chain, render_tremolo
+
+    with pytest.raises(ValueError):
+        render_tremolo(64, dur_s=0.5, total_s=total_s, start_s=start_s)
+    with pytest.raises(ValueError):
+        render_legato_chain([60, 62], start_s=start_s, total_s=total_s)
+
+
+def test_history_rewrite_is_atomic_and_leaves_no_temp_file(tmp_path, monkeypatch):
+    import csv
+    from melodify import evalrun
+
+    hist = tmp_path / "history.csv"
+    with open(hist, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=["time", "system", "f1"])
+        w.writeheader()
+        w.writerow({"time": "t0", "system": "old", "f1": "0.8"})
+    original = hist.read_bytes()
+
+    def boom(src, dst):
+        raise OSError("simulated crash before replace")
+
+    monkeypatch.setattr(evalrun.os, "replace", boom)
+    with pytest.raises(OSError):
+        evalrun._append_history(hist, [{"time": "t1", "system": "new", "f1": 0.9}])
+    assert hist.read_bytes() == original  # untouched on failure
+    assert [p.name for p in tmp_path.iterdir()] == ["history.csv"]  # temp cleaned up
+
+    monkeypatch.undo()
+    evalrun._append_history(hist, [{"time": "t1", "system": "new", "f1": 0.9}])
+    with open(hist, newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    assert [r["system"] for r in rows] == ["old", "new"]
+    assert [p.name for p in tmp_path.iterdir()] == ["history.csv"]
 
 
 def test_history_csv_upgrades_legacy_columns_cleanly(tmp_path):

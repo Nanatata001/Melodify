@@ -28,7 +28,7 @@ describe('useEditHistory (undo / redo)', () => {
     expect(result.current.notes).toHaveLength(1);
     expect(result.current.canUndo).toBe(false);
     expect(result.current.canRedo).toBe(true);
-    expect(result.current.lastLabel).toBe('ย้อนแล้ว');
+    expect(result.current.lastLabel).toBe('เลิกทำแล้ว');
 
     await act(() => {
       result.current.redo();
