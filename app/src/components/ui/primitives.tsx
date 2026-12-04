@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, Pressable, ScrollView, View, type StyleProp, type ViewStyle } from 'react-native';
 import * as SafeArea from 'react-native-safe-area-context';
 
 import { useLayout } from '@/hooks/use-layout';
 import { MAX_W_READ, MAX_W_WORK } from '@/theme/layout';
-import { C, R, S, TOUCH, shadow1 } from '@/theme/tokens';
+import { LIGHT_C, R, S, TOUCH, shadowsFor, type Colors } from '@/theme/tokens';
+import { useTheme, useThemedStyles } from '@/theme/use-theme';
 import { Icon, type IconName } from './icon';
 import { T } from './text';
 
@@ -26,9 +27,9 @@ const PRESET_W: Record<WidthPreset, number | undefined> = {
   full: undefined,
 };
 
-export function webFocusStyle(focused: boolean): ViewStyle | undefined {
+export function webFocusStyle(focused: boolean, focusColor: string = LIGHT_C.focus): ViewStyle | undefined {
   if (Platform.OS === 'web' && focused) {
-    return { outlineWidth: 2, outlineColor: C.focus, outlineStyle: 'solid', outlineOffset: 2 } as ViewStyle;
+    return { outlineWidth: 2, outlineColor: focusColor, outlineStyle: 'solid', outlineOffset: 2 } as ViewStyle;
   }
   return undefined;
 }
@@ -53,6 +54,7 @@ export function Screen({
   maxWidth?: number;
   hasNav?: boolean;
 }) {
+  const styles = useThemedStyles(makeStyles);
   const { isExpanded, isMedium } = useLayout({ hasNav });
   const insets = useSafeInsets();
   const colMaxWidth = maxWidth ?? PRESET_W[widthPreset ?? 'read'];
@@ -72,6 +74,8 @@ export function Screen({
 }
 
 export function Card({ children, style, onPress, label }: { children: ReactNode; style?: StyleProp<ViewStyle>; onPress?: () => void; label?: string }) {
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const [focused, setFocused] = useState(false);
   if (onPress) {
     return (
@@ -81,7 +85,7 @@ export function Card({ children, style, onPress, label }: { children: ReactNode;
         onPress={onPress}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
-        style={({ pressed }) => [styles.card, pressed && { transform: [{ scale: 0.99 }], opacity: 0.95 }, webFocusStyle(focused), style]}>
+        style={({ pressed }) => [styles.card, pressed && { transform: [{ scale: 0.99 }], opacity: 0.95 }, webFocusStyle(focused, C.focus), style]}>
         {children}
       </Pressable>
     );
@@ -99,6 +103,8 @@ export function Stack({ children, gap = S.md, style }: { children: ReactNode; ga
 
 /** Selectable pill. Used for speed, instrument, lai and similar single-choice rows. */
 export function Chip({ label, selected, onPress, icon, disabled }: { label: string; selected?: boolean; onPress?: () => void; icon?: IconName; disabled?: boolean }) {
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const [focused, setFocused] = useState(false);
   return (
     <Pressable
@@ -108,7 +114,7 @@ export function Chip({ label, selected, onPress, icon, disabled }: { label: stri
       disabled={disabled}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
-      style={({ pressed }) => [styles.chip, selected && styles.chipOn, pressed && { opacity: 0.8 }, disabled && { opacity: 0.45 }, webFocusStyle(focused)]}>
+      style={({ pressed }) => [styles.chip, selected && styles.chipOn, pressed && { opacity: 0.8 }, disabled && { opacity: 0.45 }, webFocusStyle(focused, C.focus)]}>
       {icon ? <Icon name={icon} size={18} color={selected ? C.primaryInk : C.muted} /> : null}
       <T v="smallBold" color={selected ? C.primaryInk : C.ink}>{label}</T>
     </Pressable>
@@ -119,10 +125,13 @@ export function Chip({ label, selected, onPress, icon, disabled }: { label: stri
 export function Segmented<K extends string>({ options, value, onChange, label }: {
   options: { key: K; label: string; icon?: IconName }[]; value: K; onChange: (k: K) => void; label: string;
 }) {
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
+  const { width: winW } = useLayout();
   const [containerW, setContainerW] = useState(0);
   const [rowW, setRowW] = useState(0);
   const [focusedKey, setFocusedKey] = useState<K | null>(null);
-  const stacked = containerW > 0 && (rowW > containerW || containerW < options.length * 92);
+  const stacked = (winW > 0 && winW < 360 && options.length >= 3) || (containerW > 0 && rowW > containerW + 2);
 
   return (
     <View onLayout={(e) => setContainerW(e.nativeEvent.layout.width)}>
@@ -141,7 +150,7 @@ export function Segmented<K extends string>({ options, value, onChange, label }:
               onPress={() => onChange(o.key)}
               onFocus={() => setFocusedKey(o.key)}
               onBlur={() => setFocusedKey((cur) => (cur === o.key ? null : cur))}
-              style={[styles.segBtn, stacked && styles.segBtnStacked, on && styles.segOn, webFocusStyle(focusedKey === o.key)]}>
+              style={[styles.segBtn, stacked && styles.segBtnStacked, on && styles.segOn, webFocusStyle(focusedKey === o.key, C.focus)]}>
               {o.icon ? <Icon name={o.icon} size={18} color={on ? C.primaryInk : C.muted} /> : null}
               <T v="smallBold" color={on ? C.primaryInk : C.muted} numberOfLines={2}>{o.label}</T>
             </Pressable>
@@ -153,15 +162,19 @@ export function Segmented<K extends string>({ options, value, onChange, label }:
 }
 
 type Tone = 'info' | 'warn' | 'ok' | 'err';
-const TONE: Record<Tone, { bg: string; fg: string; icon: IconName }> = {
-  info: { bg: C.primarySoft, fg: C.primaryInk, icon: 'info' },
-  warn: { bg: C.amberSoft, fg: C.amberInk, icon: 'alert' },
-  ok: { bg: C.mintSoft, fg: C.mintInk, icon: 'check' },
-  err: { bg: C.roseSoft, fg: C.roseInk, icon: 'alert' },
-};
+function toneFor(C: Colors, tone: Tone): { bg: string; fg: string; icon: IconName } {
+  switch (tone) {
+    case 'info': return { bg: C.primarySoft, fg: C.primaryInk, icon: 'info' };
+    case 'warn': return { bg: C.amberSoft, fg: C.amberInk, icon: 'alert' };
+    case 'ok': return { bg: C.mintSoft, fg: C.mintInk, icon: 'check' };
+    case 'err': return { bg: C.roseSoft, fg: C.roseInk, icon: 'alert' };
+  }
+}
 
 export function Notice({ tone = 'info', children, icon }: { tone?: Tone; children: ReactNode; icon?: IconName }) {
-  const t = TONE[tone];
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
+  const t = toneFor(C, tone);
   return (
     <View style={[styles.notice, { backgroundColor: t.bg }]} accessibilityRole={tone === 'err' ? 'alert' : undefined}>
       <Icon name={icon ?? t.icon} size={20} color={t.fg} />
@@ -172,7 +185,9 @@ export function Notice({ tone = 'info', children, icon }: { tone?: Tone; childre
 
 /** Small status pill, e.g. "เร็ว ๆ นี้", "ควรตรวจ", "หมดอายุ". */
 export function Badge({ label, tone = 'info' }: { label: string; tone?: Tone }) {
-  const t = TONE[tone];
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
+  const t = toneFor(C, tone);
   return (
     <View style={[styles.badge, { backgroundColor: t.bg }]}>
       <T v="label" color={t.fg}>{label}</T>
@@ -181,23 +196,27 @@ export function Badge({ label, tone = 'info' }: { label: string; tone?: Tone }) 
 }
 
 export function Divider() {
+  const { C } = useTheme();
   return <View style={{ height: 1, backgroundColor: C.line }} />;
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: C.bg },
-  scroll: { paddingBottom: S.xxl * 2 },
-  col: { width: '100%', alignSelf: 'center', paddingVertical: S.lg, gap: S.lg },
-  footer: { borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.surface },
-  colFooter: { width: '100%', alignSelf: 'center', padding: S.md, gap: S.sm },
-  card: { backgroundColor: C.surface, borderRadius: R.lg, padding: S.lg, gap: S.md, borderWidth: 1, borderColor: C.line, ...shadow1 },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: TOUCH, paddingHorizontal: S.lg, borderRadius: R.pill, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.surface },
-  chipOn: { borderColor: C.primary, backgroundColor: C.primarySoft },
-  seg: { flexDirection: 'row', padding: 4, gap: 2, backgroundColor: C.surface2, borderRadius: R.pill, alignSelf: 'flex-start' },
-  segStacked: { flexDirection: 'column', alignSelf: 'stretch', borderRadius: R.lg },
-  segBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: TOUCH, paddingHorizontal: S.lg, borderRadius: R.pill },
-  segBtnStacked: { alignSelf: 'stretch', justifyContent: 'center' },
-  segOn: { backgroundColor: C.surface, ...shadow1 },
-  notice: { flexDirection: 'row', gap: S.sm, padding: S.md, borderRadius: R.md, alignItems: 'flex-start' },
-  badge: { paddingHorizontal: 10, paddingVertical: 2, borderRadius: R.pill, alignSelf: 'flex-start' },
-});
+const makeStyles = (C: Colors, isDark: boolean) => {
+  const { shadow1 } = shadowsFor(isDark);
+  return {
+    screen: { flex: 1, backgroundColor: C.bg },
+    scroll: { paddingBottom: S.xxl * 2 },
+    col: { width: '100%' as const, alignSelf: 'center' as const, paddingVertical: S.lg, gap: S.lg },
+    footer: { borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.surface },
+    colFooter: { width: '100%' as const, alignSelf: 'center' as const, padding: S.md, gap: S.sm },
+    card: { backgroundColor: C.surface, borderRadius: R.lg, padding: S.lg, gap: S.md, borderWidth: 1, borderColor: C.line, ...shadow1 },
+    chip: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, minHeight: TOUCH, paddingHorizontal: S.lg, borderRadius: R.pill, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.surface },
+    chipOn: { borderColor: C.primary, backgroundColor: C.primarySoft },
+    seg: { flexDirection: 'row' as const, padding: 4, gap: 2, backgroundColor: C.surface2, borderRadius: R.pill, alignSelf: 'flex-start' as const },
+    segStacked: { flexDirection: 'column' as const, alignSelf: 'stretch' as const, borderRadius: R.lg },
+    segBtn: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, minHeight: TOUCH, paddingHorizontal: S.lg, borderRadius: R.pill },
+    segBtnStacked: { alignSelf: 'stretch' as const, justifyContent: 'center' as const },
+    segOn: { backgroundColor: C.surface, ...shadow1 },
+    notice: { flexDirection: 'row' as const, gap: S.sm, padding: S.md, borderRadius: R.md, alignItems: 'flex-start' as const },
+    badge: { paddingHorizontal: 10, paddingVertical: 2, borderRadius: R.pill, alignSelf: 'flex-start' as const },
+  };
+};

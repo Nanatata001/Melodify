@@ -13,9 +13,11 @@ import { useLayout } from '@/hooks/use-layout';
 import { speedLabel } from '@/lib/music';
 import { addProject, addSection, useStore, hideTip } from '@/state/store';
 import { listColumns } from '@/theme/layout';
-import { C, S } from '@/theme/tokens';
+import { S } from '@/theme/tokens';
+import { useTheme } from '@/theme/use-theme';
 
 export default function Home() {
+  const { C } = useTheme();
   const { isExpanded, contentWidth } = useLayout({ hasNav: true });
   const cols = listColumns(contentWidth);
   const user = useStore((s) => s.user);
@@ -96,15 +98,32 @@ export default function Home() {
   return (
     <Screen hasNav widthPreset={cols > 1 ? 'list' : 'read'}>
       {isExpanded ? (
-        <View style={{ flexDirection: 'row', gap: S.lg, alignItems: 'flex-start' }}>
-          <Stack gap={S.md} style={{ flex: 1.35, minWidth: 0 }}>
+        continueCard ? (
+          <View style={{ flexDirection: 'row', gap: S.lg, alignItems: 'flex-start' }}>
+            <Stack gap={S.md} style={{ flex: 1.35, minWidth: 0 }}>
+              {greeting}
+              {continueCard}
+            </Stack>
+            <Stack gap={S.md} style={{ flex: 1, minWidth: 0 }}>
+              {shortcuts}
+            </Stack>
+          </View>
+        ) : (
+          <Card style={{ gap: S.lg }}>
             {greeting}
-            {continueCard}
-          </Stack>
-          <Stack gap={S.md} style={{ flex: 1, minWidth: 0 }}>
-            {shortcuts}
-          </Stack>
-        </View>
+            <Row gap={S.sm} wrap>
+              <View style={{ flex: 1.2, minWidth: 200 }}>
+                <Button big block icon="music" label="ถอดลายใหม่" kind="primary" onPress={startNew} />
+              </View>
+              <View style={{ flex: 1, minWidth: 180 }}>
+                <Button big block icon="headphones" kind="soft" label="ลองฝึกจากตัวอย่าง" onPress={() => router.navigate('/explore')} />
+              </View>
+              <View style={{ flex: 1, minWidth: 160 }}>
+                <Button big block icon="pen" kind="ghost" label="เขียนโน้ตเอง" onPress={compose} />
+              </View>
+            </Row>
+          </Card>
+        )
       ) : (
         <>
           {greeting}

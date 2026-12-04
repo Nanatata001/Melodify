@@ -125,6 +125,43 @@ def test_hp_annotated_header_flag():
     assert parse_truth_text("---\nด").hp_annotated is False
 
 
+def test_tremolo_marker_and_header():
+    assert parse_note_token("ซ(tr)") == (7, "tr")
+    assert parse_note_token("ด'(tr)") == (12, "tr")
+    clip = parse_truth_text("tremolo_annotated: yes\n---\nด ร(tr) ม(h)(tr) ซ(tr)(p) ล")
+    assert clip.tremolo_annotated is True
+    assert [n.tremolo for n in clip.notes] == [False, True, True, True, False]
+    assert [n.tag for n in clip.notes] == [None, None, "h", "p", None]
+    assert all(n.legato_group_id is None for n in clip.notes)
+    assert parse_truth_text("tremolo_annotated: no\n---\nด").tremolo_annotated is False
+    assert parse_truth_text("---\nด").tremolo_annotated is False
+    for bad in ("ด(tr)(tr)", "ด(h)(p)", "ด(tr)(h)(p)"):
+        with pytest.raises(TruthFormatError):
+            parse_note_token(bad)
+
+
+def test_parse_truth_json_preserves_end_ms_tremolo_and_legato_group_id():
+    from melodify.truth import parse_truth_json
+
+    data = {
+        "meta": {"tonic": "A3", "hp_annotated": "yes", "tremolo_annotated": "yes"},
+        "events": [
+            {"midi_pitch": 57, "start_ms": 0, "end_ms": 240, "legato_group_id": 1},
+            {"midi_pitch": 59, "start_ms": 250, "end_ms": 480, "legato_marker": "h", "legato_group_id": 1},
+            {"midi_pitch": 64, "start_ms": 500, "end_ms": 1100, "tremolo": True},
+            {"midi_pitch": 61, "start_ms": 1200},  # legacy event without optional fields
+        ],
+    }
+    clip = parse_truth_json(data, "json-clip")
+    assert clip.tremolo_annotated is True and clip.hp_annotated is True
+    assert [(n.rel, n.end_ms, n.tag, n.tremolo, n.legato_group_id) for n in clip.notes] == [
+        (0, 240, None, False, 1),
+        (2, 480, "h", False, 1),
+        (7, 1100, None, True, None),
+        (4, None, None, False, None),
+    ]
+
+
 def test_existing_truth_files_parse_unchanged():
     # Arrange: independent count of note tokens (every token that is not a rest, bar, time or comment)
     files = sorted(TRUTH_DIR.glob("*.txt"))

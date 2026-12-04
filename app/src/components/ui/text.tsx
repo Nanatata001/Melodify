@@ -1,6 +1,7 @@
 import { Text, type TextProps, type TextStyle } from 'react-native';
 
-import { C, F } from '@/theme/tokens';
+import { F } from '@/theme/tokens';
+import { useTheme } from '@/theme/use-theme';
 
 type Variant = 'h1' | 'h2' | 'h3' | 'body' | 'bodyBold' | 'small' | 'smallBold' | 'label' | 'num' | 'numLg';
 
@@ -21,6 +22,7 @@ export type TProps = TextProps & { v?: Variant; color?: string; muted?: boolean;
 
 /** All text in the app goes through T so Thai renders in Noto Sans Thai Looped. */
 export function T({ v = 'body', color, muted, center, style, ...rest }: TProps) {
+  const { C } = useTheme();
   return (
     <Text
       {...rest}

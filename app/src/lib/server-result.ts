@@ -8,7 +8,8 @@ import { assignStrings } from './strings';
 
 /** web/src/sheetview.ts thresholds */
 const UNSURE = 0.35;
-const LEGATO_UNSURE = 0.5;
+export const LEGATO_UNSURE = 0.70;
+export const TREMOLO_UNSURE = 0.70;
 const MAJOR = [0, 2, 4, 5, 7, 9, 11];
 const PENTA = [9, 0, 2, 4, 7];
 const mod12 = (n: number) => ((n % 12) + 12) % 12;
@@ -100,8 +101,66 @@ export function convertResult(res: TranscriptionResult, instrument: Instrument, 
     if (m) note.tagBy = byUser ? 'user' : 'ai';
     if (e.part != null) note.part = e.part;
     if (e.voice_role) note.voiceRole = e.voice_role;
+    if (e.tremolo) {
+      note.tremolo = true;
+      const tremByUser = e.tremolo_source === 'user';
+      note.tremoloBy = tremByUser ? 'user' : 'ai';
+      if (!tremByUser && (e.tremolo_confidence ?? 1) < TREMOLO_UNSURE) {
+        note.tremoloUnsure = true;
+      }
+      if (typeof e.tremolo_rate_hz === 'number' && Number.isFinite(e.tremolo_rate_hz)) {
+        note.tremoloRateHz = e.tremolo_rate_hz;
+      }
+    }
+    if (typeof e.legato_group_id === 'number' && Number.isFinite(e.legato_group_id)) {
+      note.legatoGroupId = e.legato_group_id;
+    }
+    if (e.legato_cluster) {
+      note.legatoCluster = true;
+    }
     return note;
   });
+
+  // Anchor quantization for rapid legato clusters (2..4 contiguous notes sharing legatoGroupId):
+  // pack all m notes inside n_0's quarter-beat slot while preserving a sustained landing note
+  // and keeping real startMs/endMs strictly monotonic for buildTimeMap.
+  for (let i = 0; i < notes.length; ) {
+    const first = notes[i];
+    if (!first.legatoCluster || first.legatoGroupId === undefined) {
+      i++;
+      continue;
+    }
+    const gid = first.legatoGroupId;
+    let j = i + 1;
+    while (j < notes.length && notes[j].legatoCluster && notes[j].legatoGroupId === gid) j++;
+    const m = j - i;
+    if (m >= 2 && m <= 4) {
+      const beat0 = first.beat;
+      const step = 0.25 / m;
+      for (let k = 0; k < m; k++) {
+        const cur = notes[i + k];
+        cur.beat = beat0 + k * step;
+        if (k > 0) {
+          const prev = notes[i + k - 1];
+          const prevStart = prev.startMs ?? 0;
+          const nextStart = Math.max(cur.startMs ?? 0, prevStart + 1);
+          cur.startMs = nextStart;
+          if (prev.endMs !== undefined && prev.endMs > nextStart) {
+            prev.endMs = Math.max(prevStart + 1, nextStart);
+          }
+          cur.endMs = Math.max(cur.endMs ?? nextStart + 1, nextStart + 1);
+        }
+        if (k < m - 1) {
+          cur.dur = step;
+        } else {
+          const lastEndMs = cur.endMs ?? events[i + k].end_ms;
+          cur.dur = Math.max(step, q(lastEndMs) - cur.beat);
+        }
+      }
+    }
+    i = j;
+  }
+
   // one Viterbi pass over the phrase: few hand moves, h/p stay on one string
   const strings = assignStrings(notes);
   notes.forEach((n, i) => {

@@ -1,8 +1,14 @@
 import { File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
+import type { ThemeMode } from '@/theme/tokens';
+
 const KEY = 'melodify-state-v1';
 const DRAFT_KEY = 'melodify-new-draft-v1';
+
+export function parseThemeMode(value: unknown): ThemeMode {
+  return value === 'system' || value === 'light' || value === 'dark' ? value : 'system';
+}
 
 async function readKey(key: string): Promise<string | null> {
   if (Platform.OS === 'web') return globalThis.localStorage?.getItem(key) ?? null;

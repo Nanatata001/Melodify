@@ -1,13 +1,14 @@
 import { AudioModule, RecordingPresets, createAudioPlayer, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Notice, Row, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { fmtTime } from '@/lib/music';
-import { C, S } from '@/theme/tokens';
+import { S, type Colors } from '@/theme/tokens';
+import { useTheme, useThemedStyles } from '@/theme/use-theme';
 import { readDuration, recordingName } from './source-utils';
 
 const OPTS = { ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true };
@@ -17,6 +18,8 @@ export type Recording = { uri: string; dur: number; name: string };
 
 /** Big mic button, timer, live level, and preview step before applying the recording. */
 export function RecordPanel({ onDone }: { onDone: (r: Recording) => void }) {
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const recorder = useAudioRecorder(OPTS);
   const st = useAudioRecorderState(recorder, 120);
   const [denied, setDenied] = useState(false);
@@ -188,8 +191,8 @@ export function RecordPanel({ onDone }: { onDone: (r: Recording) => void }) {
   );
 }
 
-const styles = StyleSheet.create({
-  mic: { width: 88, height: 88, borderRadius: 44, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center' },
-  levels: { flexDirection: 'row', alignItems: 'center', gap: 3, height: 40 },
+const makeStyles = (C: Colors) => ({
+  mic: { width: 88, height: 88, borderRadius: 44, backgroundColor: C.primary, alignItems: 'center' as const, justifyContent: 'center' as const },
+  levels: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 3, height: 40 },
   lv: { width: 5, borderRadius: 3 },
 });

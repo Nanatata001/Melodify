@@ -1,7 +1,8 @@
 /// <reference types="jest" />
 import { formatPreciseTime, nudgeEdge, parseTimeInput } from '../src/components/source/range-picker';
 
-jest.mock('expo', () => ({ useEvent: jest.fn(() => ({ status: 'idle' })), useEventListener: jest.fn() }));
+jest.mock('expo', () => ({ useEvent: jest.fn(() => ({ status: 'idle' })), useEventListener: jest.fn(), requireNativeModule: jest.fn(() => ({})) }));
+jest.mock('expo-secure-store', () => ({ getItemAsync: jest.fn(), setItemAsync: jest.fn(), deleteItemAsync: jest.fn() }));
 jest.mock('expo-audio', () => ({ createAudioPlayer: jest.fn(), setAudioModeAsync: jest.fn() }));
 jest.mock('expo-video', () => ({ useVideoPlayer: jest.fn(() => ({ status: 'idle', playing: false })) }));
 jest.mock('@/components/source/video-preview', () => ({ VideoPreview: () => null }));

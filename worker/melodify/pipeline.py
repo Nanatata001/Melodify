@@ -29,10 +29,25 @@ from pathlib import Path
 
 import numpy as np
 
-from .legato import band_energy, energy_envelope, find_octave_partner, hfc_hit, highpass, is_trill, note_gate, reattack_frames
+from .legato import (
+    TransientFeatures,
+    band_energy,
+    energy_envelope,
+    extract_transient_features,
+    find_octave_partner,
+    hfc_hit,
+    highpass,
+    is_slide_transition,
+    is_trill,
+    note_gate,
+    pick_attack_probability,
+    reattack_frames,
+    valid_chain_strings,
+)
 from .events import PhinLai, PitchContourEvent, TranscriptionResult
 from .speech import mask_speech, normalize_loudness, speech_intervals
 from .profiles import resolve
+from .tremolo import collapse_tremolo, group_legato_chains
 
 log = logging.getLogger(__name__)
 FPS = 22050 / 256  # basic-pitch frames per second
@@ -50,9 +65,15 @@ class PipelineConfig:
     scale_snap: bool = True
     vibrato: bool = True
     legato: bool = True
+    tremolo: bool = True
     range_fold: bool = True
     check_phin_lai: bool = False
     capo: int = 0
+    # tremolo ('กรอปิ๊ก') & legato v2 thresholds
+    tremolo_min_notes: int = 4
+    legato_sure_conf: float = 0.70
+    legato_min_conf: float = 0.55
+    legato_subnote_recovery: bool = False  # opt-in gated
     # basic-pitch note creation
     onset_threshold: float = 0.5
     frame_threshold: float = 0.3
@@ -155,6 +176,13 @@ class Note:
     legato_conf: float | None = None
     pair: bool = False  # octave double-stop partner (kept out of melodic sequence logic)
     paired: bool = False  # melody note that has a partner
+    tremolo: bool = False  # rapid alternate-pick burst ('กรอปิ๊ก')
+    tremolo_conf: float | None = None
+    tremolo_source: str | None = None
+    tremolo_rate_hz: float | None = None
+    tremolo_strokes: int | None = None
+    legato_group_id: int | None = None
+    legato_cluster: bool | None = None
 
 
 def frame_times(n_frames: int) -> np.ndarray:
@@ -326,12 +354,18 @@ def melody_line(notes: list[Note], scale_pcs: set[int] | None, cfg: PipelineConf
     if not notes:
         return notes
     win = cfg.cluster_ms / 1000 * FPS
+    simultaneous_win = 25.0 / 1000 * FPS
     groups: list[list[Note]] = []
     for n in notes:
-        if groups and n.start - groups[-1][0].start <= win:
-            groups[-1].append(n)
-        else:
-            groups.append([n])
+        if groups:
+            anchor = groups[-1][0]
+            start_diff = n.start - anchor.start
+            overlap = max(0, min(anchor.end, n.end) - max(anchor.start, n.start))
+            min_dur = max(1, min(anchor.end - anchor.start, n.end - n.start))
+            if start_diff <= win and (overlap >= 0.5 * min_dur or start_diff <= simultaneous_win):
+                groups[-1].append(n)
+                continue
+        groups.append([n])
 
     def emit(n: Note, group: list[Note]) -> float:
         top = max(g.pitch for g in group)
@@ -402,20 +436,64 @@ def scale_snap(notes: list[Note], frames: np.ndarray, scale_pcs: set[int] | None
     return notes
 
 
-def merge_vibrato(notes: list[Note], onset_frames: np.ndarray, cfg: PipelineConfig) -> list[Note]:
-    """Runs of short notes within +-1 semitone of the first, with no pluck between them -> one (~) note."""
+def _is_square_stepped(run: list[Note], contour: np.ndarray) -> bool:
+    """True when contour frames inside each note sit cleanly at discrete semitone plateaus
+    (real mordent / trill) rather than continuous sinusoidal vibrato wobble."""
+    if contour.size == 0 or contour.ndim != 2:
+        return False
+    n_frames, n_bins = contour.shape
+    clean_notes = 0
+    checked = 0
+    for r in run:
+        lo_f = max(0, r.start + 1)
+        hi_f = min(n_frames, r.end - 1)
+        if hi_f <= lo_f:
+            lo_f = max(0, r.start)
+            hi_f = min(n_frames, max(r.end, r.start + 1))
+        if hi_f <= lo_f:
+            continue
+        b_lo = max(0, (r.pitch - 2 - MIDI_OFFSET) * 3 + 1)
+        b_hi = min(n_bins, (r.pitch + 2 - MIDI_OFFSET) * 3 + 2)
+        if b_hi <= b_lo:
+            continue
+        errs: list[float] = []
+        for f in range(lo_f, hi_f):
+            row = contour[f, b_lo:b_hi]
+            idx = int(np.argmax(row))
+            if float(row[idx]) < 0.25:
+                continue
+            p_f = (b_lo + idx - 1.0) / 3.0 + MIDI_OFFSET
+            errs.append(abs(p_f - r.pitch))
+        if errs:
+            checked += 1
+            if float(np.median(errs)) <= 0.30:
+                clean_notes += 1
+    return checked >= 2 and (clean_notes / checked) >= 0.8
+
+
+def merge_vibrato(notes: list[Note], onset_frames: np.ndarray, cfg: PipelineConfig,
+                  contour: np.ndarray | None = None) -> list[Note]:
+    """Runs of short notes within +-1 semitone of the first, with no pluck between them -> one (~) note.
+
+    Skips tremolo notes and protects trills plus square-stepped >= 30 ms 3-note mordents."""
     max_len = cfg.vibrato_max_ms / 1000 * FPS
     win = cfg.legato_window_ms / 1000 * FPS
     trill_min = cfg.trill_min_note_ms / 1000 * FPS
+    mordent_min = 30.0 / 1000 * FPS
     out: list[Note] = []
     i = 0
     while i < len(notes):
+        if notes[i].tremolo:
+            out.append(notes[i])
+            i += 1
+            continue
         run = [notes[i]]
         j = i + 1
         while (
             not notes[i].pair and not notes[i].paired
             and j < len(notes)
             and not notes[j].pair and not notes[j].paired
+            and not notes[j].tremolo
             and abs(notes[j].pitch - run[0].pitch) <= 1
             and notes[j].pitch != run[-1].pitch
             and run[-1].end - run[-1].start <= max_len
@@ -423,7 +501,22 @@ def merge_vibrato(notes: list[Note], onset_frames: np.ndarray, cfg: PipelineConf
         ):
             run.append(notes[j])
             j += 1
-        if len(run) >= 3 and not (cfg.protect_trills and is_trill(run, trill_min)):
+        is_mordent = (
+            cfg.protect_trills
+            and len(run) == 3
+            and run[0].pitch == run[2].pitch
+            and abs(run[1].pitch - run[0].pitch) in (1, 2)
+            and all(n.end - n.start >= mordent_min for n in run)
+            and (contour is None or _is_square_stepped(run, contour))
+        )
+        is_square_trill = (
+            cfg.protect_trills
+            and contour is not None
+            and len(run) >= 3
+            and is_trill(run, mordent_min)
+            and _is_square_stepped(run, contour)
+        )
+        if len(run) >= 3 and not (cfg.protect_trills and is_trill(run, trill_min)) and not is_mordent and not is_square_trill:
             counts: dict[int, int] = {}
             for r in run:
                 counts[r.pitch] = counts.get(r.pitch, 0) + (r.end - r.start)
@@ -435,7 +528,7 @@ def merge_vibrato(notes: list[Note], onset_frames: np.ndarray, cfg: PipelineConf
         i = j
     # Long notes whose pitch bends wobble around the centre are vibrato too.
     for n in out:
-        if n.tag is None and not n.pair and n.bends and len(n.bends) > 20:
+        if n.tag is None and not n.pair and not n.tremolo and n.bends and len(n.bends) > 20:
             b = np.array(n.bends, dtype=float)
             if 1.0 <= b.std() and np.abs(b).max() <= 3:
                 n.tag = "~"
@@ -532,41 +625,105 @@ def _step_allowed(a: Note, b: Note, cfg: PipelineConfig, strings: list[int] | No
 def tag_legato(notes: list[Note], onsets: np.ndarray, cfg: PipelineConfig, onset_gram: np.ndarray | None = None,
                strings: list[int] | None = None, max_fret: int | None = None,
                reattack: np.ndarray | None = None, hfc: np.ndarray | None = None,
-               times: np.ndarray | None = None, sr: int = 22050) -> list[Note]:
-    """(h)/(p) when neither high-band flux nor the model's onset head saw a clear pluck,
-    recording AI confidence (including low-confidence candidates on borderline model onsets).
-    With `strings` (open-string MIDIs) and `max_fret`, pairs no single string can play are
-    skipped: a hammer-on / pull-off stays on one string (steps up to legato_max_step_same_string).
-    With `reattack` (basic-pitch frames where the RMS envelope re-attacks) and legato_envelope, a
-    note is tagged only if flux and envelope agree there was no pluck (confidence boosted), or if
-    they disagree (confidence 0.35, flagged for review); both seeing a pluck leaves it untagged.
-    Octave-pair partners are not part of the melodic sequence and block tagging next to them."""
+               times: np.ndarray | None = None, sr: int = 22050,
+               transient_feats: TransientFeatures | None = None,
+               contour: np.ndarray | None = None) -> list[Note]:
+    """Fail-closed OR-veto legato v2 tagger for 2-4 note single-pluck H/P chains.
+
+    Any strong pick/re-attack/slide cue vetoes H/P (no 0.35 sensor-disagreement auto-tagging).
+    When `transient_feats` (hop=128) is supplied, `pick_attack_probability` scores the tight
+    [-12, +18] ms transition window. Verifies `valid_chain_strings` across 2-4 note chains and
+    suppresses candidates below `cfg.legato_min_conf` (0.55; >= 0.70 sure, 0.55-0.69 unsure)."""
     win = cfg.legato_window_ms / 1000 * FPS
     gap = cfg.legato_gap_ms / 1000 * FPS
     use_env = cfg.legato_envelope and reattack is not None
     melodic = [n for n in notes if not n.pair]
+    if len(melodic) < 2:
+        return notes
+
+    def _to_ms(frame: int) -> float:
+        if times is not None and len(times) > 0:
+            return float(times[min(max(frame, 0), len(times) - 1)]) * 1000.0
+        return float(frame) * 1000.0 / FPS
+
+    chain_pitches: list[int] = [melodic[0].pitch]
     for a, b in zip(melodic, melodic[1:]):
-        if b.tag or b.pitch == a.pitch or a.paired or b.paired or not _step_allowed(a, b, cfg, strings, max_fret):
+        if (
+            b.tag
+            or b.pitch == a.pitch
+            or a.paired
+            or b.paired
+            or a.tremolo
+            or b.tremolo
+            or a.tag == "~"
+            or b.tag == "~"
+            or not _step_allowed(a, b, cfg, strings, max_fret)
+            or b.start - a.end > gap
+        ):
+            chain_pitches = [b.pitch]
             continue
-        if b.start - a.end > gap:
+
+        candidate_chain = chain_pitches + [b.pitch]
+        if len(candidate_chain) > 4:
+            chain_pitches = [b.pitch]
             continue
+        if strings and max_fret is not None:
+            if not valid_chain_strings(candidate_chain, strings, max_fret, max_reach=cfg.legato_max_step_same_string):
+                chain_pitches = [b.pitch]
+                continue
+
         if cfg.legato_hfc and hfc is not None and times is not None and hfc_hit(hfc, times, b.start, sr, cfg.legato_hfc_db, win / 2):
+            chain_pitches = [b.pitch]
             continue
+        if contour is not None and is_slide_transition(contour, a.end, b.start, a.pitch, b.pitch):
+            chain_pitches = [b.pitch]
+            continue
+
         flux_hit = _plucked(b.start, onsets, win)
         env_hit = use_env and _plucked(b.start, reattack, win / 2)
-        if flux_hit and (env_hit or not use_env):
-            continue
         onset_val = _model_onset_strength(b, onset_gram)
-        direction = "h" if b.pitch > a.pitch else "p"
-        if use_env and flux_hit != env_hit:  # sensors disagree: tag, but ask for review
-            if onset_val < cfg.model_onset_thresh:
-                b.tag, b.legato_conf = direction, 0.35
-        elif onset_val < cfg.model_onset_thresh:
-            b.tag = direction
-            conf = max(0.6, min(0.98, 1.0 - 0.35 * (onset_val / max(cfg.model_onset_thresh, 0.01))))
-            b.legato_conf = round(min(0.98, conf + 0.05) if use_env else conf, 3)
-        elif onset_gram is not None and abs(b.pitch - a.pitch) <= 3 and onset_val < cfg.model_onset_thresh * 1.4:
-            b.tag, b.legato_conf = direction, 0.35
+
+        if transient_feats is not None:
+            if b.amp < 0.42 or b.amp < 0.45 * a.amp:
+                chain_pitches = [b.pitch]
+                continue
+            p_pick, cues = pick_attack_probability(transient_feats, _to_ms(b.start), _to_ms(a.end), onset_val)
+            high_onset_corroborated = (
+                onset_gram is not None
+                and onset_val >= cfg.model_onset_thresh
+                and (
+                    float(cues["env_continuity_db"]) > 0.3
+                    or float(cues["hf_rise_db"]) > 4.5
+                    or float(cues["gap_dip_db"]) > 3.5
+                )
+            )
+            if p_pick >= 0.55 or bool(cues["strong_hf_click"]) or env_hit or high_onset_corroborated:
+                chain_pitches = [b.pitch]
+                continue
+            conf = (
+                (1.0 - p_pick)
+                - 0.08 * max(0.0, float(cues["env_continuity_db"]))
+                - (0.08 if flux_hit else 0.0)
+                + (0.03 if use_env and not env_hit else 0.0)
+            )
+            conf = max(0.0, min(0.98, conf))
+        else:
+            if flux_hit or env_hit:
+                chain_pitches = [b.pitch]
+                continue
+            if onset_gram is not None and onset_val >= cfg.model_onset_thresh:
+                chain_pitches = [b.pitch]
+                continue
+            base = max(0.6, min(0.98, 1.0 - 0.35 * (onset_val / max(cfg.model_onset_thresh, 0.01))))
+            conf = min(0.98, base + 0.05) if use_env else base
+
+        if conf < cfg.legato_min_conf:
+            chain_pitches = [b.pitch]
+            continue
+
+        b.tag = "h" if b.pitch > a.pitch else "p"
+        b.legato_conf = round(conf, 3)
+        chain_pitches = candidate_chain
     return notes
 
 
@@ -634,11 +791,18 @@ def detect_do_pc(notes: list[Note]) -> int:
 
 
 def estimate_bpm(y: np.ndarray, sr: int) -> float | None:
+    """Tremolo-safe tempo estimate: smooth >6 Hz pick ripple from onset envelope before beat_track."""
     import librosa
+    from scipy.signal import butter, sosfiltfilt
 
     if len(y) < sr * 3:
         return None
-    tempo, _ = librosa.beat.beat_track(y=y, sr=sr, hop_length=256)
+    oenv = librosa.onset.onset_strength(y=y, sr=sr, hop_length=256)
+    fps = sr / 256.0
+    if len(oenv) >= 16 and fps > 12.0:
+        sos = butter(2, 6.0, btype="lowpass", fs=fps, output="sos")
+        oenv = np.maximum(0.0, sosfiltfilt(sos, oenv))
+    tempo, _ = librosa.beat.beat_track(onset_envelope=oenv, sr=sr, hop_length=256)
     t = float(np.atleast_1d(tempo)[0])
     return round(t, 1) if t > 0 else None
 
@@ -678,16 +842,31 @@ _HAS_VOICE_ROLE = "voice_role" in {f.name for f in fields(PitchContourEvent)}
 
 def _refine_starts(notes: list[Note], starts: list[float], ends: list[float], attacks, cfg: PipelineConfig,
                    instrument: str) -> list[float]:
-    """Onset refinement over the melodic notes only; a pair partner copies its melody note's start."""
+    """Onset refinement over melodic plucked notes; skip legato followers (h/p) and preserve tremolo [start, end]."""
     idx = [i for i, n in enumerate(notes) if not n.pair]
-    new = refine_onsets([starts[i] for i in idx], [ends[i] for i in idx], *attacks, cfg.onset_refine_ms / 1000)
+    att = np.asarray(attacks[0], dtype=float)
+    strength = np.asarray(attacks[1], dtype=float)
+    max_shift = cfg.onset_refine_ms / 1000.0
     out = list(starts)
     for k, i in enumerate(idx):
-        out[i] = new[k]
-        if k and (instrument == "phin" or notes[idx[k - 1]].pitch == notes[i].pitch):
+        n = notes[i]
+        if n.tag in ("h", "p") or n.tremolo:
+            if k and out[i] <= out[idx[k - 1]]:
+                out[i] = out[idx[k - 1]] + 0.001
+                ends[i] = max(ends[i], out[i] + 0.001)
+            continue
+        s = out[i]
+        e = ends[i]
+        prev = out[idx[k - 1]] if k else -np.inf
+        ok = (np.abs(att - s) <= max_shift) & (att > prev) & (att < e) & (att >= 0)
+        if ok.any():
+            cand = np.flatnonzero(ok)
+            s = float(att[cand[np.argmax(strength[cand])]])
+        out[i] = s
+        if k and not notes[idx[k - 1]].tremolo and (instrument == "phin" or notes[idx[k - 1]].pitch == n.pitch):
             pi = idx[k - 1]  # a held note ends where the next one now starts
-            if ends[pi] > new[k] and new[k] < starts[i]:
-                ends[pi] = max(new[k], new[k - 1] + 0.001)
+            if ends[pi] > s and s < starts[i]:
+                ends[pi] = max(s, out[pi] + 0.001)
     for i, n in enumerate(notes):
         if n.pair:
             out[i] = out[i - 1]
@@ -760,16 +939,23 @@ def transcribe(wav: Path, instrument: str = "phin", lai: str | None = None, tuni
     if cfg.vibrato or cfg.legato or cfg.onset_refine:
         env = flux_envelope(y, sr, cfg)
         peaks = flux_onsets(y, sr, cfg, env)
-        # librosa frames (true time, hop 256) -> basic-pitch frame indexes
-        onsets = np.searchsorted(times, peaks * 256 / sr)
+        # Lag-compensated librosa flux peaks (hop 256) -> basic-pitch frame indexes aligned with attack_times()
+        lag_s = cfg.onset_refine_lag_ms / 1000.0
+        onsets = np.searchsorted(times, np.maximum(0.0, peaks * 256 / sr - lag_s))
     reattack = None
     if cfg.legato and cfg.legato_envelope:
         reattack = reattack_frames(energy_envelope(y, sr), times, sr, cfg.reattack_db)
     hfc = band_energy(y, sr) if cfg.legato and cfg.legato_hfc else None
+    transient_feats = (
+        extract_transient_features(y, sr, flux_fmin=cfg.flux_fmin, flux_delta=cfg.flux_delta, flux_wait=cfg.flux_wait)
+        if (cfg.legato or cfg.tremolo)
+        else None
+    )
     legato_classifier = _load_legato_classifier(cfg)
     attacks = attack_times(env, peaks, sr, cfg.onset_refine_lag_ms / 1000) if cfg.onset_refine and env is not None else None
     lap("onset_analysis")
     bpm = estimate_bpm(y, sr)
+    beat_ms = 60000.0 / bpm if bpm and bpm > 0 else 500.0
     lap("bpm")
 
     def arrange(notes: list[Note], prof: dict, lap) -> TranscriptionResult:
@@ -786,14 +972,20 @@ def transcribe(wav: Path, instrument: str = "phin", lai: str | None = None, tuni
         if cfg.scale_snap and instrument == "phin":
             notes = scale_snap(notes, out["note"], prof["scale_pcs"], cfg)
         lap("clean")
+        if cfg.tremolo:
+            notes = collapse_tremolo(notes, transient_feats, beat_ms, cfg, times=times)
         if cfg.vibrato:
-            notes = merge_vibrato(notes, onsets, cfg)
+            notes = merge_vibrato(notes, onsets, cfg, contour=out["contour"])
         if cfg.legato:
             strings = prof["strings"] if cfg.legato_same_string else None
-            notes = tag_legato(notes, onsets, cfg, out["onset"], strings, prof["max_fret"], reattack, hfc, times, sr)
+            notes = tag_legato(
+                notes, onsets, cfg, out["onset"], strings, prof["max_fret"], reattack, hfc, times, sr,
+                transient_feats=transient_feats, contour=out["contour"],
+            )
             if legato_classifier is not None:
                 notes = _tag_legato_model(notes, cfg, strings, prof["max_fret"], y, sr, times,
                                           legato_classifier, hfc, onsets, reattack, out["onset"])
+            notes = group_legato_chains(notes, beat_ms, times=times)
         lap("tags")
         last = len(times) - 1
         starts = [float(times[n.start]) for n in notes]
@@ -814,6 +1006,13 @@ def transcribe(wav: Path, instrument: str = "phin", lai: str | None = None, tuni
                 legato_confidence=n.legato_conf,
                 legato_source=("ai" if n.tag else None),
                 **({"voice_role": "pair"} if n.pair and _HAS_VOICE_ROLE else {}),
+                **({"tremolo": True} if n.tremolo else {}),
+                **({"tremolo_confidence": n.tremolo_conf} if n.tremolo and n.tremolo_conf is not None else {}),
+                **({"tremolo_source": n.tremolo_source} if n.tremolo and n.tremolo_source is not None else {}),
+                **({"tremolo_rate_hz": n.tremolo_rate_hz} if n.tremolo and n.tremolo_rate_hz is not None else {}),
+                **({"tremolo_strokes": n.tremolo_strokes} if n.tremolo and n.tremolo_strokes is not None else {}),
+                **({"legato_group_id": n.legato_group_id} if n.legato_group_id is not None else {}),
+                **({"legato_cluster": n.legato_cluster} if n.legato_cluster is not None else {}),
             )
             for n, s, e in zip(notes, starts, ends)
         ]

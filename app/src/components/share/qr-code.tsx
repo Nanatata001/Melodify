@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { View } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 
-import { C } from '@/theme/tokens';
+import { useTheme } from '@/theme/use-theme';
 
 /**
  * Pure TypeScript QR Code encoder (ISO/IEC 18004, Byte mode, ECC Level M, Versions 1–8).
@@ -361,11 +361,14 @@ export function encodeQrMatrix(text: string): boolean[][] {
   return bestGrid;
 }
 
+const QR_BG = '#FFFFFF';
+const QR_FG = '#17172B';
+
 export function QrCode({
   value,
   size = 180,
-  bgColor = '#FFFFFF',
-  fgColor = C.ink,
+  bgColor = QR_BG,
+  fgColor = QR_FG,
   quietZone = 2,
 }: {
   value: string;
@@ -374,6 +377,7 @@ export function QrCode({
   fgColor?: string;
   quietZone?: number;
 }) {
+  const { C } = useTheme();
   const { viewBoxSize, pathData } = useMemo(() => {
     const matrix = encodeQrMatrix(value);
     const n = matrix.length;
@@ -397,6 +401,8 @@ export function QrCode({
         height: size,
         backgroundColor: bgColor,
         borderRadius: 12,
+        borderWidth: 1,
+        borderColor: C.line,
         overflow: 'hidden',
         alignItems: 'center',
         justifyContent: 'center',

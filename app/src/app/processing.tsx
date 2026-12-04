@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Modal, ScrollView, View } from 'react-native';
 
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
@@ -14,7 +14,8 @@ import { getApiBase, getConfiguredApiBase, hasToken, isDemoMode, isLocalServerUr
 import { convertResult } from '@/lib/server-result';
 import { STEP_LABEL, applyPhinLai, isAbort, stepsFor, transcribeSection, type PhinLaiSuggestion, type Progress, type StepKey } from '@/lib/transcribe';
 import { clearActiveJob, getState, resetDraft, setActiveJob, setServer, updateSection, useStore, useSectionContext } from '@/state/store';
-import { C, R, S, shadow2 } from '@/theme/tokens';
+import { R, S, shadowsFor } from '@/theme/tokens';
+import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
 const fmtEta = (sec: number): string => (sec < 90 ? `${Math.round(sec / 10) * 10} วินาที` : `${Math.round(sec / 60)} นาที`);
 
@@ -23,6 +24,15 @@ const STEP_OF: Record<string, StepKey> = { queued: 'queued', decode: 'check', ch
 
 export default function Processing() {
   const { sectionId } = useLocalSearchParams<{ sectionId?: string }>();
+  const { C } = useTheme();
+  const styles = useThemedStyles((colors, isDark) => ({
+    row: { flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 32 },
+    progRow: { flexDirection: 'row', alignItems: 'center', gap: S.sm },
+    dot: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: colors.lineStrong, alignItems: 'center', justifyContent: 'center' },
+    backdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: S.lg, backgroundColor: colors.scrim },
+    dialog: { width: '100%', maxWidth: 420, maxHeight: '85%', backgroundColor: colors.surface, borderRadius: R.xl, overflow: 'hidden', ...shadowsFor(isDark).shadow2 },
+    dialogContent: { alignItems: 'center', gap: S.md, padding: S.xl },
+  }));
   const { isCompact } = useLayout();
   const activeJob = useStore((s) => s.activeJob);
   const id = sectionId || activeJob?.sectionId || '';
@@ -310,12 +320,3 @@ export default function Processing() {
     </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 32 },
-  progRow: { flexDirection: 'row', alignItems: 'center', gap: S.sm },
-  dot: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: C.lineStrong, alignItems: 'center', justifyContent: 'center' },
-  backdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: S.lg, backgroundColor: 'rgba(23,23,43,0.5)' },
-  dialog: { width: '100%', maxWidth: 420, maxHeight: '85%', backgroundColor: C.surface, borderRadius: R.xl, overflow: 'hidden', ...shadow2 },
-  dialogContent: { alignItems: 'center', gap: S.md, padding: S.xl },
-});

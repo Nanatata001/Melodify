@@ -130,7 +130,7 @@
   },
   {
    "name": "flux_only_disagrees",
-   "description": "tag h, conf 0.35",
+   "description": "fail-closed OR-veto: flux pluck suppresses h/p",
    "cfg": {},
    "profile": "phin",
    "lai": "yai",
@@ -171,8 +171,8 @@
      "end_ms": 232,
      "pitch": 66,
      "amp": 0.8,
-     "tag": "h",
-     "legato_conf": 0.35,
+     "tag": null,
+     "legato_conf": null,
      "pair": false,
      "paired": false
     }

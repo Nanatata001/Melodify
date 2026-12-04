@@ -5,13 +5,19 @@
  */
 import { useSyncExternalStore } from 'react';
 
-import { Alert, Platform } from 'react-native';
+import { showAlert } from '@/components/ui/dialog';
 
 import { checkHealth, checkLogin, deleteAccount, DEV_LOGIN_TOKEN, forgetNativeSession, getApiBase, getConfiguredApiBase, hasToken, isDemoMode, isUnreachable, restoreGoogleSession, restoreNativeGoogleSession, revokeGoogleSession, setApiBase, setSessionExpiredHandler, setToken, setWebSession, verifyGoogleSession, verifyNativeGoogleSession, type DeleteAccountResult } from '@/lib/api';
 import { forgetAudio, keepAudio, restoreAudio } from '@/lib/audio-store';
 import { INSTR, reserveNoteIds, setScoreContext, type Instrument, type Note } from '@/lib/music';
+import type { ThemeMode } from '@/theme/tokens';
 import { seedState } from './mock';
 import { readSavedState, writeSavedState } from './persistence';
+
+export type { ThemeMode };
+
+const normalizeThemeMode = (value: unknown): ThemeMode =>
+  value === 'system' || value === 'light' || value === 'dark' ? value : 'system';
 
 export type SectionState = 'ok' | 'edit' | 'exp' | 'none';
 
@@ -135,9 +141,11 @@ export type AppState = {
   latencyMs: number | null;
   /** experimental: draw the vibrato (~) wave on the sheet */
   showVib: boolean;
+  /** app colour scheme preference */
+  themeMode?: ThemeMode;
 };
 
-let state: AppState = seedState();
+let state: AppState = { ...seedState(), themeMode: 'system' };
 const listeners = new Set<() => void>();
 let saveChain = Promise.resolve();
 let hydrated = false;
@@ -196,7 +204,15 @@ export async function hydrateState(): Promise<void> {
         draft: { ...seedState().draft, ...saved.draft, audio: null, consent: false },
       },
     };
-    state = { ...state, ...saved, ...freshWorkspace(), serverBase: getApiBase(), user: null, legacyAvailable: Boolean(workspaces.legacy) };
+    state = {
+      ...state,
+      ...saved,
+      ...freshWorkspace(),
+      serverBase: getApiBase(),
+      user: null,
+      legacyAvailable: Boolean(workspaces.legacy),
+      themeMode: normalizeThemeMode(saved.themeMode),
+    };
     for (const workspace of Object.values(workspaces)) {
       for (const sec of Object.values(workspace.sections)) {
         if (sec.audioUri?.startsWith('blob:')) sec.audioUri = null;
@@ -255,8 +271,18 @@ export function setState(update: Partial<AppState> | ((s: AppState) => Partial<A
   listeners.forEach((l) => l());
   if (hydrated) {
     saveWorkspace();
-    const { tips, hiddenTips, serverBase, latencyMs, showVib } = state;
-    const data = JSON.stringify({ projects: {}, sections: {}, tips, hiddenTips, serverBase, latencyMs, showVib, workspaces });
+    const { tips, hiddenTips, serverBase, latencyMs, showVib, themeMode } = state;
+    const data = JSON.stringify({
+      projects: {},
+      sections: {},
+      tips,
+      hiddenTips,
+      serverBase,
+      latencyMs,
+      showVib,
+      themeMode: normalizeThemeMode(themeMode),
+      workspaces,
+    });
     saveChain = saveChain.catch(() => undefined).then(() => writeSavedState(data)).catch((error) => {
       console.error('Melodify: saving local work failed', error);
       notify('บันทึกงานในเครื่องไม่สำเร็จ', 'ตรวจพื้นที่ว่างและสิทธิ์จัดเก็บข้อมูล งานล่าสุดอาจหายเมื่อปิดแอป');
@@ -446,10 +472,7 @@ export function hideTip(key: string) {
 }
 
 function notify(title: string, body: string) {
-  if (Platform.OS === 'web') window.alert(`${title}
-
-${body}`);
-  else Alert.alert(title, body);
+  showAlert({ title, message: body });
 }
 
 /**

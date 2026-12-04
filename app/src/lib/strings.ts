@@ -53,9 +53,13 @@ export type StringInput = {
   hint?: number | null;
   /** notes of different parts (e.g. two guitars) are fingered independently */
   part?: number | null;
+  /** notes sharing a legato group are sequential on one string, never a simultaneous chord */
+  legatoGroupId?: number | null;
 };
 
 type GroupState = { pos: (Pos | null)[]; rep: Pos; emit: number; span: number };
+
+const isLegatoNote = (n: StringInput) => n.tag === 'h' || n.tag === 'p';
 
 /** Consecutive notes starting within SIMULTANEOUS_MS of the group's first note (single notes when untimed or not grouped). */
 function onsetGroups(notes: StringInput[], grouped: boolean): number[][] {
@@ -63,7 +67,17 @@ function onsetGroups(notes: StringInput[], grouped: boolean): number[][] {
   for (let i = 0; i < notes.length; ) {
     const start = notes[i].startMs;
     let end = i + 1;
-    while (grouped && start !== undefined && end < notes.length && (notes[end].startMs ?? Infinity) - start <= SIMULTANEOUS_MS) end++;
+    if (grouped && start !== undefined && !isLegatoNote(notes[i])) {
+      const seenLegatoGroups = new Set<number>();
+      if (notes[i].legatoGroupId != null) seenLegatoGroups.add(notes[i].legatoGroupId!);
+      while (end < notes.length && (notes[end].startMs ?? Infinity) - start <= SIMULTANEOUS_MS) {
+        const next = notes[end];
+        if (isLegatoNote(next)) break;
+        if (next.legatoGroupId != null && seenLegatoGroups.has(next.legatoGroupId)) break;
+        if (next.legatoGroupId != null) seenLegatoGroups.add(next.legatoGroupId);
+        end++;
+      }
+    }
     groups.push(Array.from({ length: end - i }, (_, k) => i + k));
     i = end;
   }
@@ -212,7 +226,18 @@ function assignStringsCore(notes: StringInput[]): (Pos | null)[] {
   }
   if (!isGuitar) return out;
   const candidates = options.map((list) => list.map(({ s, fret }) => ({ string: s, fret })));
-  const fitted = fitGuitarChords(notes.map((note) => note.startMs), candidates,
+  const legatoGroupCounts = new Map<number, number>();
+  for (const n of notes) {
+    if (n.legatoGroupId != null) {
+      legatoGroupCounts.set(n.legatoGroupId, (legatoGroupCounts.get(n.legatoGroupId) ?? 0) + 1);
+    }
+  }
+  const chordStartTimes = notes.map((note) =>
+    isLegatoNote(note) || (note.legatoGroupId != null && (legatoGroupCounts.get(note.legatoGroupId) ?? 0) > 1)
+      ? undefined
+      : note.startMs,
+  );
+  const fitted = fitGuitarChords(chordStartTimes, candidates,
     out.map((p, i) => (p ? candidates[i].find((c) => c.string === p.s && c.fret === p.fret) ?? null : null)));
   return fitted.map((p) => (p ? { s: p.string, fret: p.fret } : null));
 }

@@ -36,6 +36,18 @@ export type Note = {
   part?: number | null;
   /** 'pair': one of two strings plucked together an octave apart (events.voice_role) */
   voiceRole?: 'pair' | null;
+  /** tremolo / ดีดรัว articulation */
+  tremolo?: boolean;
+  /** the AI guessed the tremolo but is not sure */
+  tremoloUnsure?: boolean;
+  /** who set the tremolo mark */
+  tremoloBy?: 'ai' | 'user';
+  /** detected tremolo stroke rate in Hz */
+  tremoloRateHz?: number;
+  /** identifier grouping notes in one legato chain */
+  legatoGroupId?: number;
+  /** true when this legato group is a rapid 2–4 note cluster anchored to one quarter-beat slot */
+  legatoCluster?: boolean;
 };
 
 export type Instrument = 'phin' | 'guitar';
@@ -113,7 +125,8 @@ export const defString = (m: number) => {
 export const fretLabel = (m: number, s: number) => (validString(m, s) ? String(fretOf(m, s)) : '–');
 /** Outside the section's scale and not yet confirmed by the player. */
 export const outOfScale = (n: Note) => ctx.instrument === 'phin' && !n.scaleOk && !ctx.scale.has(pc(n.midi));
-export const needsCheck = (n: Note) => n.unsure || n.tagUnsure || outOfScale(n) || !validString(n.midi, n.s);
+export const needsCheck = (n: Note) =>
+  n.unsure || n.tagUnsure || Boolean(n.tremolo && n.tremoloUnsure) || outOfScale(n) || !validString(n.midi, n.s);
 /** Thai name with octave, e.g. "ล ต่ำ", "ด สูง". */
 export const noteName = (n: Pick<Note, 'midi'>) => `${sylOf(n.midi)}${oct(n.midi) < 0 ? ' ต่ำ' : oct(n.midi) > 0 ? ' สูง' : ''}`;
 export const midiToHz = (m: number) => 440 * 2 ** ((m - 69) / 12);

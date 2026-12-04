@@ -18,7 +18,8 @@ import { getSharedLink, SharedLinkError, type SharedLinkRecord } from '@/lib/sha
 import { buildTimeMap } from '@/lib/time-map';
 import { addProject, addSection, useSectionContext, useStore, type Section } from '@/state/store';
 import { MAX_W_READ, MAX_W_WORK, SIDE_PANEL_W } from '@/theme/layout';
-import { C, S } from '@/theme/tokens';
+import { S } from '@/theme/tokens';
+import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
 const EMPTY_LOOP = { on: false, a: 0, b: 4 };
 const SPEEDS = [0.5, 0.75, 1] as const;
@@ -108,6 +109,10 @@ function SharedSectionCard({
 export default function GuestShare() {
   const { token: rawToken } = useLocalSearchParams<{ token: string }>();
   const token = String(rawToken ?? '').trim();
+  const { C } = useTheme();
+  const styles = useThemedStyles((colors) => ({
+    root: { flex: 1, backgroundColor: colors.bg },
+  }));
   const { isExpanded } = useLayout();
   const topBarMaxWidth = isExpanded ? MAX_W_WORK : MAX_W_READ;
   const projects = useStore((s) => s.projects);
@@ -198,7 +203,7 @@ export default function GuestShare() {
 
   if (loading) {
     return (
-      <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <View style={styles.root}>
         <TopBar safeTop title="ลิงก์ที่แชร์" maxWidth={topBarMaxWidth} />
         <Screen edges={[]} maxWidth={topBarMaxWidth}>
           <Stack style={{ alignItems: 'center', padding: S.xl, paddingTop: S.xxl }} gap={S.md}>
@@ -225,7 +230,7 @@ export default function GuestShare() {
         : (errorMsg ?? 'กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ตแล้วลองใหม่อีกครั้ง');
 
     return (
-      <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <View style={styles.root}>
         <TopBar safeTop title="ลิงก์ที่แชร์" maxWidth={topBarMaxWidth} />
         <Screen edges={[]} maxWidth={topBarMaxWidth}>
           <Stack style={{ alignItems: 'center', padding: S.xl, paddingTop: S.xxl * 2 }} gap={S.lg}>
@@ -345,7 +350,7 @@ export default function GuestShare() {
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: C.bg }}>
+    <View style={styles.root}>
       <TopBar safeTop title={displayTitle} overline="ลิงก์ที่แชร์" maxWidth={topBarMaxWidth} />
       <Screen edges={[]} maxWidth={topBarMaxWidth}>
         {isExpanded ? (

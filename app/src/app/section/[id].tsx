@@ -5,7 +5,7 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { AccessibilityInfo, Alert, Keyboard, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
@@ -14,6 +14,7 @@ import { ScoreSheet, type SheetMode } from '@/components/score/sheet';
 import { ShortcutsModal } from '@/components/score/shortcuts-modal';
 import { Transport, type Listen } from '@/components/score/transport';
 import { Button, IconButton } from '@/components/ui/button';
+import { showAlert } from '@/components/ui/dialog';
 import { Mascot } from '@/components/ui/mascot';
 import { Badge, Card, Notice, Row, Segmented, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
@@ -23,14 +24,15 @@ import { demoOriginal, notesRender } from '@/lib/demo-audio';
 import { makeNote, useEditHistory } from '@/lib/edit';
 import { useLatencyMs } from '@/lib/latency';
 import { INSTR, fretLabel, fretOf, needsCheck, sylOf, type Note } from '@/lib/music';
-import { confirmOk, setGuitarPosition, setString, shiftBeats, shiftMs, shiftSemitones, stringCount, toggleTag } from '@/lib/note-edit';
+import { confirmOk, setGuitarPosition, setString, shiftBeats, shiftMs, shiftSemitones, stringCount, toggleTag, toggleTremolo } from '@/lib/note-edit';
 import { useSectionPlayer, type Loop } from '@/lib/player';
 import { beatToMs, buildTimeMap, msPerBeat, noteStartMs } from '@/lib/time-map';
 import { samples } from '@/state/mock';
 import { getCachedCommunityProject } from '@/state/community-cache';
 import { attachAudio, getState, setPractice, setState, updateSection, useStore, type Practice, type Project, type Section, useSectionContext } from '@/state/store';
 import { MAX_W_WORK, SCORE_MIN_HEIGHT_RATIO, SIDE_PANEL_W } from '@/theme/layout';
-import { C, R, S, TOUCH, shadow2 } from '@/theme/tokens';
+import { R, S, shadowsFor, TOUCH } from '@/theme/tokens';
+import { useTheme, useThemedStyles, type Colors } from '@/theme/use-theme';
 
 type Mode = SheetMode;
 const MODES: Mode[] = ['view', 'practice', 'edit'];
@@ -42,10 +44,7 @@ const barsText = (l: Loop) => {
   return a === b ? `ห้อง ${a}` : `ห้อง ${a} ถึง ${b}`;
 };
 
-function notify(title: string, msg: string) {
-  if (Platform.OS === 'web') globalThis.alert?.(`${title}\n${msg}`);
-  else Alert.alert(title, msg);
-}
+const WAVEFORM_BINS = 72;
 
 export default function SectionRoute() {
   const params = useLocalSearchParams<{ id: string; mode?: string; guest?: string; sample?: string; community?: string }>();
@@ -65,6 +64,7 @@ export default function SectionRoute() {
 }
 
 function NotFound() {
+  const styles = useThemedStyles(makeStyles);
   return (
     <SafeAreaView edges={['top']} style={styles.screen}>
       <TopBar title="ไม่พบท่อนนี้" />
@@ -80,6 +80,8 @@ function NotFound() {
 
 function Workspace({ section, project, guest, sample, communityId, initialMode }: { section: Section; project: Project; guest: boolean; sample: boolean; communityId?: string; initialMode: Mode }) {
   const id = section.id;
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const { height, isCompact, isExpanded } = useLayout();
   const tips = useStore((s) => s.tips);
   const [expandedSelId, setExpandedSelId] = useState<number | null>(null);
@@ -146,6 +148,89 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
   const loop = practice.loop;
   // real time ↔ sheet beats; old notes without startMs fall back to the tempo
   const timeMap = useMemo(() => buildTimeMap(notes, bpm, totalBeats), [notes, bpm, totalBeats]);
+  const noteWaveform = useMemo(() => {
+    const bins = new Array<number>(WAVEFORM_BINS).fill(0.06);
+    const span = Math.max(1, totalBeats);
+    for (const n of notes) {
+      const startIdx = Math.max(0, Math.min(WAVEFORM_BINS - 1, Math.floor((n.beat / span) * WAVEFORM_BINS)));
+      const endBeat = n.beat + Math.max(0.125, n.dur);
+      const endIdx = Math.max(startIdx, Math.min(WAVEFORM_BINS - 1, Math.ceil((endBeat / span) * WAVEFORM_BINS) - 1));
+      bins[startIdx] = Math.max(bins[startIdx], 0.95);
+      for (let i = startIdx + 1; i <= endIdx; i++) {
+        const t = endIdx > startIdx ? (i - startIdx) / (endIdx - startIdx) : 0;
+        const level = 0.62 - t * 0.14;
+        bins[i] = Math.max(bins[i], level);
+      }
+    }
+    return bins;
+  }, [notes, totalBeats]);
+  const audioWaveKey = Platform.OS === 'web' && audioUri ? `${audioUri}|${audioStart ?? 0}|${timeMap.durationMs}` : '';
+  const [audioWaveState, setAudioWaveState] = useState<{ key: string; bins: number[] } | null>(null);
+  const audioWaveform = audioWaveKey && audioWaveState?.key === audioWaveKey ? audioWaveState.bins : null;
+  useEffect(() => {
+    if (!audioWaveKey || !audioUri) return;
+    const g = globalThis as unknown as {
+      AudioContext?: typeof AudioContext;
+      webkitAudioContext?: typeof AudioContext;
+    };
+    const AudioCtx = g.AudioContext ?? g.webkitAudioContext;
+    if (!AudioCtx || typeof fetch !== 'function') return;
+
+    let cancelled = false;
+    const ac = new AbortController();
+    let ctx: AudioContext | null = null;
+
+    (async () => {
+      try {
+        const res = await fetch(audioUri, { signal: ac.signal });
+        if (!res.ok) return;
+        const buf = await res.arrayBuffer();
+        if (cancelled) return;
+        ctx = new AudioCtx();
+        const decoded = await ctx.decodeAudioData(buf);
+        if (cancelled) return;
+        const ch = decoded.getChannelData(0);
+        const sr = decoded.sampleRate;
+        const startSec = Math.max(0, audioStart ?? 0);
+        const durSec = Math.max(0.1, timeMap.durationMs / 1000);
+        const startSample = Math.min(ch.length, Math.floor(startSec * sr));
+        const endSample = Math.min(ch.length, Math.max(startSample + 1, Math.floor((startSec + durSec) * sr)));
+        const sliceLen = endSample - startSample;
+        if (sliceLen <= 0) return;
+
+        const raw = new Array<number>(WAVEFORM_BINS).fill(0);
+        let maxPeak = 0;
+        for (let i = 0; i < WAVEFORM_BINS; i++) {
+          const s0 = startSample + Math.floor((i * sliceLen) / WAVEFORM_BINS);
+          const s1 = startSample + Math.max(s0 - startSample + 1, Math.floor(((i + 1) * sliceLen) / WAVEFORM_BINS));
+          const step = Math.max(1, Math.floor((s1 - s0) / 256));
+          let peak = 0;
+          for (let j = s0; j < s1 && j < endSample; j += step) {
+            const amp = Math.abs(ch[j]);
+            if (amp > peak) peak = amp;
+          }
+          raw[i] = peak;
+          if (peak > maxPeak) maxPeak = peak;
+        }
+        if (maxPeak < 1e-4) return;
+        const norm = raw.map((p) => {
+          const v = p / maxPeak;
+          return v < 0.08 ? 0.06 : Math.min(1, v);
+        });
+        if (!cancelled) setAudioWaveState({ key: audioWaveKey, bins: norm });
+      } catch {
+        // Seamlessly fall back to noteWaveform
+      } finally {
+        ctx?.close().catch(() => {});
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      ac.abort();
+      ctx?.close().catch(() => {});
+    };
+  }, [audioWaveKey, audioUri, audioStart, timeMap.durationMs]);
   const latencyMs = useLatencyMs();
   const player = useSectionPlayer({ timeMap, speed: practice.speed, loop, latencyMs, resolveSource });
   const { head, seek, seekMs, previewMidi, resetLoops } = player;
@@ -221,24 +306,113 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
 
   // ---------------------------------------------------------- follow the playing note
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
-  const geo = useRef({ sheetY: 0, scrollY: 0, viewH: 0, bars: new Map<number, { y: number; h: number }>(), reduce: false });
+  const geo = useRef({
+    colY: 0,
+    groupY: 0,
+    sheetY: 0,
+    scrollY: 0,
+    viewH: 0,
+    bars: new Map<number, { y: number; h: number }>(),
+    reduce: false,
+    autoUntil: 0,
+    userPauseUntil: 0,
+    animRaf: null as number | null,
+    animTarget: null as number | null,
+  });
+  const cancelScrollAnim = useCallback(() => {
+    const g = geo.current;
+    if (g.animRaf !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(g.animRaf);
+    }
+    g.animRaf = null;
+    g.animTarget = null;
+  }, []);
   useEffect(() => {
     AccessibilityInfo.isReduceMotionEnabled().then((r) => {
       geo.current.reduce = r;
     }).catch(() => {});
-  }, []);
+    return cancelScrollAnim;
+  }, [cancelScrollAnim]);
   const onBarLayout = useCallback((bar: number, y: number, h: number) => {
     geo.current.bars.set(bar, { y, h });
   }, []);
-  const scrollToBeat = useCallback((beat: number) => {
+  const scrollToBeat = useCallback((beat: number, force = false) => {
     const g = geo.current;
-    const box = g.bars.get(Math.floor(beat / 4));
-    if (!box || !g.viewH) return;
-    const top = g.sheetY + box.y;
-    if (top < g.scrollY + 8 || top + box.h > g.scrollY + g.viewH - 8) {
-      scrollRef.current?.scrollTo({ y: Math.max(0, top - 80), animated: !g.reduce });
+    if (!force && Date.now() < g.userPauseUntil) return;
+    const barIdx = Math.floor(beat / 4);
+    let top = 0;
+    let boxH = 0;
+    let viewH = g.viewH;
+    let curScrollY = g.scrollY;
+    let measured = false;
+    let scrollNode: HTMLElement | null = null;
+
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      const barEl = document.getElementById(`score-bar-${barIdx}`);
+      scrollNode = (scrollRef.current as unknown as { getScrollableNode?: () => HTMLElement | null } | null)?.getScrollableNode?.() ?? null;
+      if (barEl && scrollNode) {
+        const sr = scrollNode.getBoundingClientRect();
+        const br = barEl.getBoundingClientRect();
+        if (sr.height > 0 && br.height > 0) {
+          top = br.top - sr.top + scrollNode.scrollTop;
+          boxH = br.height;
+          viewH = sr.height;
+          curScrollY = scrollNode.scrollTop;
+          measured = true;
+        }
+      }
     }
-  }, []);
+
+    if (!measured) {
+      const box = g.bars.get(barIdx);
+      if (!box || !viewH) return;
+      top = g.colY + g.groupY + g.sheetY + box.y;
+      boxH = box.h;
+    }
+
+    const bottom = top + boxH;
+    const pad = Math.min(56, Math.round(viewH * 0.14));
+    const inView = top >= curScrollY + pad && bottom <= curScrollY + viewH - pad;
+    if (force || !inView) {
+      const maxScroll = scrollNode ? Math.max(0, scrollNode.scrollHeight - scrollNode.clientHeight) : Number.POSITIVE_INFINITY;
+      const targetY = Math.min(maxScroll, Math.max(0, Math.round(top - Math.max(24, (viewH - boxH) * 0.42))));
+      if (Math.abs(targetY - curScrollY) < 4) return;
+
+      if (Platform.OS === 'web' && scrollNode && !g.reduce && typeof requestAnimationFrame === 'function') {
+        if (g.animRaf !== null && g.animTarget !== null && Math.abs(targetY - g.animTarget) < 4) return;
+        cancelScrollAnim();
+        const startY = scrollNode.scrollTop;
+        const delta = targetY - startY;
+        const duration = Math.min(900, Math.max(480, Math.round(Math.abs(delta) * 1.5)));
+        const startTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const node = scrollNode;
+        g.animTarget = targetY;
+
+        const step = (now: number) => {
+          const t = Math.min(1, (now - startTime) / duration);
+          const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+          const nextY = startY + delta * eased;
+          g.autoUntil = Date.now() + 200;
+          g.scrollY = nextY;
+          node.scrollTop = nextY;
+          if (t < 1) {
+            g.animRaf = requestAnimationFrame(step);
+          } else {
+            g.animRaf = null;
+            g.animTarget = null;
+          }
+        };
+        g.autoUntil = Date.now() + 200;
+        g.animRaf = requestAnimationFrame(step);
+        return;
+      }
+
+      cancelScrollAnim();
+      g.autoUntil = Date.now() + 700;
+      g.scrollY = targetY;
+      scrollRef.current?.scrollTo({ y: targetY, animated: !g.reduce });
+    }
+  }, [cancelScrollAnim]);
   useEffect(() => {
     let last = -1;
     return head.subscribe(() => {
@@ -296,7 +470,8 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
     const n = flagged.find((x) => x.beat > from + 1e-6) ?? flagged[0];
     setSelId(n.id);
     if (!player.playing) seekMs(noteStartMs(n, bpm));
-    scrollToBeat(n.beat);
+    geo.current.userPauseUntil = 0;
+    scrollToBeat(n.beat, true);
   }, [flagged, selected, head, player.playing, seekMs, bpm, scrollToBeat]);
 
   const startReview = () => {
@@ -305,7 +480,8 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
     if (n) {
       setSelId(n.id);
       seekMs(noteStartMs(n, bpm));
-      scrollToBeat(n.beat);
+      geo.current.userPauseUntil = 0;
+      scrollToBeat(n.beat, true);
     }
   };
 
@@ -335,7 +511,10 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
 
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key;
+      const code = e.code;
       const lower = key.toLowerCase();
+      const isZ = code === 'KeyZ' || lower === 'z';
+      const isY = code === 'KeyY' || lower === 'y';
 
       if (key === '?' || (key === '/' && e.shiftKey)) {
         e.preventDefault();
@@ -348,29 +527,32 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
         else setSelId(null);
         return;
       }
+      if (!guest && mod && !e.altKey && isZ && !e.shiftKey) {
+        if (mode === 'edit' || hist.canUndo) {
+          e.preventDefault();
+          hist.undo();
+        }
+        return;
+      }
+      if (!guest && mod && !e.altKey && ((isZ && e.shiftKey) || (e.ctrlKey && isY))) {
+        if (mode === 'edit' || hist.canRedo) {
+          e.preventDefault();
+          hist.redo();
+        }
+        return;
+      }
       if (key === ' ' && !mod && !e.altKey) {
         e.preventDefault();
         player.toggle();
         return;
       }
-      if (lower === 'n' && !mod && !e.altKey) {
+      if ((code === 'KeyN' || lower === 'n') && !mod && !e.altKey) {
         e.preventDefault();
         nextFlag();
         return;
       }
 
       if (mode !== 'edit' || guest) return;
-
-      if (mod && lower === 'z' && !e.shiftKey) {
-        e.preventDefault();
-        hist.undo();
-        return;
-      }
-      if ((mod && lower === 'z' && e.shiftKey) || (e.ctrlKey && lower === 'y')) {
-        e.preventDefault();
-        hist.redo();
-        return;
-      }
 
       if (!selected || mod || e.altKey) return;
 
@@ -403,15 +585,22 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
         }
         return;
       }
-      if (lower === 'h' || lower === 'p') {
+      if (code === 'KeyH' || code === 'KeyP' || lower === 'h' || lower === 'p') {
         e.preventDefault();
-        const edit = toggleTag(selected, lower as 'h' | 'p');
+        const tag = code === 'KeyH' || lower === 'h' ? 'h' : 'p';
+        const edit = toggleTag(selected, tag);
         hist.apply((ns) => ns.map((n) => (n.id === edit.note.id ? edit.note : n)), edit.label);
         return;
       }
-      if (key === '[' || key === ']') {
+      if (code === 'KeyT' || lower === 't') {
         e.preventDefault();
-        const beats = key === '[' ? -0.5 : 0.5;
+        const edit = toggleTremolo(selected);
+        hist.apply((ns) => ns.map((n) => (n.id === edit.note.id ? edit.note : n)), edit.label);
+        return;
+      }
+      if (code === 'BracketLeft' || code === 'BracketRight' || key === '[' || key === ']') {
+        e.preventDefault();
+        const beats = code === 'BracketLeft' || key === '[' ? -0.5 : 0.5;
         hist.apply(
           (ns) => ns.map((n) => (n.id === selected.id ? shiftBeats(n, beats, bpm, totalBeats) : n)),
           beats < 0 ? 'เลื่อนไปก่อน' : 'เลื่อนไปหลัง',
@@ -428,7 +617,18 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [bpm, guest, hist, mode, nextFlag, player, previewMidi, project.instrument, selected, shortcutsOpen, totalBeats]);
 
-  const copyToMine = () => notify('ต้องเข้าสู่ระบบก่อน', 'เข้าสู่ระบบเพื่อคัดลอกโน้ตนี้ไปเก็บและแก้ในโปรเจกต์ของคุณ');
+  const copyToMine = () => showAlert({
+    title: 'ต้องเข้าสู่ระบบก่อน',
+    message: 'เข้าสู่ระบบเพื่อคัดลอกโน้ตนี้ไปเก็บและแก้ในโปรเจกต์ของคุณ',
+  });
+
+  const chainNotes = useMemo(() => {
+    if (selected?.legatoGroupId == null) return undefined;
+    const gid = selected.legatoGroupId;
+    const group = notes.filter((n) => n.legatoGroupId === gid);
+    if (group.length <= 1) return undefined;
+    return [...group].sort((a, b) => a.beat - b.beat || (a.startMs ?? 0) - (b.startMs ?? 0) || a.id - b.id);
+  }, [notes, selected]);
 
   const flaggedIndex = selected ? flagged.findIndex((n) => n.id === selected.id) : -1;
   const reviewStatus: ReviewStatus | undefined = flagged.length > 0 ? {
@@ -463,6 +663,8 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
       bpm={bpm}
       compact={compact}
       reviewStatus={reviewStatus}
+      chainNotes={chainNotes}
+      onSelectNote={setSelId}
       onChange={(next, label) => hist.apply((ns) => ns.map((n) => (n.id === next.id ? next : n)), label)}
       onNudge={(beats) => hist.apply(
         (ns) => ns.map((n) => (n.id === selected.id ? shiftBeats(n, beats, bpm, totalBeats) : n)),
@@ -499,9 +701,14 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
         if (!guest && mode === 'practice' && !player.playing && notes.length && getState().lastSectionId !== id) {
           setState({ lastSectionId: id });
         }
+        geo.current.userPauseUntil = 0;
         player.toggle();
-      }} onSeek={seek}
-      bpm={bpm} durationMs={timeMap.durationMs} bars={bars} totalBeats={totalBeats} practice={mode === 'practice'}
+      }} onSeek={(b) => {
+        geo.current.userPauseUntil = 0;
+        seek(b);
+        scrollToBeat(b, true);
+      }}
+      bpm={bpm} durationMs={timeMap.durationMs} bars={bars} totalBeats={totalBeats} waveform={audioWaveform ?? noteWaveform} practice={mode === 'practice'}
       hasOrig={hasOrig} origHint={audioUri ? 'เสียงจากไฟล์ของคุณ' : 'เสียงตัวอย่างจำลองจากโน้ตที่ถอดได้'}
       listen={listen} onListen={(l) => { setListen(l); announce(l === 'orig' ? 'ฟังเสียงต้นฉบับ' : 'ฟังเสียงโน้ต'); }}
       speed={practice.speed} onSpeed={setSpeed}
@@ -540,12 +747,22 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
         overline={overline}
         onOverlinePress={!guest ? () => router.push(`/project/${project.id}`) : undefined}
         title={title}
-        right={composed ? undefined : (
+        right={
           <Row gap={0}>
-            <IconButton icon="left" label="ท่อนก่อนหน้า" disabled={!prevId} onPress={() => prevId && goSection(prevId)} />
-            <IconButton icon="right" label="ท่อนถัดไป" disabled={!nextId} onPress={() => nextId && goSection(nextId)} />
+            {mode === 'edit' && !guest ? (
+              <>
+                <IconButton icon="undo" label="ย้อนกลับ (Ctrl+Z)" disabled={!hist.canUndo} onPress={hist.undo} />
+                <IconButton icon="redo" label="ทำซ้ำ (Ctrl+Shift+Z)" disabled={!hist.canRedo} onPress={hist.redo} />
+              </>
+            ) : null}
+            {composed ? null : (
+              <>
+                <IconButton icon="left" label="ท่อนก่อนหน้า" disabled={!prevId} onPress={() => prevId && goSection(prevId)} />
+                <IconButton icon="right" label="ท่อนถัดไป" disabled={!nextId} onPress={() => nextId && goSection(nextId)} />
+              </>
+            )}
           </Row>
-        )}
+        }
       />
       <View style={styles.expandedBody}>
         <ScrollView
@@ -554,14 +771,28 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
           style={{ flex: 1 }}
           contentContainerStyle={styles.scroll}
           scrollEventThrottle={64}
+          onScrollBeginDrag={() => {
+            cancelScrollAnim();
+            geo.current.userPauseUntil = Date.now() + 3500;
+          }}
           onScroll={(e) => {
-            geo.current.scrollY = e.nativeEvent.contentOffset.y;
+            const nextY = e.nativeEvent.contentOffset.y;
+            const prevY = geo.current.scrollY;
+            geo.current.scrollY = nextY;
+            if (Date.now() > geo.current.autoUntil && Math.abs(nextY - prevY) > 4) {
+              cancelScrollAnim();
+              geo.current.userPauseUntil = Date.now() + 3500;
+            }
           }}
           onLayout={(e) => {
             geo.current.viewH = e.nativeEvent.layout.height;
           }}
           keyboardShouldPersistTaps="handled">
-          <View style={styles.col}>
+          <View
+            style={styles.col}
+            onLayout={(e) => {
+              geo.current.colY = e.nativeEvent.layout.y;
+            }}>
             <Row gap={S.sm} wrap style={{ justifyContent: 'space-between' }}>
               <Segmented label="โหมด" value={mode} onChange={setMode} options={modeOptions} />
               {guest && !sample ? <Button label="คัดลอกไปแก้" icon="copy" onPress={copyToMine} /> : null}
@@ -600,7 +831,11 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
               onOpenShortcuts={() => setShortcutsOpen(true)}
             />
 
-            <View style={{ gap: S.md }}>
+            <View
+              style={{ gap: S.md }}
+              onLayout={(e) => {
+                geo.current.groupY = e.nativeEvent.layout.y;
+              }}>
               {composed && !notes.length ? (
                 <Notice icon="pen">ยังไม่มีโน้ต แตะ + ในจังหวะว่าง หรือกด “+ โน้ต” เพื่อเริ่มเขียน</Notice>
               ) : null}
@@ -670,6 +905,8 @@ function ModeStrip(p: {
   canUndo: boolean; canRedo: boolean; onUndo: () => void; onRedo: () => void; onAdd: () => void; onNextFlag: () => void;
   showShortcuts: boolean; onOpenShortcuts: () => void;
 }) {
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   if (p.mode === 'view') {
     return (
       <Stack gap={S.sm}>
@@ -722,6 +959,7 @@ function ModeStrip(p: {
 }
 
 function Coach({ text }: { text: string }) {
+  const styles = useThemedStyles(makeStyles);
   return (
     <Row gap={S.sm} style={{ alignItems: 'flex-start' }}>
       <Mascot size={40} />
@@ -739,6 +977,7 @@ function Arc({ color, dashed }: { color: string; dashed?: boolean }) {
 }
 
 function Wave() {
+  const { C } = useTheme();
   return (
     <Svg width={22} height={8}>
       <Path d="M1 4 Q 3.5 0 6 4 T 11 4 T 16 4 T 21 4" stroke={C.lineStrong} strokeWidth={1.8} fill="none" strokeLinecap="round" />
@@ -746,7 +985,17 @@ function Wave() {
   );
 }
 
+function TremoloSlash({ color }: { color: string }) {
+  return (
+    <Svg width={18} height={12}>
+      <Path d="M2 10 L6 2 M7 10 L11 2 M12 10 L16 2" stroke={color} strokeWidth={1.8} fill="none" strokeLinecap="round" />
+    </Svg>
+  );
+}
+
 function Legend({ guitar }: { guitar: boolean }) {
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const showVib = useStore((s) => s.showVib);
   const sw = (bg: string, border?: string) => <View style={[styles.sw, { backgroundColor: bg }, border ? { borderWidth: 1, borderColor: border } : null]} />;
   return (
@@ -757,26 +1006,27 @@ function Legend({ guitar }: { guitar: boolean }) {
       <Row gap={4}><Arc color={C.primary} /><T v="label" muted>H ตีขึ้น</T></Row>
       <Row gap={4}><Arc color={C.blue} /><T v="label" muted>P ดึงลง</T></Row>
       <Row gap={4}><Arc color={C.amberInk} dashed /><T v="label" muted>H? P? AI เดา</T></Row>
+      <Row gap={4}><TremoloSlash color={C.primary} /><T v="label" muted>{'/// กรอปิ๊ก'}</T></Row>
       {showVib ? <Row gap={4}><Wave /><T v="label" muted>สั่นสาย (ทดลอง)</T></Row> : null}
       <T v="label" muted>{guitar ? 'ตัวเลข = ช่องบนสาย' : 'จุดบน/ล่าง = อ็อกเทฟสูง/ต่ำ · ตัวเลข = ช่องบนสาย'}</T>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: Colors, isDark: boolean) => ({
   screen: { flex: 1, backgroundColor: C.bg },
-  expandedBody: { flex: 1, flexDirection: 'row', maxWidth: MAX_W_WORK, alignSelf: 'center', width: '100%' },
+  expandedBody: { flex: 1, flexDirection: 'row' as const, maxWidth: MAX_W_WORK, alignSelf: 'center' as const, width: '100%' as const },
   scroll: { paddingBottom: S.xl },
-  col: { width: '100%', maxWidth: MAX_W_WORK, alignSelf: 'center', padding: S.lg, gap: S.md },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: S.xl },
-  sidePanel: { width: SIDE_PANEL_W, marginVertical: S.md, marginRight: S.md, backgroundColor: C.surface, borderRadius: R.lg, borderWidth: 1, borderColor: C.line, ...shadow2 },
+  col: { width: '100%' as const, maxWidth: MAX_W_WORK, alignSelf: 'center' as const, padding: S.lg, gap: S.md },
+  center: { flex: 1, alignItems: 'center' as const, justifyContent: 'center' as const, padding: S.xl },
+  sidePanel: { width: SIDE_PANEL_W, marginVertical: S.md, marginRight: S.md, backgroundColor: C.surface, borderRadius: R.lg, borderWidth: 1, borderColor: C.line, ...shadowsFor(isDark).shadow2 },
   sidePanelContent: { padding: S.lg },
   summary: { backgroundColor: C.surface2, padding: S.md },
   bubble: { flex: 1, backgroundColor: C.surface, borderRadius: R.md, borderWidth: 1, borderColor: C.line, padding: S.sm },
-  legend: { flexDirection: 'row', flexWrap: 'wrap', columnGap: S.md, rowGap: S.xs },
+  legend: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, columnGap: S.md, rowGap: S.xs },
   sw: { width: 12, height: 12, borderRadius: 3 },
-  footer: { borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.surface, ...shadow2 },
-  footerCol: { width: '100%', maxWidth: MAX_W_WORK, alignSelf: 'center', paddingHorizontal: S.md, paddingVertical: S.sm, gap: S.xs },
-  gripBtn: { height: TOUCH, alignItems: 'center', justifyContent: 'center', gap: 4 },
-  grip: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: C.lineStrong },
+  footer: { borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.surface, ...shadowsFor(isDark).shadow2 },
+  footerCol: { width: '100%' as const, maxWidth: MAX_W_WORK, alignSelf: 'center' as const, paddingHorizontal: S.md, paddingVertical: S.sm, gap: S.xs },
+  gripBtn: { height: TOUCH, alignItems: 'center' as const, justifyContent: 'center' as const, gap: 4 },
+  grip: { alignSelf: 'center' as const, width: 40, height: 4, borderRadius: 2, backgroundColor: C.lineStrong },
 });

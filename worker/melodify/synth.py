@@ -80,6 +80,103 @@ def render_legato(segments: list[tuple[float, float]], total_s: float, decay: fl
     return 0.9 * y / (np.abs(y).max() or 1)
 
 
+def render_legato_chain(
+    pitches: list[float],
+    step_s: float = 0.14,
+    start_s: float = 0.0,
+    tail_s: float = 0.35,
+    total_s: float | None = None,
+    decay: float = 0.997,
+    seed: int = 0,
+) -> np.ndarray:
+    """Render a 2-4 note single-pluck legato chain (1 initial pluck + 1-3 rapid pitch-stepped
+    legato followers without pick noise) for synthetic H/P chain testing."""
+    if not (2 <= len(pitches) <= 4):
+        raise ValueError(f"legato chain needs 2-4 pitches, got {len(pitches)}")
+    if step_s <= 0 or tail_s <= 0:
+        raise ValueError("step_s and tail_s must be positive")
+    if start_s < 0:
+        raise ValueError("start_s must be non-negative")
+    chain_dur = step_s * (len(pitches) - 1) + tail_s
+    out_s = start_s + chain_dur if total_s is None else total_s
+    segments = [(i * step_s, float(m)) for i, m in enumerate(pitches)]
+    seg = render_legato(segments, chain_dur, decay=decay, seed=seed)
+    y = np.zeros(int(out_s * SR))
+    i = int(start_s * SR)
+    k = min(len(seg), len(y) - i)
+    if k > 0:
+        y[i : i + k] = seg[:k]
+    return 0.9 * y / (np.abs(y).max() or 1)
+
+
+def render_tremolo(
+    midi: float,
+    dur_s: float,
+    rate_hz: float = 12.0,
+    total_s: float | None = None,
+    start_s: float = 0.0,
+    decay: float = 0.994,
+    pick_transient: float = 0.35,
+    seed: int = 0,
+) -> np.ndarray:
+    """Karplus-Strong rapid alternate-pick burst ('กรอปิ๊ก') at `rate_hz` (typically 8-16 Hz)
+    with realistic broadband pick transient energy on each stroke."""
+    if dur_s <= 0 or rate_hz <= 0:
+        raise ValueError("dur_s and rate_hz must be positive")
+    if start_s < 0:
+        raise ValueError("start_s must be non-negative")
+    out_s = start_s + dur_s if total_s is None else total_s
+    sr = SR * OVERSAMPLE
+    n_total = int(out_s * sr)
+    if n_total <= 0:
+        return np.zeros(0)
+
+    period = _period(midi, sr)
+    d = decay ** (1 / OVERSAMPLE)
+    rng = np.random.default_rng(seed + int(midi * 100) + int(round(rate_hz * 10)))
+
+    stroke_samples = max(period, int(round(sr / rate_hz)))
+    start_sample = int(start_s * sr)
+    end_sample = min(n_total, int((start_s + dur_s) * sr))
+    click_len = max(4, int(0.003 * sr))  # ~3 ms broadband pick click
+    click_env = np.exp(-np.linspace(0.0, 5.0, click_len))
+
+    stroke_onsets = list(range(start_sample, max(start_sample + 1, end_sample), stroke_samples))
+    y_hi = np.zeros(n_total)
+    buf = np.zeros(period)
+    started = False
+    next_stroke = 0
+    pos = 0
+    while pos < n_total:
+        while next_stroke < len(stroke_onsets) and pos >= stroke_onsets[next_stroke]:
+            gain = 1.0 if next_stroke % 2 == 0 else 0.85  # down-up alternate picking
+            excite = gain * rng.uniform(-1.0, 1.0, period)
+            buf = (0.35 * buf + excite) if started else excite
+            started = True
+            if pick_transient > 0:
+                click = pick_transient * gain * rng.uniform(-1.0, 1.0, click_len) * click_env
+                c_end = min(n_total, pos + click_len)
+                y_hi[pos:c_end] += click[: c_end - pos]
+            next_stroke += 1
+        if not started:
+            pos = stroke_onsets[0] if stroke_onsets else n_total
+            continue
+        step = min(period, n_total - pos)
+        if next_stroke < len(stroke_onsets):
+            step = min(step, max(1, stroke_onsets[next_stroke] - pos))
+        y_hi[pos : pos + step] += buf[:step]
+        pos += step
+        if step == period:
+            buf = d * 0.5 * (buf + np.roll(buf, -1))
+        else:
+            # Advance delay line partially when interrupted mid-period by the next pick stroke
+            buf = np.roll(buf, -step)
+            buf[-step:] = d * 0.5 * (buf[-step:] + np.roll(buf, -1)[-step:])
+
+    y = resample_poly(y_hi, 1, OVERSAMPLE)
+    return 0.9 * y / (np.abs(y).max() or 1)
+
+
 def render_double_stop(onset_s: float, low_midi: float, dur_s: float, total_s: float, interval: int = 12,
                        upper_gain: float = 0.8) -> np.ndarray:
     """Two strings plucked together an octave (`interval` semitones) apart, as a phin double-stop."""

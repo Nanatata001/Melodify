@@ -5,7 +5,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, Animated, Easing, Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
-import { C, R } from '@/theme/tokens';
+import { R, type Colors } from '@/theme/tokens';
+import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
 const native = Platform.OS !== 'web';
 
@@ -53,15 +54,17 @@ export function Bob({ active, children }: { active: boolean; children: ReactNode
 }
 
 /** Soft ring that breathes around the current step's dot. */
-export function Pulse({ active, size, color = C.primary }: { active: boolean; size: number; color?: string }) {
+export function Pulse({ active, size, color }: { active: boolean; size: number; color?: string }) {
+  const { C } = useTheme();
   const reduced = useReducedMotion();
   const v = useLoop(active && !reduced, 1200, false);
   if (!active || reduced) return null;
+  const ringColor = color ?? C.primary;
   return (
     <Animated.View
       pointerEvents="none"
       style={[StyleSheet.absoluteFill, {
-        borderRadius: size / 2, borderWidth: 2, borderColor: color,
+        borderRadius: size / 2, borderWidth: 2, borderColor: ringColor,
         opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0.55, 0] }),
         transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [1, 1.7] }) }],
       }]}
@@ -74,6 +77,7 @@ export function Pulse({ active, size, color = C.primary }: { active: boolean; si
  * work continues, so a long step never looks frozen.
  */
 export function ProgressBar({ pct, working, style }: { pct: number; working: boolean; style?: StyleProp<ViewStyle> }) {
+  const styles = useThemedStyles(makeStyles);
   const reduced = useReducedMotion();
   const [w] = useState(() => new Animated.Value(pct));
   const [trackW, setTrackW] = useState(0);
@@ -96,8 +100,8 @@ export function ProgressBar({ pct, working, style }: { pct: number; working: boo
   );
 }
 
-const styles = StyleSheet.create({
-  track: { alignSelf: 'stretch', height: 10, borderRadius: R.pill, backgroundColor: C.surface2, overflow: 'hidden' },
-  fill: { height: '100%', borderRadius: R.pill, backgroundColor: C.primary },
-  sheen: { position: 'absolute', top: 0, bottom: 0, left: 0, borderRadius: R.pill, backgroundColor: 'rgba(255,255,255,0.45)' },
+const makeStyles = (C: Colors, isDark: boolean) => ({
+  track: { alignSelf: 'stretch' as const, height: 10, borderRadius: R.pill, backgroundColor: C.surface2, overflow: 'hidden' as const },
+  fill: { height: '100%' as const, borderRadius: R.pill, backgroundColor: C.primary },
+  sheen: { position: 'absolute' as const, top: 0, bottom: 0, left: 0, borderRadius: R.pill, backgroundColor: isDark ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.45)' },
 });

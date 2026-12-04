@@ -214,3 +214,68 @@ test('edit on narrow screens: peek/full grip toggles cleanly', async ({ page }) 
   await collapseGrip.click();
   await expect(expandGrip).toBeVisible();
 });
+
+test('section scroll: active bar centers cleanly above footer and respects manual scroll', async ({ page }) => {
+  test.skip(page.viewportSize()!.width < EXPANDED_MIN, 'desktop multi-bar scroll check');
+  await openComposeEditor(page, 16);
+  // Segmented tabs (ดู / ฝึก / แก้) must sit horizontally on one row on desktop
+  const tabBoxes = await Promise.all(['ดู', 'ฝึก', 'แก้'].map(async (name) =>
+    (await page.getByRole('tab', { name }).boundingBox())!));
+  expect.soft(new Set(tabBoxes.map((b) => Math.round(b.y))).size, 'mode tabs on one horizontal row').toBe(1);
+
+  // Add a note in bar 12 and switch to view mode, then verify auto-follow centers bar 12 above footer
+  await scrollScore(page, 'bottom');
+  const addBar12 = page.getByRole('button', { name: 'เพิ่มโน้ตที่ห้อง 12 จังหวะ 1' });
+  await addBar12.click();
+  await page.getByRole('tab', { name: 'ดู' }).click();
+  await scrollScore(page, 'top');
+
+  // Seek to ~60% along the timeline (around bar 12 of 20) and verify bar 12 is centered above score-footer
+  const track = page.getByLabel('เลื่อนตำแหน่งเล่น');
+  const trackBox = (await track.boundingBox())!;
+  await page.mouse.click(trackBox.x + trackBox.width * 0.58, trackBox.y + trackBox.height / 2);
+  await page.waitForTimeout(450);
+  const noteBar12 = page.getByRole('button', { name: /, ห้อง 12 จังหวะ 1$/ }).first();
+  const noteBox = (await noteBar12.boundingBox())!;
+  const footerBox = (await page.getByTestId('score-footer').boundingBox())!;
+  expect.soft(noteBox.y + noteBox.height, 'highlighted bar 12 sits above score-footer').toBeLessThanOrEqual(footerBox.y);
+  expect.soft(noteBox.y, 'highlighted bar 12 sits below top bar').toBeGreaterThanOrEqual(40);
+
+  // Press Play so playhead advances, then manually scroll to bottom and confirm it stays scrolled (not yanked back to 0)
+  await page.getByRole('button', { name: 'เล่น' }).click();
+  await page.waitForTimeout(300);
+  const manualTop = await scrollScore(page, 'bottom');
+  expect(manualTop).toBeGreaterThan(100);
+  await page.waitForTimeout(700);
+  const afterTop = await page.getByTestId('score-scroll').evaluate((root) => {
+    const all = [root, ...Array.from(root.querySelectorAll('*'))];
+    const el = all.find((e) => {
+      const oy = getComputedStyle(e).overflowY;
+      return (oy === 'auto' || oy === 'scroll') && e.scrollHeight > e.clientHeight + 1;
+    });
+    return el ? el.scrollTop : 0;
+  });
+  expect.soft(afterTop, 'manual scroll is not yanked back by auto-follow').toBeGreaterThan(manualTop - 20);
+  await page.getByRole('button', { name: 'หยุด' }).click();
+});
+
+test('theme: smooth switch between light and dark updates root theme & keeps layout clean', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('tab', { name: /การตั้งค่า/ }).first().click();
+  await expect(page.getByText('ธีมหน้าจอ')).toBeVisible();
+
+  await page.getByRole('tab', { name: 'มืด' }).click();
+  await expect.poll(async () => page.evaluate(() => document.documentElement.dataset.theme)).toBe('dark');
+  await expect.poll(async () => page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(15, 16, 26)');
+  await expectNothingOffscreenX(page);
+  await expectTouchTargets(page);
+
+  await page.getByRole('tab', { name: /หน้าหลัก/ }).first().click();
+  await expect(page.getByRole('button', { name: 'ถอดลายใหม่' })).toBeVisible();
+  await expectNothingOffscreenX(page);
+
+  await page.getByRole('tab', { name: /การตั้งค่า/ }).first().click();
+  await page.getByRole('tab', { name: 'สว่าง' }).click();
+  await expect.poll(async () => page.evaluate(() => document.documentElement.dataset.theme)).toBe('light');
+  await expect.poll(async () => page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(246, 246, 251)');
+});

@@ -15,11 +15,13 @@ import { hasToken, publishCommunityProject, unpublishCommunityProject } from '@/
 import { createSharedLink, revokeSharedLink } from '@/lib/share-api';
 import { updateProject, useStore } from '@/state/store';
 import { MAX_W_READ, MAX_W_WORK, SIDE_PANEL_W } from '@/theme/layout';
-import { C, R, S, TOUCH } from '@/theme/tokens';
+import { R, S, TOUCH } from '@/theme/tokens';
+import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
 function Option({ icon, title, hint, selected, disabled, badge, onPress }: {
   icon: IconName; title: string; hint: string; selected?: boolean; disabled?: boolean; badge?: string; onPress?: () => void;
 }) {
+  const { C } = useTheme();
   return (
     <Pressable accessibilityRole="radio" accessibilityState={{ selected: !!selected, disabled: !!disabled }} onPress={onPress} disabled={disabled}
       style={{
@@ -38,6 +40,12 @@ function Option({ icon, title, hint, selected, disabled, badge, onPress }: {
 
 export default function ShareScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const { C } = useTheme();
+  const styles = useThemedStyles((colors) => ({
+    root: { flex: 1, backgroundColor: colors.bg },
+    input: { minHeight: TOUCH, borderWidth: 1, borderColor: colors.lineInput, backgroundColor: colors.surface, borderRadius: R.md, paddingHorizontal: S.md, color: colors.ink },
+    urlBox: { padding: S.md, borderRadius: R.md, backgroundColor: colors.surface2 },
+  }));
   const { isExpanded } = useLayout();
   const topBarMaxWidth = isExpanded ? MAX_W_WORK : MAX_W_READ;
   const project = useStore((s) => s.projects[id]);
@@ -61,7 +69,7 @@ export default function ShareScreen() {
 
   if (!project) {
     return (
-      <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <View style={styles.root}>
         <TopBar title="แชร์" safeTop maxWidth={topBarMaxWidth} />
         <Screen edges={[]} maxWidth={topBarMaxWidth}>
           <Stack style={{ alignItems: 'center', padding: S.xl }}>
@@ -263,8 +271,8 @@ export default function ShareScreen() {
       {askingPublic ? (
         <Stack>
           <T v="small" muted>จะเผยแพร่เฉพาะโน้ต/แท็บของ {publishableCount} ท่อน ไม่ส่งเสียงต้นฉบับหรืออีเมลของคุณ</T>
-          <TextInput value={publicName || user?.name.slice(0, 32) || ''} onChangeText={setPublicName} maxLength={32} placeholder="ชื่อที่จะแสดงในคลัง" accessibilityLabel="ชื่อสาธารณะ"
-            style={{ minHeight: TOUCH, borderWidth: 1, borderColor: C.lineInput, borderRadius: R.md, paddingHorizontal: S.md, color: C.ink }} />
+          <TextInput value={publicName || user?.name.slice(0, 32) || ''} onChangeText={setPublicName} maxLength={32} placeholder="ชื่อที่จะแสดงในคลัง" placeholderTextColor={C.muted} accessibilityLabel="ชื่อสาธารณะ"
+            style={styles.input} />
           <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: publicRights }} onPress={() => setPublicRights((value) => !value)}
             style={{ flexDirection: 'row', gap: S.md, alignItems: 'center', minHeight: TOUCH }}>
             <View style={{ width: 26, height: 26, borderRadius: 8, borderWidth: 2, borderColor: publicRights ? C.primary : C.lineInput, backgroundColor: publicRights ? C.primary : C.surface, alignItems: 'center', justifyContent: 'center' }}>
@@ -279,7 +287,7 @@ export default function ShareScreen() {
 
       {isLink ? (
         <Stack>
-          <View accessibilityLabel={`ลิงก์ ${url}`} style={{ padding: S.md, borderRadius: R.md, backgroundColor: C.surface2 }}>
+          <View accessibilityLabel={`ลิงก์ ${url}`} style={styles.urlBox}>
             <T v="num" selectable>{fullShareUrl}</T>
           </View>
           <View style={{ alignItems: 'center', paddingVertical: S.sm }}>
@@ -336,7 +344,7 @@ export default function ShareScreen() {
       <Card>
         <T v="h3">อยู่ในคลังสาธารณะ</T>
         <T v="small" muted>คนอื่นกดใจและเสนอแก้โน้ตเป็นจุด ๆ ได้ ข้อเสนอจะไม่เปลี่ยนฉบับนี้จนกว่าคุณจะยอมรับ</T>
-        <View style={{ padding: S.md, borderRadius: R.md, backgroundColor: C.surface2 }}>
+        <View style={styles.urlBox}>
           <T v="num" selectable>{publicUrl}</T>
         </View>
         <View style={{ alignItems: 'center', paddingVertical: S.sm }}>
@@ -361,7 +369,7 @@ export default function ShareScreen() {
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: C.bg }}>
+    <View style={styles.root}>
       <TopBar title={project.name} overline="แชร์" safeTop maxWidth={topBarMaxWidth} />
       <Screen edges={[]} maxWidth={topBarMaxWidth}>
         {note ? <Notice tone={note.includes('ไม่') || note.includes('ต้อง') ? 'warn' : 'ok'}>{note}</Notice> : null}

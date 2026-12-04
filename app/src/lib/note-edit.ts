@@ -3,6 +3,7 @@ import { INSTR, doMidi, maxFret, noteName, oct, openStrings, outOfScale, pc, val
 import { buildTimeMap, msPerBeat, noteEndMs, noteStartMs, quarterBeatAt } from './time-map';
 
 export type Edit = { note: Note; label: string };
+export type EditResult = Edit;
 
 /** Quick syllable chips: ด ร ม ฟ ซ ล ท (pitch classes within an octave). */
 export const SYL_PCS = [0, 2, 4, 5, 7, 9, 11] as const;
@@ -64,6 +65,48 @@ export function toggleVib(n: Note): Edit {
   return { note: { ...n, vib, vibUnsure: false, tagBy: 'user' }, label: vib ? 'ใส่สั่นสาย' : 'เอาสั่นสายออก' };
 }
 
+/** Tremolo (/// กรอปิ๊ก) on/off. Set by the player, so it is no longer an AI guess. */
+export function toggleTremolo(n: Note): EditResult {
+  const tremolo = !n.tremolo;
+  if (tremolo) {
+    return {
+      note: {
+        ...n,
+        tremolo: true,
+        tremoloBy: 'user',
+        tremoloUnsure: false,
+        tremoloRateHz: n.tremoloRateHz ?? 12,
+      },
+      label: 'ใส่กรอปิ๊ก',
+    };
+  }
+  return {
+    note: {
+      ...n,
+      tremolo: false,
+      tremoloBy: 'user',
+      tremoloUnsure: false,
+      tremoloRateHz: undefined,
+    },
+    label: 'ถอดกรอปิ๊ก',
+  };
+}
+
+/** Set tremolo stroke speed in Hz (e.g. 8, 12, 16) and mark tremolo active by user. */
+export function setTremoloRate(n: Note, rateHz: number): EditResult {
+  const rate = Number.isFinite(rateHz) ? Math.max(6, Math.min(20, rateHz)) : 12;
+  return {
+    note: {
+      ...n,
+      tremolo: true,
+      tremoloRateHz: rate,
+      tremoloBy: 'user',
+      tremoloUnsure: false,
+    },
+    label: `ความเร็วกรอปิ๊ก ${rate}/วิ`,
+  };
+}
+
 /** New length in beats; a note with real times gets a matching endMs. */
 export function setDuration(n: Note, dur: number, bpm: number): Edit {
   const note = { ...n, dur };
@@ -97,13 +140,18 @@ export function shiftMs(n: Note, ms: number, all: Note[], bpm: number, totalBeat
   return { ...n, startMs, endMs, beat };
 }
 
-/** Player confirms the AI was right: clears unsure / tagUnsure and accepts an out-of-scale pitch. */
+/** Player confirms the AI was right: clears unsure / tagUnsure / vibUnsure / tremoloUnsure and accepts an out-of-scale pitch. */
 export function confirmOk(n: Note): Edit {
   const marked = !!n.tag || !!n.vib;
   return {
     note: {
-      ...n, unsure: false, tagUnsure: false, vibUnsure: false,
+      ...n,
+      unsure: false,
+      tagUnsure: false,
+      vibUnsure: false,
+      tremoloUnsure: false,
       ...(marked ? { tagBy: 'user' as const } : {}),
+      ...(n.tremolo ? { tremoloBy: 'user' as const } : {}),
       ...(outOfScale(n) ? { scaleOk: true } : {}),
     },
     label: 'ยืนยันว่าโน้ตนี้ถูกแล้ว',

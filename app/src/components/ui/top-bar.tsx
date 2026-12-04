@@ -3,7 +3,8 @@ import { type ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 
 import { MAX_W_READ } from '@/theme/layout';
-import { C, S, TOUCH } from '@/theme/tokens';
+import { S, TOUCH } from '@/theme/tokens';
+import { useTheme } from '@/theme/use-theme';
 import { IconButton } from './button';
 import { useSafeInsets } from './primitives';
 import { T } from './text';
@@ -26,6 +27,7 @@ export function TopBar({
   safeTop?: boolean;
   onOverlinePress?: () => void;
 }) {
+  const { C } = useTheme();
   const insets = useSafeInsets();
   return (
     <View style={{ backgroundColor: C.bg, paddingTop: safeTop ? insets.top : undefined }}>
@@ -39,7 +41,7 @@ export function TopBar({
                 accessibilityLabel={overline}
                 hitSlop={8}
                 onPress={onOverlinePress}
-                style={({ pressed }) => ({ alignSelf: 'flex-start', minHeight: TOUCH, justifyContent: 'center', opacity: pressed ? 0.7 : 1 })}>
+                style={({ pressed }) => ({ alignSelf: 'flex-start', maxWidth: '100%', minHeight: TOUCH, justifyContent: 'center', opacity: pressed ? 0.7 : 1 })}>
                 <T v="label" color={C.primaryInk} numberOfLines={1}>{overline}</T>
               </Pressable>
             ) : (

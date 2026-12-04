@@ -12,7 +12,17 @@ LegatoMarker = Literal["h", "p", "~"] | None
 PhinLai = Literal["yai", "noi"]
 LEGATO_MARKERS = ("h", "p", "~")
 VOICE_ROLES = ("pair",)
-OPTIONAL_EVENT_KEYS = ("part", "voice_role")  # serialized only when set
+OPTIONAL_EVENT_KEYS = (
+    "part",
+    "voice_role",
+    "tremolo",
+    "tremolo_confidence",
+    "tremolo_source",
+    "tremolo_rate_hz",
+    "tremolo_strokes",
+    "legato_group_id",
+    "legato_cluster",
+)  # serialized only when set
 
 
 @dataclass
@@ -26,6 +36,13 @@ class PitchContourEvent:
     legato_source: Literal["ai", "user"] | None = None
     part: int | None = None  # which player/voice (two-guitar clips); omitted from JSON when None
     voice_role: Literal["pair"] | None = None  # "pair" = octave double-stop partner
+    tremolo: bool | None = None
+    tremolo_confidence: float | None = None
+    tremolo_source: Literal["ai", "user"] | None = None
+    tremolo_rate_hz: float | None = None
+    tremolo_strokes: int | None = None
+    legato_group_id: int | None = None
+    legato_cluster: bool | None = None
 
     def __post_init__(self) -> None:
         if self.end_ms < self.start_ms:
@@ -40,6 +57,34 @@ class PitchContourEvent:
             raise ValueError(f"bad part {self.part!r}")
         if self.voice_role not in (None, *VOICE_ROLES):
             raise ValueError(f"bad voice_role {self.voice_role!r}")
+        if self.tremolo is not None and not isinstance(self.tremolo, bool):
+            raise ValueError(f"bad tremolo {self.tremolo!r}")
+        if self.tremolo_confidence is not None and (
+            isinstance(self.tremolo_confidence, bool) or not (0.0 <= self.tremolo_confidence <= 1.0)
+        ):
+            raise ValueError(f"bad tremolo_confidence {self.tremolo_confidence!r}")
+        if self.tremolo_source not in (None, "ai", "user"):
+            raise ValueError(f"bad tremolo_source {self.tremolo_source!r}")
+        if self.tremolo_rate_hz is not None and (
+            isinstance(self.tremolo_rate_hz, bool)
+            or not isinstance(self.tremolo_rate_hz, (int, float))
+            or self.tremolo_rate_hz < 0
+        ):
+            raise ValueError(f"bad tremolo_rate_hz {self.tremolo_rate_hz!r}")
+        if self.tremolo_strokes is not None and (
+            isinstance(self.tremolo_strokes, bool)
+            or not isinstance(self.tremolo_strokes, int)
+            or self.tremolo_strokes < 0
+        ):
+            raise ValueError(f"bad tremolo_strokes {self.tremolo_strokes!r}")
+        if self.legato_group_id is not None and (
+            isinstance(self.legato_group_id, bool)
+            or not isinstance(self.legato_group_id, int)
+            or self.legato_group_id < 0
+        ):
+            raise ValueError(f"bad legato_group_id {self.legato_group_id!r}")
+        if self.legato_cluster is not None and not isinstance(self.legato_cluster, bool):
+            raise ValueError(f"bad legato_cluster {self.legato_cluster!r}")
 
     def to_json(self) -> dict:
         data = asdict(self)
@@ -47,6 +92,10 @@ class PitchContourEvent:
             if data[key] is None:
                 data.pop(key)
         return data
+
+    @classmethod
+    def from_json(cls, data: dict) -> PitchContourEvent:
+        return cls(**data)
 
 
 @dataclass

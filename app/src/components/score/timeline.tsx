@@ -9,7 +9,8 @@ import { PanResponder, Platform, StyleSheet, View, type PanResponderInstance, ty
 import { T } from '@/components/ui/text';
 import { useLayout } from '@/hooks/use-layout';
 import { useHead, type HeadStore, type Loop } from '@/lib/player';
-import { C, F, shadow2, TOUCH } from '@/theme/tokens';
+import { F, shadowsFor, TOUCH } from '@/theme/tokens';
+import { useTheme, useThemedStyles, type Colors } from '@/theme/use-theme';
 
 const H = 44;
 const snap = (v: number) => Math.round(v * 2) / 2;
@@ -26,6 +27,8 @@ type Props = {
   head: HeadStore;
   loop: Loop;
   showHandles: boolean;
+  /** Optional normalized 0..1 amplitude/note-activity bins across 0..totalBeats */
+  waveform?: readonly number[];
   onSeek: (beat: number) => void;
   /** commit a new loop range (called on release / accessibility action) */
   onLoopChange: (a: number, b: number) => void;
@@ -33,14 +36,16 @@ type Props = {
 
 type WebKeyEvent = { key: string; shiftKey?: boolean; preventDefault?: () => void };
 
-function webFocusRing(active: boolean): ViewStyle | undefined {
+function webFocusRing(active: boolean, focusColor: string): ViewStyle | undefined {
   if (Platform.OS === 'web' && active) {
-    return { outlineWidth: 2, outlineColor: C.focus, outlineStyle: 'solid', outlineOffset: 2 } as ViewStyle;
+    return { outlineWidth: 2, outlineColor: focusColor, outlineStyle: 'solid', outlineOffset: 2 } as ViewStyle;
   }
   return undefined;
 }
 
-export function Timeline({ totalBeats, bars, head, loop, showHandles, onSeek, onLoopChange }: Props) {
+export function Timeline({ totalBeats, bars, head, loop, showHandles, waveform, onSeek, onLoopChange }: Props) {
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const { isCompact } = useLayout();
   const handleSize = isCompact ? TOUCH : 32;
   const [width, setWidth] = useState(0);
@@ -133,7 +138,7 @@ export function Timeline({ totalBeats, bars, head, loop, showHandles, onSeek, on
             top: (H - handleSize) / 2,
             left: Math.max(0, Math.min(width - handleSize, x(v) - handleSize / 2)),
           },
-          webFocusRing(focused === which),
+          webFocusRing(focused === which, C.focus),
         ]}>
         <T style={styles.handleTxt}>{which.toUpperCase()}</T>
       </View>
@@ -150,8 +155,36 @@ export function Timeline({ totalBeats, bars, head, loop, showHandles, onSeek, on
         accessible
         accessibilityRole="adjustable"
         accessibilityLabel="เลื่อนตำแหน่งเล่น"
-        style={[StyleSheet.absoluteFill, webFocusRing(focused === 'scrub')]}>
+        style={[StyleSheet.absoluteFill, webFocusRing(focused === 'scrub', C.focus)]}>
         <View style={styles.track} pointerEvents="none" />
+        {waveform && waveform.length > 0 && width > 0 ? (
+          <View style={styles.wave} pointerEvents="none">
+            {waveform.map((raw, i) => {
+              const v = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 0;
+              const active = v > 0.12;
+              const beatPos = ((i + 0.5) / waveform.length) * totalBeats;
+              const inLoop = loop.on && beatPos >= a && beatPos <= b;
+              const barH = active ? Math.max(3, Math.round(3 + v * 21)) : 3;
+              const barW = Math.max(1.5, Math.min(3, (width / waveform.length) * 0.55));
+              const bg = !active ? C.lineStrong : inLoop ? C.mint : C.primary;
+              const opacity = !active ? 0.45 : inLoop ? 0.72 : 0.38;
+              return (
+                <View
+                  key={i}
+                  style={[
+                    styles.waveBar,
+                    {
+                      width: barW,
+                      height: barH,
+                      backgroundColor: bg,
+                      opacity,
+                    },
+                  ]}
+                />
+              );
+            })}
+          </View>
+        ) : null}
         <View style={styles.ticks} pointerEvents="none">
           {Array.from({ length: bars }, (_, i) => <View key={i} style={[styles.tick, { left: x(i * 4) }]} />)}
         </View>
@@ -159,7 +192,7 @@ export function Timeline({ totalBeats, bars, head, loop, showHandles, onSeek, on
       {width ? (
         <View pointerEvents="none" style={[styles.loop, !loop.on && styles.loopOff, { left: x(a), width: Math.max(2, x(b) - x(a)) }]} />
       ) : null}
-      {width ? <Playhead head={head} x={x} at={scrubAt} /> : null}
+      {width ? <Playhead head={head} x={x} at={scrubAt} style={styles.ph} /> : null}
       {width && showHandles ? [handle('a'), handle('b')] : null}
     </View>
   );
@@ -206,13 +239,16 @@ function createHandles(setDrag: (d: { a: number; b: number } | null) => void) {
   };
 }
 
-function Playhead({ head, x, at: dragging }: { head: HeadStore; x: (beat: number) => number; at: number | null }) {
+function Playhead({ head, x, at: dragging, style }: { head: HeadStore; x: (beat: number) => number; at: number | null; style: ViewStyle }) {
   const at = useHead(head, (s) => (s.playing ? s.head : s.beat));
   const beat = dragging ?? at;
-  return <View pointerEvents="none" style={[styles.ph, { left: x(Number.isFinite(beat) ? beat : 0) - 1.5 }]} />;
+  return <View pointerEvents="none" style={[style, { left: x(Number.isFinite(beat) ? beat : 0) - 1.5 }]} />;
 }
 
-type Measurable = { measure: (cb: (x: number, y: number, w: number, h: number, pageX: number, pageY: number) => void) => void };
+type Measurable = {
+  measure: (cb: (x: number, y: number, w: number, h: number, pageX: number, pageY: number) => void) => void;
+  getBoundingClientRect?: () => { left: number };
+};
 type ScrubLive = { width: number; totalBeats: number; onSeek: (beat: number) => void };
 
 /**
@@ -242,6 +278,11 @@ function createScrub(setAt: (beat: number | null) => void) {
     onPanResponderGrant: (e) => {
       const px = e.nativeEvent.pageX;
       last = null;
+      if (el?.getBoundingClientRect) {
+        left = el.getBoundingClientRect().left;
+        show(px);
+        return;
+      }
       el?.measure((_x, _y, _w, _h, pageLeft) => {
         left = pageLeft;
         show(px);
@@ -269,17 +310,25 @@ function createScrub(setAt: (beat: number | null) => void) {
   };
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: Colors, isDark: boolean) => ({
   tl: { flex: 1, height: H, minWidth: 120 },
-  track: { position: 'absolute', left: 0, right: 0, top: 18, height: 8, borderRadius: 99, backgroundColor: C.surface2 },
-  ticks: { position: 'absolute', left: 0, right: 0, top: 14, height: 16 },
-  tick: { position: 'absolute', top: 0, bottom: 0, width: 1, backgroundColor: C.lineStrong },
-  loop: { position: 'absolute', top: 12, height: 20, borderRadius: 6, borderWidth: 2, borderColor: C.mint, backgroundColor: 'rgba(52,201,165,0.25)' },
-  loopOff: { backgroundColor: 'transparent', borderStyle: 'dashed', borderColor: C.lineStrong },
-  ph: { position: 'absolute', top: 4, bottom: 4, width: 3, borderRadius: 2, backgroundColor: C.primary },
-  handle: {
-    position: 'absolute', borderRadius: 9, borderWidth: 2.5, borderColor: C.surface,
-    backgroundColor: C.mintInk, alignItems: 'center', justifyContent: 'center', ...shadow2,
+  track: { position: 'absolute' as const, left: 0, right: 0, top: 18, height: 8, borderRadius: 99, backgroundColor: C.surface2 },
+  wave: {
+    position: 'absolute' as const, left: 0, right: 0, top: 10, height: 24,
+    flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const,
   },
-  handleTxt: { fontFamily: F.numBold, fontSize: 12, lineHeight: 16, color: C.onPrimary },
+  waveBar: { borderRadius: 2 },
+  ticks: { position: 'absolute' as const, left: 0, right: 0, top: 14, height: 16 },
+  tick: { position: 'absolute' as const, top: 0, bottom: 0, width: 1, backgroundColor: C.lineStrong },
+  loop: {
+    position: 'absolute' as const, top: 12, height: 20, borderRadius: 6, borderWidth: 2, borderColor: C.mint,
+    backgroundColor: isDark ? 'rgba(52, 211, 153, 0.22)' : 'rgba(52, 201, 165, 0.25)',
+  },
+  loopOff: { backgroundColor: 'transparent', borderStyle: 'dashed' as const, borderColor: C.lineStrong },
+  ph: { position: 'absolute' as const, top: 4, bottom: 4, width: 3, borderRadius: 2, backgroundColor: C.primary },
+  handle: {
+    position: 'absolute' as const, borderRadius: 9, borderWidth: 2.5, borderColor: C.surface,
+    backgroundColor: C.mintInk, alignItems: 'center' as const, justifyContent: 'center' as const, ...shadowsFor(isDark).shadow2,
+  },
+  handleTxt: { fontFamily: F.numBold, fontSize: 12, lineHeight: 16, color: isDark ? C.bg : C.onPrimary },
 });

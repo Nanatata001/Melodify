@@ -1,24 +1,19 @@
 import { type ReactNode } from 'react';
-import { Alert, Platform, Pressable, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import Svg, { Defs, Line, LinearGradient, Rect, Stop } from 'react-native-svg';
 
+import { showConfirm, type DialogTone } from '@/components/ui/dialog';
 import { Icon, decorative } from '@/components/ui/icon';
 import { Mascot } from '@/components/ui/mascot';
 import { Badge, Row } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
-import { C, R, S } from '@/theme/tokens';
+import { R, S } from '@/theme/tokens';
+import { useTheme } from '@/theme/use-theme';
 import type { SectionState } from '@/state/store';
 
-/** Confirm a destructive action: Alert on native, window.confirm on web. */
-export function confirmAction(title: string, message: string, confirmLabel: string, onConfirm: () => void) {
-  if (Platform.OS === 'web') {
-    if (typeof window !== 'undefined' && window.confirm(`${title}\n${message}`)) onConfirm();
-    return;
-  }
-  Alert.alert(title, message, [
-    { text: 'ยกเลิก', style: 'cancel' },
-    { text: confirmLabel, style: 'destructive', onPress: onConfirm },
-  ]);
+/** Confirm a destructive action using Melodify's unified modal dialog. */
+export function confirmAction(title: string, message: string, confirmLabel: string, onConfirm: () => void, tone?: DialogTone) {
+  showConfirm({ title, message, confirmLabel, tone, onConfirm });
 }
 
 /** Thai relative time, e.g. "เมื่อกี้", "3 ชั่วโมงก่อน", "2 วันก่อน". */
@@ -36,6 +31,7 @@ export function relTime(ts: number, now: number): string {
 }
 
 export function Coach({ children, onDismiss }: { children: ReactNode; onDismiss?: () => void }) {
+  const { C } = useTheme();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: S.md, padding: S.md, borderRadius: R.lg, backgroundColor: C.primarySoft }}>
       <Mascot size={48} mood="happy" />
@@ -63,6 +59,7 @@ export function Cover({
   height?: number;
   initial?: string;
 }) {
+  const { C, isDark } = useTheme();
   const w = width ?? size;
   const h = height ?? size;
   const gid = `g${colors[0]}${colors[1]}`.replace(/[^a-zA-Z0-9]/g, '');
@@ -77,6 +74,9 @@ export function Cover({
         overflow: 'hidden',
         alignItems: 'center',
         justifyContent: 'center',
+        backgroundColor: isDark ? C.primarySoft : undefined,
+        borderWidth: isDark ? 1 : 0,
+        borderColor: isDark ? C.line : undefined,
       }}
       {...decorative}>
       <Svg width={w} height={h} style={{ position: 'absolute', top: 0, left: 0 }} {...decorative}>
@@ -87,12 +87,13 @@ export function Cover({
           </LinearGradient>
         </Defs>
         <Rect width={w} height={h} rx={14} fill={`url(#${gid})`} />
+        {isDark ? <Rect width={w} height={h} rx={14} fill={C.bg} fillOpacity={0.34} /> : null}
         {stringYs.map((y, i) => (
-          <Line key={i} x1={0} y1={y} x2={w} y2={y} stroke="#ffffff" strokeOpacity={0.22} strokeWidth={1} />
+          <Line key={i} x1={0} y1={y} x2={w} y2={y} stroke={C.onPrimary} strokeOpacity={isDark ? 0.16 : 0.22} strokeWidth={1} />
         ))}
       </Svg>
       {char ? (
-        <T v={h >= 72 ? 'h1' : 'h3'} color="#ffffff" style={{ opacity: 0.92 }}>
+        <T v={h >= 72 ? 'h1' : 'h3'} color={C.onPrimary} style={{ opacity: isDark ? 0.9 : 0.92 }}>
           {char}
         </T>
       ) : null}

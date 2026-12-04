@@ -27,6 +27,13 @@ export type PitchContourEvent = {
   part?: number | null;
   /** 'pair': one of two strings plucked together an octave apart (phin lai). */
   voice_role?: 'pair' | null;
+  tremolo?: boolean | null;
+  tremolo_confidence?: number | null;
+  tremolo_source?: 'ai' | 'user' | null;
+  tremolo_rate_hz?: number | null;
+  tremolo_strokes?: number | null;
+  legato_group_id?: number | null;
+  legato_cluster?: boolean | null;
 };
 
 export type TranscriptionResult = {

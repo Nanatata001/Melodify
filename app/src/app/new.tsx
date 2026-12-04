@@ -1,7 +1,7 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Platform, Pressable, TextInput, View } from 'react-native';
 
 import { confirmAction } from '@/components/share/confirm';
 import { ConsentCard } from '@/components/source/consent-card';
@@ -24,7 +24,8 @@ import { sendsWholeFile } from '@/lib/transcribe';
 import { clearPendingDraft, readPendingDraft, writePendingDraft } from '@/state/persistence';
 import { addProject, addSection, getState, resetDraft, updateDraft, updateProject, useStore, type Draft } from '@/state/store';
 import { MAX_W_READ, MAX_W_WORK } from '@/theme/layout';
-import { C, R, S, TOUCH } from '@/theme/tokens';
+import { R, S, TOUCH, type Colors } from '@/theme/tokens';
+import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
 type Source = Draft['source'];
 const TABS: { key: Source; icon: IconName; label: string }[] = [
@@ -53,6 +54,8 @@ function isValidYoutubeUrl(raw: string): boolean {
 }
 
 function Stepper({ current }: { current: 1 | 2 | 3 }) {
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const items = ['เลือกเสียง', 'ตั้งค่า', 'ถอด'];
   return (
     <View accessibilityLabel={`ขั้นตอน ขั้นที่ ${current} จาก 3`} style={styles.stepper}>
@@ -62,7 +65,7 @@ function Stepper({ current }: { current: 1 | 2 | 3 }) {
         const now = n === current;
         return (
           <View key={t} style={styles.step}>
-            <View style={[styles.stepN, (done || now) && { backgroundColor: C.primary }]}>
+            <View style={[styles.stepN, (done || now) && { backgroundColor: C.primary, borderColor: C.primary }]}>
               {done ? <Icon name="check" size={14} color={C.onPrimary} strokeWidth={2.6} /> : <T v="label" color={now ? C.onPrimary : C.muted}>{String(n)}</T>}
             </View>
             <T v="label" color={now ? C.primaryInk : C.muted} numberOfLines={2} style={{ flexShrink: 1 }}>{t}</T>
@@ -74,6 +77,8 @@ function Stepper({ current }: { current: 1 | 2 | 3 }) {
 }
 
 function SourceTabs({ value, onChange }: { value: Source; onChange: (s: Source) => void }) {
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   return (
     <View accessibilityRole="tablist" accessibilityLabel="ที่มาของเสียง" style={{ flexDirection: 'row', gap: S.sm }}>
       {TABS.map((t) => {
@@ -91,6 +96,8 @@ function SourceTabs({ value, onChange }: { value: Source; onChange: (s: Source) 
 }
 
 export default function NewTranscription() {
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const { projectId } = useLocalSearchParams<{ projectId?: string }>();
   const { isExpanded } = useLayout();
   const draft = useStore((s) => s.draft);
@@ -365,6 +372,7 @@ export default function NewTranscription() {
                 returnKeyType="go"
                 onSubmitEditing={fetchYoutubePreview}
                 placeholder="https://youtu.be/..."
+                placeholderTextColor={C.muted}
                 accessibilityLabel="ลิงก์ YouTube"
                 style={styles.urlInput}
               />
@@ -545,21 +553,27 @@ export default function NewTranscription() {
   );
 }
 
-const styles = StyleSheet.create({
-  stepper: { flexDirection: 'row', justifyContent: 'space-between', gap: S.sm },
-  step: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 },
-  stepN: { width: 24, height: 24, borderRadius: 12, backgroundColor: C.surface2, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+const makeStyles = (C: Colors) => ({
+  stepper: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, gap: S.sm },
+  step: { flex: 1, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, minWidth: 0 },
+  stepN: {
+    width: 24, height: 24, borderRadius: 12, backgroundColor: C.surface2, borderWidth: 1, borderColor: C.line,
+    alignItems: 'center' as const, justifyContent: 'center' as const, flexShrink: 0,
+  },
   tab: {
     flex: 1, minHeight: 72, borderRadius: R.md, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.surface,
-    alignItems: 'center', justifyContent: 'center', gap: 4, padding: S.sm,
+    alignItems: 'center' as const, justifyContent: 'center' as const, gap: 4, padding: S.sm,
   },
   drop: {
-    alignItems: 'center', gap: S.md, padding: S.lg, borderRadius: R.lg, borderWidth: 1.5, borderStyle: 'dashed',
+    alignItems: 'center' as const, gap: S.md, padding: S.lg, borderRadius: R.lg, borderWidth: 1.5, borderStyle: 'dashed' as const,
     borderColor: C.lineStrong, backgroundColor: C.surface2, minHeight: TOUCH,
   },
   dropOver: { borderColor: C.primary, backgroundColor: C.primarySoft },
-  urlInput: { minHeight: TOUCH, borderWidth: 1, borderColor: C.lineInput, borderRadius: R.md, paddingHorizontal: S.md, color: C.ink },
-  columns: { flexDirection: 'row', alignItems: 'flex-start', gap: S.lg },
+  urlInput: {
+    minHeight: TOUCH, borderWidth: 1, borderColor: C.lineInput, backgroundColor: C.surface,
+    borderRadius: R.md, paddingHorizontal: S.md, color: C.ink,
+  },
+  columns: { flexDirection: 'row' as const, alignItems: 'flex-start' as const, gap: S.lg },
   leftCol: { flex: 1.2, minWidth: 0, gap: S.lg },
   rightCol: { flex: 0.85, maxWidth: 460, minWidth: 0, gap: S.lg },
 });

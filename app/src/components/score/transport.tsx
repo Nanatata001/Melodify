@@ -3,7 +3,7 @@
  * listening source, and in ฝึก mode the speed chips and loop controls.
  */
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 
 import { Button, IconButton } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
@@ -12,7 +12,8 @@ import { T } from '@/components/ui/text';
 import { useLayout } from '@/hooks/use-layout';
 import { fmtTime, SPEEDS, speedLabel } from '@/lib/music';
 import { useHead, type HeadStore, type Loop } from '@/lib/player';
-import { C, F, R, S, TOUCH } from '@/theme/tokens';
+import { F, R, S, TOUCH } from '@/theme/tokens';
+import { useTheme, useThemedStyles, type Colors } from '@/theme/use-theme';
 import { LatencyControl } from './latency-control';
 import { Timeline } from './timeline';
 
@@ -29,6 +30,7 @@ type Props = {
   durationMs: number;
   bars: number;
   totalBeats: number;
+  waveform?: readonly number[];
   practice: boolean;
   /** original audio can be played at all */
   hasOrig: boolean;
@@ -50,6 +52,8 @@ type Props = {
 
 export function Transport(p: Props) {
   const { loop, practice } = p;
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const { isCompact, isShort, height } = useLayout();
   const tight = isCompact || isShort;
   const [more, setMore] = useState(false);
@@ -98,6 +102,7 @@ export function Transport(p: Props) {
       head={p.head}
       loop={loop}
       showHandles={practice || loop.on}
+      waveform={p.waveform}
       onSeek={p.onSeek}
       onLoopChange={p.onLoopChange}
     />
@@ -171,7 +176,7 @@ export function Transport(p: Props) {
         <Row gap={S.md} style={{ alignItems: 'flex-start' }}>
           {playBtn}
           <View style={styles.tlCol}>
-            {timelineEl}
+            <View style={styles.tlWrap}>{timelineEl}</View>
             <Row gap={S.sm} style={styles.subRow}>
               <Clock head={p.head} durationMs={p.durationMs} compact />
               {p.speed !== 1 ? (
@@ -253,6 +258,7 @@ export function Transport(p: Props) {
 }
 
 function Clock({ head, durationMs, compact }: { head: HeadStore; durationMs: number; compact?: boolean }) {
+  const styles = useThemedStyles(makeStyles);
   const now = useHead(head, (s) => fmtTime(s.ms / 1000));
   return (
     <T v="num" muted style={compact ? styles.clockCompact : styles.clock}>
@@ -261,20 +267,21 @@ function Clock({ head, durationMs, compact }: { head: HeadStore; durationMs: num
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: Colors) => ({
   wrap: { gap: S.sm },
-  play: { width: 52, height: 52, minWidth: TOUCH, borderRadius: 26, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center' },
+  play: { width: 52, height: 52, minWidth: TOUCH, borderRadius: 26, backgroundColor: C.primary, alignItems: 'center' as const, justifyContent: 'center' as const },
   tlCol: { flex: 1, gap: S.xs },
+  tlWrap: { height: TOUCH, flexDirection: 'row' as const, alignItems: 'center' as const },
   subRow: { minHeight: 16 },
   clock: { minWidth: 76 },
   clockCompact: { fontSize: 12, lineHeight: 16 },
   keyPill: { paddingHorizontal: S.sm, borderRadius: R.pill, backgroundColor: C.mintSoft },
   keyPillTxt: { fontFamily: F.semibold, fontSize: 12, lineHeight: 16, color: C.mintInk },
-  hScroll: { flexDirection: 'row', alignItems: 'center', gap: S.xs },
-  speedControls: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: S.xs },
-  practiceActions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: S.xs },
+  hScroll: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: S.xs },
+  speedControls: { flexDirection: 'row' as const, alignItems: 'center' as const, flexWrap: 'wrap' as const, gap: S.xs },
+  practiceActions: { flexDirection: 'row' as const, alignItems: 'center' as const, flexWrap: 'wrap' as const, gap: S.xs },
   moreChip: {
-    flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: TOUCH, paddingHorizontal: S.lg,
+    flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, minHeight: TOUCH, paddingHorizontal: S.lg,
     borderRadius: R.pill, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.surface,
   },
   moreChipOn: { borderColor: C.primary, backgroundColor: C.primarySoft },

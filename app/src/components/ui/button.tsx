@@ -1,15 +1,22 @@
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Pressable, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 
-import { C, R, S, TOUCH } from '@/theme/tokens';
+import { R, S, TOUCH, type Colors } from '@/theme/tokens';
+import { useTheme, useThemedStyles } from '@/theme/use-theme';
 import { Icon, type IconName } from './icon';
 import { webFocusStyle } from './primitives';
 import { T } from './text';
 
 type Kind = 'primary' | 'soft' | 'ghost' | 'danger';
 
-const BG: Record<Kind, string> = { primary: C.primary, soft: C.primarySoft, ghost: 'transparent', danger: C.roseSoft };
-const FG: Record<Kind, string> = { primary: C.onPrimary, soft: C.primaryInk, ghost: C.ink, danger: C.roseInk };
+function colorsForKind(C: Colors, kind: Kind): { bg: string; fg: string } {
+  switch (kind) {
+    case 'primary': return { bg: C.primary, fg: C.onPrimary };
+    case 'soft': return { bg: C.primarySoft, fg: C.primaryInk };
+    case 'ghost': return { bg: 'transparent', fg: C.ink };
+    case 'danger': return { bg: C.roseSoft, fg: C.roseInk };
+  }
+}
 
 export type ButtonProps = Omit<PressableProps, 'style' | 'children'> & {
   label: string;
@@ -23,8 +30,10 @@ export type ButtonProps = Omit<PressableProps, 'style' | 'children'> & {
 };
 
 export function Button({ label, kind = 'primary', icon, iconRight, big, block, busy, disabled, style, onFocus, onBlur, ...rest }: ButtonProps) {
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const [focused, setFocused] = useState(false);
-  const fg = FG[kind];
+  const { bg, fg } = colorsForKind(C, kind);
   return (
     <Pressable
       accessibilityRole="button"
@@ -41,12 +50,12 @@ export function Button({ label, kind = 'primary', icon, iconRight, big, block, b
       }}
       style={({ pressed }) => [
         styles.base,
-        { backgroundColor: BG[kind], minHeight: big ? 56 : TOUCH, paddingHorizontal: big ? S.xl : S.lg },
+        { backgroundColor: bg, minHeight: big ? 56 : TOUCH, paddingHorizontal: big ? S.xl : S.lg },
         kind === 'ghost' && styles.ghost,
         block && { alignSelf: 'stretch' },
         pressed && { opacity: 0.85, transform: [{ scale: 0.98 }] },
         disabled && { opacity: 0.45 },
-        webFocusStyle(focused),
+        webFocusStyle(focused, C.focus),
         style,
       ]}>
       {busy ? <ActivityIndicator color={fg} /> : icon ? <Icon name={icon} size={big ? 22 : 18} color={fg} /> : null}
@@ -60,7 +69,10 @@ export function Button({ label, kind = 'primary', icon, iconRight, big, block, b
 export function IconButton({ icon, label, kind = 'ghost', size = TOUCH, onPress, disabled, color }: {
   icon: IconName; label: string; kind?: Kind; size?: number; onPress?: () => void; disabled?: boolean; color?: string;
 }) {
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const [focused, setFocused] = useState(false);
+  const { bg, fg } = colorsForKind(C, kind);
   const pad = Math.max(4, Math.ceil((TOUCH - size) / 2));
   return (
     <Pressable
@@ -73,19 +85,19 @@ export function IconButton({ icon, label, kind = 'ghost', size = TOUCH, onPress,
       onBlur={() => setFocused(false)}
       style={({ pressed }) => [
         styles.icon,
-        { width: size, height: size, backgroundColor: BG[kind] },
+        { width: size, height: size, backgroundColor: bg },
         pressed && { opacity: 0.7 },
         disabled && { opacity: 0.4 },
-        webFocusStyle(focused),
+        webFocusStyle(focused, C.focus),
       ]}>
-      <View><Icon name={icon} color={color ?? FG[kind]} /></View>
+      <View><Icon name={icon} color={color ?? fg} /></View>
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
-  base: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: S.sm, borderRadius: R.pill, paddingVertical: S.xs },
-  label: { textAlign: 'center', flexShrink: 1 },
+const makeStyles = (C: Colors) => ({
+  base: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'center' as const, gap: S.sm, borderRadius: R.pill, paddingVertical: S.xs },
+  label: { textAlign: 'center' as const, flexShrink: 1 },
   ghost: { borderWidth: 1.5, borderColor: C.line },
-  icon: { alignItems: 'center', justifyContent: 'center', borderRadius: R.pill },
+  icon: { alignItems: 'center' as const, justifyContent: 'center' as const, borderRadius: R.pill },
 });

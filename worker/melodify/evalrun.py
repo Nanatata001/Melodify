@@ -23,8 +23,51 @@ from .truth import TruthClip, TruthFormatError, load_truth
 TEST_TARGETS = {"phin": {"clips": 4, "notes": 250}, "guitar": {"clips": 2, "notes": 100}}
 HISTORY_FIELDS = [
     "time", "commit", "system", "instrument", "split", "clips", "n_truth", "n_pred",
-    "precision", "recall", "f1", "ner", "octave_rate", "drone_extra", "tag_accuracy", "pass", "test_complete",
+    "precision", "recall", "f1", "ner", "octave_rate", "drone_extra", "tag_accuracy",
+    "hp_precision", "hp_recall", "hp_f1", "hp_fp_rate",
+    "hp_sure_precision", "hp_sure_recall", "hp_sure_fp_rate",
+    "chain_exact_f1", "chain_len3_4_recall",
+    "tremolo_precision", "tremolo_recall", "tremolo_f1", "tremolo_false_collapse_rate",
+    "max_weighted_slots_per_bar", "max_beat_slots",
+    "pass", "test_complete",
 ]
+
+
+def _fmt_opt_pct(x: float | None) -> str:
+    return "n/a" if x is None else f"{x:.1%}"
+
+
+def _append_history(hist: Path, new_rows: list[dict]) -> None:
+    """Append rows to history.csv, gracefully preserving/upgrading existing CSV columns."""
+    if not new_rows:
+        return
+    if not hist.exists() or hist.stat().st_size == 0:
+        hist.parent.mkdir(parents=True, exist_ok=True)
+        with open(hist, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=HISTORY_FIELDS, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(new_rows)
+        return
+
+    with open(hist, "r", newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        existing_fields = list(reader.fieldnames or [])
+        existing_rows = list(reader) if existing_fields != HISTORY_FIELDS else None
+
+    if existing_fields == HISTORY_FIELDS:
+        with open(hist, "a", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=HISTORY_FIELDS, extrasaction="ignore")
+            w.writerows(new_rows)
+        return
+
+    merged_fields = existing_fields + [k for k in HISTORY_FIELDS if k not in existing_fields]
+    with open(hist, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=merged_fields, extrasaction="ignore")
+        w.writeheader()
+        for row in existing_rows or []:
+            row.pop(None, None)
+            w.writerow(row)
+        w.writerows(new_rows)
 
 
 def _git_commit(root: Path) -> str:
@@ -273,6 +316,19 @@ def run(argv: list[str] | None = None) -> int:
         onset_med = median_abs_onset_ms(inst_split)
         if onset_med is not None:  # timed clips only
             print(f"{'':14s} onset |error| median {onset_med:5.1f} ms (matched notes, timed clips)")
+        if any(v is not None for v in (c.hp_f1, c.hp_fp_rate, c.hp_sure_precision, c.hp_sure_recall, c.chain_exact_f1)):
+            print(
+                f"{'':14s} H/P F1 {_fmt_opt_pct(c.hp_f1)}  FPR {_fmt_opt_pct(c.hp_fp_rate)}  "
+                f"sure P/R/FPR {_fmt_opt_pct(c.hp_sure_precision)}/{_fmt_opt_pct(c.hp_sure_recall)}/{_fmt_opt_pct(c.hp_sure_fp_rate)}  "
+                f"chain F1 {_fmt_opt_pct(c.chain_exact_f1)}  3-4R {_fmt_opt_pct(c.chain_len3_4_recall)}"
+            )
+        if any(v is not None for v in (c.tremolo_f1, c.tremolo_false_collapse_rate)):
+            print(
+                f"{'':14s} tremolo P/R/F1 {_fmt_opt_pct(c.tremolo_precision)}/{_fmt_opt_pct(c.tremolo_recall)}/{_fmt_opt_pct(c.tremolo_f1)}  "
+                f"false_collapse {_fmt_opt_pct(c.tremolo_false_collapse_rate)}"
+            )
+        if c.max_beat_slots > 0:
+            print(f"{'':14s} bar density max_weighted_slots {c.max_weighted_slots_per_bar:.1f}  max_beat_slots {c.max_beat_slots}")
     for w in warnings:
         print("⚠", w)
 
@@ -285,21 +341,26 @@ def run(argv: list[str] | None = None) -> int:
 
     if not args.no_history:
         hist = eval_dir / "history.csv"
-        new = not hist.exists()
-        with open(hist, "a", newline="", encoding="utf-8") as f:
-            w = csv.DictWriter(f, fieldnames=HISTORY_FIELDS)
-            if new:
-                w.writeheader()
-            for group, (c, n) in groups.items():
-                inst, split = group.split(" · ")
-                s = c.summary()
-                w.writerow({
-                    "time": now.isoformat(), "commit": commit, "system": label, "instrument": inst,
-                    "split": split, "clips": n, "n_truth": c.n_truth, "n_pred": c.n_pred,
-                    "precision": s["precision"], "recall": s["recall"], "f1": s["f1"], "ner": s["ner"],
-                    "octave_rate": s["octave_rate"], "drone_extra": c.drone_extra, "tag_accuracy": s["tag_accuracy"],
-                    "pass": s["pass"], "test_complete": complete.get(inst, False) if split == "test" else "",
-                })
+        history_rows = []
+        for group, (c, n) in groups.items():
+            inst, split = group.split(" · ")
+            s = c.summary()
+            history_rows.append({
+                "time": now.isoformat(), "commit": commit, "system": label, "instrument": inst,
+                "split": split, "clips": n, "n_truth": c.n_truth, "n_pred": c.n_pred,
+                "precision": s["precision"], "recall": s["recall"], "f1": s["f1"], "ner": s["ner"],
+                "octave_rate": s["octave_rate"], "drone_extra": c.drone_extra, "tag_accuracy": s["tag_accuracy"],
+                "hp_precision": s["hp_precision"], "hp_recall": s["hp_recall"], "hp_f1": s["hp_f1"],
+                "hp_fp_rate": s["hp_fp_rate"],
+                "hp_sure_precision": s["hp_sure_precision"], "hp_sure_recall": s["hp_sure_recall"],
+                "hp_sure_fp_rate": s["hp_sure_fp_rate"],
+                "chain_exact_f1": s["chain_exact_f1"], "chain_len3_4_recall": s["chain_len3_4_recall"],
+                "tremolo_precision": s["tremolo_precision"], "tremolo_recall": s["tremolo_recall"],
+                "tremolo_f1": s["tremolo_f1"], "tremolo_false_collapse_rate": s["tremolo_false_collapse_rate"],
+                "max_weighted_slots_per_bar": s["max_weighted_slots_per_bar"], "max_beat_slots": s["max_beat_slots"],
+                "pass": s["pass"], "test_complete": complete.get(inst, False) if split == "test" else "",
+            })
+        _append_history(hist, history_rows)
     if args.release_gate:
         group = groups.get(f"{args.instrument} · test")
         if len(results) != len(items) or group is None or not group[0].passes_gate():

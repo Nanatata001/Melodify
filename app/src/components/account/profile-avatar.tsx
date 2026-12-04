@@ -4,9 +4,10 @@ import { Image, View } from 'react-native';
 import { Icon } from '@/components/ui/icon';
 import { T } from '@/components/ui/text';
 import type { User } from '@/state/store';
-import { C } from '@/theme/tokens';
+import { useTheme } from '@/theme/use-theme';
 
 export function ProfileAvatar({ user, size }: { user: User; size: number }) {
+  const { C } = useTheme();
   const [failedPicture, setFailedPicture] = useState<string>();
   const picture = user?.picture;
   const dimensions = { width: size, height: size, borderRadius: size / 2 };

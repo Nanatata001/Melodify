@@ -12,7 +12,8 @@ import { hasToken, listCommunityProjects, setCommunityLike, type CommunitySummar
 import { samples } from '@/state/mock';
 import { useStore } from '@/state/store';
 import { listColumns } from '@/theme/layout';
-import { C, F, R, S, TOUCH } from '@/theme/tokens';
+import { F, R, S, TOUCH } from '@/theme/tokens';
+import { useTheme } from '@/theme/use-theme';
 
 type InstrumentFilter = 'all' | 'phin' | 'guitar';
 type SortKey = 'recent' | 'liked';
@@ -29,6 +30,7 @@ const SORTS: { key: SortKey; label: string }[] = [
 ];
 
 export default function Explore() {
+  const { C } = useTheme();
   const { contentWidth } = useLayout({ hasNav: true });
   const cols = listColumns(contentWidth);
   const serverBase = useStore((s) => s.serverBase);
@@ -96,7 +98,7 @@ export default function Explore() {
             placeholder="ค้นหาชื่อเพลงหรือผู้สร้าง"
             placeholderTextColor={C.muted}
             accessibilityLabel="ค้นหาในคลังชุมชน"
-            style={{ flex: 1, minHeight: TOUCH, fontFamily: F.regular, fontSize: 16, color: C.ink }}
+            style={{ flex: 1, minHeight: TOUCH, fontFamily: F.regular, fontSize: 16, color: C.ink, backgroundColor: C.surface }}
           />
           {query.length > 0 ? (
             <IconButton

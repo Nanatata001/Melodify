@@ -6,7 +6,8 @@ import { Card, Chip, Row, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { INSTR, type Instrument } from '@/lib/music';
 import { updateDraft, useStore, type Draft } from '@/state/store';
-import { C, S, TOUCH } from '@/theme/tokens';
+import { S, TOUCH } from '@/theme/tokens';
+import { useTheme } from '@/theme/use-theme';
 import { TextField } from './field';
 
 type Cfg = { name: string; defLai: string; lai: Record<string, readonly [string, string]>; tunings: Record<string, string> };
@@ -20,6 +21,7 @@ const SEPARATION: { key: Draft['separation']; label: string }[] = [
 
 /** Section name, instrument, lai, and the collapsed "ตั้งค่าเพิ่มเติม" (tuning, separation). */
 export function SettingsCard() {
+  const { C } = useTheme();
   const d = useStore((s) => s.draft);
   const [more, setMore] = useState(false);
   const cfg = cfgOf(d.instrument);

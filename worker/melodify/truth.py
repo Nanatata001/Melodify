@@ -13,10 +13,11 @@ A .txt truth file is a header of `key: value` lines, a `---` line, then notes:
     ด ร ม - | ซ ล(h) ด' -
 
 Notes: ด ร ม ฟ ซ ล ท, optional # or b, octave up ' (or U+0307 dot above),
-octave down , (or U+0323 dot below), optional tag (h) (p) (~).
+octave down , (or U+0323 dot below), optional tag (h) (p) (~) and/or (tr).
 Simultaneous notes: join with `+` and no spaces (`ม+ม'`, `ด(h)+ซ`), or put a
 `+` in front of the next token (`ม +ม'`). Members share one onset and TruthNote.chord_id.
 Header `hp_annotated: yes` says every h/p is marked (enables h/p metrics).
+Header `tremolo_annotated: yes` says every tremolo (กรอปิ๊ก) is marked (enables tremolo metrics).
 `-` holds/rests one grid step, `|` is a bar line (ignored), `@12.34` sets the
 time of the next note in seconds. Lines starting with # are comments.
 """
@@ -36,7 +37,10 @@ SEMITONE_TO_SOLFEGE = {  # used to print relative pitches back as Thai notes
 }
 _OCT_UP = ("'", "̇")
 _OCT_DOWN = (",", "̣")
-_NOTE_RE = re.compile(r"^(?P<syl>[ดรมฟซลท])(?P<mods>[#b',̣̇]*)(?:\((?P<tag>[hp~])\))?$")
+_NOTE_RE = re.compile(
+    r"^(?P<syl>[ดรมฟซลท])(?P<mods>[#b',̣̇]*)"
+    r"(?:\((?P<tag>h|p|~|tr)\))?(?:\((?P<tag2>h|p|~|tr)\))?$"
+)
 _NOTE_NAME_RE = re.compile(r"^([A-Ga-g])([#b]?)(-?\d)$")
 _PC = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
@@ -52,6 +56,9 @@ class TruthNote:
     tag: str | None
     token: str
     chord_id: int | None = None  # notes sharing an id sound together (double-stop / chord)
+    tremolo: bool = False
+    legato_group_id: int | None = None
+    end_ms: int | None = None
 
 
 @dataclass
@@ -76,6 +83,11 @@ class TruthClip:
         return self.meta.get("hp_annotated", "").strip().lower() in ("yes", "true", "1")
 
     @property
+    def tremolo_annotated(self) -> bool:
+        """True when every tremolo (กรอปิ๊ก) in the clip is marked, so unmarked notes are real negatives."""
+        return self.meta.get("tremolo_annotated", "").strip().lower() in ("yes", "true", "1")
+
+    @property
     def tonic_midi(self) -> int | None:
         t = self.meta.get("tonic")
         return parse_note_name(t) if t else None
@@ -98,8 +110,8 @@ def parse_note_name(text: str) -> int:
     return (int(octave) + 1) * 12 + pc
 
 
-def parse_note_token(token: str) -> tuple[int, str | None]:
-    """'ด\\'(h)' -> (12, 'h'). Raises TruthFormatError on anything else."""
+def _parse_note_token_parts(token: str) -> tuple[int, str | None, bool]:
+    """'ด\\'(h)(tr)' -> (12, 'h', True). Raises TruthFormatError on anything else."""
     m = _NOTE_RE.match(token)
     if not m:
         raise TruthFormatError(f"cannot read note {token!r}")
@@ -113,7 +125,26 @@ def parse_note_token(token: str) -> tuple[int, str | None]:
             rel += 12
         elif ch in _OCT_DOWN:
             rel -= 12
-    return rel, m["tag"]
+    legato_tag: str | None = None
+    tremolo = False
+    for raw_tag in (m["tag"], m["tag2"]):
+        if not raw_tag:
+            continue
+        if raw_tag == "tr":
+            if tremolo:
+                raise TruthFormatError(f"duplicate (tr) marker on {token!r}")
+            tremolo = True
+        else:
+            if legato_tag is not None:
+                raise TruthFormatError(f"conflicting tags on {token!r}")
+            legato_tag = raw_tag
+    return rel, legato_tag, tremolo
+
+
+def parse_note_token(token: str) -> tuple[int, str | None]:
+    """'ด\\'(h)' -> (12, 'h'), 'ม(tr)' -> (4, 'tr'). Raises TruthFormatError on anything else."""
+    rel, legato_tag, tremolo = _parse_note_token_parts(token)
+    return rel, (legato_tag if legato_tag is not None else ("tr" if tremolo else None))
 
 
 def rel_to_text(rel: int) -> str:
@@ -166,7 +197,7 @@ def parse_truth_text(text: str, clip_id: str = "clip") -> TruthClip:
                 if not notes:
                     raise TruthFormatError(f"{tok!r}: '+' has no previous note to join")
                 parts = parts[1:]
-            parsed = [parse_note_token(part) for part in parts]  # raises on empty / bad members
+            parsed = [_parse_note_token_parts(part) for part in parts]  # raises on empty / bad members
             if joins_previous:
                 onset = notes[-1].onset_s
                 members = [notes[-1]]
@@ -185,8 +216,8 @@ def parse_truth_text(text: str, clip_id: str = "clip") -> TruthClip:
                     next_chord += 1
                 for m in members:
                     m.chord_id = chord_id
-            for part, (rel, tag) in zip(parts, parsed):
-                notes.append(TruthNote(rel=rel, onset_s=onset, tag=tag, token=part, chord_id=chord_id))
+            for part, (rel, tag, tremolo) in zip(parts, parsed):
+                notes.append(TruthNote(rel=rel, onset_s=onset, tag=tag, token=part, chord_id=chord_id, tremolo=tremolo))
 
     timed = [n.onset_s is not None for n in notes]
     if any(timed) and not all(timed):
@@ -200,10 +231,26 @@ def parse_truth_json(data: dict, clip_id: str = "clip") -> TruthClip:
     if "tonic" not in meta:
         raise TruthFormatError("JSON truth needs meta.tonic")
     tonic = parse_note_name(meta["tonic"])
-    notes = [
-        TruthNote(rel=e["midi_pitch"] - tonic, onset_s=e["start_ms"] / 1000, tag=e.get("legato_marker"), token="")
-        for e in sorted(data["events"], key=lambda e: e["start_ms"])
-    ]
+    notes = []
+    for e in sorted(data["events"], key=lambda e: e["start_ms"]):
+        raw_marker = e.get("legato_marker")
+        is_tremolo = bool(e.get("tremolo", False)) or raw_marker == "tr"
+        tag = None if raw_marker == "tr" else raw_marker
+        raw_end = e.get("end_ms")
+        end_ms = None if raw_end is None else int(raw_end)
+        raw_gid = e.get("legato_group_id")
+        gid = None if raw_gid is None else int(raw_gid)
+        notes.append(
+            TruthNote(
+                rel=e["midi_pitch"] - tonic,
+                onset_s=e["start_ms"] / 1000,
+                tag=tag,
+                token="",
+                tremolo=is_tremolo,
+                legato_group_id=gid,
+                end_ms=end_ms,
+            )
+        )
     for n in notes:
         n.token = rel_to_text(n.rel)
     return TruthClip(clip_id=clip_id, meta=meta, notes=notes)

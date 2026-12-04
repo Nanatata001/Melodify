@@ -230,3 +230,190 @@ def test_event_json_roundtrips_part_and_voice_role():
 def test_event_rejects_bad_part_or_voice_role(kwargs):
     with pytest.raises(ValueError):
         PitchContourEvent(0, 100, 60, **kwargs)
+
+
+# ---- Wave 0: H/P certainty, legato chains, tremolo, bar density, synth & history upgrade
+
+
+def test_hp_sure_precision_recall_and_fp_rates():
+    from melodify.scoring import LEGATO_SURE_CONF
+
+    assert LEGATO_SURE_CONF == 0.70
+    truth = parse_truth_text(TIMED + "ด ร(h) ม ซ ล(p)", "hp-sure")
+    pred = TranscriptionResult([
+        PitchContourEvent(0, 300, 57, 0.9, None),                                # TN
+        PitchContourEvent(500, 800, 59, 0.9, "h", legato_confidence=0.85),       # sure TP
+        PitchContourEvent(1000, 1300, 61, 0.9, "h", legato_confidence=0.45),     # unsure FP (not sure)
+        PitchContourEvent(1500, 1800, 64, 0.9, "h", legato_confidence=0.75),     # sure FP
+        PitchContourEvent(2000, 2300, 66, 0.9, "p", legato_confidence=0.60),     # unsure TP -> sure FN
+    ])
+    c = score_clip(truth, pred).counts
+    assert (c.hp_tp, c.hp_fp, c.hp_fn, c.hp_tn) == (2, 2, 0, 1)
+    assert c.hp_fp_rate == pytest.approx(2 / 3)
+    assert (c.hp_sure_tp, c.hp_sure_fp, c.hp_sure_fn, c.hp_sure_tn) == (1, 1, 1, 2)
+    assert c.hp_sure_precision == pytest.approx(0.5)
+    assert c.hp_sure_recall == pytest.approx(0.5)
+    assert c.hp_sure_fp_rate == pytest.approx(1 / 3)
+    s = c.summary()
+    assert s["hp_sure_precision"] == 0.5
+    assert s["hp_sure_recall"] == 0.5
+    assert s["hp_sure_fp_rate"] == round(1 / 3, 4)
+    assert s["hp_fp_rate"] == round(2 / 3, 4)
+
+
+def test_chain_exact_f1_and_len3_4_recall():
+    # Clip 1: one 3-note chain (matched) + one 2-note chain (matched)
+    truth1 = parse_truth_text(TIMED + "ด ร(h) ม(h) ซ ล(p)", "ch1")
+    pred1 = events_at([
+        (0.0, 57, None), (0.5, 59, "h"), (1.0, 61, "h"),
+        (1.5, 64, None), (2.0, 66, "p"),
+    ])
+    c1 = score_clip(truth1, pred1).counts
+    assert c1.chain_exact_f1 == 1.0
+    assert c1.chain_len3_4_recall == 1.0
+
+    # Clip 2: one 4-note chain broken into a 2-note chain in prediction
+    truth2 = parse_truth_text(TIMED + "ด ร(h) ม(h) ร(p)", "ch2")
+    pred2 = events_at([
+        (0.0, 57, None), (0.5, 59, "h"), (1.0, 61, None), (1.5, 59, None),
+    ])
+    c2 = score_clip(truth2, pred2).counts
+    assert (c2.chain_tp, c2.chain_fp, c2.chain_fn) == (0, 1, 1)
+    assert c2.chain_exact_f1 == 0.0
+    assert c2.chain_len3_4_recall == 0.0
+
+    # Aggregate across both clips: 2 matched chains, 1 FP, 1 FN; 1 of 2 len3-4 chains recalled
+    total = c1 + c2
+    assert total.chain_exact_f1 == pytest.approx(4 / 6)
+    assert total.chain_len3_4_recall == pytest.approx(0.5)
+
+
+def test_tremolo_metrics_and_false_collapse_rate():
+    def tr_event(start_ms, end_ms, pitch, tremolo=False):
+        return PitchContourEvent(
+            start_ms=start_ms,
+            end_ms=end_ms,
+            midi_pitch=pitch,
+            confidence=0.9,
+            tremolo=True if tremolo else None,
+        )
+
+    header = "tonic: A3\nbpm: 120\ngrid: 1\ntremolo_annotated: yes\n---\n"
+    truth = parse_truth_text(header + "ด ร(tr) ม ซ", "tr1")
+
+    # Perfect tremolo prediction
+    pred_ok = TranscriptionResult([
+        tr_event(0, 400, 57, False),
+        tr_event(500, 900, 59, True),
+        tr_event(1000, 1400, 61, False),
+        tr_event(1500, 1900, 64, False),
+    ])
+    c_ok = score_clip(truth, pred_ok).counts
+    assert c_ok.tremolo_precision == 1.0
+    assert c_ok.tremolo_recall == 1.0
+    assert c_ok.tremolo_f1 == 1.0
+    assert c_ok.tremolo_false_collapse_rate == 0.0
+
+    # Missed true tremolo + false collapse on a non-tremolo note
+    pred_bad = TranscriptionResult([
+        tr_event(0, 400, 57, False),
+        tr_event(500, 900, 59, False),
+        tr_event(1000, 1400, 61, True),
+        tr_event(1500, 1900, 64, False),
+    ])
+    c_bad = score_clip(truth, pred_bad).counts
+    assert c_bad.tremolo_precision == 0.0
+    assert c_bad.tremolo_recall == 0.0
+    assert c_bad.tremolo_f1 == 0.0
+    assert c_bad.tremolo_false_collapse_rate == pytest.approx(1 / 3)
+
+    # Implicitly enabled when truth has (tr) even without tremolo_annotated header
+    truth_implicit = parse_truth_text("tonic: A3\nbpm: 120\n---\nด ร(tr) ม", "tr2")
+    c_imp = score_clip(truth_implicit, TranscriptionResult([
+        tr_event(0, 400, 57, False),
+        tr_event(500, 900, 59, True),
+        tr_event(1000, 1400, 61, False),
+    ])).counts
+    assert c_imp.tremolo_f1 == 1.0 and c_imp.tremolo_false_collapse_rate == 0.0
+
+    # Legacy clip without tremolo_annotated and without (tr) leaves all tremolo metrics None
+    legacy = parse_truth_text("tonic: A3\nbpm: 120\n---\nด ร ม", "legacy")
+    c_leg = score_clip(legacy, pred_ok).counts
+    assert c_leg.tremolo_precision is None
+    assert c_leg.tremolo_recall is None
+    assert c_leg.tremolo_f1 is None
+    assert c_leg.tremolo_false_collapse_rate is None
+
+
+def test_bar_density_max_weighted_slots_and_aggregate_max():
+    from melodify.scoring import bar_density
+
+    # 120 BPM => 500 ms per beat, 2000 ms per 4-beat bar
+    quarter_bar = [PitchContourEvent(i * 500, i * 500 + 400, 60 + i) for i in range(4)]
+    assert bar_density(quarter_bar, 120.0) == (4.0, 1)
+
+    sixteenth_bar = [PitchContourEvent(i * 125, i * 125 + 100, 60 + (i % 4)) for i in range(16)]
+    assert bar_density(sixteenth_bar, 120.0) == (16.0, 4)
+
+    # Rapid uncollapsed tremolo: 8 strokes inside beat 0 (0..437.5 ms) + 3 quarter notes
+    tremolo_raw = [PitchContourEvent(int(i * 60), int(i * 60) + 50, 64) for i in range(8)] + [
+        PitchContourEvent(500, 900, 62),
+        PitchContourEvent(1000, 1400, 60),
+        PitchContourEvent(1500, 1900, 62),
+    ]
+    w_raw, b_raw = bar_density(tremolo_raw, 120.0)
+    assert b_raw == 8 and w_raw == 11.0
+
+    # Aggregate takes max, not sum
+    truth = parse_truth_text("tonic: C4\nbpm: 120\n---\nด ร ม ฟ", "b1")
+    s_sparse = score_clip(truth, TranscriptionResult(quarter_bar, estimated_bpm=120.0))
+    s_dense = score_clip(truth, TranscriptionResult(sixteenth_bar, estimated_bpm=120.0))
+    total = aggregate([s_sparse, s_dense])
+    assert total.max_weighted_slots_per_bar == 16.0
+    assert total.max_beat_slots == 4
+
+
+def test_synth_tremolo_and_legato_chain_helpers():
+    import numpy as np
+    from melodify.synth import SR, render_legato_chain, render_tremolo
+
+    y_tr = render_tremolo(64, dur_s=0.8, rate_hz=12.0, total_s=1.0, start_s=0.1)
+    assert len(y_tr) == SR
+    assert np.isfinite(y_tr).all() and np.max(np.abs(y_tr)) > 0.8
+    # Silence before start_s
+    assert np.max(np.abs(y_tr[: int(0.05 * SR)])) < 1e-3
+
+    y_ch = render_legato_chain([60, 62, 64, 62], step_s=0.12, start_s=0.1, tail_s=0.3)
+    assert np.isfinite(y_ch).all() and np.max(np.abs(y_ch)) > 0.8
+    with pytest.raises(ValueError):
+        render_legato_chain([60])
+    with pytest.raises(ValueError):
+        render_legato_chain([60, 62, 64, 65, 67])
+
+
+def test_history_csv_upgrades_legacy_columns_cleanly(tmp_path):
+    import csv
+    from melodify.evalrun import HISTORY_FIELDS, _append_history
+
+    hist = tmp_path / "history.csv"
+    legacy_header = [
+        "time", "commit", "system", "instrument", "split", "clips", "n_truth", "n_pred",
+        "precision", "recall", "f1", "ner", "octave_rate", "drone_extra", "tag_accuracy", "pass", "test_complete",
+    ]
+    with open(hist, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=legacy_header)
+        w.writeheader()
+        w.writerow({"time": "2026-01-01T00:00:00", "commit": "abc", "system": "old", "instrument": "phin", "split": "dev", "f1": "0.8"})
+
+    _append_history(hist, [{
+        "time": "2026-01-02T00:00:00", "commit": "def", "system": "new", "instrument": "phin", "split": "dev",
+        "f1": 0.9, "hp_sure_precision": 0.95, "tremolo_f1": 0.88, "max_weighted_slots_per_bar": 8.0, "max_beat_slots": 2,
+    }])
+
+    with open(hist, "r", newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        assert set(HISTORY_FIELDS).issubset(set(reader.fieldnames or []))
+        rows = list(reader)
+    assert len(rows) == 2
+    assert rows[0]["system"] == "old" and rows[0]["f1"] == "0.8" and rows[0]["tremolo_f1"] == ""
+    assert rows[1]["system"] == "new" and rows[1]["hp_sure_precision"] == "0.95" and rows[1]["max_beat_slots"] == "2"

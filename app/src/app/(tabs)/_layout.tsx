@@ -9,7 +9,8 @@ import { T } from '@/components/ui/text';
 import { useLayout } from '@/hooks/use-layout';
 import { useStore } from '@/state/store';
 import { RAIL_W, SIDEBAR_W } from '@/theme/layout';
-import { C, F, R, S, TOUCH } from '@/theme/tokens';
+import { F, R, S, TOUCH } from '@/theme/tokens';
+import { useTheme, useThemedStyles, type Colors } from '@/theme/use-theme';
 
 const TABS: { name: string; title: string; icon: IconName }[] = [
   { name: 'index', title: 'หน้าหลัก', icon: 'home' },
@@ -21,6 +22,8 @@ const TABS: { name: string; title: string; icon: IconName }[] = [
 type SidebarProps = Parameters<NonNullable<ComponentProps<typeof Tabs>['tabBar']>>[0];
 
 function IconRail({ state, emitter, navigateToTab, insets, fontScale }: SidebarProps & { fontScale: number }) {
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const user = useStore((s) => s.user);
   const tabMinH = Math.max(56, Math.round(56 * fontScale));
 
@@ -66,6 +69,8 @@ function IconRail({ state, emitter, navigateToTab, insets, fontScale }: SidebarP
 }
 
 function Sidebar({ state, emitter, navigateToTab, insets }: SidebarProps) {
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const user = useStore((s) => s.user);
 
   return (
@@ -110,6 +115,8 @@ function Sidebar({ state, emitter, navigateToTab, insets }: SidebarProps) {
 }
 
 export default function TabLayout() {
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const { isCompact, isMedium, fontScale } = useLayout();
   const { bottom } = useSafeAreaInsets();
 
@@ -133,18 +140,18 @@ export default function TabLayout() {
   );
 }
 
-const styles = StyleSheet.create({
-  rail: { width: RAIL_W, flexShrink: 0, backgroundColor: C.surface, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: C.line, paddingRight: S.xs, alignItems: 'center' },
-  railAvatar: { width: TOUCH, height: TOUCH, borderRadius: R.pill, alignItems: 'center', justifyContent: 'center' },
-  railTabs: { marginTop: S.lg, gap: S.xs, alignSelf: 'stretch' },
-  railTab: { paddingVertical: S.xs, paddingHorizontal: S.xs, alignItems: 'center', justifyContent: 'center', gap: 2, borderRadius: R.md },
-  railLabel: { fontSize: 12, lineHeight: 16, textAlign: 'center' },
+const makeStyles = (C: Colors) => ({
+  rail: { width: RAIL_W, flexShrink: 0, backgroundColor: C.surface, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: C.line, paddingRight: S.xs, alignItems: 'center' as const },
+  railAvatar: { width: TOUCH, height: TOUCH, borderRadius: R.pill, alignItems: 'center' as const, justifyContent: 'center' as const },
+  railTabs: { marginTop: S.lg, gap: S.xs, alignSelf: 'stretch' as const },
+  railTab: { paddingVertical: S.xs, paddingHorizontal: S.xs, alignItems: 'center' as const, justifyContent: 'center' as const, gap: 2, borderRadius: R.md },
+  railLabel: { fontSize: 12, lineHeight: 16, textAlign: 'center' as const },
   sidebar: { width: SIDEBAR_W, flexShrink: 0, backgroundColor: C.surface, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: C.line, paddingRight: S.sm },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: S.sm, paddingHorizontal: S.sm, marginBottom: S.md },
-  profile: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: S.sm, padding: S.sm, borderRadius: R.md, backgroundColor: C.bg },
+  brand: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: S.sm, paddingHorizontal: S.sm, marginBottom: S.md },
+  profile: { minHeight: 64, flexDirection: 'row' as const, alignItems: 'center' as const, gap: S.sm, padding: S.sm, borderRadius: R.md, backgroundColor: C.bg },
   profileText: { flex: 1, minWidth: 0 },
   tabs: { marginTop: S.lg, gap: S.xs },
-  tab: { minHeight: 48, paddingHorizontal: S.md, flexDirection: 'row', alignItems: 'center', gap: S.sm, borderRadius: R.md },
+  tab: { minHeight: 48, paddingHorizontal: S.md, flexDirection: 'row' as const, alignItems: 'center' as const, gap: S.sm, borderRadius: R.md },
   selected: { backgroundColor: C.primarySoft },
   bottomBar: { backgroundColor: C.surface, borderTopColor: C.line, paddingTop: 6 },
   bottomLabel: { fontFamily: F.semibold, fontSize: 12 },

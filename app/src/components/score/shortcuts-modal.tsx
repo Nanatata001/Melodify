@@ -4,7 +4,8 @@ import { Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-
 import { Button } from '@/components/ui/button';
 import { Row, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
-import { C, R, S, shadow2 } from '@/theme/tokens';
+import { R, S, shadowsFor } from '@/theme/tokens';
+import { useTheme, useThemedStyles, type Colors } from '@/theme/use-theme';
 
 const SHORTCUTS: { section: string; items: { key: string; desc: string }[] }[] = [
   {
@@ -22,6 +23,7 @@ const SHORTCUTS: { section: string; items: { key: string; desc: string }[] }[] =
       { key: '↑ / ↓', desc: 'ปรับระดับเสียง ±1 ครึ่งเสียง (หรือช่องกีตาร์ ±1)' },
       { key: '1–3 / 1–6', desc: 'ย้ายสาย' },
       { key: 'H / P', desc: 'ใส่หรือเอาออก ตีขึ้น (H) / ดึงลง (P)' },
+      { key: 'T', desc: 'ใส่/ถอด กรอปิ๊ก (Tremolo)' },
       { key: '[ / ]', desc: 'เลื่อนจังหวะ ±0.5 จังหวะ' },
       { key: 'Delete / Backspace', desc: 'ลบโน้ตที่เลือก' },
       { key: 'Ctrl/Cmd + Z', desc: 'ย้อนกลับ' },
@@ -31,6 +33,9 @@ const SHORTCUTS: { section: string; items: { key: string; desc: string }[] }[] =
 ];
 
 export function ShortcutsModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
+
   useEffect(() => {
     if (!visible || Platform.OS !== 'web') return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -75,25 +80,25 @@ export function ShortcutsModal({ visible, onClose }: { visible: boolean; onClose
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: Colors, isDark: boolean) => ({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(23, 23, 43, 0.45)',
-    justifyContent: 'center',
-    alignItems: 'center',
+    backgroundColor: C.scrim,
+    justifyContent: 'center' as const,
+    alignItems: 'center' as const,
     padding: S.lg,
   },
   card: {
-    width: '100%',
+    width: '100%' as const,
     maxWidth: 480,
-    maxHeight: '85%',
+    maxHeight: '85%' as const,
     backgroundColor: C.surface,
     borderRadius: R.lg,
     borderWidth: 1,
     borderColor: C.line,
     padding: S.lg,
     gap: S.md,
-    ...shadow2,
+    ...shadowsFor(isDark).shadow2,
   },
   scroll: {
     flexGrow: 0,
@@ -102,7 +107,7 @@ const styles = StyleSheet.create({
     paddingBottom: S.xs,
   },
   row: {
-    justifyContent: 'space-between',
+    justifyContent: 'space-between' as const,
     paddingVertical: S.xs,
     borderBottomWidth: 1,
     borderBottomColor: C.surface2,
@@ -115,6 +120,6 @@ const styles = StyleSheet.create({
   },
   desc: {
     flex: 1,
-    textAlign: 'right',
+    textAlign: 'right' as const,
   },
 });

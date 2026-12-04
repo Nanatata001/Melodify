@@ -20,7 +20,11 @@ from .truth import TruthClip, parse_note_name, rel_to_text
 
 GATE = {"precision": 0.85, "recall": 0.85, "f1": 0.85, "octave_rate_max": 0.03}
 DEFAULT_ONSET_TOL_S = 0.05
+LEGATO_SURE_CONF = 0.70
+HOLD_SLOT_WEIGHT = 0.5
+SIMULTANEOUS_SLOT_MS = 40
 _LAST_NOTE_S = 0.3
+_MAX_COUNT_FIELDS = frozenset({"max_weighted_slots_per_bar", "max_beat_slots"})
 
 
 def _round_or_none(x: float | None) -> float | None:
@@ -40,6 +44,8 @@ class Row:
     pred_end_s: float | None = None
     tag_truth: str | None = None
     tag_pred: str | None = None
+    tremolo_truth: bool = False
+    tremolo_pred: bool = False
 
 
 @dataclass
@@ -57,9 +63,30 @@ class Counts:
     hp_tp: int = 0  # hammer-on/pull-off: right note, right direction (hp_annotated clips only)
     hp_fp: int = 0  # predicted h/p that is not a true positive
     hp_fn: int = 0  # truth h/p that is not a true positive
+    hp_tn: int = 0  # non-h/p truth notes without predicted h/p (hp_annotated clips only)
+    hp_sure_tp: int = 0  # sure (legato_confidence >= LEGATO_SURE_CONF) h/p true positives
+    hp_sure_fp: int = 0  # sure h/p false positives
+    hp_sure_fn: int = 0  # truth h/p missed by sure predictions
+    hp_sure_tn: int = 0  # non-h/p truth notes without sure h/p prediction
+    chain_tp: int = 0  # exact-match contiguous legato chains (hp_annotated clips only)
+    chain_fp: int = 0  # predicted legato chains not matching truth
+    chain_fn: int = 0  # truth legato chains not matched by prediction
+    chain34_tp: int = 0  # exact-match 3-4 note truth legato chains
+    chain34_fn: int = 0  # missed 3-4 note truth legato chains
+    tremolo_tp: int = 0  # tremolo true positives (tremolo_annotated or truth has (tr))
+    tremolo_fp: int = 0  # tremolo false positives
+    tremolo_fn: int = 0  # tremolo false negatives
+    tremolo_tn: int = 0  # non-tremolo truth notes not predicted as tremolo
+    tremolo_false_collapse: int = 0  # non-tremolo notes falsely collapsed into tremolo
+    max_weighted_slots_per_bar: float = 0.0  # peak weighted slots in any 4-beat bar
+    max_beat_slots: int = 0  # peak slots in any single beat
 
     def __add__(self, other: Counts) -> Counts:
-        return Counts(**{k: getattr(self, k) + getattr(other, k) for k in asdict(self)})
+        return Counts(**{
+            k: (max(getattr(self, k), getattr(other, k)) if k in _MAX_COUNT_FIELDS
+                else getattr(self, k) + getattr(other, k))
+            for k in asdict(self)
+        })
 
     @property
     def precision(self) -> float:
@@ -106,6 +133,59 @@ class Counts:
         p, r = p or 0.0, r or 0.0
         return 2 * p * r / (p + r) if p + r else 0.0
 
+    @property
+    def hp_fp_rate(self) -> float | None:
+        n = self.hp_fp + self.hp_tn
+        return self.hp_fp / n if n else None
+
+    @property
+    def hp_sure_precision(self) -> float | None:
+        n = self.hp_sure_tp + self.hp_sure_fp
+        return self.hp_sure_tp / n if n else None
+
+    @property
+    def hp_sure_recall(self) -> float | None:
+        n = self.hp_sure_tp + self.hp_sure_fn
+        return self.hp_sure_tp / n if n else None
+
+    @property
+    def hp_sure_fp_rate(self) -> float | None:
+        n = self.hp_sure_fp + self.hp_sure_tn
+        return self.hp_sure_fp / n if n else None
+
+    @property
+    def chain_exact_f1(self) -> float | None:
+        denom = 2 * self.chain_tp + self.chain_fp + self.chain_fn
+        return (2 * self.chain_tp / denom) if denom else None
+
+    @property
+    def chain_len3_4_recall(self) -> float | None:
+        n = self.chain34_tp + self.chain34_fn
+        return self.chain34_tp / n if n else None
+
+    @property
+    def tremolo_precision(self) -> float | None:
+        n = self.tremolo_tp + self.tremolo_fp
+        return self.tremolo_tp / n if n else None
+
+    @property
+    def tremolo_recall(self) -> float | None:
+        n = self.tremolo_tp + self.tremolo_fn
+        return self.tremolo_tp / n if n else None
+
+    @property
+    def tremolo_f1(self) -> float | None:
+        p, r = self.tremolo_precision, self.tremolo_recall
+        if p is None and r is None:
+            return None
+        p, r = p or 0.0, r or 0.0
+        return 2 * p * r / (p + r) if p + r else 0.0
+
+    @property
+    def tremolo_false_collapse_rate(self) -> float | None:
+        n = self.tremolo_false_collapse + self.tremolo_tn
+        return self.tremolo_false_collapse / n if n else None
+
     def passes_gate(self) -> bool:
         return (
             self.precision >= GATE["precision"]
@@ -126,6 +206,18 @@ class Counts:
             "hp_precision": _round_or_none(self.hp_precision),
             "hp_recall": _round_or_none(self.hp_recall),
             "hp_f1": _round_or_none(self.hp_f1),
+            "hp_fp_rate": _round_or_none(self.hp_fp_rate),
+            "hp_sure_precision": _round_or_none(self.hp_sure_precision),
+            "hp_sure_recall": _round_or_none(self.hp_sure_recall),
+            "hp_sure_fp_rate": _round_or_none(self.hp_sure_fp_rate),
+            "chain_exact_f1": _round_or_none(self.chain_exact_f1),
+            "chain_len3_4_recall": _round_or_none(self.chain_len3_4_recall),
+            "tremolo_precision": _round_or_none(self.tremolo_precision),
+            "tremolo_recall": _round_or_none(self.tremolo_recall),
+            "tremolo_f1": _round_or_none(self.tremolo_f1),
+            "tremolo_false_collapse_rate": _round_or_none(self.tremolo_false_collapse_rate),
+            "max_weighted_slots_per_bar": round(self.max_weighted_slots_per_bar, 4),
+            "max_beat_slots": self.max_beat_slots,
             "pass": self.passes_gate(),
         }
 
@@ -241,7 +333,9 @@ def score_clip(truth: TruthClip, result: TranscriptionResult) -> ClipScore:
 
     drone = _drone_pcs(truth)
     hp_on = truth.hp_annotated
+    tremolo_on = truth.tremolo_annotated or any(n.tremolo for n in truth.notes)
     c = Counts(n_truth=len(truth.notes), n_pred=len(events))
+    t_to_p: dict[int, int] = {}
     rows: list[Row] = []
     for ti, pj in pairs:
         tn = truth.notes[ti] if ti is not None else None
@@ -254,6 +348,8 @@ def score_clip(truth: TruthClip, result: TranscriptionResult) -> ClipScore:
             kind = "extra"
         if kind == "ok":
             c.correct += 1
+            if ti is not None and pj is not None:
+                t_to_p[ti] = pj
             if tn.tag or ev.legato_marker:
                 c.tag_total += 1
                 c.tag_correct += tn.tag == ev.legato_marker
@@ -272,6 +368,20 @@ def score_clip(truth: TruthClip, result: TranscriptionResult) -> ClipScore:
             c.hp_tp += tp
             c.hp_fp += fp
             c.hp_fn += fn
+            if tn is not None and tn.tag not in _HP and not (ev is not None and ev.legato_marker in _HP):
+                c.hp_tn += 1
+            s_tp, s_fp, s_fn, s_tn = _hp_sure_outcome(tn, ev, kind)
+            c.hp_sure_tp += s_tp
+            c.hp_sure_fp += s_fp
+            c.hp_sure_fn += s_fn
+            c.hp_sure_tn += s_tn
+        if tremolo_on:
+            t_tp, t_fp, t_fn, t_tn, t_fc = _tremolo_outcome(tn, ev, kind)
+            c.tremolo_tp += t_tp
+            c.tremolo_fp += t_fp
+            c.tremolo_fn += t_fn
+            c.tremolo_tn += t_tn
+            c.tremolo_false_collapse += t_fc
         rows.append(
             Row(
                 kind=kind,
@@ -283,8 +393,20 @@ def score_clip(truth: TruthClip, result: TranscriptionResult) -> ClipScore:
                 pred_end_s=ev.end_ms / 1000 if ev else None,
                 tag_truth=tn.tag if tn else None,
                 tag_pred=ev.legato_marker if ev else None,
+                tremolo_truth=bool(tn.tremolo) if tn else False,
+                tremolo_pred=_is_pred_tremolo(ev),
             )
         )
+    if hp_on:
+        ch_tp, ch_fp, ch_fn, ch34_tp, ch34_fn = _score_chains(truth, events, t_to_p)
+        c.chain_tp += ch_tp
+        c.chain_fp += ch_fp
+        c.chain_fn += ch_fn
+        c.chain34_tp += ch34_tp
+        c.chain34_fn += ch34_fn
+    max_w, max_b = bar_density(events, _resolve_bpm(truth, result))
+    c.max_weighted_slots_per_bar = max_w
+    c.max_beat_slots = max_b
     return ClipScore(truth.clip_id, truth.instrument, mode, c, shift, key_ok, rows)
 
 
@@ -303,6 +425,198 @@ def _hp_outcome(tn, ev, kind: str) -> tuple[int, int, int]:
     if truth_hp and pred_hp and kind == "ok" and tn.tag == ev.legato_marker:
         return 1, 0, 0
     return 0, int(pred_hp), int(truth_hp)
+
+
+def _is_sure_hp(ev) -> bool:
+    """True when an event carries an H/P tag at or above LEGATO_SURE_CONF (or user-confirmed)."""
+    if ev is None or ev.legato_marker not in _HP:
+        return False
+    if ev.legato_source == "user":
+        return True
+    if ev.legato_confidence is None:
+        return True
+    return ev.legato_confidence >= LEGATO_SURE_CONF
+
+
+def _hp_sure_outcome(tn, ev, kind: str) -> tuple[int, int, int, int]:
+    """(tp, fp, fn, tn) for sure H/P predictions."""
+    truth_hp = tn is not None and tn.tag in _HP
+    pred_sure = _is_sure_hp(ev)
+    if truth_hp and pred_sure and kind == "ok" and tn.tag == ev.legato_marker:
+        return 1, 0, 0, 0
+    is_tn = tn is not None and not truth_hp and not pred_sure
+    return 0, int(pred_sure), int(truth_hp), int(is_tn)
+
+
+def _is_pred_tremolo(ev) -> bool:
+    if ev is None:
+        return False
+    return bool(getattr(ev, "tremolo", False))
+
+
+def _tremolo_outcome(tn, ev, kind: str) -> tuple[int, int, int, int, int]:
+    """(tp, fp, fn, tn, false_collapse) for one aligned pair on a tremolo-annotated clip."""
+    truth_tr = tn is not None and bool(tn.tremolo)
+    pred_tr = _is_pred_tremolo(ev)
+    if truth_tr and pred_tr and kind == "ok":
+        return 1, 0, 0, 0, 0
+    is_tn = tn is not None and not truth_tr and not pred_tr
+    is_false_collapse = pred_tr and not truth_tr
+    return 0, int(pred_tr), int(truth_tr), int(is_tn), int(is_false_collapse)
+
+
+def _extract_chains(items, *, is_truth: bool) -> list[list[int]]:
+    """Extract maximal contiguous legato chains (len >= 2) from truth notes or predicted events."""
+    chains: list[list[int]] = []
+    current: list[int] = []
+    current_gid: int | None = None
+    last_idx: int | None = None
+    last_gid: int | None = None
+
+    for idx, item in enumerate(items):
+        if is_truth:
+            tag = item.tag
+            gid = item.legato_group_id
+            same_chord = (
+                last_idx is not None
+                and item.chord_id is not None
+                and items[last_idx].chord_id == item.chord_id
+            )
+        else:
+            tag = item.legato_marker
+            gid = getattr(item, "legato_group_id", None)
+            same_chord = getattr(item, "voice_role", None) == "pair"
+
+        if same_chord and tag not in _HP:
+            continue
+
+        if tag in _HP and last_idx is not None:
+            can_extend = bool(current) and current[-1] == last_idx
+            if can_extend and current_gid is not None and gid is not None and gid != current_gid:
+                can_extend = False
+            if can_extend:
+                current.append(idx)
+                if current_gid is None and gid is not None:
+                    current_gid = gid
+            else:
+                if len(current) >= 2:
+                    chains.append(current)
+                if last_gid is not None and gid is not None and last_gid != gid:
+                    current = []
+                    current_gid = None
+                else:
+                    current = [last_idx, idx]
+                    current_gid = gid if gid is not None else last_gid
+        else:
+            if len(current) >= 2:
+                chains.append(current)
+            current = []
+            current_gid = None
+
+        last_idx = idx
+        last_gid = gid
+
+    if len(current) >= 2:
+        chains.append(current)
+    return chains
+
+
+def _score_chains(
+    truth: TruthClip,
+    events,
+    t_to_p: dict[int, int],
+) -> tuple[int, int, int, int, int]:
+    """Compare contiguous 2-4+ note truth legato chains against predicted chains.
+
+    Returns (chain_tp, chain_fp, chain_fn, chain34_tp, chain34_fn).
+    """
+    t_chains = _extract_chains(truth.notes, is_truth=True)
+    p_chains = _extract_chains(events, is_truth=False)
+    p_keys: list[tuple[tuple[int, ...], tuple[str | None, ...]]] = [
+        (tuple(ch), tuple(events[j].legato_marker for j in ch[1:]))
+        for ch in p_chains
+    ]
+    matched_p: set[int] = set()
+    tp = fn = tp34 = fn34 = 0
+    for ch in t_chains:
+        is_34 = len(ch) in (3, 4)
+        mapped = tuple(t_to_p.get(i, -1) for i in ch)
+        t_tags = tuple(truth.notes[i].tag for i in ch[1:])
+        hit_idx = None
+        if -1 not in mapped:
+            for k, (p_idx_tuple, p_tags) in enumerate(p_keys):
+                if k not in matched_p and p_idx_tuple == mapped and p_tags == t_tags:
+                    hit_idx = k
+                    break
+        if hit_idx is not None:
+            matched_p.add(hit_idx)
+            tp += 1
+            if is_34:
+                tp34 += 1
+        else:
+            fn += 1
+            if is_34:
+                fn34 += 1
+    fp = len(p_chains) - len(matched_p)
+    return tp, fp, fn, tp34, fn34
+
+
+def _resolve_bpm(truth: TruthClip, result: TranscriptionResult) -> float:
+    if result.estimated_bpm is not None and 30.0 < result.estimated_bpm < 300.0:
+        return float(result.estimated_bpm)
+    raw = truth.meta.get("bpm")
+    if raw is not None:
+        try:
+            bpm = float(raw)
+            if 30.0 < bpm < 300.0:
+                return bpm
+        except ValueError:
+            pass
+    return 72.0
+
+
+def bar_density(events, bpm: float) -> tuple[float, int]:
+    """Return (max_weighted_slots_per_bar, max_beat_slots) over 4-beat bars."""
+    if not events or bpm <= 0:
+        return 0.0, 0
+    beat_ms = 60000.0 / bpm
+    ordered = sorted(events, key=lambda e: (e.start_ms, e.midi_pitch))
+    columns: list[tuple[float, int, int]] = []  # (quantized_beat, start_ms, midi_pitch)
+    for ev in ordered:
+        q_beat = max(0.0, round((ev.start_ms / beat_ms) * 4.0) / 4.0)
+        if columns:
+            prev_q, prev_ms, prev_pitch = columns[-1]
+            is_pair = getattr(ev, "voice_role", None) == "pair" and abs(q_beat - prev_q) <= 1e-6
+            is_simultaneous = ev.start_ms - prev_ms <= SIMULTANEOUS_SLOT_MS and ev.midi_pitch != prev_pitch
+            if is_pair or is_simultaneous:
+                continue
+        columns.append((q_beat, ev.start_ms, ev.midi_pitch))
+
+    by_beat: dict[int, list[float]] = {}
+    max_bar = 0
+    for q_beat, _, _ in columns:
+        beat_idx = int(q_beat + 1e-9)
+        by_beat.setdefault(beat_idx, []).append(q_beat)
+        bar_idx = beat_idx // 4
+        if bar_idx > max_bar:
+            max_bar = bar_idx
+
+    max_bar_weighted = 0.0
+    max_beat_slots = 0
+    for b in range(max_bar + 1):
+        bar_weighted = 0.0
+        for k in range(4):
+            beat_idx = b * 4 + k
+            cols = by_beat.get(beat_idx, [])
+            has_hold = (not cols) or (cols[0] > beat_idx + 1e-6)
+            slots = max(1, len(cols) + (1 if has_hold else 0))
+            weighted = len(cols) * 1.0 + (HOLD_SLOT_WEIGHT if has_hold else 0.0)
+            if slots > max_beat_slots:
+                max_beat_slots = slots
+            bar_weighted += weighted
+        if bar_weighted > max_bar_weighted:
+            max_bar_weighted = bar_weighted
+    return round(max_bar_weighted, 4), max_beat_slots
 
 
 def _chord_pairs(truth: TruthClip, events, shift: int) -> list[tuple[int, int]]:

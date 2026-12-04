@@ -128,14 +128,17 @@ from melodify.synth import SR, render, render_double_stop, render_legato  # noqa
 
 
 def _legato_case(y: np.ndarray, a: int, b: int, change_s: float = 0.6):
-    """Notes a -> b around `change_s`, flux/envelope evidence from the audio, then tag_legato."""
+    """Notes a -> b around `change_s`, flux/envelope/transient evidence from the audio, then tag_legato."""
     cfg = PipelineConfig()
     f = round(change_s * FPS)
     notes = [Note(f - 40, f, a, 0.8), Note(f, f + 40, b, 0.8)]
     times = np.arange(int(len(y) / 256) + 1) * 256 / SR
-    onsets = np.searchsorted(times, flux_onsets(y, SR, cfg, flux_envelope(y, SR, cfg)) * 256 / SR)
+    peaks = flux_onsets(y, SR, cfg, flux_envelope(y, SR, cfg))
+    onsets = np.searchsorted(times, np.maximum(0.0, peaks * 256 / SR - cfg.onset_refine_lag_ms / 1000.0))
     reat = reattack_frames(energy_envelope(y, SR), times, SR, cfg.reattack_db)
-    return tag_legato(notes, onsets, cfg, None, PHIN["strings"], PHIN["max_fret"], reat)[1], reat
+    feats = extract_transient_features(y, SR)
+    return tag_legato(notes, onsets, cfg, None, PHIN["strings"], PHIN["max_fret"], reat,
+                      times=times, sr=SR, transient_feats=feats)[1], reat
 
 
 def test_hammer_on_without_reexcitation_is_tagged_h():
@@ -160,14 +163,18 @@ def test_legato_envelope_flag_off_matches_flux_only():
     assert notes[1].tag == "h"
 
 
-def test_flux_envelope_disagreement_tags_with_low_confidence():
+def test_flux_envelope_disagreement_vetoes_legato():
+    """Fail-closed OR-veto: either flux OR envelope re-attack vetoes H/P (no 0.35 auto-tagging)."""
     cfg = PipelineConfig()
-    notes = _no_pluck_pair(64, 66)
-    tag_legato(notes, np.array([10]), cfg, None, None, None, np.array([], dtype=int))  # flux only
-    assert notes[1].tag == "h" and notes[1].legato_conf == 0.35
+    flux_only = _no_pluck_pair(64, 66)
+    tag_legato(flux_only, np.array([10]), cfg, None, None, None, np.array([], dtype=int))
+    assert flux_only[1].tag is None and flux_only[1].legato_conf is None
+    env_only = _no_pluck_pair(64, 66)
+    tag_legato(env_only, np.array([], dtype=int), cfg, None, None, None, np.array([10]))
+    assert env_only[1].tag is None and env_only[1].legato_conf is None
     both = _no_pluck_pair(64, 66)
     tag_legato(both, np.array([10]), cfg, None, None, None, np.array([10]))
-    assert both[1].tag is None
+    assert both[1].tag is None and both[1].legato_conf is None
 
 
 def test_wider_step_allowed_only_on_one_string():
@@ -345,3 +352,165 @@ def test_double_stop_synth_has_both_octaves():
         return float(spec[(f > hz * 0.98) & (f < hz * 1.02)].max())
 
     assert peak(57) > 5 * np.median(spec) and peak(69) > 5 * np.median(spec)
+
+
+# ---------------------------------------------------------------- legato v2: short-hop transients, slide veto & 2-4 note chains
+
+import importlib.util  # noqa: E402
+
+from melodify.legato import (  # noqa: E402
+    extract_transient_features,
+    is_slide_transition,
+    pick_attack_probability,
+    valid_chain_strings,
+)
+from melodify.pipeline import _refine_starts, transcribe  # noqa: E402
+from melodify.synth import render_legato_chain, write_wav  # noqa: E402
+from melodify.tremolo import group_legato_chains  # noqa: E402
+
+
+def test_valid_chain_strings_checks_single_string_and_ergonomic_reach():
+    strings, mf = PHIN["strings"], PHIN["max_fret"]
+    # Open E4 (64) -> F#4 (66) -> A4 (69): frets [0, 2, 5] on string 0
+    assert 0 in valid_chain_strings([64, 66, 69], strings, mf, max_reach=5)
+    # Fretted chain [66, 69, 71]: frets [2, 5, 7], fretted span = 5 <= 5
+    assert valid_chain_strings([66, 69, 71], strings, mf, max_reach=5)
+    # Fretted span exceeds 5 frets: [66, 69, 72] -> frets [2, 5, 8], span 6 > 5
+    assert valid_chain_strings([66, 69, 72], strings, mf, max_reach=5) == []
+    # Open string + fretted cluster [64, 67, 71] -> frets [0, 3, 7]: steps 3, 4 and fretted span 4 <= 5
+    assert 0 in valid_chain_strings([64, 67, 71], strings, mf, max_reach=5)
+    # Step > max_reach rejected
+    assert valid_chain_strings([64, 71], strings, mf, max_reach=5) == []
+    # Pitch outside fretboard rejected
+    assert valid_chain_strings([80, 82], strings, mf, max_reach=5) == []
+
+
+def test_is_slide_transition_distinguishes_glide_from_clean_hp():
+    contour = np.zeros((30, 264), dtype=float)
+    # Clean hammer-on 64 -> 67 at frame 10 (jumps directly, 0 intermediate frames)
+    b64 = (64 - MIDI_OFFSET) * 3 + 1
+    b67 = (67 - MIDI_OFFSET) * 3 + 1
+    contour[:10, b64] = 0.9
+    contour[10:, b67] = 0.9
+    assert not is_slide_transition(contour, 10, 10, 64, 67)
+
+    # Smooth slide 64 -> 67 gliding through 6 intermediate frames
+    slide = np.zeros((30, 264), dtype=float)
+    slide[:7, b64] = 0.9
+    for k, f in enumerate(range(7, 13)):  # 6 frames gliding smoothly from 64.5 to 66.5
+        slide[f, b64 + 1 + k] = 0.9
+    slide[13:, b67] = 0.9
+    assert is_slide_transition(slide, 9, 11, 64, 67)
+
+    # Slide veto blocks tag_legato even with zero flux/onset
+    notes = [Note(0, 9, 64, 0.8), Note(11, 22, 67, 0.8)]
+    tag_legato(notes, np.array([]), PipelineConfig(), None, PHIN["strings"], PHIN["max_fret"], contour=slide)
+    assert notes[1].tag is None
+
+
+def test_pick_attack_probability_separates_plucked_from_legato():
+    y_pluck = render([(0.2, 64), (0.6, 66), (1.0, 69)], 1.4)
+    feats_p = extract_transient_features(y_pluck, SR)
+    p1, cues1 = pick_attack_probability(feats_p, 600.0, 600.0, onset_val=0.8)
+    p2, cues2 = pick_attack_probability(feats_p, 1000.0, 1000.0, onset_val=0.8)
+    assert p1 >= 0.70 and cues1["strong_hf_click"] is True
+    assert p2 >= 0.70 and cues2["strong_hf_click"] is True
+
+    y_leg = render_legato_chain([64, 66, 69, 67], step_s=0.10, start_s=0.3)
+    feats_l = extract_transient_features(y_leg, SR)
+    for t_ms in (400.0, 500.0, 600.0):
+        p_leg, cues_l = pick_attack_probability(feats_l, t_ms, t_ms, onset_val=0.95)
+        assert p_leg < 0.30 and cues_l["strong_hf_click"] is False
+
+
+def test_melody_line_preserves_sequential_fast_legato_steps():
+    """Overlap-aware melody_line must NOT delete sequential 30-45 ms legato steps."""
+    cfg = PipelineConfig(cluster_ms=50.0)
+    # 35 ms (3 frames) sequential steps: start_diff = 35 ms (<= 50 ms, > 25 ms), overlap = 0
+    chain = [Note(0, 3, 64, 0.8), Note(3, 6, 66, 0.8), Note(6, 9, 69, 0.8), Note(9, 25, 67, 0.8)]
+    kept = melody_line(chain, PHIN["scale_pcs"], cfg)
+    assert [n.pitch for n in kept] == [64, 66, 69, 67]
+
+
+def test_merge_vibrato_protects_3note_mordent_and_skips_tremolo():
+    cfg = PipelineConfig()
+    # 3-note mordent (>= 30 ms each) -> preserved for legato tagging, not collapsed to ~
+    mordent = [Note(0, 4, 64, 0.8), Note(4, 8, 65, 0.8), Note(8, 12, 64, 0.8)]
+    out = merge_vibrato(mordent, np.array([]), cfg)
+    assert len(out) == 3 and all(n.tag is None for n in out)
+    # Tremolo note with bends is never overwritten with ~
+    trem = Note(0, 60, 64, 0.8, bends=[(-2 if i % 4 < 2 else 2) for i in range(40)], tremolo=True, tremolo_conf=0.9)
+    out_t = merge_vibrato([trem], np.array([]), cfg)
+    assert out_t[0].tag is None and out_t[0].tremolo is True
+
+
+def test_refine_starts_skips_legato_followers_and_preserves_tremolo():
+    cfg = PipelineConfig(onset_refine_ms=40.0)
+    notes = [
+        Note(0, 10, 64, 0.8),
+        Note(10, 20, 66, 0.8, tag="h", legato_conf=0.85),
+        Note(20, 30, 69, 0.8, tag="h", legato_conf=0.85),
+        Note(40, 100, 67, 0.8, tremolo=True, tremolo_conf=0.9, tremolo_rate_hz=12.0, tremolo_strokes=8),
+    ]
+    starts = [0.300, 0.400, 0.500, 0.700]
+    ends = [0.400, 0.500, 0.600, 1.400]
+    # Strong nearby attacks right next to every note
+    attacks = (np.array([0.285, 0.415, 0.520, 0.725]), np.array([9.0, 9.0, 9.0, 9.0]))
+    refined = _refine_starts(notes, starts, ends, attacks, cfg, "phin")
+    assert refined[0] == pytest.approx(0.285)  # plucked anchor refined
+    assert refined[1] == pytest.approx(0.400)  # h follower NOT snapped
+    assert refined[2] == pytest.approx(0.500)  # h follower NOT snapped
+    assert refined[3] == pytest.approx(0.700)  # tremolo start preserved
+    assert ends[3] == pytest.approx(1.400)     # tremolo end preserved
+
+
+def test_pure_plucked_audio_has_zero_false_positive_hp(tmp_path):
+    if importlib.util.find_spec("basic_pitch") is None:
+        pytest.skip("basic-pitch not installed")
+    melody = [64, 67, 69, 72, 69, 67, 64, 62, 60, 62, 64, 67]
+    wav = tmp_path / "pure_plucked.wav"
+    write_wav(wav, render([(0.4 + 0.28 * i, m) for i, m in enumerate(melody)], 4.2, drone=[52], drone_gain=0.3))
+    res = transcribe(wav, "phin", "yai")
+    hp_events = [e for e in res.events if e.legato_marker in ("h", "p")]
+    assert hp_events == [], f"expected 0 FP H/P on plucked notes, got {hp_events}"
+
+
+@pytest.mark.parametrize(
+    "pitches,expected_markers",
+    [
+        ([64, 66], [None, "h"]),
+        ([64, 66, 69], [None, "h", "h"]),
+        ([64, 66, 69, 67], [None, "h", "h", "p"]),
+    ],
+)
+def test_synthetic_legato_chains_2_3_4_notes_end_to_end(tmp_path, pitches, expected_markers):
+    if importlib.util.find_spec("basic_pitch") is None:
+        pytest.skip("basic-pitch not installed")
+    wav = tmp_path / f"chain_{len(pitches)}.wav"
+    y = render_legato_chain(pitches, step_s=0.11, start_s=0.3, tail_s=0.45)
+    write_wav(wav, y)
+    res = transcribe(wav, "phin", "yai")
+    assert [e.midi_pitch for e in res.events] == pitches
+    assert [e.legato_marker for e in res.events] == expected_markers
+    assert all(e.legato_group_id == 1 for e in res.events)
+    assert all(e.legato_cluster is True for e in res.events)
+    for e in res.events[1:]:
+        assert e.legato_confidence is not None and e.legato_confidence >= 0.70
+        assert e.legato_source == "ai"
+    # Verify starts remain strictly monotonic and close to true 110 ms steps (not corrupted by _refine_starts)
+    steps_ms = [b.start_ms - a.start_ms for a, b in zip(res.events, res.events[1:])]
+    assert all(70 <= step <= 160 for step in steps_ms), steps_ms
+
+
+def test_group_legato_chains_assigns_ids_and_cluster_flag():
+    # Rapid 3-note chain (80 ms steps, beat 500 ms) + slow 2-note chain (250 ms step)
+    notes = [
+        Note(0, 7, 64, 0.8),
+        Note(7, 14, 66, 0.8, tag="h", legato_conf=0.85),
+        Note(14, 30, 69, 0.8, tag="h", legato_conf=0.85),
+        Note(50, 72, 67, 0.8),
+        Note(72, 95, 64, 0.8, tag="p", legato_conf=0.85),
+    ]
+    group_legato_chains(notes, beat_ms=500.0)
+    assert [n.legato_group_id for n in notes] == [1, 1, 1, 2, 2]
+    assert [n.legato_cluster for n in notes] == [True, True, True, None, None]

@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Switch, View } from 'react-native';
 
 import { Button } from '@/components/ui/button';
 import { Notice, Row, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { signInWithGoogle } from '@/state/store';
-import { C, R, S, TOUCH } from '@/theme/tokens';
+import { R, S, TOUCH } from '@/theme/tokens';
+import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
 type GoogleIdentity = {
   initialize(options: { client_id: string; callback: (result: { credential?: string }) => void }): void;
   renderButton(element: HTMLElement, options: {
     type: 'standard'; size: 'large'; locale: string; width: number;
-    text: 'continue_with'; theme: 'outline'; logo_alignment: 'left';
+    text: 'continue_with'; theme: 'outline' | 'filled_black'; shape?: 'pill' | 'rectangular'; logo_alignment: 'left' | 'center';
   }): void;
 };
 
@@ -54,6 +55,12 @@ function loadIdentity() {
 }
 
 export function GoogleButton() {
+  const { C, isDark } = useTheme();
+  const styles = useThemedStyles((colors) => ({
+    remember: { minHeight: TOUCH, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: S.md },
+    rememberText: { flex: 1, minWidth: 0 },
+    loading: { minHeight: TOUCH, paddingHorizontal: S.md, borderRadius: R.md, backgroundColor: colors.surface2 },
+  }));
   const element = useRef<HTMLDivElement>(null);
   const [retry, setRetry] = useState(0);
   const [ready, setReady] = useState(false);
@@ -91,13 +98,13 @@ export function GoogleButton() {
       }
       receiveCredential = receive;
       const render = () => {
-        const width = Math.min(400, Math.floor(host.getBoundingClientRect().width));
+        const width = Math.min(480, Math.floor(host.getBoundingClientRect().width));
         if (width <= 0 || renderedWidth === width) return;
         renderedWidth = width;
         host.replaceChildren();
         api.renderButton(host, {
           type: 'standard', size: 'large', locale: 'th', width,
-          text: 'continue_with', theme: 'outline', logo_alignment: 'left',
+          text: 'continue_with', theme: isDark ? 'filled_black' : 'outline', shape: 'pill', logo_alignment: 'center',
         });
         setReady(true);
       };
@@ -115,7 +122,7 @@ export function GoogleButton() {
       if (receiveCredential === receive) receiveCredential = undefined;
       host.replaceChildren();
     };
-  }, [retry]);
+  }, [retry, isDark]);
 
   if (!clientId) return <T v="small" muted>ยังไม่ได้ตั้งค่า Google Sign-In สำหรับแอปนี้</T>;
   return <Stack gap={S.md}>
@@ -144,9 +151,3 @@ export function GoogleButton() {
     </Row>
   </Stack>;
 }
-
-const styles = StyleSheet.create({
-  remember: { minHeight: TOUCH, borderTopWidth: 1, borderTopColor: C.line, paddingTop: S.md },
-  rememberText: { flex: 1, minWidth: 0 },
-  loading: { minHeight: TOUCH, paddingHorizontal: S.md, borderRadius: R.md, backgroundColor: C.surface2 },
-});

@@ -14,9 +14,25 @@ import { CLOUD_BACKUP_ENABLED } from '@/lib/cloud-backup';
 import { fmtTime, speedLabel } from '@/lib/music';
 import { moveSection, removeProject, removeSection, updateProject, updateSection, useStore, type Section, hideTip } from '@/state/store';
 import { MAX_W_READ, MAX_W_WORK, SIDE_PANEL_W } from '@/theme/layout';
-import { C, F, R, S, TOUCH } from '@/theme/tokens';
+import { F, R, S, TOUCH } from '@/theme/tokens';
+import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
 function NameInput({ value, onSave, onCancel, label }: { value: string; onSave: (v: string) => void; onCancel: () => void; label: string }) {
+  const { C } = useTheme();
+  const styles = useThemedStyles((colors) => ({
+    input: {
+      flex: 1,
+      minHeight: TOUCH,
+      borderRadius: R.md,
+      borderWidth: 1.5,
+      borderColor: colors.primary,
+      backgroundColor: colors.surface,
+      paddingHorizontal: S.md,
+      fontFamily: F.regular,
+      fontSize: 16,
+      color: colors.ink,
+    },
+  }));
   const [v, setV] = useState(value);
   const save = () => (v.trim() ? onSave(v.trim()) : onCancel());
   return (
@@ -27,9 +43,10 @@ function NameInput({ value, onSave, onCancel, label }: { value: string; onSave: 
         autoFocus
         selectTextOnFocus
         accessibilityLabel={label}
+        placeholderTextColor={C.muted}
         returnKeyType="done"
         onSubmitEditing={save}
-        style={{ flex: 1, minHeight: TOUCH, borderRadius: R.md, borderWidth: 1.5, borderColor: C.primary, backgroundColor: C.surface, paddingHorizontal: S.md, fontFamily: F.regular, fontSize: 16, color: C.ink }}
+        style={styles.input}
       />
       <Button label="บันทึก" onPress={save} />
       <IconButton icon="x" label="ยกเลิก" onPress={onCancel} />
@@ -38,6 +55,7 @@ function NameInput({ value, onSave, onCancel, label }: { value: string; onSave: 
 }
 
 function SectionRow({ sec, index, count }: { sec: Section; index: number; count: number }) {
+  const { C } = useTheme();
   const { isCompact, width } = useLayout();
   const narrow = isCompact && width < 380;
   const [menu, setMenu] = useState(false);
@@ -113,6 +131,10 @@ function SectionRow({ sec, index, count }: { sec: Section; index: number; count:
 
 export default function ProjectDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const { C } = useTheme();
+  const styles = useThemedStyles((colors) => ({
+    overviewTrack: { height: TOUCH, borderRadius: R.md, backgroundColor: colors.surface2, overflow: 'hidden' },
+  }));
   const { isExpanded } = useLayout();
   const maxWidth = isExpanded ? MAX_W_WORK : MAX_W_READ;
   const project = useStore((s) => s.projects[id]);
@@ -144,7 +166,7 @@ export default function ProjectDetail() {
   const summaryLabel = `${secs.length} ท่อน${project.songLen > 0 ? ` · ถอดแล้ว ${fmtTime(used)} จากเพลงยาว ${fmtTime(project.songLen)}` : ''}`;
 
   const overviewBar = placed.length > 0 ? (
-    <View style={{ height: TOUCH, borderRadius: R.md, backgroundColor: C.surface2, overflow: 'hidden' }}>
+    <View style={styles.overviewTrack}>
       {placed.map((s) => (
         <Pressable
           key={s.id}

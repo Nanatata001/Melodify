@@ -27,7 +27,9 @@ export function useEditHistory(initial: Note[], onCommit?: (notes: Note[]) => vo
 
   const apply = useCallback((fn: (n: Note[]) => Note[], label: string) => {
     setH((cur) => {
-      const next = fn(cur.now.map((n) => ({ ...n }))).sort((x, y) => x.beat - y.beat);
+      const next = fn(cur.now.map((n) => ({ ...n }))).sort(
+        (x, y) => x.beat - y.beat || (x.startMs ?? 0) - (y.startMs ?? 0),
+      );
       onCommit?.(next);
       return { past: [...cur.past, cur.now], now: next, future: [], label };
     });

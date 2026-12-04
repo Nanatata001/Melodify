@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, Switch, View } from 'react-native';
 
 import { ServerCard } from '@/components/account/server-card';
 import { LatencyControl } from '@/components/score/latency-control';
@@ -8,14 +8,16 @@ import { confirmAction } from '@/components/share/confirm';
 import { getCommunityProfile, hasToken, type CommunityProfile } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
-import { Badge, Card, Divider, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
+import { Badge, Card, Divider, Notice, Row, Screen, Segmented, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { useLayout } from '@/hooks/use-layout';
 import { clearPendingDraft } from '@/state/persistence';
 import { deleteAccountAndData, getState, recoverLegacyWorkspace, resetDraft, setShowVib, setState, useStore, wipeLocalData } from '@/state/store';
-import { C, R, S, shadow2, TOUCH } from '@/theme/tokens';
+import { R, S, shadowsFor, TOUCH } from '@/theme/tokens';
+import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
 function CommunityRankCard() {
+  const { C } = useTheme();
   const user = useStore((s) => s.user);
   const serverBase = useStore((s) => s.serverBase);
   const [profile, setProfile] = useState<CommunityProfile | null>(null);
@@ -65,6 +67,20 @@ function CommunityRankCard() {
 }
 
 export default function Account() {
+  const { C, mode, setMode } = useTheme();
+  const styles = useThemedStyles((colors, isDark) => ({
+    page: { maxWidth: 720, paddingTop: S.xxl, gap: S.lg },
+    widePage: { maxWidth: 1064, paddingHorizontal: S.xxl },
+    columns: { flexDirection: 'row', gap: S.xl, alignItems: 'flex-start' },
+    group: { gap: S.lg },
+    column: { flex: 1, minWidth: 0 },
+    advanced: { paddingVertical: S.sm },
+    advancedToggle: { flexDirection: 'row', alignItems: 'center', gap: S.sm, minHeight: TOUCH, paddingVertical: S.sm },
+    backdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: S.lg, backgroundColor: colors.scrim },
+    dialog: { width: '100%', maxWidth: 480, maxHeight: '85%', gap: S.md, padding: S.xl, backgroundColor: colors.surface, borderRadius: R.xl, ...shadowsFor(isDark).shadow2 },
+    closeBtn: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
+    privacyScroll: { maxHeight: 360 },
+  }));
   const { contentWidth, isCompact } = useLayout({ hasNav: true });
   const wide = contentWidth >= 960;
   const user = useStore((s) => s.user);
@@ -137,6 +153,21 @@ export default function Account() {
         <View style={[styles.group, wide && styles.column]}>
           <Card>
             <T v="h3">การใช้งาน</T>
+            <Stack gap={S.xs}>
+              <T v="bodyBold">ธีมหน้าจอ</T>
+              <T v="small" muted>ปรับโทนสีสว่างหรือมืดให้สบายตา</T>
+              <Segmented
+                label="ธีมหน้าจอ"
+                value={mode}
+                onChange={setMode}
+                options={[
+                  { key: 'system', label: 'ตามระบบ' },
+                  { key: 'light', label: 'สว่าง' },
+                  { key: 'dark', label: 'มืด' },
+                ]}
+              />
+            </Stack>
+            <Divider />
             <Row style={{ minHeight: TOUCH, justifyContent: 'space-between' }}>
               <View style={{ flex: 1 }}>
                 <T v="bodyBold">คำแนะนำการใช้งาน</T>
@@ -171,7 +202,7 @@ export default function Account() {
               </View>
               <Icon name={advanced ? 'up' : 'down'} color={C.muted} size={20} />
             </Pressable>
-            {advanced ? <ServerCard /> : null}
+            {advanced ? <ServerCard embedded /> : null}
           </Card>
 
           <Card>
@@ -244,17 +275,3 @@ export default function Account() {
     </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  page: { maxWidth: 720, paddingTop: S.xxl, gap: S.lg },
-  widePage: { maxWidth: 1064, paddingHorizontal: S.xxl },
-  columns: { flexDirection: 'row', gap: S.xl, alignItems: 'flex-start' },
-  group: { gap: S.lg },
-  column: { flex: 1, minWidth: 0 },
-  advanced: { paddingVertical: S.sm },
-  advancedToggle: { flexDirection: 'row', alignItems: 'center', gap: S.sm, minHeight: TOUCH, paddingVertical: S.sm },
-  backdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: S.lg, backgroundColor: 'rgba(23,23,43,0.5)' },
-  dialog: { width: '100%', maxWidth: 480, maxHeight: '85%', gap: S.md, padding: S.xl, backgroundColor: C.surface, borderRadius: R.xl, ...shadow2 },
-  closeBtn: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
-  privacyScroll: { maxHeight: 360 },
-});

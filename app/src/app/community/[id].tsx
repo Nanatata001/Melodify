@@ -18,7 +18,8 @@ import { noteName, type Note } from '@/lib/music';
 import { cacheCommunityProject } from '@/state/community-cache';
 import { updateSection, useStore, useSectionContext, type Section } from '@/state/store';
 import { MAX_W_READ, MAX_W_WORK, SIDE_PANEL_W } from '@/theme/layout';
-import { C, R, S, TOUCH, shadow2 } from '@/theme/tokens';
+import { R, S, TOUCH, shadowsFor } from '@/theme/tokens';
+import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
 const EMPTY_LOOP = { on: false, a: 0, b: 4 };
 
@@ -57,6 +58,24 @@ function rankLabel(suggestion: CommunitySuggestion) {
 export default function CommunityProjectScreen() {
   const { id: rawId } = useLocalSearchParams<{ id: string }>();
   const id = String(rawId ?? '');
+  const { C } = useTheme();
+  const styles = useThemedStyles((colors, isDark) => ({
+    root: { flex: 1, backgroundColor: colors.bg },
+    suggestionRow: { gap: S.sm, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: S.md },
+    reasonInput: { minHeight: 84, textAlignVertical: 'top', borderWidth: 1, borderColor: colors.lineInput, backgroundColor: colors.surface, borderRadius: R.md, padding: S.md, color: colors.ink },
+    qrBackdrop: { flex: 1, backgroundColor: colors.scrim, alignItems: 'center', justifyContent: 'center', padding: S.lg },
+    activeProposalCard: { borderColor: colors.primary, borderWidth: 1.5 },
+    dockedProposal: {
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: R.lg,
+      borderTopRightRadius: R.lg,
+      borderTopWidth: 1.5,
+      borderLeftWidth: 1.5,
+      borderRightWidth: 1.5,
+      borderColor: colors.primary,
+      ...shadowsFor(isDark).shadow2,
+    },
+  }));
   const { isExpanded, height } = useLayout();
   const insets = useSafeInsets();
   const topBarMaxWidth = isExpanded ? MAX_W_WORK : MAX_W_READ;
@@ -172,7 +191,7 @@ export default function CommunityProjectScreen() {
 
   if (loadedId !== id) {
     return (
-      <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <View style={styles.root}>
         <TopBar safeTop title="คลังชุมชน" maxWidth={topBarMaxWidth} />
         <Screen edges={[]} maxWidth={topBarMaxWidth}>
           <ActivityIndicator color={C.primary} />
@@ -182,7 +201,7 @@ export default function CommunityProjectScreen() {
   }
   if (!doc) {
     return (
-      <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <View style={styles.root}>
         <TopBar safeTop title="คลังชุมชน" maxWidth={topBarMaxWidth} />
         <Screen edges={[]} maxWidth={topBarMaxWidth}>
           <Stack><Notice tone="err">{message ?? 'ไม่พบผลงานนี้ หรือเจ้าของนำออกจากคลังแล้ว'}</Notice><Button label="กลับไปคลัง" icon="left" kind="soft" onPress={() => router.back()} /></Stack>
@@ -227,7 +246,7 @@ export default function CommunityProjectScreen() {
         <Card>
           <T v="h3">ข้อเสนอที่รอตรวจ ({suggestions.length})</T>
           {suggestions.length === 0 ? <T v="small" muted>ยังไม่มีข้อเสนอที่รอตรวจ</T> : suggestions.map((suggestion) => (
-            <View key={suggestion.id} style={{ gap: S.sm, borderTopWidth: 1, borderTopColor: C.line, paddingTop: S.md }}>
+            <View key={suggestion.id} style={styles.suggestionRow}>
               <T v="bodyBold">{suggestion.author_name} · แรงก์ {rankLabel(suggestion)}</T>
               <T v="small">{suggestion.reason}</T>
               <T v="small" muted>{suggestion.section_id} · โน้ต {suggestion.note_id} · {suggestion.original.midi} → {suggestion.proposed.midi}</T>
@@ -260,21 +279,21 @@ export default function CommunityProjectScreen() {
       <Row wrap>
         {([null, 'h', 'p'] as const).map((tag) => <Chip key={tag ?? 'none'} label={tag ? tag.toUpperCase() : 'ไม่มีเทคนิค'} selected={proposalTag === tag} onPress={() => setProposalTag(tag)} />)}
       </Row>
-      <TextInput value={reason} onChangeText={setReason} maxLength={400} multiline placeholder="อธิบายสั้น ๆ ว่าควรแก้ตรงไหนและเพราะอะไร" accessibilityLabel="เหตุผลที่เสนอแก้โน้ต"
-        style={{ minHeight: 84, textAlignVertical: 'top', borderWidth: 1, borderColor: C.lineInput, borderRadius: R.md, padding: S.md, color: C.ink }} />
+      <TextInput value={reason} onChangeText={setReason} maxLength={400} multiline placeholder="อธิบายสั้น ๆ ว่าควรแก้ตรงไหนและเพราะอะไร" placeholderTextColor={C.muted} accessibilityLabel="เหตุผลที่เสนอแก้โน้ต"
+        style={styles.reasonInput} />
       <T v="label" muted>ข้อเสนอนี้จะส่งให้เจ้าของตรวจ ไม่เปลี่ยนโน้ตสาธารณะทันที</T>
       <Button label="ส่งข้อเสนอ" icon="flag" busy={busy === 'suggestion'} disabled={!!busy || reason.trim().length < 5 || (proposalMidi === target.note.midi && proposalTag === target.note.tag)} onPress={() => void sendSuggestion()} />
     </>
   ) : null;
 
   return (
-    <View style={{ flex: 1, backgroundColor: C.bg }}>
+    <View style={styles.root}>
       <TopBar safeTop title={doc.title} overline="คลังชุมชน" maxWidth={topBarMaxWidth} />
 
       <Modal visible={qrOpen} transparent animationType="fade" onRequestClose={() => setQrOpen(false)}>
         <Pressable
           onPress={() => setQrOpen(false)}
-          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', alignItems: 'center', justifyContent: 'center', padding: S.lg }}
+          style={styles.qrBackdrop}
         >
           <Pressable onPress={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: 340 }}>
             <Card style={{ alignItems: 'center', gap: S.md }}>
@@ -302,7 +321,7 @@ export default function CommunityProjectScreen() {
             keyboardShouldPersistTaps="handled"
           >
             {target ? (
-              <Card style={{ borderColor: C.primary, borderWidth: 1.5 }}>
+              <Card style={styles.activeProposalCard}>
                 {proposalPanelInner}
               </Card>
             ) : (
@@ -323,18 +342,13 @@ export default function CommunityProjectScreen() {
           </Screen>
           {target ? (
             <View
-              style={{
-                maxHeight: Math.round(height * 0.45),
-                backgroundColor: C.surface,
-                borderTopLeftRadius: R.lg,
-                borderTopRightRadius: R.lg,
-                borderTopWidth: 1.5,
-                borderLeftWidth: 1.5,
-                borderRightWidth: 1.5,
-                borderColor: C.primary,
-                paddingBottom: insets.bottom,
-                ...shadow2,
-              }}
+              style={[
+                styles.dockedProposal,
+                {
+                  maxHeight: Math.round(height * 0.45),
+                  paddingBottom: insets.bottom,
+                },
+              ]}
             >
               <ScrollView
                 contentContainerStyle={{ padding: S.lg, gap: S.md }}

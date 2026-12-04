@@ -12,7 +12,7 @@
  * re-render (they subscribe to the playhead store themselves).
  */
 import { createContext, memo, useContext, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Path, Text as SvgText } from 'react-native-svg';
 
 import { Icon } from '@/components/ui/icon';
@@ -23,9 +23,10 @@ import { useHead, type HeadStore, type Loop } from '@/lib/player';
 import { SIMULTANEOUS_MS } from '@/lib/strings';
 import { useStore } from '@/state/store';
 import { MIN_NOTE_W } from '@/theme/layout';
-import { C, F, R, S, TOUCH } from '@/theme/tokens';
+import { F, LIGHT_C, R, S, TOUCH } from '@/theme/tokens';
+import { useTheme, useThemedStyles, type Colors } from '@/theme/use-theme';
 
-import { barMinWidth, barsPerRow, densestSlots, needsHScroll } from './sheet-layout';
+import { barMinWidthFromBeats, barsPerRow, CLUSTER_FOLLOWER_WEIGHT } from './sheet-layout';
 
 export type SheetMode = 'view' | 'practice' | 'edit';
 
@@ -35,6 +36,8 @@ const GUTTER_W = 22;
 /** Phin has 3 strings; the section screen passes the instrument's count (guitar 6). */
 const DEFAULT_STRINGS = 3;
 
+type SheetStyles = ReturnType<typeof makeStyles>;
+
 type SheetMetrics = {
   strings: number;
   tabOnly: boolean;
@@ -42,7 +45,11 @@ type SheetMetrics = {
   isCompact: boolean;
   sylH: number;
   strH: number;
+  C: Colors;
+  styles: SheetStyles;
 };
+
+const defaultStyles = StyleSheet.create(makeStyles(LIGHT_C));
 
 const MetricsContext = createContext<SheetMetrics>({
   strings: DEFAULT_STRINGS,
@@ -51,6 +58,8 @@ const MetricsContext = createContext<SheetMetrics>({
   isCompact: true,
   sylH: SYL_H,
   strH: STR_H,
+  C: LIGHT_C,
+  styles: defaultStyles,
 });
 
 const topOffsetFor = (tabOnly: boolean, sylH: number, fontScale: number) =>
@@ -60,7 +69,7 @@ const cellHeightFor = (strings: number, sylH: number, strH: number) =>
 const fretTopFor = (s: number, tabOnly: boolean, sylH: number, strH: number, fontScale: number) =>
   topOffsetFor(tabOnly, sylH, fontScale) + (s - 1) * strH + 1;
 
-type Cell = { beat: number; notes: Note[]; covered: boolean };
+type Cell = { beat: number; notes: Note[]; covered: boolean; tremoloCovered: boolean };
 
 /** Where a note sits inside its bar: bar index and x as a fraction of the bar's beat area. */
 type Place = { bar: number; x: number };
@@ -76,6 +85,8 @@ export type ArcPiece = {
   guess: boolean;
   /** draw the H/P label on this piece */
   label: boolean;
+  /** optional legato group identifier for compact label merging */
+  legatoGroupId?: number;
 };
 
 /** Note → the note played just before it (for H/P arcs and labels). */
@@ -101,6 +112,34 @@ export type SheetProps = {
 /** AI guessed the mark and the player has not confirmed it. */
 const isGuess = (n: Note) => n.tagBy !== 'user' && !!n.tagUnsure;
 const isVibGuess = (n: Note) => n.tagBy !== 'user' && !!n.vibUnsure;
+const isTremoloGuess = (n: Note) => n.tremoloBy !== 'user' && !!n.tremoloUnsure;
+/** Follower note inside a compact 2–4 note single-pluck legato cluster. */
+const isClusterFollower = (n: Note) => n.legatoCluster === true && (n.tag === 'h' || n.tag === 'p');
+/** Flex weight of one note column inside a beat (0.55× for legato cluster followers, 1.0× otherwise). */
+const columnWeight = (column: readonly Note[]) =>
+  column.length > 0 && column.every(isClusterFollower) ? CLUSTER_FOLLOWER_WEIGHT : 1;
+/** Shared legato cluster group id of a column, or null if not part of a grouped cluster. */
+const columnClusterGroup = (column: readonly Note[]): number | null => {
+  const first = column[0];
+  return first?.legatoCluster === true && first.legatoGroupId != null ? first.legatoGroupId : null;
+};
+
+type BeatLayout = {
+  hold: number;
+  columns: Note[][];
+  weights: number[];
+  innerSum: number;
+  totalWeight: number;
+};
+
+function computeBeatLayout(c: Cell, tabOnly: boolean): BeatLayout {
+  const hold = c.notes.length === 0 || c.notes[0].beat > c.beat + 1e-6 ? 1 : 0;
+  const columns = noteColumns(c.notes, tabOnly);
+  const weights = columns.map(columnWeight);
+  const innerSum = hold + weights.reduce((sum, w) => sum + w, 0);
+  const totalWeight = Math.max(1, innerSum);
+  return { hold, columns, weights, innerSum, totalWeight };
+}
 
 function buildCells(notes: Note[], bars: number): Cell[][] {
   const out: Cell[][] = [];
@@ -108,10 +147,12 @@ function buildCells(notes: Note[], bars: number): Cell[][] {
     const row: Cell[] = [];
     for (let k = 0; k < 4; k++) {
       const beat = b * 4 + k;
+      const sustaining = notes.filter((n) => n.beat < beat - 1e-6 && n.beat + n.dur > beat + 1e-6);
       row.push({
         beat,
         notes: notes.filter((n) => n.beat >= beat - 1e-6 && n.beat < beat + 1 - 1e-6),
-        covered: notes.some((n) => n.beat < beat - 1e-6 && n.beat + n.dur > beat + 1e-6),
+        covered: sustaining.length > 0,
+        tremoloCovered: sustaining.some((n) => Boolean(n.tremolo)),
       });
     }
     out.push(row);
@@ -138,15 +179,24 @@ export function noteColumns(notes: Note[], tabOnly: boolean): Note[][] {
   return columns;
 }
 
-/** The cell layout is plain flex, so each note's centre can be computed instead of measured. */
+/** The cell layout is proportional flex per beat, so each note's centre can be computed instead of measured. */
 function placeNotes(cellsByBar: Cell[][], tabOnly: boolean): Map<number, Place> {
   const at = new Map<number, Place>();
   cellsByBar.forEach((cells, bar) => {
-    cells.forEach((c, k) => {
-      const hold = c.notes.length === 0 || c.notes[0].beat > c.beat + 1e-6 ? 1 : 0;
-      const columns = noteColumns(c.notes, tabOnly);
-      const count = columns.length + hold;
-      columns.forEach((column, j) => column.forEach((n) => at.set(n.id, { bar, x: (k + (j + hold + 0.5) / count) / 4 })));
+    const layouts = cells.map((c) => computeBeatLayout(c, tabOnly));
+    const total = layouts.reduce((sum, l) => sum + l.totalWeight, 0) || 1;
+    let offset = 0;
+    layouts.forEach((layout) => {
+      const { hold, columns, weights, innerSum, totalWeight } = layout;
+      const scale = innerSum > 0 ? totalWeight / innerSum : 1;
+      let innerOffset = hold;
+      columns.forEach((column, j) => {
+        const w = weights[j];
+        const center = offset + (innerOffset + w / 2) * scale;
+        column.forEach((n) => at.set(n.id, { bar, x: center / total }));
+        innerOffset += w;
+      });
+      offset += totalWeight;
     });
   });
   return at;
@@ -182,7 +232,7 @@ function buildArcs(notes: Note[], legato: Legato, at: Map<number, Place>, bars: 
     if (!to) continue;
     const prev = legato.get(n.id) ?? null;
     const from = prev ? at.get(prev.id) : undefined;
-    const base = { s: Math.max(1, Math.min(n.s, strings)), tag: n.tag, guess: isGuess(n) };
+    const base = { s: Math.max(1, Math.min(n.s, strings)), tag: n.tag, guess: isGuess(n), legatoGroupId: n.legatoGroupId };
     if (from && from.bar === to.bar) {
       per[to.bar].push({ key: `${n.id}`, kind: 'full', x1: from.x, x2: to.x, label: true, ...base });
     } else {
@@ -195,6 +245,8 @@ function buildArcs(notes: Note[], legato: Legato, at: Map<number, Place>, bars: 
 
 export function ScoreSheet({ notes, bars, strings = DEFAULT_STRINGS, tabOnly = false, head, mode, selId, loop, onNotePress, onAddAt, onBarLoop, onBarLayout }: SheetProps) {
   const [width, setWidth] = useState(0);
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const { fontScale, isCompact } = useLayout();
   const showVib = useStore((s) => s.showVib);
   const sylH = Math.round(SYL_H * fontScale);
@@ -206,11 +258,8 @@ export function ScoreSheet({ notes, bars, strings = DEFAULT_STRINGS, tabOnly = f
   const arcsByBar = useMemo(() => buildArcs(notes, legato, placeNotes(cellsByBar, tabOnly), bars, strings), [notes, legato, cellsByBar, bars, strings, tabOnly]);
 
   const beatsMinWidths = useMemo(() => cellsByBar.map((cells) => {
-    const slotCounts = cells.map((c) => {
-      const hold = c.notes.length === 0 || c.notes[0].beat > c.beat + 1e-6 ? 1 : 0;
-      return noteColumns(c.notes, tabOnly).length + hold;
-    });
-    return barMinWidth(densestSlots(slotCounts), 4, MIN_NOTE_W, 0);
+    const beatWeights = cells.map((c) => computeBeatLayout(c, tabOnly).totalWeight);
+    return barMinWidthFromBeats(beatWeights, MIN_NOTE_W, 0);
   }), [cellsByBar, tabOnly]);
 
   const minBarWidths = useMemo(
@@ -222,8 +271,8 @@ export function ScoreSheet({ notes, bars, strings = DEFAULT_STRINGS, tabOnly = f
   const perRow = barsPerRow(innerWidth, minBarWidths);
 
   const metrics = useMemo<SheetMetrics>(
-    () => ({ strings, tabOnly, fontScale, isCompact, sylH, strH }),
-    [strings, tabOnly, fontScale, isCompact, sylH, strH],
+    () => ({ strings, tabOnly, fontScale, isCompact, sylH, strH, C, styles }),
+    [strings, tabOnly, fontScale, isCompact, sylH, strH, C, styles],
   );
 
   return (
@@ -264,48 +313,69 @@ type BarProps = {
   onBarLayout?: (bar: number, y: number, h: number) => void;
 };
 
-const BarView = memo(function BarView({ index, cells, arcs, legato, showVib, widthPct, beatsMin, inLoop, selId, mode, head, onNotePress, onAddAt, onBarLoop, onBarLayout }: BarProps) {
-  const [boxW, setBoxW] = useState(0);
+const BarView = memo(function BarView({ index, cells, arcs, legato, showVib, widthPct, inLoop, selId, mode, head, onNotePress, onAddAt, onBarLoop, onBarLayout }: BarProps) {
   const [w, setW] = useState(0);
-  const { strings, tabOnly, fontScale, isCompact, sylH, strH } = useContext(MetricsContext);
+  const { strings, tabOnly, fontScale, isCompact, sylH, strH, C, styles } = useContext(MetricsContext);
   const topOff = topOffsetFor(tabOnly, sylH, fontScale);
   const tabTopOff = topOffsetFor(true, sylH, fontScale);
-  const hScroll = needsHScroll(boxW, beatsMin);
+
+  const beatLayouts = useMemo(() => cells.map((c) => computeBeatLayout(c, tabOnly)), [cells, tabOnly]);
+  const totalSlots = useMemo(() => beatLayouts.reduce((sum, l) => sum + l.totalWeight, 0) || 4, [beatLayouts]);
+  const slotW = w > 0 ? w / totalSlots : MIN_NOTE_W;
+  const noteScale = w > 0 ? Math.min(1, Math.max(0.56, slotW / MIN_NOTE_W)) : 1;
 
   const beatsContent = (
     <View
-      style={[styles.beats, { flex: 1 }, hScroll && { minWidth: beatsMin }, inLoop && { backgroundColor: C.mintSoft }]}
+      style={[styles.beats, { flex: 1 }, inLoop && { backgroundColor: C.mintSoft }]}
       onLayout={(e) => setW(e.nativeEvent.layout.width)}>
       <View pointerEvents="none" style={[styles.lines, { height: strH * strings, top: topOff }]}>
         {Array.from({ length: strings }, (_, s) => <View key={s} style={[styles.line, { top: strH * s + strH / 2 }]} />)}
       </View>
-      {cells.map((c, k) => (
-        <View key={c.beat} style={styles.beat}>
-          {c.notes.length === 0 || c.notes[0].beat > c.beat + 1e-6 ? (
-            <HoldCell beat={c.beat} bar={index} k={k} covered={c.covered} edit={mode === 'edit'} onAddAt={onAddAt} />
-          ) : null}
-          {noteColumns(c.notes, tabOnly).map((column) => (
-            <View key={column[0].id} style={{ flex: 1, minWidth: 0 }}>
-              {column.map((n) => (
-                <NoteCell key={n.id} note={n} stacked={column.length > 1}
-                  from={legato.get(n.id) ?? null} showVib={showVib} bar={index} k={k}
-                  selected={n.id === selId} head={head} onPress={onNotePress} />
-              ))}
-            </View>
-          ))}
-        </View>
-      ))}
+      {cells.map((c, k) => {
+        const layout = beatLayouts[k];
+        return (
+          <View key={c.beat} style={[styles.beat, { flex: layout.totalWeight }]}>
+            {layout.hold > 0 ? (
+              <HoldCell beat={c.beat} bar={index} k={k} covered={c.covered} tremoloCovered={c.tremoloCovered} edit={mode === 'edit'} noteScale={noteScale} onAddAt={onAddAt} />
+            ) : null}
+            {layout.columns.map((column, j) => {
+              const colWeight = layout.weights[j];
+              const gid = columnClusterGroup(column);
+              const prevCol = j > 0
+                ? layout.columns[j - 1]
+                : (layout.hold === 0 && k > 0 ? beatLayouts[k - 1].columns.at(-1) : undefined);
+              const nextCol = j < layout.columns.length - 1
+                ? layout.columns[j + 1]
+                : (k < beatLayouts.length - 1 && beatLayouts[k + 1].hold === 0 ? beatLayouts[k + 1].columns[0] : undefined);
+              const joinedLeft = gid != null && prevCol != null && columnClusterGroup(prevCol) === gid;
+              const joinedRight = gid != null && nextCol != null && columnClusterGroup(nextCol) === gid;
+              const inCluster = gid != null || column.some((n) => n.legatoCluster === true);
+              const clusterFollower = colWeight < 1;
+              return (
+                <View key={column[0].id} style={{ flex: colWeight, minWidth: 0 }}>
+                  {column.map((n) => (
+                    <NoteCell key={n.id} note={n} stacked={column.length > 1}
+                      from={legato.get(n.id) ?? null} showVib={showVib} bar={index} k={k}
+                      selected={n.id === selId} noteScale={noteScale} head={head} onPress={onNotePress}
+                      inCluster={inCluster} clusterFollower={clusterFollower} joinedLeft={joinedLeft} joinedRight={joinedRight} />
+                  ))}
+                </View>
+              );
+            })}
+          </View>
+        );
+      })}
       {w > 0 && arcs.length ? <ArcLayer arcs={arcs} width={w} /> : null}
     </View>
   );
 
   return (
     <View
+      nativeID={`score-bar-${index}`}
       style={[styles.bar, { width: `${widthPct}%` }]}
       onLayout={onBarLayout ? (e) => onBarLayout(index, e.nativeEvent.layout.y, e.nativeEvent.layout.height) : undefined}>
       <View style={[styles.barHead, { minHeight: Math.round(26 * fontScale) }]}>
         <T v="num" style={styles.barNo}>{index + 1}</T>
-        {hScroll ? <T style={styles.scrollHint}>เลื่อนดูในห้อง →</T> : null}
         {mode === 'practice' ? (
           <Pressable accessibilityRole="button" accessibilityLabel={`วนห้อง ${index + 1}`} accessibilityState={{ selected: inLoop }}
             onPress={() => onBarLoop(index)} hitSlop={8}
@@ -322,12 +392,8 @@ const BarView = memo(function BarView({ index, cells, arcs, legato, showVib, wid
             return <T key={sIdx} style={{ height: strH, fontSize: 12, color: C.muted }}>{sIdx === 0 ? name.toLowerCase() : name}</T>;
           })}
         </View> : null}
-        <View style={{ flex: 1, minWidth: 0 }} onLayout={(e) => setBoxW(e.nativeEvent.layout.width)}>
-          {hScroll ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator nestedScrollEnabled style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }}>
-              {beatsContent}
-            </ScrollView>
-          ) : beatsContent}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          {beatsContent}
         </View>
       </View>
     </View>
@@ -335,63 +401,142 @@ const BarView = memo(function BarView({ index, cells, arcs, legato, showVib, wid
 });
 
 const RISE = 18;
+const TIGHT_ARC_PX = 18;
+
+type PreparedArc = {
+  arc: ArcPiece;
+  y: number;
+  color: string;
+  dash?: string;
+  d: string;
+  cx: number;
+  rise: number;
+  tight: boolean;
+  text: string;
+};
 
 function ArcLayer({ arcs, width }: { arcs: ArcPiece[]; width: number }) {
-  const { strings, tabOnly, fontScale, sylH, strH } = useContext(MetricsContext);
+  const { strings, tabOnly, fontScale, sylH, strH, C } = useContext(MetricsContext);
   const topOff = topOffsetFor(tabOnly, sylH, fontScale);
+
+  const prepared: PreparedArc[] = arcs.map((a) => {
+    const y = fretTopFor(a.s, tabOnly, sylH, strH, fontScale);
+    const color = a.guess ? C.amberInk : a.tag === 'h' ? C.primary : C.blue;
+    const dash = a.guess ? '4 3' : undefined;
+    const text = `${a.tag.toUpperCase()}${a.guess ? '?' : ''}`;
+    if (a.kind === 'full') {
+      const rawX1 = a.x1 * width;
+      const rawX2 = a.x2 * width;
+      const rawDx = Math.abs(rawX2 - rawX1);
+      const tight = rawDx < TIGHT_ARC_PX;
+      const inset = tight ? Math.min(3, rawDx * 0.18) : 7;
+      const x1 = rawX1 + inset;
+      const x2 = Math.max(x1 + 4, rawX2 - inset);
+      const mx = (x1 + x2) / 2;
+      const rise = tight ? Math.max(10, Math.min(RISE, rawDx * 0.75 + 4)) : RISE;
+      return {
+        arc: a, y, color, dash, rise, tight, text, cx: mx,
+        d: `M ${x1} ${y} Q ${mx} ${y - rise} ${x2} ${y}`,
+      };
+    }
+    if (a.kind === 'out') {
+      // first half of the arc: up and out to the right edge of the bar
+      const x1 = a.x1 * width + 7;
+      const x2 = width + 1;
+      return {
+        arc: a, y, color, dash, rise: RISE, tight: false, text, cx: (x1 + x2) / 2,
+        d: `M ${x1} ${y} Q ${x1 + (x2 - x1) * 0.6} ${y - RISE} ${x2} ${y - RISE / 2}`,
+      };
+    }
+    // second half: in from the left edge, down onto the note
+    const x1 = -1;
+    const x2 = Math.max(6, a.x2 * width - 7);
+    return {
+      arc: a, y, color, dash, rise: RISE, tight: false, text, cx: Math.max(8, (x2 - 1) / 2),
+      d: `M ${x1} ${y - RISE / 2} Q ${x1 + (x2 - x1) * 0.4} ${y - RISE} ${x2} ${y}`,
+    };
+  });
+
+  // Merge adjacent labels inside tight legato chains so consecutive H/P labels never collide.
+  const labeled = prepared.filter((p) => p.arc.label).sort((a, b) => a.arc.s - b.arc.s || a.cx - b.cx);
+  const labelGroups: PreparedArc[][] = [];
+  for (const item of labeled) {
+    const group = labelGroups.at(-1);
+    const prev = group?.at(-1);
+    const sameString = prev && prev.arc.s === item.arc.s;
+    const dx = prev ? item.cx - prev.cx : Number.POSITIVE_INFINITY;
+    const sameLegato = prev != null && item.arc.legatoGroupId != null && item.arc.legatoGroupId === prev.arc.legatoGroupId;
+    const shouldMerge = sameString && (
+      (sameLegato && (prev.tight || item.tight || dx < 22))
+      || ((prev.tight || item.tight) && dx < 22)
+      || dx < 16
+    );
+    if (shouldMerge && group) group.push(item);
+    else labelGroups.push([item]);
+  }
+
+  const lastLabelByString = new Map<number, { x: number; y: number }>();
+  const renderedLabels = labelGroups.map((group) => {
+    const first = group[0];
+    const last = group[group.length - 1];
+    const rawX = group.length === 1 ? first.cx : (first.cx + last.cx) / 2;
+    const x = Math.max(8, Math.min(Math.max(8, width - 8), rawX));
+    const maxRise = Math.max(...group.map((g) => g.rise));
+    let labelY = first.y - maxRise / 2 - (group.length > 1 ? 5 : 4);
+    const prevPos = lastLabelByString.get(first.arc.s);
+    if (prevPos && Math.abs(x - prevPos.x) < 18 && Math.abs(labelY - prevPos.y) < 10) {
+      labelY -= 9;
+    }
+    labelY = Math.max(10, labelY);
+    lastLabelByString.set(first.arc.s, { x, y: labelY });
+    const text = group.length === 1 ? first.text : group.map((g) => g.text).join('·');
+    const fontSize = group.length > 1 || first.tight ? 10 : 12;
+    const color = group.length === 1
+      ? first.color
+      : group.every((g) => g.arc.guess)
+        ? C.amberInk
+        : group.every((g) => g.arc.tag === 'p' && !g.arc.guess)
+          ? C.blue
+          : C.primary;
+    return { key: `${first.arc.key}t`, x, y: labelY, text, fontSize, color };
+  });
+
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill} aria-hidden importantForAccessibility="no-hide-descendants">
       <Svg width={width} height={cellHeightFor(strings, sylH, strH) - sylH + topOff} pointerEvents="none">
-        {arcs.map((a) => {
-          const y = fretTopFor(a.s, tabOnly, sylH, strH, fontScale);
-          const color = a.guess ? C.amberInk : a.tag === 'h' ? C.primary : C.blue;
-          const dash = a.guess ? '4 3' : undefined;
-          let d: string;
-          if (a.kind === 'full') {
-            const x1 = a.x1 * width + 7;
-            const x2 = Math.max(x1 + 4, a.x2 * width - 7);
-            const mx = (x1 + x2) / 2;
-            d = `M ${x1} ${y} Q ${mx} ${y - RISE} ${x2} ${y}`;
-          } else if (a.kind === 'out') {
-            // first half of the arc: up and out to the right edge of the bar
-            const x1 = a.x1 * width + 7;
-            const x2 = width + 1;
-            d = `M ${x1} ${y} Q ${x1 + (x2 - x1) * 0.6} ${y - RISE} ${x2} ${y - RISE / 2}`;
-          } else {
-            // second half: in from the left edge, down onto the note
-            const x1 = -1;
-            const x2 = Math.max(6, a.x2 * width - 7);
-            d = `M ${x1} ${y - RISE / 2} Q ${x1 + (x2 - x1) * 0.4} ${y - RISE} ${x2} ${y}`;
-          }
-          return (
-            <Path key={a.key} d={d} stroke={color} strokeWidth={2} strokeDasharray={dash} fill="none" strokeLinecap="round" />
-          );
-        })}
-        {arcs.filter((a) => a.label).map((a) => {
-          const y = fretTopFor(a.s, tabOnly, sylH, strH, fontScale);
-          const color = a.guess ? C.amberInk : a.tag === 'h' ? C.primary : C.blue;
-          const x = a.kind === 'full'
-            ? (a.x1 * width + 7 + Math.max(a.x1 * width + 11, a.x2 * width - 7)) / 2
-            : Math.max(8, (Math.max(6, a.x2 * width - 7) - 1) / 2);
-          return (
-            <SvgText key={`${a.key}t`} x={x} y={y - RISE / 2 - 4} fill={color} fontSize={12} fontWeight="700" textAnchor="middle">
-              {`${a.tag.toUpperCase()}${a.guess ? '?' : ''}`}
-            </SvgText>
-          );
-        })}
+        {prepared.map((p) => (
+          <Path key={p.arc.key} d={p.d} stroke={p.color} strokeWidth={2} strokeDasharray={p.dash} fill="none" strokeLinecap="round" />
+        ))}
+        {renderedLabels.map((lbl) => (
+          <SvgText key={lbl.key} x={lbl.x} y={lbl.y} fill={lbl.color} fontSize={lbl.fontSize} fontWeight="700" textAnchor="middle">
+            {lbl.text}
+          </SvgText>
+        ))}
       </Svg>
     </View>
   );
 }
 
-function HoldCell({ beat, bar, k, covered, edit, onAddAt }: { beat: number; bar: number; k: number; covered: boolean; edit: boolean; onAddAt: (b: number) => void }) {
-  const { strings, tabOnly, fontScale, sylH, strH } = useContext(MetricsContext);
+function HoldCell({ beat, bar, k, covered, tremoloCovered, edit, noteScale, onAddAt }: { beat: number; bar: number; k: number; covered: boolean; tremoloCovered: boolean; edit: boolean; noteScale: number; onAddAt: (b: number) => void }) {
+  const { strings, tabOnly, fontScale, sylH, strH, C, styles } = useContext(MetricsContext);
   const topOff = topOffsetFor(tabOnly, sylH, fontScale);
+  const tabTopOff = topOffsetFor(true, sylH, fontScale);
   const cellMin = { minHeight: Math.max(TOUCH, cellHeightFor(strings, sylH, strH) - sylH + topOff) };
+  const sylSize = Math.max(11, Math.round(20 * noteScale));
   if (!edit) {
     return (
       <View style={[styles.cell, cellMin]} aria-hidden>
-        {!tabOnly ? <View style={[styles.sylBox, { height: sylH }]}><T style={[styles.syl, { color: C.lineInput }]}>{covered ? '–' : '·'}</T></View> : null}
+        {!tabOnly ? (
+          <View style={[styles.sylBox, { height: sylH }]}>
+            <T style={[styles.syl, { fontSize: sylSize, lineHeight: Math.round(sylSize * 1.25), color: tremoloCovered ? C.muted : C.lineInput }]}>
+              {tremoloCovered ? '≈' : covered ? '–' : '·'}
+            </T>
+          </View>
+        ) : tremoloCovered ? (
+          <View style={[styles.sylBox, { height: tabTopOff }]}>
+            <T style={[styles.syl, { fontSize: Math.max(11, Math.round(14 * noteScale)), lineHeight: Math.round(tabTopOff * 0.9), color: C.muted }]}>≈</T>
+          </View>
+        ) : null}
       </View>
     );
   }
@@ -407,6 +552,7 @@ function HoldCell({ beat, bar, k, covered, edit, onAddAt }: { beat: number; bar:
 
 /** Light grey wave above a note with vibrato; dashed when the AI only guessed. */
 function VibWave({ guess, top }: { guess: boolean; top?: number }) {
+  const { C, styles } = useContext(MetricsContext);
   return (
     <View pointerEvents="none" style={[styles.vib, top !== undefined && { top }]} aria-hidden>
       <Svg width={22} height={8}>
@@ -417,20 +563,55 @@ function VibWave({ guess, top }: { guess: boolean; top?: number }) {
   );
 }
 
+/** Three diagonal slashes (///) marking rapid tremolo picking ("กรอปิ๊ก"). */
+function TremoloMark({ unsure, playing, scale, top }: { unsure?: boolean; playing: boolean; scale: number; top?: number }) {
+  const { C, styles } = useContext(MetricsContext);
+  const stroke = playing ? C.playInk : unsure ? C.amberInk : C.ink;
+  const w = Math.max(12, Math.round(18 * scale));
+  const h = Math.max(7, Math.round(9 * scale));
+  return (
+    <View pointerEvents="none" style={[styles.tremolo, top !== undefined && { top }]} aria-hidden>
+      <Svg width={w} height={h} viewBox="0 0 18 9">
+        <Path
+          d="M2.2 7.8 L5.4 1.2 M7.4 7.8 L10.6 1.2 M12.6 7.8 L15.8 1.2"
+          stroke={stroke}
+          strokeWidth={1.7}
+          fill="none"
+          strokeLinecap="round"
+        />
+      </Svg>
+    </View>
+  );
+}
+
 type NoteCellProps = {
-  note: Note; stacked?: boolean; from: Note | null; showVib: boolean; bar: number; k: number; selected: boolean; head: HeadStore; onPress: (n: Note) => void;
+  note: Note;
+  stacked?: boolean;
+  from: Note | null;
+  showVib: boolean;
+  bar: number;
+  k: number;
+  selected: boolean;
+  noteScale: number;
+  head: HeadStore;
+  onPress: (n: Note) => void;
+  inCluster?: boolean;
+  clusterFollower?: boolean;
+  joinedLeft?: boolean;
+  joinedRight?: boolean;
 };
 
-/** Screen-reader text for the marks: "ตีขึ้นจาก ล", "ดึงลงจาก ด", "สั่นสาย" (+ "AI เดา"). */
+/** Screen-reader text for the marks: "ตีขึ้นจาก ล", "ดึงลงจาก ด", "สั่นสาย", "กรอปิ๊ก" (+ "AI เดา"). */
 function marksLabel(n: Note, from: Note | null, showVib: boolean, tabOnly: boolean): string {
   const out: string[] = [];
   if (n.tag) out.push(`${TAG_TH[n.tag]}${from ? `จาก ${tabOnly ? `สาย ${from.s} ช่อง ${fretLabel(from.midi, from.s)}` : sylOf(from.midi)}` : ''}${isGuess(n) ? ' AI เดา' : ''}`);
   if (n.vib && showVib) out.push(`สั่นสาย${isVibGuess(n) ? ' AI เดา' : ''}`);
+  if (n.tremolo) out.push(`กรอปิ๊ก${isTremoloGuess(n) ? ' AI เดา' : ''}`);
   return out.join(' ');
 }
 
-const NoteCell = memo(function NoteCell({ note: n, stacked, from, showVib, bar, k, selected, head, onPress }: NoteCellProps) {
-  const { strings, tabOnly, fontScale, sylH, strH } = useContext(MetricsContext);
+const NoteCell = memo(function NoteCell({ note: n, stacked, from, showVib, bar, k, selected, noteScale, head, onPress, inCluster, clusterFollower, joinedLeft, joinedRight }: NoteCellProps) {
+  const { strings, tabOnly, fontScale, sylH, strH, C, styles } = useContext(MetricsContext);
   const topOff = topOffsetFor(tabOnly, sylH, fontScale);
   const tabTopOff = topOffsetFor(true, sylH, fontScale);
   const cellMin = { minHeight: Math.max(TOUCH, cellHeightFor(strings, sylH, strH) - sylH + topOff) };
@@ -446,74 +627,111 @@ const NoteCell = memo(function NoteCell({ note: n, stacked, from, showVib, bar, 
     check ? 'ควรตรวจ' : '',
     tabOnly && n.guitarTechnique ? (n.guitarTechnique === 'slide' ? 'สไลด์' : 'ดันสาย') : '',
   ].filter(Boolean).join(' ') + `, ห้อง ${bar + 1} จังหวะ ${k + 1}${half}`;
-  const bg = playing ? C.mintSoft : selected ? C.primarySoft : check ? C.amberSoft : 'transparent';
-  const fretBg = bg === 'transparent' ? C.surface : bg;
-  const ink = playing ? C.mintInk : C.ink;
+  const bg = playing ? C.playBg : selected ? C.primarySoft : check ? C.amberSoft : 'transparent';
+  const fretBg = playing ? C.playFretBg : bg === 'transparent' ? C.surface : bg;
+  const fretInk = playing ? C.playFretInk : C.ink;
+  const ink = playing ? C.playInk : C.ink;
   const technique = tabOnly ? n.guitarTechnique : undefined;
   const fretText = `${fret}${technique === 'slide' ? '/' : technique === 'bend' ? 'b' : ''}`;
   const dots = Math.min(2, Math.abs(o));
+  const cellScale = clusterFollower ? Math.max(0.56, noteScale * 0.84) : noteScale;
+  const sylSize = Math.max(12, Math.round(20 * cellScale));
+  const fretSize = Math.max(10, Math.round(13 * cellScale));
+  const flagBox = Math.max(12, Math.round(18 * cellScale));
+  const flagSize = Math.max(9, Math.round(12 * cellScale));
+  const dotSize = Math.max(3, Math.round(4 * cellScale));
+  const tightFret = cellScale < 0.8 || Boolean(inCluster);
+  const clampedS = Math.max(1, Math.min(n.s, strings));
+  const hasVib = Boolean(n.vib && showVib);
+  const tremUnsure = isTremoloGuess(n);
+  const tremTop = tabOnly
+    ? Math.max(2, tabTopOff + (clampedS - 1) * strH - (hasVib ? 17 : 10))
+    : hasVib
+      ? Math.max(10, sylH - 8)
+      : 1;
 
   if (stacked) {
     return (
       <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} onPress={() => onPress(n)}
         hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-        style={[styles.fret, { height: strH, alignSelf: 'center', top: fretTopFor(n.s, true, sylH, strH, fontScale) - 1, backgroundColor: fretBg }, selected && styles.cellSel]}>
-        <T style={styles.fretTxt}>{fretText}{n.unsure ? '?' : ''}</T>
-        {n.vib && showVib ? <VibWave guess={isVibGuess(n)} top={-8} /> : null}
+        style={[styles.fret, { height: strH, alignSelf: 'center', top: fretTopFor(n.s, true, sylH, strH, fontScale) - 1, backgroundColor: fretBg }, tightFret && { paddingHorizontal: 1 }, playing && styles.cellPlaying, selected && styles.cellSel]}>
+        <T style={[styles.fretTxt, { fontSize: fretSize, lineHeight: Math.round(fretSize * 1.2), color: fretInk }, playing && styles.fretTxtPlaying]}>{fretText}{n.unsure ? '?' : ''}</T>
+        {hasVib ? <VibWave guess={isVibGuess(n)} top={-8} /> : null}
+        {n.tremolo ? <TremoloMark unsure={tremUnsure} playing={playing} scale={cellScale} top={hasVib ? -17 : -10} /> : null}
       </Pressable>
     );
   }
 
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} onPress={() => onPress(n)}
-      style={[styles.cell, cellMin, { backgroundColor: bg }, selected && styles.cellSel]}>
-      {n.vib && showVib ? <VibWave guess={isVibGuess(n)} top={tabOnly ? tabTopOff + (Math.max(1, Math.min(n.s, strings)) - 1) * strH - 9 : undefined} /> : null}
+      style={[
+        styles.cell,
+        cellMin,
+        { backgroundColor: bg },
+        joinedLeft && styles.clusterJoinLeft,
+        joinedRight && styles.clusterJoinRight,
+        playing && styles.cellPlaying,
+        selected && styles.cellSel,
+      ]}>
+      {hasVib ? <VibWave guess={isVibGuess(n)} top={tabOnly ? tabTopOff + (clampedS - 1) * strH - 9 : undefined} /> : null}
+      {n.tremolo ? <TremoloMark unsure={tremUnsure} playing={playing} scale={cellScale} top={tremTop} /> : null}
       {n.unsure ? (
-        <View style={[styles.flag, { backgroundColor: C.amberSoft }]}><T style={[styles.flagTxt, { color: C.amberInk }]}>?</T></View>
+        <View style={[styles.flag, { width: flagBox, height: flagBox, borderRadius: flagBox / 2, backgroundColor: C.amberSoft }]}><T style={[styles.flagTxt, { fontSize: flagSize, lineHeight: flagSize + 1, color: C.amberInk }]}>?</T></View>
       ) : out ? (
-        <View style={[styles.flag, { backgroundColor: C.roseSoft }]}><T style={[styles.flagTxt, { color: C.roseInk }]}>!</T></View>
+        <View style={[styles.flag, { width: flagBox, height: flagBox, borderRadius: flagBox / 2, backgroundColor: C.roseSoft }]}><T style={[styles.flagTxt, { fontSize: flagSize, lineHeight: flagSize + 1, color: C.roseInk }]}>!</T></View>
       ) : null}
       {!tabOnly ? <View style={[styles.sylBox, { height: sylH }]}>
-        <View style={styles.dots}>{o > 0 ? Array.from({ length: dots }, (_, i) => <View key={i} style={[styles.dot, { backgroundColor: ink }]} />) : null}</View>
-        <T style={[styles.syl, { color: ink }, playing && styles.sylPlaying]}>{sylOf(n.midi)}</T>
-        <View style={styles.dots}>{o < 0 ? Array.from({ length: dots }, (_, i) => <View key={i} style={[styles.dot, { backgroundColor: ink }]} />) : null}</View>
+        <View style={styles.dots}>{o > 0 ? Array.from({ length: dots }, (_, i) => <View key={i} style={[styles.dot, { width: dotSize, height: dotSize, borderRadius: dotSize / 2, backgroundColor: ink }]} />) : null}</View>
+        <T style={[styles.syl, { fontSize: sylSize, lineHeight: Math.round(sylSize * 1.3), color: ink }, playing && styles.sylPlaying]} numberOfLines={1}>{sylOf(n.midi)}</T>
+        <View style={styles.dots}>{o < 0 ? Array.from({ length: dots }, (_, i) => <View key={i} style={[styles.dot, { width: dotSize, height: dotSize, borderRadius: dotSize / 2, backgroundColor: ink }]} />) : null}</View>
       </View> : <View style={{ height: tabTopOff }} />}
       <View style={[styles.strings, { height: strH * strings }]}>
-        <View style={[styles.fret, { height: strH, top: (Math.max(1, Math.min(n.s, strings)) - 1) * strH, backgroundColor: fretBg }]}>
-          <T style={styles.fretTxt}>{fretText}</T>
+        <View style={[styles.fret, { height: strH, top: (clampedS - 1) * strH, backgroundColor: fretBg }, tightFret && { paddingHorizontal: 1 }]}>
+          <T style={[styles.fretTxt, { fontSize: fretSize, lineHeight: Math.round(fretSize * 1.2), color: fretInk }, playing && styles.fretTxtPlaying]} numberOfLines={1}>{fretText}</T>
         </View>
       </View>
+      {inCluster && (joinedLeft || joinedRight) ? (
+        <View pointerEvents="none" style={[styles.clusterBar, { left: joinedLeft ? 0 : 4, right: joinedRight ? 0 : 4 }]} aria-hidden />
+      ) : null}
     </Pressable>
   );
 });
 
-const styles = StyleSheet.create({
-  sheet: {
-    flexDirection: 'row', flexWrap: 'wrap', rowGap: S.md, paddingVertical: S.md, paddingHorizontal: S.sm,
-    backgroundColor: C.surface, borderRadius: R.lg, borderWidth: 1, borderColor: C.line,
-  },
-  bar: { paddingHorizontal: 2, borderLeftWidth: 2, borderLeftColor: C.lineStrong },
-  barHead: { flexDirection: 'row', alignItems: 'center', minHeight: 26, gap: S.xs, paddingHorizontal: S.xs },
-  barNo: { fontSize: 12, color: C.muted },
-  scrollHint: { fontSize: 12, color: C.muted },
-  barLoop: { marginLeft: 'auto', minWidth: 32, height: 26, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
-  barLoopCompact: { minWidth: TOUCH, minHeight: TOUCH },
-  beats: { flexDirection: 'row', borderRadius: R.sm },
-  lines: { position: 'absolute', left: 0, right: 0, top: SYL_H },
-  line: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: C.lineStrong },
-  beat: { flex: 1, flexDirection: 'row', minWidth: 0 },
-  cell: { flex: 1, minWidth: 0, borderRadius: R.sm, alignItems: 'center', paddingBottom: 6 },
-  cellSel: { borderWidth: 2, borderColor: C.primary },
-  sylBox: { height: SYL_H, alignItems: 'center', justifyContent: 'center' },
-  syl: { fontFamily: F.semibold, fontSize: 22, lineHeight: 30 },
-  sylPlaying: { transform: [{ scale: 1.12 }] },
-  dots: { height: 6, flexDirection: 'row', gap: 2, alignItems: 'center' },
-  dot: { width: 5, height: 5, borderRadius: 3 },
-  addDot: { width: 28, height: 28, borderRadius: R.pill, borderWidth: 1.5, borderStyle: 'dashed', borderColor: C.lineStrong, alignItems: 'center', justifyContent: 'center' },
-  strings: { alignSelf: 'stretch', alignItems: 'center' },
-  fret: { position: 'absolute', height: STR_H, paddingHorizontal: 3, borderRadius: 5, justifyContent: 'center' },
-  fretTxt: { fontFamily: F.num, fontSize: 13, lineHeight: 16, color: C.ink },
-  vib: { position: 'absolute', top: 1, alignSelf: 'center', zIndex: 1 },
-  flag: { position: 'absolute', top: 2, right: 0, zIndex: 1, width: 18, height: 18, borderRadius: 5, alignItems: 'center', justifyContent: 'center' },
-  flagTxt: { fontFamily: F.numBold, fontSize: 12, lineHeight: 15 },
-});
+function makeStyles(C: Colors) {
+  return {
+    sheet: {
+      flexDirection: 'row' as const, flexWrap: 'wrap' as const, rowGap: S.md, paddingVertical: S.md, paddingHorizontal: S.sm,
+      backgroundColor: C.surface, borderRadius: R.lg, borderWidth: 1, borderColor: C.line,
+    },
+    bar: { paddingHorizontal: 2, borderLeftWidth: 2, borderLeftColor: C.lineStrong },
+    barHead: { flexDirection: 'row' as const, alignItems: 'center' as const, minHeight: 26, gap: S.xs, paddingHorizontal: S.xs },
+    barNo: { fontSize: 12, color: C.muted },
+    scrollHint: { fontSize: 12, color: C.muted },
+    barLoop: { marginLeft: 'auto' as const, minWidth: 32, height: 26, borderRadius: 8, alignItems: 'center' as const, justifyContent: 'center' as const },
+    barLoopCompact: { minWidth: TOUCH, minHeight: TOUCH },
+    beats: { flexDirection: 'row' as const, borderRadius: R.sm },
+    lines: { position: 'absolute' as const, left: 0, right: 0, top: SYL_H },
+    line: { position: 'absolute' as const, left: 0, right: 0, height: 1, backgroundColor: C.lineStrong },
+    beat: { flex: 1, flexDirection: 'row' as const, minWidth: 0 },
+    cell: { flex: 1, minWidth: 0, borderRadius: R.sm, alignItems: 'center' as const, paddingBottom: 6 },
+    cellPlaying: { borderWidth: 2, borderColor: C.playBorder },
+    cellSel: { borderWidth: 2, borderColor: C.primary },
+    clusterJoinLeft: { borderTopLeftRadius: 0, borderBottomLeftRadius: 0 },
+    clusterJoinRight: { borderTopRightRadius: 0, borderBottomRightRadius: 0 },
+    clusterBar: { position: 'absolute' as const, bottom: 1, height: 2, borderRadius: 1, backgroundColor: C.lineStrong, opacity: 0.7 },
+    sylBox: { height: SYL_H, alignItems: 'center' as const, justifyContent: 'center' as const },
+    syl: { fontFamily: F.semibold, fontSize: 22, lineHeight: 30 },
+    sylPlaying: { fontFamily: F.bold, transform: [{ scale: 1.12 }] },
+    dots: { height: 6, flexDirection: 'row' as const, gap: 2, alignItems: 'center' as const },
+    dot: { width: 5, height: 5, borderRadius: 3 },
+    addDot: { width: 28, height: 28, borderRadius: R.pill, borderWidth: 1.5, borderStyle: 'dashed' as const, borderColor: C.lineStrong, alignItems: 'center' as const, justifyContent: 'center' as const },
+    strings: { alignSelf: 'stretch' as const, alignItems: 'center' as const },
+    fret: { position: 'absolute' as const, height: STR_H, paddingHorizontal: 3, borderRadius: 5, justifyContent: 'center' as const },
+    fretTxt: { fontFamily: F.num, fontSize: 13, lineHeight: 16, color: C.ink },
+    fretTxtPlaying: { fontFamily: F.numBold },
+    vib: { position: 'absolute' as const, top: 1, alignSelf: 'center' as const, zIndex: 1 },
+    tremolo: { position: 'absolute' as const, top: 1, alignSelf: 'center' as const, zIndex: 1 },
+    flag: { position: 'absolute' as const, top: 2, right: 0, zIndex: 1, width: 18, height: 18, borderRadius: 5, alignItems: 'center' as const, justifyContent: 'center' as const },
+    flagTxt: { fontFamily: F.numBold, fontSize: 12, lineHeight: 15 },
+  };
+}

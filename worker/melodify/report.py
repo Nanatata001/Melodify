@@ -47,19 +47,54 @@ def _t(x: float | None) -> str:
     return "" if x is None else f"{x:.2f}"
 
 
+def _hp_sure_cell(c: Counts) -> str:
+    if c.hp_sure_precision is None and c.hp_sure_recall is None and c.hp_sure_fp_rate is None:
+        return "–"
+    return f"{_pct(c.hp_sure_precision)} / {_pct(c.hp_sure_recall)} / {_pct(c.hp_sure_fp_rate)}"
+
+
+def _chain_cell(c: Counts) -> str:
+    if c.chain_exact_f1 is None and c.chain_len3_4_recall is None:
+        return "–"
+    if c.chain_len3_4_recall is None:
+        return _pct(c.chain_exact_f1)
+    return f"{_pct(c.chain_exact_f1)} (3–4: {_pct(c.chain_len3_4_recall)})"
+
+
+def _tremolo_cell(c: Counts) -> str:
+    if c.tremolo_f1 is None and c.tremolo_false_collapse_rate is None:
+        return "–"
+    if c.tremolo_false_collapse_rate is None:
+        return _pct(c.tremolo_f1)
+    return f"{_pct(c.tremolo_f1)} (FC {_pct(c.tremolo_false_collapse_rate)})"
+
+
+def _density_cell(c: Counts) -> str:
+    if c.max_beat_slots <= 0:
+        return "–"
+    return f"{c.max_weighted_slots_per_bar:.1f} ({c.max_beat_slots})"
+
+
+def _fmt_tag(tag: str | None, tremolo: bool) -> str:
+    parts = [p for p in (tag, "tr" if tremolo else None) if p]
+    return "+".join(parts)
+
+
 def summary_row(label: str, c: Counts, n_clips: int) -> str:
     verdict = '<span class="pass">ผ่าน</span>' if c.passes_gate() else '<span class="fail">ไม่ผ่าน</span>'
     return (
         f"<tr><td>{html.escape(label)}</td><td>{n_clips}</td><td>{c.n_truth}</td><td>{c.n_pred}</td>"
         f"<td>{_pct(c.precision)}</td><td>{_pct(c.recall)}</td><td><b>{_pct(c.f1)}</b></td>"
         f"<td>{_pct(c.ner)}</td><td>{_pct(c.octave_rate)}</td><td>{c.drone_extra}</td>"
-        f"<td>{_pct(c.tag_accuracy)}</td><td>{verdict}</td></tr>"
+        f"<td>{_pct(c.tag_accuracy)}</td><td>{_hp_sure_cell(c)}</td><td>{_chain_cell(c)}</td>"
+        f"<td>{_tremolo_cell(c)}</td><td>{_density_cell(c)}</td><td>{verdict}</td></tr>"
     )
 
 
 SUMMARY_HEAD = (
     "<tr><th>ชุด</th><th>คลิป</th><th>โน้ตเฉลย</th><th>โน้ตที่ถอด</th><th>Precision</th>"
-    "<th>Recall</th><th>F1</th><th>NER</th><th>ผิดอ็อกเทฟ</th><th>โดรนหลุด</th><th>แท็กถูก</th><th>เกณฑ์</th></tr>"
+    "<th>Recall</th><th>F1</th><th>NER</th><th>ผิดอ็อกเทฟ</th><th>โดรนหลุด</th><th>แท็กถูก</th>"
+    "<th>H/P ชัวร์ (P/R/FPR)</th><th>โซ่ H/P</th><th>กรอปิ๊ก</th><th>ความหนาแน่นห้อง</th><th>เกณฑ์</th></tr>"
 )
 
 
@@ -111,10 +146,12 @@ def write_report(
         for r in s.rows:
             t = r.pred_s if r.pred_s is not None else r.truth_s
             data = f" data-t='{t:.3f}' data-audio='{aid}'" if t is not None and audio is not None else ""
-            tags = f"{r.tag_truth or ''} / {r.tag_pred or ''}" if (r.tag_truth or r.tag_pred) else ""
+            t_tag = _fmt_tag(r.tag_truth, r.tremolo_truth)
+            p_tag = _fmt_tag(r.tag_pred, r.tremolo_pred)
+            tags = f"{t_tag} / {p_tag}" if (t_tag or p_tag) else ""
             parts.append(
                 f"<tr class='{r.kind}'{data}><td>{KIND_TH[r.kind]}</td><td class='note'>{html.escape(r.truth)}</td>"
-                f"<td>{_t(r.truth_s)}</td><td class='note'>{html.escape(r.pred)}</td><td>{_t(r.pred_s)}</td><td>{tags}</td></tr>"
+                f"<td>{_t(r.truth_s)}</td><td class='note'>{html.escape(r.pred)}</td><td>{_t(r.pred_s)}</td><td>{html.escape(tags)}</td></tr>"
             )
         parts.append("</table></div></details>")
 

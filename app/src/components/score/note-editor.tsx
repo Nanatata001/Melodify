@@ -3,17 +3,18 @@
  * The score screen renders <NoteEditor .../> and relies only on these props; keep them stable.
  */
 import { type ReactNode } from 'react';
-import { TextInput, View } from 'react-native';
+import { Pressable, ScrollView, TextInput, View } from 'react-native';
 
 import { Button, IconButton } from '@/components/ui/button';
 import { Badge, Chip, Row } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import {
-  DUR_CHOICES, SYL_PCS, confirmOk, setGuitarPosition, setDuration, setOctave, setString, setSyllable, shiftSemitones, stringCount, toggleTag, toggleVib,
+  DUR_CHOICES, SYL_PCS, confirmOk, setGuitarPosition, setDuration, setOctave, setString, setSyllable, setTremoloRate, shiftSemitones, stringCount, toggleTag, toggleTremolo, toggleVib,
   type Edit,
 } from '@/lib/note-edit';
-import { TAG_TH, maxFret, fretOf, playable, noteName, oct, outOfScale, pc, SOLF, validString, type Instrument, type Note } from '@/lib/music';
-import { C, S, TOUCH } from '@/theme/tokens';
+import { TAG_TH, maxFret, fretOf, playable, noteName, oct, outOfScale, pc, SOLF, sylOf, validString, type Instrument, type Note } from '@/lib/music';
+import { R, S, TOUCH } from '@/theme/tokens';
+import { useTheme, useThemedStyles, type Colors } from '@/theme/use-theme';
 
 export type ReviewStatus = {
   current: number;
@@ -41,7 +42,17 @@ export type NoteEditorProps = {
   compact?: boolean;
   /** guided review progress for flagged notes */
   reviewStatus?: ReviewStatus;
+  /** notes sharing this note's legatoGroupId (2–4 note cluster), sorted in time */
+  chainNotes?: Note[];
+  /** select another note directly (e.g. from a tight legato cluster stepper) */
+  onSelectNote?: (id: number) => void;
 };
+
+const TREMOLO_RATES: readonly { rate: number; label: string }[] = [
+  { rate: 8, label: 'ช้า (8/วิ)' },
+  { rate: 12, label: 'กลาง (12/วิ)' },
+  { rate: 16, label: 'เร็ว (16/วิ)' },
+];
 
 function Group({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -54,6 +65,7 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
 
 function reason(n: Note): string | null {
   if (n.unsure) return 'ไม่มั่นใจโน้ต';
+  if (n.tremolo && n.tremoloUnsure) return 'AI เดาว่ากรอปิ๊ก';
   if (n.tagUnsure || (n.vib && n.vibUnsure)) return 'ไม่มั่นใจเทคนิค';
   if (!playable(n.midi)) return 'สูงหรือต่ำเกินเครื่องนี้';
   if (!validString(n.midi, n.s)) return 'สายนี้เล่นโน้ตนี้ไม่ได้';
@@ -73,19 +85,63 @@ export function NoteEditor({
   onPreview,
   compact = false,
   reviewStatus,
+  chainNotes,
+  onSelectNote,
 }: NoteEditorProps) {
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const strings = stringCount(instrument);
   const why = reason(note);
   const octave = oct(note.midi);
   const guitar = instrument === 'guitar';
   const currentFret = fretOf(note.midi, note.s);
-  const needsConfirm = note.unsure || note.tagUnsure || (note.vib && note.vibUnsure) || outOfScale(note);
+  const needsConfirm =
+    note.unsure ||
+    note.tagUnsure ||
+    Boolean(note.vib && note.vibUnsure) ||
+    Boolean(note.tremolo && note.tremoloUnsure) ||
+    outOfScale(note);
+  const badgeTone =
+    outOfScale(note) && !note.unsure && !note.tagUnsure && !(note.tremolo && note.tremoloUnsure) ? 'err' : 'warn';
+  const activeTremRate = (note.tremoloRateHz ?? 12) <= 10 ? 8 : (note.tremoloRateHz ?? 12) >= 14 ? 16 : 12;
 
   const commit = (e: Edit | null, preview = false) => {
     if (!e) return;
     onChange(e.note, e.label);
     if (preview) onPreview(e.note.midi);
   };
+
+  const chainStrip = chainNotes && chainNotes.length > 1 && onSelectNote ? (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.chainRow}
+      accessibilityLabel="กลุ่มโน้ตเชื่อมต่อ">
+      {chainNotes.map((cn, idx) => {
+        const active = cn.id === note.id;
+        const tagPrefix = cn.tag ? `${cn.tag.toUpperCase()} ` : '';
+        const pitchText = guitar
+          ? validString(cn.midi, cn.s) ? String(fretOf(cn.midi, cn.s)) : '–'
+          : sylOf(cn.midi);
+        const label = `${idx + 1}: ${tagPrefix}${pitchText}`;
+        return (
+          <Pressable
+            key={cn.id}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+            accessibilityLabel={`เลือกโน้ตที่ ${idx + 1} ในกลุ่ม ${tagPrefix}${pitchText}`}
+            onPress={() => onSelectNote(cn.id)}
+            style={({ pressed }) => [
+              styles.chainBtn,
+              active && styles.chainBtnOn,
+              pressed && { opacity: 0.8 },
+            ]}>
+            <T v="smallBold" color={active ? C.primaryInk : C.ink}>{label}</T>
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  ) : null;
 
   const confirmButton = needsConfirm ? (
     reviewStatus?.onConfirmNext ? (
@@ -105,11 +161,13 @@ export function NoteEditor({
             <T v="h2" accessibilityLiveRegion="polite">
               {guitar ? `สาย ${note.s} ช่อง ${validString(note.midi, note.s) ? currentFret : 'เล่นไม่ได้'}` : noteName(note)}
             </T>
-            {why ? <Badge label={why} tone={outOfScale(note) && !note.unsure && !note.tagUnsure ? 'err' : 'warn'} /> : null}
+            {why ? <Badge label={why} tone={badgeTone} /> : null}
             {reviewStatus ? <T v="label" muted>{`${reviewStatus.current}/${reviewStatus.total}`}</T> : null}
           </Row>
           <IconButton icon="x" label="ปิดแผงแก้โน้ต" onPress={onClose} />
         </Row>
+
+        {chainStrip}
 
         <Row gap={S.xs} wrap>
           {confirmButton}
@@ -130,6 +188,7 @@ export function NoteEditor({
           <IconButton icon="headphones" label="ฟังโน้ตนี้" kind="soft" onPress={() => onPreview(note.midi)} />
           <IconButton icon="left" label="เลื่อนโน้ตไปก่อนครึ่งจังหวะ" kind="soft" onPress={() => onNudge(-0.5)} />
           <IconButton icon="right" label="เลื่อนโน้ตไปหลังครึ่งจังหวะ" kind="soft" onPress={() => onNudge(0.5)} />
+          <Chip label="/// กรอปิ๊ก" selected={!!note.tremolo} onPress={() => commit(toggleTremolo(note))} />
           <IconButton icon="trash" label="ลบ" kind="danger" onPress={onDelete} />
         </Row>
       </View>
@@ -145,12 +204,14 @@ export function NoteEditor({
             {!guitar ? <T v="small" muted>{validString(note.midi, note.s) ? `สาย ${note.s} ช่อง ${fretOf(note.midi, note.s)}` : `สาย ${note.s} · เล่นไม่ได้`}</T> : null}
           </Row>
           <Row gap={S.xs} wrap>
-            {why ? <Badge label={why} tone={outOfScale(note) && !note.unsure && !note.tagUnsure ? 'err' : 'warn'} /> : null}
+            {why ? <Badge label={why} tone={badgeTone} /> : null}
             {reviewStatus ? <T v="label" muted>{`จุดที่ตรวจ ${reviewStatus.current}/${reviewStatus.total}`}</T> : null}
           </Row>
         </View>
         <IconButton icon="x" label="ปิดแผงแก้โน้ต" onPress={onClose} />
       </Row>
+
+      {chainStrip ? <Group label={`กลุ่มเชื่อมต่อ (${chainNotes?.length ?? 0} โน้ต)`}>{chainStrip}</Group> : null}
 
       {confirmButton}
 
@@ -214,8 +275,21 @@ export function NoteEditor({
                 onChange({ ...note, guitarTechnique: next }, next === 'slide' ? 'ใส่สไลด์' : next === 'bend' ? 'ใส่ดันสาย' : 'เอาเครื่องหมายออก');
               }} />
           )) : null}
+          <Chip label="/// กรอปิ๊ก" selected={!!note.tremolo} onPress={() => commit(toggleTremolo(note))} />
           <Chip label="~ สั่นสาย" selected={!!note.vib} onPress={() => commit(toggleVib(note))} />
         </Row>
+        {note.tremolo ? (
+          <Row gap={S.sm} wrap>
+            {TREMOLO_RATES.map((r) => (
+              <Chip
+                key={r.rate}
+                label={r.label}
+                selected={activeTremRate === r.rate}
+                onPress={() => commit(setTremoloRate(note, r.rate))}
+              />
+            ))}
+          </Row>
+        ) : null}
       </Group>
 
       <Group label="จังหวะ">
@@ -240,3 +314,27 @@ export function NoteEditor({
     </View>
   );
 }
+
+const makeStyles = (C: Colors) => ({
+  chainRow: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: S.xs,
+    paddingVertical: 2,
+  },
+  chainBtn: {
+    minWidth: TOUCH,
+    minHeight: TOUCH,
+    paddingHorizontal: S.sm,
+    borderRadius: R.sm,
+    borderWidth: 1.5,
+    borderColor: C.line,
+    backgroundColor: C.surface2,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  chainBtnOn: {
+    borderColor: C.primary,
+    backgroundColor: C.primarySoft,
+  },
+});

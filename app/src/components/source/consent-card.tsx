@@ -1,14 +1,17 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { Icon } from '@/components/ui/icon';
 import { Badge, Card } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { sendsWholeFile } from '@/lib/transcribe';
 import { updateDraft, useStore } from '@/state/store';
-import { C, S, TOUCH } from '@/theme/tokens';
+import { S, TOUCH, type Colors } from '@/theme/tokens';
+import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
 function Check({ checked, onToggle, children }: { checked: boolean; onToggle: () => void; children: React.ReactNode }) {
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   return (
     <Pressable accessibilityRole="checkbox" accessibilityState={{ checked }} onPress={onToggle} style={styles.check}>
       <View style={[styles.box, checked && { backgroundColor: C.primary, borderColor: C.primary }]}>
@@ -21,6 +24,7 @@ function Check({ checked, onToggle, children }: { checked: boolean; onToggle: ()
 
 /** Consent (required) and keep-audio (optional, off by default). */
 export function ConsentCard() {
+  const { C } = useTheme();
   const consent = useStore((s) => s.draft.consent);
   const storeAudio = useStore((s) => s.draft.storeAudio);
   const [who, setWho] = useState(false);
@@ -58,10 +62,10 @@ export function ConsentCard() {
   );
 }
 
-const styles = StyleSheet.create({
-  check: { flexDirection: 'row', gap: S.md, alignItems: 'flex-start', minHeight: TOUCH },
+const makeStyles = (C: Colors) => ({
+  check: { flexDirection: 'row' as const, gap: S.md, alignItems: 'flex-start' as const, minHeight: TOUCH },
   box: {
     width: 26, height: 26, marginTop: 2, borderRadius: 8, borderWidth: 2, borderColor: C.lineInput,
-    backgroundColor: C.surface, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: C.surface, alignItems: 'center' as const, justifyContent: 'center' as const,
   },
 });

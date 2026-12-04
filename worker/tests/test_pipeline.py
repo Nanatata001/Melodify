@@ -137,22 +137,23 @@ def test_tag_legato_borderline_uncertain_candidate():
 
     cfg = PipelineConfig()
     onset_gram = np.zeros((60, 88), dtype=float)
-    # Borderline: cfg.model_onset_thresh (0.3) <= val < 0.3 * 1.4 (0.42)
-    onset_gram[10, 62 - MIDI_OFFSET] = 0.35
-    onset_gram[20, 59 - MIDI_OFFSET] = 0.38
-    onset_gram[30, 63 - MIDI_OFFSET] = 0.35  # 4-semitone jump: too wide for uncertain rule
+    # Near-threshold neural onset (< 0.30) lands in the unsure [0.55, 0.70) band;
+    # >= 0.30 is fail-closed vetoed so borderline plucks never become false H/P.
+    onset_gram[10, 62 - MIDI_OFFSET] = 0.27
+    onset_gram[20, 59 - MIDI_OFFSET] = 0.28
+    onset_gram[30, 63 - MIDI_OFFSET] = 0.35  # >= model_onset_thresh -> fail-closed veto
 
     notes = [
         Note(0, 10, 60, 0.8),
-        Note(10, 20, 62, 0.8),  # +2 -> uncertain h
-        Note(20, 30, 59, 0.8),  # -3 -> uncertain p
-        Note(30, 40, 63, 0.8),  # +4 -> not tagged under uncertain rule
+        Note(10, 20, 62, 0.8),  # +2 -> uncertain h ([0.55, 0.70))
+        Note(20, 30, 59, 0.8),  # -3 -> uncertain p ([0.55, 0.70))
+        Note(30, 40, 63, 0.8),  # vetoed (onset >= 0.30)
     ]
     tag_legato(notes, np.array([]), cfg, onset_gram)
     assert notes[1].tag == "h"
-    assert notes[1].legato_conf is not None and notes[1].legato_conf < 0.5
+    assert notes[1].legato_conf is not None and cfg.legato_min_conf <= notes[1].legato_conf < cfg.legato_sure_conf
     assert notes[2].tag == "p"
-    assert notes[2].legato_conf is not None and notes[2].legato_conf < 0.5
+    assert notes[2].legato_conf is not None and cfg.legato_min_conf <= notes[2].legato_conf < cfg.legato_sure_conf
     assert notes[3].tag is None
     assert notes[3].legato_conf is None
 

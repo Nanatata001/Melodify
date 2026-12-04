@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { useState } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { Platform, View } from 'react-native';
 
 import { GoogleButton } from '@/components/account/google-button';
 import { ProfileAvatar } from '@/components/account/profile-avatar';
@@ -11,7 +11,8 @@ import { T } from '@/components/ui/text';
 import { TopBar } from '@/components/ui/top-bar';
 import { isLocalServerUrl } from '@/lib/api';
 import { signIn, signOut, useStore } from '@/state/store';
-import { C, R, S } from '@/theme/tokens';
+import { R, S } from '@/theme/tokens';
+import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
 function resolveReturnTarget(from?: string, projectId?: string): Href | null {
   if (!from) return null;
@@ -25,6 +26,14 @@ function resolveReturnTarget(from?: string, projectId?: string): Href | null {
 }
 
 export default function SignIn() {
+  const { C } = useTheme();
+  const styles = useThemedStyles((colors) => ({
+    root: { flex: 1, backgroundColor: colors.bg },
+    page: { paddingTop: S.xl, gap: S.lg },
+    login: { padding: S.xl, gap: S.xl, borderRadius: R.lg },
+    title: { fontSize: 27, lineHeight: 38 },
+    appIcon: { width: 38, height: 38, borderRadius: R.sm, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center', marginBottom: S.xs },
+  }));
   const { from, projectId } = useLocalSearchParams<{ from?: string; projectId?: string }>();
   const user = useStore((s) => s.user);
   const serverBase = useStore((s) => s.serverBase);
@@ -61,8 +70,8 @@ export default function SignIn() {
 
   return (
     <View style={styles.root}>
-      <TopBar safeTop title={user ? 'จัดการบัญชี' : 'เข้าสู่ระบบ'} maxWidth={540} onBack={goBack} />
-      <Screen edges={[]} maxWidth={540} contentStyle={styles.page}>
+      <TopBar safeTop title={user ? 'จัดการบัญชี' : 'เข้าสู่ระบบ'} maxWidth={440} onBack={goBack} />
+      <Screen edges={[]} maxWidth={440} contentStyle={styles.page}>
         {authError ? <Notice tone="err">ออกจากระบบไม่สำเร็จ กรุณาลองอีกครั้ง</Notice> : null}
         {user ? (
           <Card>
@@ -98,11 +107,3 @@ export default function SignIn() {
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: C.bg },
-  page: { paddingTop: S.xl, gap: S.lg },
-  login: { padding: S.xl, gap: S.xl, borderRadius: R.lg },
-  title: { fontSize: 27, lineHeight: 38 },
-  appIcon: { width: 38, height: 38, borderRadius: R.sm, backgroundColor: C.primarySoft, alignItems: 'center', justifyContent: 'center', marginBottom: S.xs },
-});

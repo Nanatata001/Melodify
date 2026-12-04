@@ -13,7 +13,8 @@ import { T } from '@/components/ui/text';
 import { useLayout } from '@/hooks/use-layout';
 import { addProject, useStore } from '@/state/store';
 import { listColumns } from '@/theme/layout';
-import { C, F, R, S, TOUCH } from '@/theme/tokens';
+import { F, R, S, TOUCH } from '@/theme/tokens';
+import { useTheme } from '@/theme/use-theme';
 
 type FilterKey = 'all' | 'phin' | 'guitar' | 'shared';
 type SortKey = 'recent' | 'name';
@@ -31,6 +32,7 @@ const SORTS: { key: SortKey; label: string }[] = [
 ];
 
 export default function Projects() {
+  const { C } = useTheme();
   const { isCompact, contentWidth } = useLayout({ hasNav: true });
   const cols = listColumns(contentWidth);
   const projects = useStore((s) => s.projects);
@@ -87,7 +89,7 @@ export default function Projects() {
           placeholderTextColor={C.muted}
           accessibilityLabel="ค้นหาโปรเจกต์ของฉัน"
           returnKeyType="search"
-          style={{ flex: 1, minHeight: TOUCH, fontFamily: F.regular, fontSize: 16, color: C.ink }}
+          style={{ flex: 1, minHeight: TOUCH, fontFamily: F.regular, fontSize: 16, color: C.ink, backgroundColor: C.surface }}
         />
         {q.length > 0 ? (
           <IconButton icon="x" label="ล้างคำค้นหา" size={TOUCH} onPress={() => setQ('')} />

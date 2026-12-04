@@ -2,13 +2,14 @@ import { useEvent, useEventListener } from 'expo';
 import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { useVideoPlayer, type VideoPlayer } from 'expo-video';
 import { useEffect, useMemo, useState } from 'react';
-import { PanResponder, Platform, Pressable, StyleSheet, TextInput, View, type LayoutChangeEvent } from 'react-native';
+import { PanResponder, Platform, Pressable, TextInput, View, type LayoutChangeEvent } from 'react-native';
 
 import { Button } from '@/components/ui/button';
 import { Row } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { fmtTime } from '@/lib/music';
-import { C, F, R, S, TOUCH } from '@/theme/tokens';
+import { F, R, S, TOUCH, type Colors } from '@/theme/tokens';
+import { useTheme, useThemedStyles } from '@/theme/use-theme';
 import { clampSel, defaultSel, MAX_SEL, MIN_SEL, readVideoAspect } from './source-utils';
 import { VideoPreview } from './video-preview';
 
@@ -146,6 +147,8 @@ class LiveBag {
 export function RangePicker({ uri, duration, sel, onChange, video = false }: {
   uri: string; duration: number; sel: Sel; onChange: (s: Sel) => void; video?: boolean;
 }) {
+  const { C } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const [w, setW] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [peaks, setPeaks] = useState<number[] | null>(null);
@@ -405,6 +408,7 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
             onBlur={() => { if (editing === 'start') commitTime('start'); }}
             keyboardType="numbers-and-punctuation"
             returnKeyType="done"
+            placeholderTextColor={C.muted}
             accessibilityLabel="เวลาเริ่ม (mm:ss)"
             style={styles.timeInput}
           />
@@ -433,6 +437,7 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
             onBlur={() => { if (editing === 'end') commitTime('end'); }}
             keyboardType="numbers-and-punctuation"
             returnKeyType="done"
+            placeholderTextColor={C.muted}
             accessibilityLabel="เวลาจบ (mm:ss)"
             style={styles.timeInput}
           />
@@ -456,26 +461,27 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
   );
 }
 
-const styles = StyleSheet.create({
-  wave: { height: H, justifyContent: 'center' },
-  bars: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 2 },
+const makeStyles = (C: Colors, isDark: boolean) => ({
+  wave: { height: H, justifyContent: 'center' as const },
+  bars: { position: 'absolute' as const, left: 0, right: 0, top: 0, bottom: 0, flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, paddingHorizontal: 2 },
   bar: { width: 3, borderRadius: 2 },
-  ruler: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderColor: C.lineStrong },
+  ruler: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, borderBottomWidth: 1, borderColor: C.lineStrong },
   tick: { width: 1, height: 12, backgroundColor: C.lineStrong },
   win: {
-    position: 'absolute', top: 0, bottom: 0, backgroundColor: 'rgba(91,76,240,0.14)',
+    position: 'absolute' as const, top: 0, bottom: 0,
+    backgroundColor: isDark ? 'rgba(116,103,255,0.22)' : 'rgba(91,76,240,0.14)',
     borderTopWidth: 2, borderBottomWidth: 2, borderColor: C.primary,
   },
-  head: { position: 'absolute', top: 6, bottom: 6, width: 2, borderRadius: 1, backgroundColor: C.primaryInk },
-  handle: { position: 'absolute', top: 0, bottom: 0, width: PAD * 2, alignItems: 'center', justifyContent: 'center' },
+  head: { position: 'absolute' as const, top: 6, bottom: 6, width: 2, borderRadius: 1, backgroundColor: C.primaryInk },
+  handle: { position: 'absolute' as const, top: 0, bottom: 0, width: PAD * 2, alignItems: 'center' as const, justifyContent: 'center' as const },
   grip: { width: 8, height: 52, borderRadius: R.pill, backgroundColor: C.primary, borderWidth: 2, borderColor: C.surface },
   stepBtn: {
     minHeight: TOUCH, minWidth: TOUCH, paddingHorizontal: S.sm, borderRadius: R.sm,
-    borderWidth: 1, borderColor: C.line, backgroundColor: C.surface, alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderColor: C.line, backgroundColor: C.surface, alignItems: 'center' as const, justifyContent: 'center' as const,
   },
   timeInput: {
     minHeight: TOUCH, minWidth: 68, paddingHorizontal: S.sm, borderRadius: R.sm,
     borderWidth: 1, borderColor: C.lineInput, backgroundColor: C.surface,
-    color: C.ink, fontFamily: F.num, fontSize: 14, textAlign: 'center',
+    color: C.ink, fontFamily: F.num, fontSize: 14, textAlign: 'center' as const,
   },
 });
