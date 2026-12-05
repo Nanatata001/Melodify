@@ -13,332 +13,1039 @@
     <link rel="apple-touch-icon" href="/icons/icon-180.png" />
     <meta name="theme-color" content="#1d2228" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@300;400;600;700&family=Prompt:wght@500;600;700&display=swap" rel="stylesheet" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/src/styles/v13-glass.css" />
   </head>
   <body>
-    <!-- Minimal line icons (24px grid, stroke = currentColor). Used as <svg class="i"><use href="#i-…"/></svg>. -->
-    <svg xmlns="http://www.w3.org/2000/svg" style="display: none">
-      <defs>
-        <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" /></symbol>
-        <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></symbol>
-        <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" /></symbol>
-        <symbol id="i-pen" viewBox="0 0 24 24"><path d="M15 4.5l4.5 4.5L9 19.5H4.5V15z" /></symbol>
-        <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16" /></symbol>
-        <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1" /><circle cx="15" cy="6" r="2" /><circle cx="9" cy="12" r="2" /><circle cx="17" cy="18" r="2" /></symbol>
-        <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" /></symbol>
-        <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3" /></symbol>
-        <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2" /><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M7.5 14h9" /></symbol>
-        <symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.5l5 5 10-11" /></symbol>
-        <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" /></symbol>
-        <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2M12 19.5v2M4.6 4.6L6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4" /></symbol>
-        <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 13.5A8.5 8.5 0 1 1 10.5 3.5a6.5 6.5 0 0 0 10 10z" /></symbol>
-        <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
-        <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
-        <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></symbol>
-        <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></symbol>
-        <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6" /></symbol>
-        <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" /></symbol>
-        <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6" /></symbol>
-        <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></symbol>
-        <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></symbol>
-        <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" /></symbol>
-        <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 7.5v5.5M12 16.5h.01" /></symbol>
-        <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z" /><path d="M14 3v5h5" /></symbol>
-        <symbol id="i-install" viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="2.5" /><path d="M12 7v7M9 11l3 3 3-3" /></symbol>
-      </defs>
-    </svg>
-
-    <div class="glow" aria-hidden="true"></div>
-
-    <header class="appbar">
-      <a class="brand" href="/" aria-label="Melodify หน้าแรก"><span class="mark" aria-hidden="true">M</span><span>Melodify</span></a>
-      <span class="spacer"></span>
-      <a id="feedbackLink" class="ghost small feedback-link" target="_blank" rel="noopener noreferrer" hidden>แบบประเมิน</a>
-      <div class="auth-panel" aria-label="บัญชีผู้ใช้">
-        <div id="googleSignIn"></div>
-        <span id="authHint" class="muted small">เข้าสู่ระบบ Google ก่อนใช้</span>
-        <span id="authUser" class="muted small" hidden></span>
-        <button id="signOut" class="ghost small" type="button" hidden>ออกจากระบบ</button>
-      </div>
-      <button id="historyBtn" class="ghost iconbtn" type="button"><svg class="i"><use href="#i-list" /></svg><span class="label">งานของฉัน</span></button>
-      <button id="installBtn" class="ghost iconbtn" type="button" hidden><svg class="i"><use href="#i-install" /></svg><span class="label">ติดตั้งแอป</span></button>
-      <button id="themeBtn" class="ghost theme iconbtn" type="button">
-        <span class="to-dark"><svg class="i"><use href="#i-moon" /></svg><span class="sr-only">โหมดมืด</span></span>
-        <span class="to-light"><svg class="i"><use href="#i-sun" /></svg><span class="sr-only">โหมดสว่าง</span></span>
+  <!-- =====================================================================
+       APPLE GLASS SINGLE-ROW TOPBAR
+       ===================================================================== -->
+  <header class="topbar" role="banner">
+    <div class="topbar-left">
+      <button type="button" id="brandHomeBtn" class="brand-btn" aria-label="Melody Studio Home">
+        <span class="brand-logo-wrap">
+          <img
+            src="/icons/melody-logo.svg"
+            alt="Melody Studio Logo"
+            width="34"
+            height="34"
+            onerror="this.style.display='none';this.nextElementSibling.style.display='block';"
+          />
+          <svg style="display:none" viewBox="0 0 120 120" width="34" height="34" fill="none" aria-hidden="true">
+            <rect x="4" y="4" width="112" height="112" rx="26" fill="#14171E" stroke="#2C3240" stroke-width="2.5"/>
+            <path d="M60 49 C56 42 56 34 61 28 C64 24 68 20 71 16 C70 23 68 28 65 32 C68 31 71 33 70 37 C68 41 64 43 62 49 Z" fill="#CFA355" opacity="0.9"/>
+            <path d="M31 89 V33 L60 63 L85 37 V84" stroke="#E5C07B" stroke-width="7.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <ellipse cx="77" cy="88" rx="11.5" ry="8.5" transform="rotate(-18 77 88)" fill="#E5C07B"/>
+          </svg>
+        </span>
+        <span class="brand-meta">
+          <span class="brand-name">Melody</span>
+          <span class="brand-sub" data-i18n="brandSub">Apple Glass Studio v1.3</span>
+        </span>
       </button>
-    </header>
+    </div>
 
-    <div id="sharePage" class="share-page" hidden></div>
+    <nav class="topbar-nav" role="tablist" aria-label="Main workspace tabs">
+      <button type="button" class="nav-tab active" data-tab="home" role="tab" aria-selected="true">
+        <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
+        <span data-i18n="navHome">หน้าหลัก</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="studio" role="tab" aria-selected="false">
+        <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M4 12h2l2-6 4 12 3-8 2 2h3"/></svg>
+        <span data-i18n="navStudio">Studio</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="score" role="tab" aria-selected="false">
+        <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        <span data-i18n="navScore">โน้ต &amp; หน้ากระดาษ</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="publish" role="tab" aria-selected="false">
+        <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+        <span data-i18n="navPublish">ส่งออก</span>
+      </button>
+    </nav>
 
-    <main>
-      <section class="hero" aria-labelledby="heroTitle">
-        <div class="shapes" aria-hidden="true">
-          <span class="s sh-arc a1"></span><span class="s sh-arc a2"></span><span class="s sh-sq q1"></span><span class="s sh-sq q2"></span>
-          <span class="s sh-bar b1"></span><span class="s sh-bar b2"></span><span class="s sh-dot d1"></span><span class="s sh-dot d2"></span><span class="s sh-dot d3"></span>
-          <span class="s sh-strings"><i></i><i></i><i></i></span>
+    <div class="topbar-right">
+      <button type="button" id="btnUploadTop" class="btn-upload-cta trigger-upload-modal" data-default-tab="link">
+        <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 20h16"/></svg>
+        <span data-i18n="btnUploadTop">อัปโหลด / ลิงก์</span>
+      </button>
+
+      <span id="saveStatusPill" class="save-pill" role="status" aria-live="polite">
+        <span data-i18n="footerSaved">บันทึกแล้ว</span>
+      </span>
+
+      <button type="button" id="btnPanicStopTop" class="icon-btn danger-tint" data-i18n-aria="btnPanicStop" data-i18n-title="btnPanicStop" aria-label="หยุดทั้งหมด" title="หยุดทั้งหมด">
+        <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+      </button>
+
+      <div class="dropdown-wrap" id="langMenuWrap">
+        <button type="button" id="langMenuBtn" class="icon-btn" aria-haspopup="menu" aria-label="Language">
+          <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/></svg>
+          <span id="langBtnShort">ไทย</span>
+        </button>
+        <div id="langDropdown" class="dropdown-menu hidden" role="menu">
+          <button type="button" class="lang-option active" data-lang="th" role="menuitemradio" aria-checked="true"><span>ไทย</span><span class="mono">TH</span></button>
+          <button type="button" class="lang-option" data-lang="en" role="menuitemradio" aria-checked="false"><span>English</span><span class="mono">EN</span></button>
+          <button type="button" class="lang-option" data-lang="zh" role="menuitemradio" aria-checked="false"><span>中文 简体</span><span class="mono">ZH</span></button>
+          <button type="button" class="lang-option" data-lang="yue" role="menuitemradio" aria-checked="false"><span>粵語</span><span class="mono">YUE</span></button>
+          <button type="button" class="lang-option" data-lang="nan" role="menuitemradio" aria-checked="false"><span>閩南語</span><span class="mono">NAN</span></button>
+          <button type="button" class="lang-option" data-lang="ja" role="menuitemradio" aria-checked="false"><span>日本語</span><span class="mono">JA</span></button>
         </div>
-        <p class="eyebrow">AI · PHIN TRANSCRIPTION</p>
-        <h1 id="heroTitle"><span>ถอดเสียงพิณ</span><span class="h1line"><i aria-hidden="true"></i>เป็นโน้ตไทย</span></h1>
-        <p class="lede">เลือกคลิปพิณหรือกีตาร์ ได้โน้ต ด ร ม พร้อมแท็บ 3 สาย แก้ได้ และส่งออกเป็น PDF ระบบส่งเฉพาะช่วงที่เลือกไปประมวลผลบนเซิร์ฟเวอร์</p>
-      </section>
+      </div>
 
-      <!-- 1 choose the sound -->
-      <section class="card step" id="loadCard" aria-labelledby="step1h">
-        <p class="eyebrow">STEP 01</p>
-        <h2 id="step1h">เลือกเสียงที่จะถอด</h2>
-        <div class="pick">
-          <label class="bigpick" id="drop">
-            <input type="file" id="file" accept="audio/*,video/*" />
-            <svg class="i big"><use href="#i-upload" /></svg>
-            <span>เลือกไฟล์เสียงหรือวิดีโอ</span>
-          </label>
-          <button id="recordBtn" class="bigpick record" type="button" aria-pressed="false" hidden><svg class="i big"><use href="#i-mic" /></svg><span class="label">อัดเสียง</span></button>
+      <button type="button" id="authTopBtn" class="icon-btn" aria-label="Account">
+        <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span data-i18n="btnLogin">เข้าสู่ระบบ</span>
+      </button>
+
+      <button type="button" id="settingsTopBtn" class="icon-btn" data-i18n-aria="btnSettings" data-i18n-title="btnSettings" aria-label="ตั้งค่า" title="ตั้งค่า">
+        <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main id="appMain" class="app-main">
+    <!-- ===================================================================
+         VIEW 1: HOME
+         =================================================================== -->
+    <section id="view-home" class="view-section active" aria-labelledby="homeHeroHeading">
+      <div class="home-hero">
+        <div class="home-hero-copy">
+          <h1 id="homeHeroHeading" data-i18n="heroTitle">Melody Studio — สตูดิโอเสียง &amp; โน้ตเพลงมินิมอล</h1>
+          <p data-i18n="heroSub">มิกซ์เสียงหลายแทร็ก เขียนโน้ต 5 เส้น โน้ตไทย และแท็บพิณ 3 สายในที่เดียว เรียบง่าย อ่านสบายตา</p>
+          <div class="hero-steps">
+            <span class="hero-step-pill"><span class="hero-step-num">1</span><span data-i18n="step1">อัปโหลดเสียง / วิดีโอ หรือวางลิงก์ YouTube</span></span>
+            <span class="hero-step-pill"><span class="hero-step-num">2</span><span data-i18n="step2">แก้ไขบนไทม์ไลน์ หรือดีดคอพิณ 3 สายแบบล็อกสเกล</span></span>
+            <span class="hero-step-pill"><span class="hero-step-num">3</span><span data-i18n="step3">พิมพ์หน้ากระดาษ A4 หรือส่งออกไฟล์ .WAV / .MID จริง</span></span>
+          </div>
+          <div class="hero-actions">
+            <button type="button" class="btn-upload-cta trigger-upload-modal" data-default-tab="link">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 20h16"/></svg>
+              <span data-i18n="btnUploadTop">อัปโหลด / ลิงก์</span>
+            </button>
+            <button type="button" id="btnTryDemoHome" class="btn">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <span data-i18n="btnTryDemo">ฟังตัวอย่างลายพิณทันที</span>
+            </button>
+          </div>
         </div>
-        <p id="fileName" class="muted filename">ใช้คลิปที่มีแต่เสียงพิณหรือกีตาร์ ไม่มีเสียงพูดทับ</p>
+        <div class="home-hero-mark" aria-hidden="true">
+          <img src="/icons/melody-logo.svg" alt="" width="92" height="92" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" />
+          <svg style="display:none" viewBox="0 0 120 120" width="92" height="92" fill="none">
+            <rect x="4" y="4" width="112" height="112" rx="26" fill="#14171E" stroke="#2C3240" stroke-width="2.5"/>
+            <path d="M31 89 V33 L60 63 L85 37 V84" stroke="#E5C07B" stroke-width="7.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <ellipse cx="77" cy="88" rx="11.5" ry="8.5" transform="rotate(-18 77 88)" fill="#E5C07B"/>
+          </svg>
+        </div>
+      </div>
 
-        <details class="more" id="manualSetup">
-          <summary>แต่งแผ่นโน้ตเองโดยไม่ใช้เสียง</summary>
-          <div class="controls">
-            <label>ความเร็ว (♩/นาที) <input id="manualBpm" type="number" min="20" max="300" value="120" /></label>
-            <label>จังหวะต่อห้อง <input id="manualBeats" type="number" min="1" max="16" value="4" /></label>
-            <label>จำนวนห้อง <input id="manualBars" type="number" min="1" max="256" value="4" /></label>
-            <label>ชื่อเพลง <input id="manualTitle" placeholder="ชื่อเพลง" /></label>
+      <div class="home-tiles">
+        <button type="button" class="home-tile highlight trigger-upload-modal" data-default-tab="video">
+          <span class="tile-ico"><svg class="ico" viewBox="0 0 24 24"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 20h16"/></svg></span>
+          <h3 data-i18n="tileUploadTitle">อัปโหลดเสียง / วิดีโอ / ลิงก์</h3>
+          <p data-i18n="tileUploadDesc">นำเข้าไฟล์ .WAV .MP3 .MP4 หรือวางลิงก์ YouTube / TikTok เพื่อแกะโน้ตหรือมิกซ์เสียง</p>
+        </button>
+        <button type="button" class="home-tile" data-jump-tab="studio">
+          <span class="tile-ico"><svg class="ico" viewBox="0 0 24 24"><path d="M4 12h2l2-6 4 12 3-8 2 2h3"/></svg></span>
+          <h3 data-i18n="tileStudioTitle">เปิด Studio ไทม์ไลน์</h3>
+          <p data-i18n="tileStudioDesc">ตัดต่อคลิป แยกแทร็ก ปรับ EQ 3 ย่านเสียงจริง พร้อม Minimap ภาพรวมทั้งเพลง</p>
+        </button>
+        <button type="button" class="home-tile" data-jump-tab="score">
+          <span class="tile-ico"><svg class="ico" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>
+          <h3 data-i18n="tileScoreTitle">โน้ต &amp; หน้ากระดาษ A4</h3>
+          <p data-i18n="tileScoreDesc">บรรทัด 5 เส้น + โน้ตไทย + คอพิณ 3 สายโต้ตอบได้ สลับเป็นหน้ากระดาษพิมพ์ได้ทันที</p>
+        </button>
+        <button type="button" class="home-tile" data-jump-tab="publish">
+          <span class="tile-ico"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg></span>
+          <h3 data-i18n="tileExportTitle">ส่งออกไฟล์เสียง &amp; โน้ตจริง</h3>
+          <p data-i18n="tileExportDesc">ดาวน์โหลดไฟล์ .WAV, .MID, .SVG, .DOCX หรือพิมพ์เอกสารโน้ตขนาด A4</p>
+        </button>
+      </div>
+
+      <div class="projects-header">
+        <h2 data-i18n="localProjects">โปรเจกต์ในเครื่อง</h2>
+        <button type="button" id="btnNewProjectHome" class="btn btn-sm">
+          <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+          <span data-i18n="btnNewProject">สร้างโปรเจกต์ใหม่</span>
+        </button>
+      </div>
+      <div id="projectsGrid" class="projects-grid"></div>
+
+      <div class="projects-header">
+        <h2 data-i18n="cloudProjects">งานบนเซิร์ฟเวอร์</h2>
+      </div>
+      <div id="cloudProjectsGrid" class="projects-grid"></div>
+    </section>
+
+    <!-- ===================================================================
+         VIEW 2: STUDIO — 3D CASSETTE + EMOJI ×2/4/6/8 + v1.1 COLLAPSED TOOLS
+         =================================================================== -->
+    <section id="view-studio" class="view-section" aria-label="Studio Workspace">
+      <div class="studio-shell">
+        <div class="studio-hero-deck">
+          <!-- INTERACTIVE 3D CASSETTE TAPE DECK (Hold countdown + Swipe Left/Right) -->
+          <div class="cassette-3d-card" aria-label="3D Cassette Tape Deck">
+            <div class="cassette-3d-row">
+              <button type="button" id="btnCassettePrev" class="cassette-nav-btn" data-i18n-aria="cassettePrevSong" data-i18n-title="cassettePrevSong" aria-label="เพลงก่อนหน้า" title="เพลงก่อนหน้า">‹</button>
+
+              <div id="cassette3dStage" class="cassette-3d-stage" tabindex="0" role="region" data-i18n-aria="cassetteHoldHint" aria-label="กดค้างเพื่อเปลี่ยนเพลง ปัดซ้ายหรือปัดขวา">
+                <div id="cassette3dShell" class="cassette-3d-shell">
+                  <span class="c-screw tl" aria-hidden="true"></span>
+                  <span class="c-screw tr" aria-hidden="true"></span>
+                  <span class="c-screw bl" aria-hidden="true"></span>
+                  <span class="c-screw br" aria-hidden="true"></span>
+
+                  <div class="cassette-label-plate">
+                    <span id="cassetteSongTitle" class="cassette-song-title">ลายพิณลำเพลิน</span>
+                    <span id="cassetteIndexPill" class="cassette-index-pill">1 / 3</span>
+                  </div>
+
+                  <div class="cassette-window">
+                    <div class="spool-3d-wrap"><span class="cassette-reel" aria-hidden="true"></span></div>
+                    <div class="cassette-center-hud">
+                      <span id="studioTimecode" class="studio-timecode">00:00.0</span>
+                      <div class="cassette-status-row">
+                        <span class="vu-bars" aria-hidden="true">
+                          <span class="vu-bar"></span><span class="vu-bar"></span><span class="vu-bar"></span><span class="vu-bar"></span>
+                        </span>
+                        <span id="cassetteStateLabel" class="track-meta-tag" data-i18n="cassetteIdle">พร้อมเล่น</span>
+                      </div>
+                    </div>
+                    <div class="spool-3d-wrap"><span class="cassette-reel" aria-hidden="true"></span></div>
+                  </div>
+
+                  <!-- Animated Circular Countdown Overlay (Hold / Swipe Left / Swipe Right) -->
+                  <div id="cassetteCountdownOverlay" class="cassette-countdown-overlay hidden" role="status" aria-live="polite">
+                    <div class="countdown-ring-wrap">
+                      <svg class="countdown-ring-svg" viewBox="0 0 44 44" aria-hidden="true">
+                        <circle class="countdown-ring-bg" cx="22" cy="22" r="18"></circle>
+                        <circle id="countdownRingFg" class="countdown-ring-fg" cx="22" cy="22" r="18"></circle>
+                      </svg>
+                      <span id="countdownNum" class="countdown-num">3</span>
+                    </div>
+                    <div class="countdown-copy">
+                      <span id="countdownLabel" class="countdown-label"></span>
+                      <span id="countdownSub" class="countdown-sub" data-i18n="tapeSkipHint">คลิกหรือกด Esc เพื่อข้ามทันที</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <button type="button" id="btnCassetteNext" class="cassette-nav-btn" data-i18n-aria="cassetteNextSong" data-i18n-title="cassetteNextSong" aria-label="เพลงถัดไป" title="เพลงถัดไป">›</button>
+            </div>
+            <div class="cassette-gesture-hint" data-i18n="cassetteDragTip">ปัด ← ก่อนหน้า · กดค้างสลับ · ปัด → ถัดไป</div>
           </div>
-          <button id="createManual" class="primary" type="button">สร้างแผ่นโน้ตเปล่า</button>
-        </details>
 
-        <div id="segBox" hidden>
-          <canvas id="overview" class="overview" aria-label="รูปคลื่นเสียงทั้งไฟล์ ลากเพื่อเลือกช่วง"></canvas>
-          <div class="row">
-            <span id="segLabel" class="muted">ลากบนรูปคลื่นเพื่อเลือกช่วง ยาวเท่าไรก็ได้</span>
-            <button id="playSeg" class="ghost iconbtn" type="button" disabled><svg class="i"><use href="#i-play" /></svg><span class="label">ฟังช่วงนี้</span></button>
+          <!-- APPLE GLASS STUDIO CONTROL DECK (Everyday Essentials + ONE Collapsed More Tools Button) -->
+          <div class="studio-controls-glass">
+            <!-- Row 1: Emoji Multi-Speed REW (⏪) / Play / Stop / Emoji Multi-Speed FF (⏩) / Record + Key/BPM -->
+            <div class="studio-bar-row">
+              <div class="studio-bar-group">
+                <button type="button" id="btnStudioRew" class="btn btn-scrub-speed" data-i18n-aria="rewTitle" data-i18n-title="rewTitle" aria-label="กรอหลัง (กดซ้ำ ×2, ×4, ×6, ×8)" title="กรอหลัง (กดซ้ำ ×2, ×4, ×6, ×8)">
+                  <!-- Audacity-style solid geometric Rewind SVG icon (No emoji) -->
+                  <svg class="aud-transport-ico" viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="2.5" y="5.5" width="2.4" height="13" rx="1" fill="currentColor"/>
+                    <polygon points="13.5,5.5 5.6,12 13.5,18.5" fill="currentColor"/>
+                    <polygon points="21.5,5.5 13.6,12 21.5,18.5" fill="currentColor"/>
+                  </svg>
+                  <span id="rewSpeedBadge" class="speed-badge"></span>
+                </button>
+                <button type="button" id="btnStudioPlay" class="btn btn-primary" style="border-radius:999px">
+                  <svg class="ico ico-sm" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor"/></svg>
+                  <span data-i18n="btnPlay">เล่น</span>
+                </button>
+                <button type="button" id="btnStudioStop" class="btn" style="border-radius:999px" data-i18n-aria="btnStop" data-i18n-title="btnStop" aria-label="หยุด">
+                  <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/></svg>
+                </button>
+                <button type="button" id="btnStudioFf" class="btn btn-scrub-speed" data-i18n-aria="ffTitle" data-i18n-title="ffTitle" aria-label="กรอหน้า (กดซ้ำ ×2, ×4, ×6, ×8)" title="กรอหน้า (กดซ้ำ ×2, ×4, ×6, ×8)">
+                  <!-- Audacity-style solid geometric Fast-Forward SVG icon (No emoji) -->
+                  <svg class="aud-transport-ico" viewBox="0 0 24 24" aria-hidden="true">
+                    <polygon points="2.5,5.5 10.4,12 2.5,18.5" fill="currentColor"/>
+                    <polygon points="10.5,5.5 18.4,12 10.5,18.5" fill="currentColor"/>
+                    <rect x="19.1" y="5.5" width="2.4" height="13" rx="1" fill="currentColor"/>
+                  </svg>
+                  <span id="ffSpeedBadge" class="speed-badge"></span>
+                </button>
+                <button type="button" id="btnStudioRec" class="btn" style="border-radius:999px">
+                  <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" fill="currentColor"/></svg>
+                  <span data-i18n="btnRec">อัดเสียง</span>
+                </button>
+              </div>
+
+              <div class="studio-bar-group">
+                <select id="studioKeySelect" class="select" aria-label="Musical Key" style="min-height:34px;font-size:12.5px">
+                  <option value="phin_pentatonic" data-i18n="keyPhinOpt">Key: พิณอีสาน (Am Pentatonic)</option>
+                  <option value="C_major" data-i18n="keyCmaj">Key: C Major</option>
+                  <option value="D_major" data-i18n="keyDmaj">Key: D Major</option>
+                  <option value="E_major" data-i18n="keyEmaj">Key: E Major</option>
+                  <option value="F_major" data-i18n="keyFmaj">Key: F Major</option>
+                  <option value="G_major" data-i18n="keyGmaj">Key: G Major</option>
+                  <option value="A_major" data-i18n="keyAmaj">Key: A Major</option>
+                  <option value="A_minor" data-i18n="keyAmin">Key: A Minor</option>
+                  <option value="D_minor" data-i18n="keyDmin">Key: D Minor</option>
+                </select>
+                <div class="bpm-chip">
+                  <span style="font-size:11px;color:var(--text-3)">BPM</span>
+                  <input id="studioBpmInput" type="number" min="40" max="220" value="108" aria-label="BPM" />
+                  <button type="button" id="btnTapBpm" class="btn-ghost" style="font-size:11px;padding:2px 5px;border-radius:6px" data-i18n="studioTapBpm">เคาะ BPM</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Compact Active Layer Status Line (Eliminates vertical dead gap — Fixes Flaw #10) -->
+            <div id="studioActiveLayerStatus" class="studio-status-line">
+              <span><span data-i18n="activeLayerLbl">เลเยอร์ที่เลือก</span>: <strong id="activeLayerNameBadge">—</strong></span>
+              <span id="activeStudioMetaBadge" class="mono">Trim · SEC · 100%</span>
+            </div>
+
+            <!-- Row 2: Everyday v1.1 Layer/Clip Actions + ONE Collapsed Button for All Rare v1.1 Tools -->
+            <div class="studio-bar-row">
+              <div class="studio-bar-group">
+                <button type="button" id="btnStudioSplit" class="btn btn-sm" data-i18n="btnSplit">ตัดแบ่ง</button>
+                <button type="button" id="btnAddLayer" class="btn btn-sm" data-i18n="btnAddLayer">เพิ่ม Layer</button>
+                <button type="button" id="btnEditSelectedLayer" class="btn btn-sm" data-i18n="btnEditLayerTop">แก้ไข Layer</button>
+                <button type="button" id="btnTrackSettings" class="btn btn-sm" data-i18n="btnTrackSettings">ตั้งค่าแทร็ก</button>
+                <select id="studioInstSelect" class="select" aria-label="Instrument" style="min-height:32px;font-size:12.5px">
+                  <option value="phin" data-i18n="studioInstPhin">พิณอีสาน</option>
+                  <option value="piano" data-i18n="studioInstPiano">เปียโน</option>
+                  <option value="khaen" data-i18n="studioInstKhaen">แคน</option>
+                  <option value="ranat" data-i18n="studioInstRanat">ระนาด</option>
+                </select>
+              </div>
+
+              <div class="studio-bar-group">
+                <button type="button" class="btn btn-sm btn-undo-action" data-i18n-title="btnUndo" title="ย้อนกลับ (Ctrl+Z)">
+                  <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+                  <span data-i18n="btnUndo">ย้อนกลับ</span>
+                </button>
+                <button type="button" class="btn btn-sm btn-redo-action" data-i18n-title="btnRedo" title="ทำซ้ำ (Ctrl+Y)">
+                  <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+                  <span data-i18n="btnRedo">ทำซ้ำ</span>
+                </button>
+
+                <!-- SINGLE COLLAPSED BUTTON CONTAINING ALL RARELY-USED v1.1 STUDIO TOOLS -->
+                <button type="button" id="btnMoreStudioTools" class="btn btn-sm btn-active" aria-haspopup="true" aria-expanded="false">
+                  <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/></svg>
+                  <span data-i18n="btnMoreTools">เครื่องมือเพิ่มเติม</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="practice" id="practiceControls" aria-label="ตัวควบคุมการฝึกซ้อม">
+              <label for="practiceSpeed"><span data-i18n="practiceSpeedLbl">ความเร็ว</span><input id="practiceSpeed" type="range" min="0.5" max="1.5" step="0.05" value="1" aria-label="ความเร็วการฝึกซ้อม" /></label>
+              <label for="practiceLoop"><input id="practiceLoop" type="checkbox" /><span data-i18n="practiceLoopLbl">วนลูป</span></label>
+              <div class="latency">
+                <span data-i18n="latencyLbl">Latency</span>
+                <button type="button" id="latencyDown" class="btn btn-sm" aria-label="ลด latency">−</button>
+                <span id="latencyVal" class="mono">0 ms</span>
+                <button type="button" id="latencyUp" class="btn btn-sm" aria-label="เพิ่ม latency">+</button>
+                <button type="button" id="latencyReset" class="btn btn-sm" data-i18n="latencyReset">รีเซ็ต</button>
+              </div>
+            </div>
+
+            <div class="studio-bar-row">
+              <button type="button" id="btnTranscribeSelection" class="btn btn-primary" style="width:100%;min-height:44px">
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                <span data-i18n="btnTranscribeSelection">ถอดโน้ตจากคลิปนี้</span>
+              </button>
+            </div>
           </div>
         </div>
 
-        <fieldset class="choice">
-          <legend>เครื่องดนตรี</legend>
-          <div class="seg" id="instChips"></div>
-        </fieldset>
-        <fieldset class="choice">
-          <legend>ลาย</legend>
-          <div class="seg" id="laiChips"></div>
-        </fieldset>
-
-        <details class="more" id="moreSettings">
-          <summary>ตั้งค่าเพิ่มเติม</summary>
-          <div class="controls">
-            <label hidden>เครื่องดนตรี <select id="instrument"></select></label>
-            <label hidden>ลาย <select id="lai"></select></label>
-            <label>การตั้งสาย <select id="tuning"></select></label>
-            <label title="ใช้เมื่อมีกลอง ดนตรีอื่น หรือเสียงพูด/ร้องปน">แยกเสียงพิณ
-              <select id="separation">
-                <option value="auto">ตรวจให้อัตโนมัติ (แนะนำ)</option>
-                <option value="none">ปิด (เล่นเดี่ยว)</option>
-                <option value="htdemucs_6s:guitar+other">เปิด: มีกลอง/ดนตรี/เสียงร้องปน</option>
-              </select>
-            </label>
+        <!-- Collapsible Real 3-Band EQ & Pitch DSP Rack -->
+        <div id="studioEqDrawer" class="studio-eq-drawer hidden">
+          <div class="eq-slider-box">
+            <label for="eqLowRange"><span data-i18n="studioEqLow">ทุ้ม (200Hz)</span><span id="eqLowVal" class="mono">0 dB</span></label>
+            <input id="eqLowRange" type="range" min="-12" max="12" value="0" />
           </div>
-        </details>
-
-        <fieldset class="consent-box">
-          <legend>การใช้เสียงและข้อมูล</legend>
-          <label class="consent-line"><input id="consentAudio" type="checkbox" />
-            <span>ยินยอมส่งเสียงเฉพาะช่วงที่เลือกไปยังเซิร์ฟเวอร์เพื่อถอดโน้ต จำเป็นต้องยินยอมก่อนใช้ระบบ ผลถอดและการแก้ไขจะเก็บในประวัติส่วนตัวจนกว่าจะลบงาน</span>
-          </label>
-          <label class="consent-line"><input id="consentStoreAudio" type="checkbox" />
-            <span>อนุญาตให้เก็บไฟล์เสียงนี้ไว้ในประวัติส่วนตัวเพื่อเปิดย้อนหลัง เสียงจะเก็บตามระยะเวลาที่โครงการกำหนด (ค่าเริ่มต้น 180 วัน) หากไม่เลือก ไฟล์เสียงจะถูกลบหลังถอด จึงฟังย้อนหลังหรือใช้เป็นเฉลยไม่ได้ แต่ผลถอดและการแก้ไขยังอยู่จนกว่าจะลบงาน</span>
-          </label>
-        </fieldset>
-
-        <button id="go" class="cta" type="button" disabled><span>ถอดโน้ต</span><span class="cta-dot" aria-hidden="true"><svg class="i"><use href="#i-arrow" /></svg></span></button>
-        <div id="status" role="status" aria-live="polite">เข้าสู่ระบบ Google และยินยอมก่อนส่งเสียง</div>
-        <section id="offlineQueueBox" class="offline-queue" aria-label="งานที่รอส่งเมื่อเซิร์ฟเวอร์พร้อม" hidden>
-          <div class="row">
-            <strong id="offlineQueueMsg" class="small" role="status"></strong>
-            <button id="retryOfflineQueue" class="small ghost" type="button">ลองส่งตอนนี้</button>
+          <div class="eq-slider-box">
+            <label for="eqMidRange"><span data-i18n="studioEqMid">กลาง (1.2kHz)</span><span id="eqMidVal" class="mono">0 dB</span></label>
+            <input id="eqMidRange" type="range" min="-12" max="12" value="0" />
           </div>
-          <ul id="offlineQueueList"></ul>
-        </section>
-      </section>
-      <details id="youtubeReferencePanel" class="more"><summary>เปิดลิงก์ YouTube เพื่อฟังอ้างอิง</summary><div id="youtubeReference"></div></details>
-      <div id="projectsPanel"></div>
-
-      <!-- score page: shown after transcribing (body[data-view="score"]) -->
-      <section id="scorePage" class="scorepage" aria-labelledby="scoreTitle" hidden>
-        <header class="scorebar">
-          <button id="backBtn" class="ghost iconbtn" type="button" aria-label="กลับไปเลือกเสียง"><svg class="i"><use href="#i-left" /></svg><span class="label">กลับ</span></button>
-          <div class="scoretitle">
-            <p class="eyebrow" id="scoreMeta">SCORE</p>
-            <h2 id="scoreTitle">แผ่นโน้ต</h2>
+          <div class="eq-slider-box">
+            <label for="eqHighRange"><span data-i18n="studioEqHigh">แหลม (4.2kHz)</span><span id="eqHighVal" class="mono">0 dB</span></label>
+            <input id="eqHighRange" type="range" min="-12" max="12" value="0" />
           </div>
-          <span class="spacer"></span>
-          <button id="exportBtn" class="ghost iconbtn" type="button" popovertarget="exportPop"><svg class="i"><use href="#i-download" /></svg><span class="label">ส่งออก</span></button>
-          <button id="adjustBtn" class="ghost iconbtn" type="button" popovertarget="adjustPop"><svg class="i"><use href="#i-sliders" /></svg><span class="label">ปรับ</span></button>
-        </header>
-        <div class="scoreinfo">
-          <div id="review" class="review"></div>
-          <p id="saveInfo" class="muted small savehint" role="status"></p>
-          <button id="saveProjectSection" class="primary small" type="button" hidden disabled>บันทึกท่อน</button>
-          <button id="exportCorrection" class="ghost small" type="button">ส่งการแก้ให้ทีม (JSON)</button>
+          <div class="eq-slider-box">
+            <label for="eqPitchRange"><span>Pitch</span><span id="eqPitchVal" class="mono">0 st</span></label>
+            <input id="eqPitchRange" type="range" min="-6" max="6" value="0" />
+          </div>
+          <div class="eq-slider-box">
+            <label for="masterVolRange"><span data-i18n="studioMasterVol">เสียงรวม</span><span id="masterVolVal" class="mono">82%</span></label>
+            <input id="masterVolRange" type="range" min="0" max="1" step="0.02" value="0.82" />
+          </div>
+          <button type="button" id="btnEqReset" class="btn btn-sm" data-i18n="studioEqReset">รีเซ็ต EQ</button>
         </div>
-        <section class="practice" aria-label="เครื่องมือฝึก">
-          <div id="sectionNav" class="section-nav" hidden>
-            <button id="previousSection" class="ghost" type="button">ท่อนก่อนหน้า</button>
-            <span id="sectionPosition" class="muted small" aria-live="polite"></span>
-            <button id="nextSection" class="primary" type="button">ท่อนถัดไป</button>
+
+        <!-- Practice Video Dock (Video File or YouTube Embed) -->
+        <div id="studioVideoDock" class="video-dock hidden">
+          <div class="video-dock-head">
+            <span id="studioVideoTitle" data-i18n="upOpenRefVideo">เปิดวิดีโอฝึกซ้อม</span>
+            <button type="button" id="btnHidePracticeVideo" class="btn btn-sm" data-i18n="upHideRefVideo">ซ่อนวิดีโอ</button>
           </div>
-          <label>ความเร็ว <select id="practiceSpeed"><option value="0.5">0.5×</option><option value="0.6">0.6×</option><option value="0.75">0.75×</option><option value="0.85">0.85×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option></select></label>
-          <label><input type="checkbox" id="practiceLoop" /> วนช่วงที่เลือก</label>
-          <label>เริ่ม <input id="loopStart" type="range" min="0" max="100" value="0" step="0.1" aria-label="จุดเริ่มวนซ้ำ" /></label>
-          <label>จบ <input id="loopEnd" type="range" min="0" max="100" value="100" step="0.1" aria-label="จุดจบวนซ้ำ" /></label>
-          <span id="loopLabel" class="muted small"></span>
-          <span class="latency" role="group" aria-label="ปรับให้ตรงเสียง">
-            <span class="small">ปรับให้ตรงเสียง</span>
-            <button id="latencyDown" class="ghost small" type="button" aria-label="ไฮไลต์เร็วขึ้น 10 มิลลิวินาที">−10</button>
-            <output id="latencyVal" class="small" aria-live="polite">0 ms</output>
-            <button id="latencyUp" class="ghost small" type="button" aria-label="ไฮไลต์ช้าลง 10 มิลลิวินาที">+10</button>
-            <button id="latencyReset" class="ghost small" type="button">รีเซ็ต</button>
-          </span>
-        </section>
-        <div id="sheet" class="sheet"></div>
-        <p class="muted small scorehint">แตะโน้ตเพื่อฟังและแก้ · แตะแถบเวลาด้านล่างเพื่อเลื่อนไปจุดนั้น</p>
-        <form id="manualNoteForm" class="editbar" hidden>
-          <strong>เพิ่มโน้ต:</strong>
-          <label>เวลา (จังหวะ) <input id="manualTime" type="number" min="0" step="0.25" value="0" required /></label>
-          <label>เสียง (MIDI) <input id="manualPitch" type="number" min="21" max="108" value="60" required /></label>
-          <label>ความยาว (จังหวะ) <input id="manualDuration" type="number" min="0.05" step="any" value="1" required /></label>
-          <button class="primary small" type="submit">เพิ่มโน้ต</button>
-        </form>
-
-        <div class="editbar" id="devTools" hidden>
-          <strong>เครื่องมือทีม:</strong>
-          <label>ชื่อคลิปเฉลย <input id="truthName" placeholder="เช่น phin-yai-05" /></label>
-          <label>ชุด <select id="truthSplit"><option value="dev">dev (ใช้จูน)</option><option value="test">test (ข้อสอบ)</option></select></label>
-          <button id="truth" class="ghost small" type="button">ใช้เป็นเฉลย</button>
+          <div class="video-dock-body">
+            <div id="studioVideoFrame" class="video-frame"></div>
+            <div id="studioVideoMeta" style="font-size:13px;color:var(--text-2)"></div>
+          </div>
         </div>
-      </section>
 
-      <!-- note editor: slides up from the bottom when a note is tapped -->
-      <div class="notesheet" id="dock" role="dialog" aria-modal="false" aria-label="แก้โน้ต" hidden>
-        <div class="grip" aria-hidden="true"></div>
+        <!-- Minimap + Dropzone Slim Row -->
+        <div class="studio-minimap-row">
+          <div class="minimap-box">
+            <span class="minimap-label" data-i18n="minimapLabel">ภาพรวมเพลง</span>
+            <div id="studioMinimapTrack" class="minimap-track" aria-label="Whole song minimap"></div>
+          </div>
+          <button type="button" id="studioDropzone" class="studio-dropzone">
+            <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 20h16"/></svg>
+            <span data-i18n="dropzoneText">ลากไฟล์เสียงหรือวิดีโอ (.WAV / .MP3 / .MP4) มาวางที่นี่ หรือกดอัปโหลด</span>
+          </button>
+        </div>
+
+        <!-- MULTITRACK TIMELINE (Absolute Clips + v1.1 Edge Resize & Drag-Reorder) -->
+        <div class="timeline-card">
+          <div class="scroll-x-shell">
+            <div id="studioTimelineGrid" class="timeline-grid">
+              <div class="timeline-ruler-row">
+                <div class="timeline-corner"><span>TRACKS</span><span id="timelineUnitCorner" class="mono">SEC</span></div>
+                <div id="timelineRuler" class="timeline-ruler"></div>
+              </div>
+              <div id="studioTracksList"></div>
+              <div id="hoverTimeGuide" class="hover-time-guide hidden"><span id="hoverTimeBadge" class="hover-time-badge">00:00.0</span></div>
+              <div id="magneticSnapGuide" class="snap-guide-line hidden"></div>
+              <div id="timelinePlayhead" class="timeline-playhead" style="left:224px"></div>
+            </div>
+          </div>
+        </div>
+        <input id="relinkAudioInput" type="file" accept="audio/*,video/*" class="hidden" />
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         VIEW 3: UNIFIED SCORE & A4 PRINT PAPER
+         =================================================================== -->
+    <section id="view-score" class="view-section" aria-label="Score and A4 Paper">
+      <div class="score-header-bar">
+        <div class="mode-switch" role="group" aria-label="Score view mode">
+          <button type="button" id="btnScoreModeEdit" class="mode-switch-btn active" aria-pressed="true">
+            <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            <span data-i18n="modeEdit">โหมดแก้ไขโน้ต</span>
+          </button>
+          <button type="button" id="btnScoreModePaper" class="mode-switch-btn" aria-pressed="false">
+            <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></svg>
+            <span data-i18n="modePaper">หน้ากระดาษพิมพ์ A4</span>
+          </button>
+        </div>
+
+        <div class="studio-bar-group">
+          <button type="button" id="btnPlayScore" class="btn btn-primary" style="min-height:40px">
+            <svg class="ico ico-sm" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            <span data-i18n="btnPlayScore">เล่นโน้ต</span>
+          </button>
+          <button type="button" id="btnStopScore" class="btn" style="min-height:40px">
+            <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
+            <span data-i18n="btnStop">หยุด</span>
+          </button>
+          <button type="button" class="btn btn-undo-action" style="min-height:40px">
+            <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+            <span data-i18n="btnUndo">ย้อนกลับ</span>
+          </button>
+          <button type="button" class="btn btn-redo-action" style="min-height:40px" data-i18n-aria="btnRedo" aria-label="ทำซ้ำ">
+            <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+          </button>
+          <button type="button" id="btnPrintA4" class="btn" style="min-height:40px">
+            <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+            <span data-i18n="btnPrintA4">พิมพ์ / PDF A4</span>
+          </button>
+          <button type="button" id="btnOpenTabGuide" class="btn" style="min-height:40px">
+            <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M8 9h8"/><path d="M8 13h5"/></svg>
+            <span data-i18n="btnTabGuide">วิธีอ่านแท็บ &amp; สัญลักษณ์</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="score-toolbar">
+        <select id="scoreKeySelect" class="select" aria-label="Score Key">
+          <option value="phin_pentatonic" data-i18n="keyPhinOpt">Key: พิณอีสาน (Am Pentatonic)</option>
+          <option value="C_major" data-i18n="keyCmaj">Key: C Major</option>
+          <option value="D_major" data-i18n="keyDmaj">Key: D Major</option>
+          <option value="E_major" data-i18n="keyEmaj">Key: E Major</option>
+          <option value="F_major" data-i18n="keyFmaj">Key: F Major</option>
+          <option value="G_major" data-i18n="keyGmaj">Key: G Major</option>
+          <option value="A_major" data-i18n="keyAmaj">Key: A Major</option>
+          <option value="A_minor" data-i18n="keyAmin">Key: A Minor</option>
+          <option value="D_minor" data-i18n="keyDmin">Key: D Minor</option>
+        </select>
+        <select id="scoreDurationSelect" class="select" aria-label="Note Duration">
+          <option value="1" data-i18n="scoreDurQuarter">ตัวดำ (1)</option>
+          <option value="0.5" data-i18n="scoreDurEighth">เขบ็ต 1 (½)</option>
+          <option value="2" data-i18n="scoreDurHalf">ตัวขาว (2)</option>
+          <option value="4" data-i18n="scoreDurWhole">ตัวกลม (4)</option>
+        </select>
+        <select id="scoreViewFilter" class="select" aria-label="View Layers">
+          <option value="all" data-i18n="viewAll">แสดงทั้งหมด</option>
+          <option value="staff" data-i18n="viewStaff">5 เส้น + โน้ตไทย</option>
+          <option value="tab" data-i18n="viewTab">แท็บพิณ + โน้ตไทย</option>
+          <option value="thai" data-i18n="viewThai">โน้ตไทยล้วน</option>
+        </select>
+        <button type="button" id="btnAddRest" class="btn" data-i18n="scoreAddRest">ตัวหยุด</button>
+        <button type="button" id="btnDelLastNote" class="btn" data-i18n="scoreDelLast">ลบตัวท้าย</button>
+        <button type="button" id="btnDemoPhin" class="btn" data-i18n="btnDemoPhin">ลายพิณตัวอย่าง</button>
+        <button type="button" id="btnClearScore" class="btn btn-danger" data-i18n="btnClearNotes">ล้างโน้ต</button>
+        <div class="studio-bar-group" style="margin-left:auto">
+          <button type="button" id="btnScoreZoomOut" class="btn" aria-label="Zoom out">−</button>
+          <span id="scoreZoomVal" class="mono" style="min-width:44px;text-align:center">100%</span>
+          <button type="button" id="btnScoreZoomIn" class="btn" aria-label="Zoom in">+</button>
+        </div>
+      </div>
+
+      <div class="inspector-bar">
+        <span data-i18n="inspectorReady">ชี้เมาส์บนบรรทัด 5 เส้น หรือกดเฟรตพิณเพื่อดูตำแหน่งโน้ต</span>
+        <span id="noteInspectorLive" class="inspector-live mono">—</span>
+      </div>
+
+      <div id="scoreSheetShell" class="score-sheet-shell">
+        <div class="paper-a4-banner">
+          <span data-i18n="scorePaperMeta">เอกสารโน้ตเพลงมาตรฐาน A4 · Melody Studio</span>
+          <span id="paperA4KeyMeta" class="mono"></span>
+        </div>
+        <div class="sheet-meta-row">
+          <input id="scoreTitleInput" class="input sheet-title-input" type="text" data-i18n-placeholder="scoreTitlePlaceholder" placeholder="ชื่อเพลง / ลายพิณ..." />
+          <input id="scoreComposerInput" class="input sheet-composer-input" type="text" data-i18n-placeholder="scoreComposerPlaceholder" placeholder="ผู้แต่ง / เรียบเรียง" />
+        </div>
+        <div id="scoreSectionStaff">
+          <h3 class="sheet-section-title" data-i18n="secStaff">1. บรรทัด 5 เส้นสากล (คลิกวางโน้ตได้ทันที)</h3>
+          <div class="staff-canvas-wrap scroll-x-shell"><svg id="unifiedStaffSvg" viewBox="0 0 1100 185" role="img" aria-label="5-Line Musical Staff"></svg></div>
+        </div>
+        <div id="scoreSectionThai">
+          <h3 class="sheet-section-title" data-i18n="secThai">2. โน้ตอักษรไทย 4 ห้อง (ด ร ม ฟ ซ ล ท)</h3>
+          <div id="thaiBarsGrid" class="thai-grid"></div>
+        </div>
+        <div id="scoreSectionStamps">
+          <h3 class="sheet-section-title" data-i18n="secStamps">3. ลำดับโน้ตและคอร์ดที่บันทึก (ซิงค์ชุดเดียวกับบรรทัด)</h3>
+          <div id="scoreStampsRow" class="stamps-row"></div>
+        </div>
+        <div id="scoreSectionTab">
+          <h3 class="sheet-section-title" data-i18n="secTab">4. แท็บพิณอีสาน 3 สาย</h3>
+          <div id="reviewSummary" class="review"></div>
+          <div id="tabSheetContainer" class="tabdoc"></div>
+          <div class="scroll-x-shell" hidden><pre id="phinTabBox" class="tab-box"></pre></div>
+        </div>
+        <div>
+          <h3 class="sheet-section-title" data-i18n="secLyrics">5. เนื้อร้อง &amp; บันทึกเพิ่มเติม</h3>
+          <textarea id="scoreLyricsInput" class="textarea sheet-lyrics-area" rows="3" data-i18n-placeholder="scoreLyricsPlaceholder" placeholder="พิมพ์เนื้อร้อง ท่อนร้อง หรือบันทึกเทคนิคการดีดพิณที่นี่..."></textarea>
+        </div>
+      </div>
+
+      <div class="notesheet dock collapsed" id="dock" hidden>
         <div class="toolbar">
-          <button id="undo" class="ghost iconbtn" type="button" title="ย้อน (Ctrl+Z)"><svg class="i"><use href="#i-undo" /></svg><span class="label">ย้อน</span></button>
-          <button id="redo" class="ghost iconbtn" type="button" title="ทำซ้ำ (Ctrl+Y)"><svg class="i"><use href="#i-redo" /></svg><span class="label">ทำซ้ำ</span></button>
-          <span id="selInfo" class="muted small"></span>
-          <span class="spacer"></span>
-          <button id="keysBtn" class="ghost iconbtn" type="button" title="ดูปุ่มลัดทั้งหมด (?)"><svg class="i"><use href="#i-keyboard" /></svg><span class="label">ปุ่มลัด</span></button>
-          <button id="doneBtn" class="primary iconbtn" type="button"><svg class="i"><use href="#i-check" /></svg><span>เสร็จ</span></button>
+          <button type="button" id="btnDockToggle" class="btn btn-sm" aria-expanded="false" data-i18n="dockToggle">แก้ไขโน้ต</button>
+          <span id="dockSummary" class="mono"></span>
+          <button type="button" id="btnDockClose" class="btn btn-sm btn-ghost" data-i18n="btnClose">ปิด</button>
         </div>
         <div id="inspector" class="inspector"></div>
       </div>
 
-      <!-- transport: play, time, zoomable timeline -->
-      <footer class="transport" id="transport" hidden>
-        <button id="play" class="playbtn" type="button" aria-label="เล่น"><svg class="i ico-play"><use href="#i-play" /></svg><svg class="i ico-pause"><use href="#i-pause" /></svg></button>
-        <span id="clock" class="clock">0:00 / 0:00</span>
-        <canvas id="timeline" class="timeline" aria-label="แถบเวลา แตะเพื่อเลื่อน ลากเพื่อเลื่อนดู ถ่างสองนิ้วเพื่อซูม"></canvas>
-        <span class="zoom">
-          <button id="zoomOut" class="ghost iconbtn" type="button" aria-label="ซูมออก"><svg class="i"><use href="#i-minus" /></svg></button>
-          <button id="zoomIn" class="ghost iconbtn" type="button" aria-label="ซูมเข้า"><svg class="i"><use href="#i-plus" /></svg></button>
-        </span>
-      </footer>
-
-      <div id="exportPop" class="sheetpop" popover>
-        <p class="eyebrow">EXPORT</p>
-        <h3>ส่งออกแผ่นโน้ต</h3>
-        <fieldset class="choice pdfopts">
-          <legend>PDF</legend>
-          <div class="seg radios">
-            <label><input type="radio" name="pdfTheme" id="pdfLight" value="light" checked /> <svg class="i"><use href="#i-sun" /></svg> สว่าง</label>
-            <label><input type="radio" name="pdfTheme" id="pdfDark" value="dark" /> <svg class="i"><use href="#i-moon" /></svg> มืด</label>
-            <label><input type="checkbox" id="pdfThai" checked /> แสดงโน้ตไทย</label>
+      <div class="score-editors-dock">
+        <div id="fretboardCard" class="card">
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">
+            <div>
+              <strong data-i18n="fretTitle">คอพิณอีสาน 3 สายโต้ตอบได้ &amp; ล็อกสเกลมือใหม่</strong>
+              <div style="font-size:12px;color:var(--text-2)" data-i18n="fretSub">คลิกเฟรตใดก็ได้เพื่อดีดและเขียนลงโน้ต · สีทอง = โน้ตหลัก (Root)</div>
+            </div>
+            <div class="studio-bar-group">
+              <label for="phinTuningSelect" style="font-size:12.5px;color:var(--text-2)" data-i18n="scoreTuningLbl">ตั้งสาย:</label>
+              <select id="phinTuningSelect" class="select" style="min-height:36px">
+                <option value="Am">Am (E4 - A3 - E3)</option>
+                <option value="Gm">Gm (D4 - G3 - D3)</option>
+                <option value="Em">Em (E4 - B3 - E3)</option>
+              </select>
+              <label for="scaleLockSelect" style="font-size:12.5px;color:var(--text-2)" data-i18n="scaleLockLabel">ล็อกสเกล:</label>
+              <select id="scaleLockSelect" class="select" style="min-height:36px">
+                <option value="free" data-i18n="scoreScaleFree">อิสระ (ทุกโน้ต)</option>
+                <option value="am_phin" data-i18n="scoreScaleAm">ล็อก Am ลายใหญ่</option>
+                <option value="gm_phin" data-i18n="scoreScaleGm">ล็อก Gm ลายน้อย</option>
+                <option value="c_major" data-i18n="scoreScaleCmaj">ล็อก C Major</option>
+              </select>
+            </div>
           </div>
-        </fieldset>
-        <div class="poplist">
-          <button id="exportPdf" type="button"><svg class="i"><use href="#i-file" /></svg><span><b>PDF</b><span class="muted small">เปิดหน้าพิมพ์ แล้วเลือก "บันทึกเป็น PDF"</span></span></button>
-          <button id="exportDocx" type="button"><svg class="i"><use href="#i-file" /></svg><span><b>Word (.docx)</b><span class="muted small">แก้ต่อได้ ฟอนต์ TH Sarabun New</span></span></button>
-          <button id="exportTxt" type="button"><svg class="i"><use href="#i-file" /></svg><span><b>ข้อความ (.txt)</b><span class="muted small">ใช้ ' และ , แทนจุดบน/ล่าง</span></span></button>
+          <div class="scroll-x-shell"><div id="phinFretboardGrid" class="fretboard-grid"></div></div>
         </div>
-        <button class="ghost iconbtn" type="button" popovertarget="exportPop" popovertargetaction="hide"><svg class="i"><use href="#i-x" /></svg><span class="label">ปิด</span></button>
+        <div class="card">
+          <div style="font-weight:600;margin-bottom:8px" data-i18n="pianoTitle">คีย์เปียโน 16 คีย์ (คีย์บอร์ด A W S E D F T G Y H U J K O L)</div>
+          <div class="scroll-x-shell"><div id="pianoKeysWrap" class="piano-keys"></div></div>
+        </div>
+        <div class="card">
+          <div style="font-weight:600;margin-bottom:10px" data-i18n="padTitle">แป้นกดโน้ตไทย &amp; คอร์ดด่วน (กดปุ่ม 1–0 และ Q–Y)</div>
+          <div id="melodyPadNotes" class="pad-row" style="margin-bottom:10px"></div>
+          <div id="melodyPadChords" class="pad-row"></div>
+        </div>
       </div>
+    </section>
 
-      <div id="adjustPop" class="sheetpop" popover>
-        <p class="eyebrow">SETTINGS</p>
-        <h3>ปรับแผ่นโน้ต</h3>
-        <div class="formgrid">
-          <label for="songTitle">ชื่อเพลง</label>
-          <input id="songTitle" placeholder="ชื่อที่จะพิมพ์บนแผ่นโน้ต" />
-          <span class="flabel">เลื่อนคีย์</span>
-          <span class="group">
-            <button id="offDown" class="ghost small iconbtn" type="button" aria-label="ลดครึ่งเสียง"><svg class="i"><use href="#i-down" /></svg></button>
-            <b id="offVal">0</b>
-            <button id="offUp" class="ghost small iconbtn" type="button" aria-label="เพิ่มครึ่งเสียง"><svg class="i"><use href="#i-up" /></svg></button>
-          </span>
-          <label for="bpm">ความเร็ว (♩ ต่อนาที)</label>
-          <span class="group"><input id="bpm" type="number" min="30" max="300" step="1" /> <label><input id="free" type="checkbox" /> ไม่แบ่งห้อง</label></span>
-          <label for="posMode">รูปแบบ</label>
-          <select id="posMode">
-            <option value="doc">โน้ตไทย + แท็บ</option>
-            <option value="none">โน้ตไทยอย่างเดียว</option>
-          </select>
-          <span class="group" id="voiceGroup" hidden>
-            <label><input id="voiceSplit" type="checkbox" /> แนวสูง/แนวต่ำ</label>
-            <select id="voiceView" aria-label="แนวที่แสดง" hidden>
-              <option value="both">ทั้งสองแนว</option>
-              <option value="high">แนวสูง (H)</option>
-              <option value="low">แนวต่ำ (L)</option>
+    <!-- ===================================================================
+         VIEW 4: PUBLISH / EXPORT
+         =================================================================== -->
+    <section id="view-publish" class="view-section" aria-label="Export Project">
+      <div class="publish-grid">
+        <div class="card publish-form">
+          <div>
+            <h2 style="margin:0 0 4px" data-i18n="publishTitle">ส่งออกผลงาน (Export)</h2>
+            <p style="margin:0;color:var(--text-2);font-size:13px" data-i18n="publishSub">สร้างไฟล์เสียง .WAV, ไฟล์ .MID มาตรฐาน หรือพิมพ์กระดาษโน้ต PDF จริงได้ทันที</p>
+          </div>
+          <div>
+            <label class="field-label" for="pubFileNameInput" data-i18n="lblFileName">ชื่อไฟล์ส่งออก</label>
+            <input id="pubFileNameInput" class="input" type="text" placeholder="melody_v13" />
+          </div>
+          <div>
+            <label class="field-label" for="pubFormatSelect" data-i18n="lblFormat">รูปแบบไฟล์</label>
+            <select id="pubFormatSelect" class="select">
+              <option value="wav" data-i18n="pubFmtWav">WAV เสียงจริง 44.1kHz (.wav)</option>
+              <option value="mid" data-i18n="pubFmtMidi">MIDI มาตรฐาน (.mid)</option>
+              <option value="musicxml" data-i18n="pubFmtMusicXml">MusicXML (.musicxml)</option>
+              <option value="docx" data-i18n="pubFmtDocx">เอกสาร Word (.docx)</option>
+              <option value="pdf" data-i18n="pubFmtPdf">พิมพ์ / บันทึก PDF หน้า A4</option>
+              <option value="svg" data-i18n="pubFmtSvg">SVG โน้ต 5 เส้น (.svg)</option>
+              <option value="txt" data-i18n="pubFmtTxt">ข้อความแท็บ (.txt)</option>
+              <option value="json" data-i18n="pubFmtJson">สำรองโปรเจกต์ Snapshot (.json)</option>
             </select>
-          </span>
+          </div>
+          <div>
+            <span class="field-label" data-i18n="lblPdfTheme">ธีมเอกสาร PDF</span>
+            <div class="studio-bar-group">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px"><input id="pdfThemeLight" type="radio" name="pdfTheme" value="light" checked style="accent-color:var(--accent)" /><span data-i18n="pdfThemeLightLbl">พื้นสว่าง</span></label>
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px"><input id="pdfThemeDark" type="radio" name="pdfTheme" value="dark" style="accent-color:var(--accent)" /><span data-i18n="pdfThemeDarkLbl">พื้นมืด</span></label>
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px"><input id="pdfShowThaiChk" type="checkbox" checked style="accent-color:var(--accent)" /><span data-i18n="pdfShowThaiLbl">แสดงโน้ตไทย</span></label>
+            </div>
+          </div>
+          <div>
+            <label class="field-label" for="pubLoudSelect" data-i18n="lblLoudness">มาตรฐานความดัง</label>
+            <select id="pubLoudSelect" class="select">
+              <option value="0.85" data-i18n="pubLoudStd">-14 LUFS (YouTube / Spotify)</option>
+              <option value="0.72" data-i18n="pubLoudBroad">-16 LUFS (พอดแคสต์ / วิดีโอ)</option>
+              <option value="1.05" data-i18n="pubLoudMax">-9 LUFS (มาสเตอร์เสียงดัง)</option>
+            </select>
+          </div>
+          <button type="button" id="btnExportNow" class="btn btn-primary" style="min-height:44px;width:100%">
+            <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+            <span data-i18n="btnExportNow">ส่งออกและดาวน์โหลด</span>
+          </button>
+          <div class="studio-bar-group">
+            <button type="button" id="btnShareProject" class="btn" style="flex:1" data-i18n="btnShareProject">แชร์โปรเจกต์</button>
+            <button type="button" id="btnExportCorrection" class="btn" style="flex:1" data-i18n="btnExportCorrection">ส่งออกไฟล์แก้ไข (ทีม)</button>
+          </div>
         </div>
-        <p id="meta" class="muted small"></p>
-        <button class="ghost iconbtn" type="button" popovertarget="adjustPop" popovertargetaction="hide"><svg class="i"><use href="#i-x" /></svg><span class="label">ปิด</span></button>
+
+        <div class="card">
+          <h3 style="margin:0 0 8px" data-i18n="pubSummaryTitle">สรุปก่อนส่งออก</h3>
+          <div class="summary-list">
+            <div class="summary-row"><span data-i18n="pubTrackCount">จำนวนเลเยอร์</span><span id="pubSumTracks" class="mono">0</span></div>
+            <div class="summary-row"><span data-i18n="pubNoteCount">โน้ต &amp; คอร์ด</span><span id="pubSumNotes" class="mono">0</span></div>
+            <div class="summary-row"><span data-i18n="pubKeyLbl">คีย์เพลง</span><span id="pubSumKey">—</span></div>
+            <div class="summary-row"><span data-i18n="pubBpmLbl">ความเร็ว</span><span id="pubSumBpm" class="mono">108 BPM</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- TOP-LEVEL FLOATING PORTAL: COLLAPSED v1.1 STUDIO TOOLS (Always floats ABOVE Timeline & Minimap — Fixes Flaws #1, #3, #4, #17) -->
+  <div id="moreToolsPopover" class="more-tools-popover hidden" role="region" aria-label="v1.1 Studio Tools">
+    <div class="more-tools-head">
+      <span data-i18n="btnMoreTools">เครื่องมือเพิ่มเติม</span>
+      <button type="button" id="btnCloseMoreTools" class="icon-btn" style="height:26px;min-width:26px;padding:0" data-i18n-aria="btnCloseTools" aria-label="ปิดเครื่องมือ">✕</button>
+    </div>
+    <div class="more-tools-cols">
+      <div>
+        <div class="tools-sec-head" data-i18n="toolGrpClip">ตัดต่อคลิป (v1.1)</div>
+        <div class="tools-grid">
+          <button type="button" id="btnStudioTrim" class="btn btn-sm" data-i18n="btnTrim">ตัดขอบ</button>
+          <button type="button" id="btnStudioJoin" class="btn btn-sm" data-i18n="btnJoinClips">ต่อคลิป</button>
+          <button type="button" id="btnStudioFade" class="btn btn-sm" data-i18n="btnFade">Fade</button>
+          <button type="button" id="btnStudioNorm" class="btn btn-sm" data-i18n="btnNormalize">Normalize</button>
+          <button type="button" id="btnStretchMinus" class="btn btn-sm" data-i18n="btnStretchMinus">หด −10%</button>
+          <button type="button" id="btnStretchPlus" class="btn btn-sm" data-i18n="btnStretchPlus">ยืด +10%</button>
+          <button type="button" id="btnStretchReset" class="btn btn-sm" data-i18n="btnStretchReset">1× ปกติ</button>
+          <button type="button" id="btnEdgeTrim" class="btn btn-sm btn-active" data-i18n="btnEdgeTrim">โหมดขอบ: ตัด (Trim)</button>
+          <button type="button" id="btnEdgeStretch" class="btn btn-sm" data-i18n="btnEdgeStretch">โหมดขอบ: ยืด (Stretch)</button>
+        </div>
       </div>
 
-      <dialog id="history">
-        <p class="eyebrow">LIBRARY</p>
-        <h2>งานของฉัน</h2>
-        <ul id="jobList"></ul>
-        <div class="account-danger" id="accountDanger" hidden>
-          <p class="muted small">ลบงานทั้งหมด โปรเจกต์ เสียงที่เก็บไว้ และประวัติการแก้ไขของบัญชีนี้ออกจากเซิร์ฟเวอร์ถาวร</p>
-          <button id="deleteAccountBtn" class="ghost small danger" type="button">ลบข้อมูลของฉันทั้งหมด</button>
+      <div>
+        <div class="tools-sec-head" data-i18n="toolGrpLayer">จัดการเลเยอร์ (v1.1)</div>
+        <div class="tools-grid">
+          <button type="button" id="btnDupLayer" class="btn btn-sm" data-i18n="btnDuplicate">ทำซ้ำเลเยอร์</button>
+          <button type="button" id="btnSwapLayer" class="btn btn-sm" data-i18n="btnSwapLayer">ย้าย/สลับเลเยอร์</button>
+          <button type="button" id="btnMoveLayerUp" class="btn btn-sm" data-i18n="btnMoveUp">ย้ายเลเยอร์ขึ้น</button>
+          <button type="button" id="btnMoveLayerDown" class="btn btn-sm" data-i18n="btnMoveDown">ย้ายเลเยอร์ลง</button>
+          <button type="button" id="btnDelLayer" class="btn btn-sm btn-danger" data-i18n="btnDelLayer">ลบ Layer</button>
         </div>
-        <form method="dialog"><button class="ghost">ปิด</button></form>
-      </dialog>
+      </div>
 
-      <dialog id="keys">
-        <h2>ปุ่มลัดแก้โน้ต</h2>
-        <table class="keys">
-          <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>เลือกโน้ตก่อน/ถัดไป</td></tr>
-          <tr><td><kbd>N</kbd></td><td>ไปโน้ตที่ควรตรวจตัวถัดไป (ไม่แน่ใจ หรือนอกบันไดเสียง)</td></tr>
-          <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>สูงขึ้น/ต่ำลงครึ่งเสียง · กด <kbd>Shift</kbd> ด้วย = ทีละอ็อกเทฟ</td></tr>
-          <tr><td><kbd>1</kbd>–<kbd>6</kbd> · <kbd>0</kbd></td><td>ล็อกโน้ตไว้ที่สายนั้น · ให้โปรแกรมเลือกสายเอง</td></tr>
-          <tr><td><kbd>H</kbd> <kbd>P</kbd></td><td>ตีขึ้น (h) · ดึงลง (p) กดซ้ำเพื่อเอาออก</td></tr>
-          <tr><td><kbd>Delete</kbd></td><td>ลบโน้ตเกิน</td></tr>
-          <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>เลื่อนเวลาโน้ต 20 ms</td></tr>
-          <tr><td><kbd>Enter</kbd> · <kbd>Space</kbd></td><td>ฟังโน้ตที่เลือก · เล่น/หยุดทั้งช่วง</td></tr>
-          <tr><td><kbd>Ctrl+Z</kbd> · <kbd>Ctrl+Y</kbd></td><td>ย้อน · ทำซ้ำ</td></tr>
-          <tr><td><kbd>Esc</kbd></td><td>เลิกเลือกโน้ต · ออกจากโหมดแก้</td></tr>
-          <tr><td><kbd>?</kbd></td><td>เปิดหน้านี้</td></tr>
-        </table>
-        <p class="muted small">ใช้นิ้วก็ได้: กด "แก้โน้ต" แล้วแตะโน้ตที่ผิด แก้ในแผงด้านล่าง</p>
-        <form method="dialog"><button class="ghost">ปิด</button></form>
-      </dialog>
+      <div class="adv-only">
+        <div class="tools-sec-head" data-i18n="toolGrpFx">เอฟเฟกต์เสียง (v1.1 FX)</div>
+        <div class="tools-grid">
+          <button type="button" class="btn btn-sm" data-v11-fx="denoise" data-i18n="btnFxDenoise">ลดเสียงรบกวน</button>
+          <button type="button" class="btn btn-sm" data-v11-fx="compress" data-i18n="btnFxCompress">Compress</button>
+          <button type="button" class="btn btn-sm" data-v11-fx="reverse" data-i18n="btnFxReverse">กลับหลังคลิป</button>
+          <button type="button" class="btn btn-sm" data-v11-fx="reverb" data-i18n="btnFxReverb">Reverb</button>
+          <button type="button" class="btn btn-sm" data-v11-fx="silence" data-i18n="btnFxSilence">เงียบคลิป</button>
+          <button type="button" id="btnStudioEq" class="btn btn-sm" data-i18n="btnEq">EQ 3 ย่าน</button>
+        </div>
+      </div>
 
-      <dialog id="welcome">
-        <p class="eyebrow">เริ่มต้นใช้งาน</p>
-        <h2>วิธีใช้ Melodify</h2>
-        <ol>
-          <li>เข้าสู่ระบบด้วย Google และเลือกไฟล์หรืออัดเสียง</li>
-          <li>ใช้กับพิณเดี่ยวเป็นหลัก ถอดทั้งเพลงหรือเลือกเฉพาะช่วงก็ได้ ช่วงสั้นเสร็จเร็วกว่า</li>
-          <li>ยินยอมการส่งเสียง แล้วแตะ “ถอดโน้ต”</li>
-          <li>แตะโน้ตเพื่อฟังและแก้ จากนั้นส่งออกแผ่นโน้ตหรือไฟล์ JSON ให้ทีม</li>
-        </ol>
-        <p class="muted small">การถอดเสียงต้องเชื่อมต่ออินเทอร์เน็ตและเซิร์ฟเวอร์</p>
-        <form method="dialog"><button id="welcomeDone" class="primary">เข้าใจแล้ว</button></form>
-      </dialog>
-    </main>
-    <div id="printArea" class="print-only" aria-hidden="true"></div>
-    <audio id="audio" preload="auto"></audio>
-    <script type="module" src="/src/main.ts"></script>
-  </body>
+      <div>
+        <div class="tools-sec-head" data-i18n="toolGrpView">คลื่นเสียง &amp; ไทม์ไลน์ (v1.1)</div>
+        <div class="tools-grid">
+          <button type="button" class="btn btn-sm btn-active" data-wave-mode="wave" data-i18n="btnWaveWave">คลื่นปกติ</button>
+          <button type="button" class="btn btn-sm" data-wave-mode="infrared" data-i18n="btnWaveInfrared">อินฟราเรด</button>
+          <button type="button" class="btn btn-sm" data-wave-mode="split" data-i18n="btnWaveSplit">แยกซ้าย/ขวา</button>
+          <button type="button" id="btnToggleGrid" class="btn btn-sm btn-active" data-i18n="btnGridOn">เส้นกริด: เปิด</button>
+          <button type="button" class="btn btn-sm" data-tl-unit="bars" data-i18n="unitBars">ห้อง (Bars)</button>
+          <button type="button" class="btn btn-sm btn-active" data-tl-unit="sec" data-i18n="unitSec">วินาที</button>
+          <button type="button" class="btn btn-sm" data-tl-unit="min" data-i18n="unitMin">นาที</button>
+          <button type="button" id="btnStudioLoop" class="btn btn-sm" data-i18n="btnLoop">วนลูป</button>
+          <button type="button" id="btnStudioClick" class="btn btn-sm" data-i18n="btnClick">เมโทรโนม</button>
+          <button type="button" id="btnZoomOut" class="btn btn-sm" aria-label="Zoom out">🔍−</button>
+          <button type="button" id="btnZoomIn" class="btn btn-sm" aria-label="Zoom in">🔍+</button>
+          <button type="button" id="btnResetZoom" class="btn btn-sm" data-i18n="btnResetZoom">รีเซ็ต 100%</button>
+          <button type="button" id="btnLoadDemo" class="btn btn-sm" data-i18n="btnLoadDemo">โหลดเสียงเดโม</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="mousePosHud" class="hidden" role="status" aria-live="off">
+    <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M5 9l-3 3 3 3"/><path d="M9 5l3-3 3 3"/><path d="M15 19l-3 3-3-3"/><path d="M19 9l3 3-3 3"/><path d="M2 12h20"/><path d="M12 2v20"/></svg>
+    <span id="mousePosCoords">X: 000 · Y: 000</span>
+    <span class="hud-hint" data-i18n="mouseHudDragHint">ลากเพื่อย้าย</span>
+  </div>
+
+  <div id="toastContainer" aria-live="polite"></div>
+
+  <footer class="app-footer">
+    <span id="footerStatusText" data-i18n="footerReady">พร้อมใช้งาน · IndexedDB Audio Ready</span>
+    <button type="button" id="footerShortcutsBtn" class="btn-ghost" style="font-size:11.5px;padding:2px 8px" data-i18n="btnShortcuts">คีย์ลัด</button>
+  </footer>
+
+  <!-- MODAL 1: AUTH / LOGIN -->
+  <div id="authModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div><h2 id="authModalTitle" data-i18n="authTitle">เข้าสู่ระบบ / บัญชีผู้ใช้</h2><p data-i18n="authSub">เชื่อมต่อผ่าน Gmail หรือบัญชีอื่นได้ทันที</p></div>
+        <button type="button" class="icon-btn" data-close-modal="authModal" aria-label="Close account modal">✕</button>
+      </div>
+      <div id="authSignedView" class="hidden" style="display:flex;flex-direction:column;gap:12px">
+        <div class="card" style="background:rgba(10,12,18,0.55)">
+          <div style="font-size:12px;color:var(--accent);font-weight:600" data-i18n="authAccountRole">เชื่อมต่อบัญชีแล้ว</div>
+          <div id="authProfileName" style="font-size:17px;font-weight:700;margin-top:4px"></div>
+          <div id="authProfileMeta" style="font-size:12.5px;color:var(--text-2);margin-top:2px"></div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" data-close-modal="authModal" data-i18n="btnClose">ปิด</button>
+          <button type="button" id="authLogoutBtn" class="btn btn-danger" data-i18n="authLogoutBtn">ออกจากระบบ</button>
+        </div>
+      </div>
+      <div id="authGuestView" style="display:flex;flex-direction:column;gap:12px">
+        <div id="googleSignIn" class="google-signin-mount"></div>
+        <p id="authHint" style="font-size:12.5px;color:var(--text-2);margin:0" data-i18n="authHint">เข้าสู่ระบบด้วยบัญชี Google เพื่อซิงก์โปรเจกต์และส่งงานถอดโน้ต</p>
+        <div class="modal-foot">
+          <button type="button" id="authGuestBtn" class="btn btn-ghost" data-i18n="authGuestBtn">ใช้งานแบบไม่ล็อกอิน (Guest)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: UPLOAD MEDIA (Audio, Video, YouTube & External Links) -->
+  <div id="uploadModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="uploadModalTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-head">
+        <div><h2 id="uploadModalTitle" data-i18n="uploadTitle">อัปโหลดสื่อ &amp; วางลิงก์ภายนอก</h2><p data-i18n="uploadSub">นำเข้าไฟล์เสียง วิดีโอ หรือลิงก์ YouTube / TikTok / SoundCloud</p></div>
+        <button type="button" class="icon-btn" data-close-modal="uploadModal" aria-label="Close upload modal">✕</button>
+      </div>
+      <div class="modal-tabs" role="tablist">
+        <button type="button" class="modal-tab-btn active" data-uptab="audio" data-i18n="upTabAudio">ไฟล์เสียง (Audio)</button>
+        <button type="button" class="modal-tab-btn" data-uptab="video" data-i18n="upTabVideo">ไฟล์วิดีโอ (Video)</button>
+        <button type="button" class="modal-tab-btn" data-uptab="link" data-i18n="upTabLink">ลิงก์ YouTube / อื่นๆ</button>
+      </div>
+      <div id="uploadPane-audio">
+        <div id="uploadDropAudio" class="upload-drop-box">
+          <div style="font-size:13px;color:var(--text-2)" data-i18n="upAudioDrop">ลากไฟล์เสียงมาวาง หรือคลิกเลือกจากเครื่อง (.WAV, .MP3, .M4A, .OGG, .FLAC)</div>
+          <button type="button" id="btnPickAudioFile" class="btn btn-primary btn-sm" data-i18n="upPickFile">เลือกไฟล์จากเครื่อง</button>
+          <input id="uploadAudioInput" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac" class="hidden" />
+        </div>
+      </div>
+      <div id="uploadPane-video" class="hidden">
+        <div id="uploadDropVideo" class="upload-drop-box">
+          <div style="font-size:13px;color:var(--text-2)" data-i18n="upVideoDrop">ลากไฟล์วิดีโอมาวาง หรือคลิกเลือก (.MP4, .WEBM, .MOV)</div>
+          <button type="button" id="btnPickVideoFile" class="btn btn-primary btn-sm" data-i18n="upPickFile">เลือกไฟล์จากเครื่อง</button>
+          <input id="uploadVideoInput" type="file" accept="video/*,.mp4,.webm,.mov,.mkv" class="hidden" />
+        </div>
+      </div>
+      <div id="uploadPane-link" class="hidden" style="display:flex;flex-direction:column;gap:6px">
+        <label class="field-label" for="uploadLinkInput" data-i18n="upLinkLabel">วางลิงก์ YouTube, TikTok, SoundCloud หรือ URL ไฟล์เสียง/วิดีโอ</label>
+        <div style="display:flex;gap:8px">
+          <input id="uploadLinkInput" class="input" type="url" data-i18n-placeholder="upLinkPlaceholder" placeholder="https://www.youtube.com/watch?v=..." />
+          <button type="button" id="btnCheckUploadLink" class="btn" data-i18n="upLinkParse">ตรวจสอบลิงก์</button>
+        </div>
+      </div>
+      <div id="uploadPreviewBox" class="upload-preview-card hidden"></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div>
+          <label class="field-label" for="upInstrumentSelect" data-i18n="upInstrumentLbl">เครื่องดนตรี</label>
+          <select id="upInstrumentSelect" class="select" style="width:100%">
+            <option value="phin" data-i18n="studioInstPhin">พิณอีสาน</option>
+            <option value="piano" data-i18n="studioInstPiano">เปียโน</option>
+            <option value="khaen" data-i18n="studioInstKhaen">แคน</option>
+            <option value="ranat" data-i18n="studioInstRanat">ระนาด</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label" for="upLaiSelect" data-i18n="upLaiLbl">ลาย</label>
+          <select id="upLaiSelect" class="select" style="width:100%">
+            <option value="" data-i18n="upLaiAuto">ไม่ระบุ</option>
+            <option value="yai" data-i18n="upLaiYai">ลายใหญ่</option>
+            <option value="noi" data-i18n="upLaiNoi">ลายน้อย</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label" for="upTuningSelect" data-i18n="upTuningLbl">ตั้งสาย</label>
+          <select id="upTuningSelect" class="select" style="width:100%">
+            <option value="" data-i18n="upTuningAuto">อัตโนมัติ</option>
+            <option value="Am">Am (E4 - A3 - E3)</option>
+            <option value="Gm">Gm (D4 - G3 - D3)</option>
+            <option value="Em">Em (E4 - B3 - E3)</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label" for="upSeparationSelect" data-i18n="upSeparationLbl">แยกเสียง</label>
+          <select id="upSeparationSelect" class="select" style="width:100%">
+            <option value="auto" data-i18n="upSepAuto">อัตโนมัติ</option>
+            <option value="none" data-i18n="upSepNone">ไม่แยกเสียง</option>
+            <option value="htdemucs_6s:guitar+other">HTDemucs 6s — กีตาร์ + อื่น ๆ</option>
+          </select>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:10px;background:rgba(10,12,18,0.52);border:1px solid var(--border)">
+        <label style="display:inline-flex;align-items:flex-start;gap:8px;font-size:13px"><input id="consentAudio" type="checkbox" required style="accent-color:var(--accent);margin-top:3px" /><span data-i18n="consentAudioLbl">ข้าพเจ้ายินยอมให้ส่งเสียงไปประมวลผลบนเซิร์ฟเวอร์ (จำเป็น)</span></label>
+        <label style="display:inline-flex;align-items:flex-start;gap:8px;font-size:13px"><input id="consentStoreAudio" type="checkbox" style="accent-color:var(--accent);margin-top:3px" /><span data-i18n="consentStoreLbl">เก็บไฟล์เสียงไว้ในบัญชีเพื่อใช้งานครั้งต่อไป (ไม่บังคับ)</span></label>
+        <label style="display:inline-flex;align-items:flex-start;gap:8px;font-size:13px"><input id="upTranscribeLocalChk" type="checkbox" style="accent-color:var(--accent);margin-top:3px" /><span data-i18n="upTranscribeLocalLbl">ถอดโน้ตบนเครื่อง (ไม่ส่งเสียงออก)</span></label>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:14px;padding:8px 10px;border-radius:10px;background:rgba(10,12,18,0.52);border:1px solid var(--border)">
+        <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:13px"><input type="radio" name="uploadDest" value="studio" checked style="accent-color:var(--accent)" /><span data-i18n="upDestStudio">เพิ่มเป็น Layer ใน Studio</span></label>
+        <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:13px"><input type="radio" name="uploadDest" value="score" style="accent-color:var(--accent)" /><span data-i18n="upDestScore">AI ถอดโน้ต 5 เส้น + แท็บพิณ</span></label>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn" data-close-modal="uploadModal" data-i18n="btnCancel">ยกเลิก</button>
+        <button type="button" id="btnConfirmUpload" class="btn btn-primary" data-i18n="upConfirmBtn">ยืนยันนำเข้าสื่อ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 3: SETTINGS -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div><h2 id="settingsModalTitle" data-i18n="settingsTitle">ตั้งค่าระบบ (Settings)</h2><p data-i18n="settingsSub">ปรับแต่งโหมดมือใหม่ พิกัดเมาส์ เสียง และการสำรองข้อมูล</p></div>
+        <button type="button" class="icon-btn" data-close-modal="settingsModal" aria-label="Close settings modal">✕</button>
+      </div>
+      <div>
+        <div class="pref-row"><div class="pref-copy"><h4 data-i18n="prefBeginnerTitle">โหมดมือใหม่</h4><p data-i18n="prefBeginnerDesc">แสดงเฉพาะเครื่องมือหลักที่จำเป็น</p></div><label class="switch"><input id="prefBeginnerChk" type="checkbox" /><span class="switch-track"></span></label></div>
+        <div class="pref-row"><div class="pref-copy"><h4 data-i18n="prefMouseHudTitle">ตัวบอกพิกัดเมาส์ (ลากย้ายตำแหน่งได้)</h4><p data-i18n="prefMouseHudDesc">ปิดไว้เป็นค่าเริ่มต้น เมื่อเปิดสามารถลากย้ายเองได้</p></div><label class="switch"><input id="prefMouseHudChk" type="checkbox" /><span class="switch-track"></span></label></div>
+        <div class="pref-row"><div class="pref-copy"><h4 data-i18n="prefSoundTitle">เปิดเสียงซินธ์และเมโทรโนม</h4><p data-i18n="prefSoundDesc">ควบคุมการออกเสียงเวลาคลิกโน้ตและเมโทรโนม</p></div><label class="switch"><input id="prefSoundChk" type="checkbox" checked /><span class="switch-track"></span></label></div>
+        <div class="pref-row"><div class="pref-copy"><h4 data-i18n="prefAutoSaveTitle">บันทึกอัตโนมัติ (Local + IndexedDB)</h4><p data-i18n="prefAutoSaveDesc">บันทึกโปรเจกต์และไฟล์เสียงอัตโนมัติ</p></div><label class="switch"><input id="prefAutoSaveChk" type="checkbox" checked /><span class="switch-track"></span></label></div>
+        <div class="pref-row"><div class="pref-copy"><h4 data-i18n="prefFretTitle">แสดงคอพิณ 3 สายในหน้าโน้ตเพลง</h4><p data-i18n="prefFretDesc">เปิดหรือซ่อนแผงคอพิณโต้ตอบได้</p></div><label class="switch"><input id="prefFretChk" type="checkbox" checked /><span class="switch-track"></span></label></div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <button type="button" id="btnExportDb" class="btn btn-sm" data-i18n="btnExportDb">ส่งออกข้อมูลสำรอง (.json)</button>
+        <button type="button" id="btnImportDb" class="btn btn-sm" data-i18n="btnImportDb">นำเข้าข้อมูลสำรอง (.json)</button>
+        <button type="button" id="btnResetSettings" class="btn btn-sm" data-i18n="btnResetSettings">รีเซ็ตการตั้งค่าเริ่มต้น</button>
+        <button type="button" id="btnResetStorage" class="btn btn-sm btn-danger" data-i18n="btnResetStorage">ล้างข้อมูลในเครื่องทั้งหมด</button>
+      </div>
+      <input id="importDbInput" type="file" accept=".json,application/json" class="hidden" />
+      <div class="modal-foot"><button type="button" class="btn btn-primary" data-close-modal="settingsModal" data-i18n="btnConfirm">ยืนยัน</button></div>
+    </div>
+  </div>
+
+  <!-- MODAL 4: CONFIRMATION DIALOG -->
+  <div id="confirmModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+    <div class="modal-card" style="max-width:430px">
+      <div class="modal-head"><div><h2 id="confirmModalTitle"></h2><p id="confirmModalBody"></p></div><button type="button" class="icon-btn" data-close-modal="confirmModal" data-i18n-aria="btnClose" aria-label="ปิด">✕</button></div>
+      <div class="modal-foot"><button type="button" class="btn" data-close-modal="confirmModal" data-i18n="btnCancel">ยกเลิก</button><button type="button" id="confirmModalOk" class="btn btn-primary" data-i18n="btnConfirm">ยืนยัน</button></div>
+    </div>
+  </div>
+
+  <!-- MODAL 5: EDIT LAYER (v1.1 Color Swatches + Stereo/Mono + Wave/Infrared/Split) -->
+  <div id="editLayerModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editLayerTitle">
+    <div class="modal-card" style="max-width:460px">
+      <div class="modal-head"><div><h2 id="editLayerTitle" data-i18n="editLayerTitle">แก้ไขเลเยอร์ &amp; ช่องเสียงสเตอริโอ</h2><p data-i18n="editLayerSub">ปรับชื่อ สี ระบบเสียง และรูปแบบคลื่นเสียง</p></div><button type="button" class="icon-btn" data-close-modal="editLayerModal" data-i18n-aria="btnClose" aria-label="ปิด">✕</button></div>
+      <div><label class="field-label" for="editLayerNameInput" data-i18n="lblLayerName">ชื่อเลเยอร์</label><input id="editLayerNameInput" class="input" type="text" /></div>
+      <div><span class="field-label" data-i18n="lblLayerColor">สีประจำเลเยอร์</span><div id="editLayerSwatches" class="swatch-row"></div></div>
+      <div>
+        <label class="field-label" for="editLayerChannelSelect" data-i18n="lblChannelMode">ระบบเสียงในเลเยอร์</label>
+        <select id="editLayerChannelSelect" class="select" style="width:100%">
+          <option value="stereo" data-i18n="studioChannelStereo">Stereo (L/R)</option>
+          <option value="mono" data-i18n="studioChannelMono">Mono (รวมช่อง)</option>
+          <option value="left" data-i18n="studioChannelLeft">Left Only (L)</option>
+          <option value="right" data-i18n="studioChannelRight">Right Only (R)</option>
+        </select>
+      </div>
+      <div>
+        <label class="field-label" for="editLayerWaveSelect" data-i18n="lblWaveMode">การแสดงคลื่น</label>
+        <select id="editLayerWaveSelect" class="select" style="width:100%">
+          <option value="wave" data-i18n="btnWaveWave">คลื่นปกติ</option>
+          <option value="infrared" data-i18n="btnWaveInfrared">อินฟราเรด</option>
+          <option value="split" data-i18n="btnWaveSplit">แยกซ้าย/ขวา</option>
+        </select>
+      </div>
+      <div class="modal-foot"><button type="button" class="btn" data-close-modal="editLayerModal" data-i18n="btnCancel">ยกเลิก</button><button type="button" id="btnSaveEditLayer" class="btn btn-primary" data-i18n="btnConfirm">ยืนยัน</button></div>
+    </div>
+  </div>
+
+  <!-- MODAL 6: MOVE / SWAP LAYER -->
+  <div id="swapLayerModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="swapLayerTitle">
+    <div class="modal-card" style="max-width:460px">
+      <div class="modal-head"><div><h2 id="swapLayerTitle" data-i18n="swapLayerTitle">ย้าย &amp; สลับคลิปข้ามเลเยอร์</h2><p data-i18n="swapLayerSub">ย้ายคลิปไปรวมในเลเยอร์อื่น หรือสลับตำแหน่งเลเยอร์ได้ทันที</p></div><button type="button" class="icon-btn" data-close-modal="swapLayerModal" data-i18n-aria="btnClose" aria-label="ปิด">✕</button></div>
+      <div><label class="field-label" for="swapSourceSelect" data-i18n="lblSourceLayer">เลเยอร์ต้นทาง</label><select id="swapSourceSelect" class="select" style="width:100%"></select></div>
+      <div><label class="field-label" for="swapClipSelect" data-i18n="lblSwapClipSelect">เลือกแทร็ก / คลิปที่จะย้าย</label><select id="swapClipSelect" class="select" style="width:100%"></select></div>
+      <div><label class="field-label" for="swapTargetSelect" data-i18n="lblTargetLayer">เลเยอร์ปลายทาง</label><select id="swapTargetSelect" class="select" style="width:100%"></select></div>
+      <div>
+        <label class="field-label" for="swapActionSelect" data-i18n="lblSwapAction">รูปแบบการจัดการ</label>
+        <select id="swapActionSelect" class="select" style="width:100%">
+          <option value="swap" data-i18n="studioSwapActionSwap">สลับตำแหน่งระหว่าง 2 เลเยอร์</option>
+          <option value="move" data-i18n="studioSwapActionMove">ย้ายคลิปทั้งหมดไปรวมในเลเยอร์ปลายทาง</option>
+        </select>
+      </div>
+      <div class="modal-foot"><button type="button" class="btn" data-close-modal="swapLayerModal" data-i18n="btnCancel">ยกเลิก</button><button type="button" id="btnConfirmSwapLayer" class="btn btn-primary" data-i18n="btnConfirm">ยืนยัน</button></div>
+    </div>
+  </div>
+
+  <!-- MODAL 6B: TRACK / TAG SETTINGS & MOVE ACROSS LAYERS -->
+  <div id="trackSettingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="trackSetTitle">
+    <div class="modal-card" style="max-width:480px">
+      <div class="modal-head">
+        <div>
+          <h2 id="trackSetTitle" data-i18n="trackSetTitle">ตั้งค่าแทร็ก &amp; ย้ายข้ามเลเยอร์</h2>
+          <p data-i18n="trackSetSub">ปรับชื่อ ป้ายแท็ก เวลา ความดัง และย้ายแทร็กนี้ไปยังเลเยอร์อื่นได้ทันที (ย้อนกลับได้)</p>
+        </div>
+        <button type="button" class="icon-btn" data-close-modal="trackSettingsModal" aria-label="Close track settings modal">✕</button>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1.3fr 1fr;gap:10px">
+        <div>
+          <label class="field-label" for="trackSetNameInput" data-i18n="lblTrackName">ชื่อแทร็ก / คลิป</label>
+          <input id="trackSetNameInput" class="input" type="text" />
+        </div>
+        <div>
+          <label class="field-label" for="trackSetTagSelect" data-i18n="lblTrackTag">ป้ายแท็ก (Tag)</label>
+          <select id="trackSetTagSelect" class="select" style="width:100%">
+            <option value="" data-i18n="tagNone">ไม่ติดแท็ก</option>
+            <option value="Intro" data-i18n="tagIntro">Intro</option>
+            <option value="Verse" data-i18n="tagVerse">Verse</option>
+            <option value="Chorus" data-i18n="tagChorus">Chorus</option>
+            <option value="Solo" data-i18n="tagSolo">Solo</option>
+            <option value="Hook" data-i18n="tagHook">Hook</option>
+            <option value="Outro" data-i18n="tagOutro">Outro</option>
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <label class="field-label" for="trackSetLayerSelect" data-i18n="lblTrackTargetLayer">ย้ายไปยังเลเยอร์</label>
+        <select id="trackSetLayerSelect" class="select" style="width:100%"></select>
+      </div>
+
+      <div>
+        <span class="field-label" data-i18n="lblTrackMoveQuick">ย้ายแทร็กข้ามเลเยอร์ด่วน</span>
+        <div class="track-quick-move-row">
+          <button type="button" id="btnTrackMoveUp" class="btn btn-sm" data-i18n="btnMoveTrackUp">↑ ย้ายขึ้นเลเยอร์บน</button>
+          <button type="button" id="btnTrackMoveDown" class="btn btn-sm" data-i18n="btnMoveTrackDown">↓ ย้ายลงเลเยอร์ล่าง</button>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div>
+          <label class="field-label" for="trackSetStartInput" data-i18n="lblTrackStartSec">เวลาเริ่ม (วินาที)</label>
+          <input id="trackSetStartInput" class="input mono" type="number" min="0" step="0.1" value="0" />
+        </div>
+        <div>
+          <label class="field-label" for="trackSetDurInput" data-i18n="lblTrackDurSec">ความยาว (วินาที)</label>
+          <input id="trackSetDurInput" class="input mono" type="number" min="0.5" max="60" step="0.1" value="4" />
+        </div>
+      </div>
+
+      <div class="eq-slider-box">
+        <label for="trackSetGainRange"><span data-i18n="lblTrackGain">ความดังแทร็ก</span><span id="trackSetGainVal" class="mono">100%</span></label>
+        <input id="trackSetGainRange" type="range" min="0.1" max="1.5" step="0.05" value="1" />
+      </div>
+
+      <div style="display:flex;gap:16px;font-size:13px">
+        <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+          <input id="trackSetFadeInChk" type="checkbox" style="accent-color:var(--accent)" />
+          <span>Fade In</span>
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+          <input id="trackSetFadeOutChk" type="checkbox" style="accent-color:var(--accent)" />
+          <span>Fade Out</span>
+        </label>
+      </div>
+
+      <!-- Same-Layer Track Collision Mode Toggle (Push & Snap ON vs Manual Drag Cut-on-Collide OFF) -->
+      <div class="coll-mode-card">
+        <div class="pref-row" style="padding:0;border:none">
+          <div class="pref-copy">
+            <h4 data-i18n="collPushTitle">เปิดโหมดดันออก + ประกบขอบพอดี</h4>
+            <p data-i18n="collPushDesc">เปิด = ชนแล้วดันแทร็กอีกอันออกและประกบขอบอัตโนมัติ · ปิด = ลากแมนนวล ชนแล้วตัดเสียงส่วนที่ทับทันที</p>
+          </div>
+          <label class="switch">
+            <input id="trackCollPushChk" type="checkbox" checked />
+            <span class="switch-track"></span>
+          </label>
+        </div>
+      </div>
+
+      <div style="font-size:11.5px;color:var(--text-3)" data-i18n="trackDragCrossHint">ลากแทร็กขึ้น/ลงเพื่อย้ายข้ามเลเยอร์ได้โดยตรง</div>
+
+      <div class="modal-foot">
+        <button type="button" class="btn" data-close-modal="trackSettingsModal" data-i18n="btnCancel">ยกเลิก</button>
+        <button type="button" id="btnSaveTrackSettings" class="btn btn-primary" data-i18n="btnConfirm">ยืนยัน</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 7: KEYBOARD SHORTCUTS -->
+  <div id="shortcutsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="shortcutsTitle">
+    <div class="modal-card" style="max-width:500px">
+      <div class="modal-head"><div><h2 id="shortcutsTitle" data-i18n="shortcutsTitle">คีย์ลัดทั้งหมด (Keyboard Shortcuts)</h2><p data-i18n="shortcutsSub">ควบคุมทุกอย่างได้จากคีย์บอร์ด พร้อมปุ่ม Esc ปิดหน้าต่างได้เสมอ</p></div><button type="button" class="icon-btn" data-close-modal="shortcutsModal" data-i18n-aria="btnClose" aria-label="ปิด">✕</button></div>
+      <div class="summary-list">
+        <div class="summary-row"><span data-i18n="scSpace">เล่น / หยุดชั่วคราว</span><span class="mono">Space</span></div>
+        <div class="summary-row"><span data-i18n="scSpeed">กดปุ่ม กรอหลัง / กรอหน้า ซ้ำเร่งความเร็ว ×2, ×4, ×6, ×8</span><span class="mono">« / »</span></div>
+        <div class="summary-row"><span data-i18n="scSwipe">ปัดซ้าย/ขวา หรือกดค้างบนเทป 3D เปลี่ยนเพลง</span><span class="mono">← / Hold / →</span></div>
+        <div class="summary-row"><span data-i18n="scUndo">ย้อนกลับการแก้ไข</span><span class="mono">Ctrl + Z</span></div>
+        <div class="summary-row"><span data-i18n="scRedo">ทำซ้ำการแก้ไข</span><span class="mono">Ctrl + Y</span></div>
+        <div class="summary-row"><span data-i18n="scSplit">ตัดแบ่งคลิปที่เพลย์เฮด</span><span class="mono">S</span></div>
+        <div class="summary-row"><span data-i18n="scEsc">ปิดหน้าต่าง Modal หรือข้ามการสลับเทป</span><span class="mono">Esc</span></div>
+        <div class="summary-row"><span data-i18n="scPanic">หยุดเสียงทั้งหมดทันที</span><span class="mono">Shift + Esc</span></div>
+      </div>
+      <div class="modal-foot"><button type="button" class="btn btn-primary" data-close-modal="shortcutsModal" data-i18n="btnClose">ปิด</button></div>
+    </div>
+  </div>
+
+  <!-- MODAL 8: TAB READING GUIDE -->
+  <div id="tabGuideModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tabGuideTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-head">
+        <div><h2 id="tabGuideTitle" data-i18n="tabGuideTitle">วิธีอ่านแท็บ &amp; สัญลักษณ์</h2><p data-i18n="tabGuideSub">ทำความเข้าใจแท็บพิณ 3 สาย โน้ตไทย และสัญลักษณ์เทคนิคการดีด</p></div>
+        <button type="button" class="icon-btn" data-close-modal="tabGuideModal" aria-label="ปิด">✕</button>
+      </div>
+      <div id="tabGuideBody"></div>
+    </div>
+  </div>
+
+  <!-- SHARED APP HOOKS (consumed by src/main.ts and the document pipeline) -->
+  <div id="sharePage" class="share-page" hidden></div>
+  <div id="printArea" class="print-only" aria-hidden="true"></div>
+  <audio id="audio" preload="auto"></audio>
+  <script type="module" src="/src/main.ts"></script>
+</body>
 </html>

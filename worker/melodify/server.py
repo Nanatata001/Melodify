@@ -411,6 +411,19 @@ class Store:
             db.execute("update jobs set edited=? where id=?", (json.dumps(edited, ensure_ascii=False), job_id))
 
 
+def _separated_wav_path(store: Store, j: dict) -> Path | None:
+    """Cached demucs wav for a finished job, if it was separated and the file is still on disk."""
+    result = store.cached_result(j)
+    method = (result or {}).get("separation")
+    if not method or method == "none":
+        return None
+    # Same naming as separate.isolate(): seg from the requested window, tag from the method name.
+    seg = f"_{j['start_s'] or 0:.2f}_{j['end_s']:.2f}" if j.get("end_s") is not None else ""
+    tag = hashlib.sha1(str(method).encode()).hexdigest()[:8]
+    path = store.data / "wav" / f"{j['sha']}{seg}_sep{tag}.wav"
+    return path if path.is_file() else None
+
+
 class CorrectionIn(BaseModel):
     raw_events: list[dict]
     edited_events: list[dict]
@@ -1182,9 +1195,22 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         result = store.cached_result(j)
         if result is not None:
             result = result_for_lai(result, j["lai"])
-        return {**{k: v for k, v in j.items() if k not in ("edited", "consent_log")}, "result": result,
-                "audio_available": store.job_audio_available(j),
-                "edited": json.loads(j["edited"]) if j["edited"] else None}
+        payload = {**{k: v for k, v in j.items() if k not in ("edited", "consent_log")}, "result": result,
+                   "audio_available": store.job_audio_available(j),
+                   "edited": json.loads(j["edited"]) if j["edited"] else None}
+        payload["separated_audio_available"] = bool(
+            store.has_owned_audio(request.state.user_email, j["sha"]) and _separated_wav_path(store, j) is not None)
+        return payload
+
+    @app.get("/api/jobs/{job_id}/separated-audio")
+    def api_separated_audio(job_id: int, request: Request):
+        j = store.job(job_id, request.state.user_email)
+        if not store.has_owned_audio(request.state.user_email, j["sha"]):
+            raise HTTPException(404, "เสียงไม่มีในงานของคุณหรือหมดอายุแล้ว")
+        wav_path = _separated_wav_path(store, j)
+        if wav_path is None or not wav_path.is_file():
+            raise HTTPException(404, "งานนี้ไม่มีไฟล์เสียงที่แยกไว้")
+        return FileResponse(wav_path, media_type="audio/wav", filename=f"separated_{job_id}.wav")
 
     @app.post("/api/jobs/{job_id}/phin-lai/{lai}")
     def api_choose_phin_lai(job_id: int, lai: PhinLai, request: Request):
