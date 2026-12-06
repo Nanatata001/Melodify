@@ -110,6 +110,8 @@ export interface StudioProject {
   tuning?: string;
   strings?: number;
   refVideo: RefVideo | null;
+  /** Practice video dock manually hidden by the user. */
+  videoHidden?: boolean;
   updatedAt: number;
   layers: StudioLayer[];
   compositionItems: CompositionItem[];
@@ -127,6 +129,9 @@ export interface AppPrefs {
   autoSave: boolean;
   showFretboard: boolean;
   sameLayerPushSnap: boolean;
+  /** Last dragged position of the mouse HUD, in viewport pixels. */
+  mouseHudX?: number;
+  mouseHudY?: number;
 }
 
 export interface EqSettings {

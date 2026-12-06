@@ -688,6 +688,27 @@ export function createStudioController(deps: StudioDeps): StudioController {
     }
 
     ruler.innerHTML = ticksHtml;
+    ruler.style.cursor = "pointer";
+
+    // Ruler scrub: click/drag anywhere on the ruler to move the playhead.
+    const scrubTo = (clientX: number): void => {
+      const rect = ruler.getBoundingClientRect();
+      const sec = Math.max(0, Math.min(totalSec, (clientX - rect.left) / pxPerSec));
+      ui.playheadSec = sec;
+      updatePlayheadVisual(session.project, totalSec);
+    };
+    ruler.onpointerdown = (ev: PointerEvent) => {
+      ruler.setPointerCapture?.(ev.pointerId);
+      scrubTo(ev.clientX);
+      const onMove = (e: PointerEvent) => scrubTo(e.clientX);
+      const onUp = () => {
+        ruler.removeEventListener("pointermove", onMove);
+        ruler.removeEventListener("pointerup", onUp);
+        session.persistState();
+      };
+      ruler.addEventListener("pointermove", onMove);
+      ruler.addEventListener("pointerup", onUp);
+    };
   }
 
   function renderTracks(
@@ -1117,7 +1138,7 @@ export function createStudioController(deps: StudioDeps): StudioController {
     if (!dock) return;
 
     const refVideo = project.refVideo;
-    if (!refVideo) {
+    if (!refVideo || project.videoHidden) {
       dock.classList.add("hidden");
       return;
     }
@@ -1182,6 +1203,27 @@ export function createStudioController(deps: StudioDeps): StudioController {
     ).toFixed(2)}%"></div>`;
 
     track.innerHTML = html;
+    track.style.cursor = "pointer";
+
+    // Minimap scrub: jump the playhead proportionally along the whole song.
+    track.onpointerdown = (ev: PointerEvent) => {
+      const scrubTo = (clientX: number): void => {
+        const rect = track.getBoundingClientRect();
+        const pct = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+        session.ui.playheadSec = pct * totalSec;
+        updatePlayheadVisual(session.project, totalSec);
+      };
+      track.setPointerCapture?.(ev.pointerId);
+      scrubTo(ev.clientX);
+      const onMove = (e: PointerEvent) => scrubTo(e.clientX);
+      const onUp = () => {
+        track.removeEventListener("pointermove", onMove);
+        track.removeEventListener("pointerup", onUp);
+        session.persistState();
+      };
+      track.addEventListener("pointermove", onMove);
+      track.addEventListener("pointerup", onUp);
+    };
   }
 
   function updatePlayheadVisual(projectArg?: StudioProject, totalSecArg?: number): void {

@@ -463,7 +463,7 @@ function renderStaffSvg(
     if (x > 1045) return;
 
     if (item.type === "chord") {
-      html += `<g class="svg-item" data-idx="${idx}">
+      html += `<g class="svg-item" data-idx="${idx}"><title>${escapeXml(item.chord)} · chord</title>
           <rect x="${x - 16}" y="14" width="38" height="22" rx="6" fill="${paperMode ? "#ece3cf" : "rgba(207,163,85,0.16)"}" stroke="${accentColor}" stroke-width="1"/>
           <text x="${x + 3}" y="29" text-anchor="middle" font-size="12" font-weight="700" fill="${accentColor}">${escapeXml(item.chord)}</text>
         </g>`;
@@ -485,7 +485,9 @@ function renderStaffSvg(
     const dur = Number(item.dur) || 1;
     const isHollow = dur >= 2;
 
-    html += `<g class="svg-item" data-idx="${idx}" data-x="${x}">`;
+    html += `<g class="svg-item" data-idx="${idx}" data-x="${x}"><title>${escapeXml(
+      thai,
+    )} · MIDI ${item.midi} · ${dur} beat</title>`;
     // Ledger lines (C4=138, A3=152, A5=54).
     if (y >= 138) {
       for (let ly = 138; ly <= y; ly += 14) {
@@ -764,6 +766,8 @@ export function buildPianoAndPad(
       btn.type = "button";
       btn.className = "piano-key" + (p.sharp ? " is-sharp" : "");
       btn.dataset.midi = String(p.midi);
+      btn.dataset.key = p.key;
+      btn.setAttribute("aria-label", `${midiToThaiNote(p.midi)} (${p.key})`);
       btn.innerHTML = `<span>${escapeXml(midiToThaiNote(p.midi))}</span><span class="pk-sub">${midiToName(p.midi)} · ${p.key}</span>`;
       btn.addEventListener("click", () => onNoteClick(p.midi));
       piano.appendChild(btn);
@@ -777,6 +781,7 @@ export function buildPianoAndPad(
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "pad-btn";
+      btn.dataset.key = n.key;
       btn.textContent = `${midiToThaiNote(n.midi)} (${n.key})`;
       btn.addEventListener("click", () => onNoteClick(n.midi));
       notePad.appendChild(btn);
@@ -790,6 +795,7 @@ export function buildPianoAndPad(
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "pad-btn chord-btn";
+      btn.dataset.key = c.key;
       btn.textContent = `${c.chord} (${c.key})`;
       btn.addEventListener("click", () => onChordClick(c.chord));
       chordPad.appendChild(btn);

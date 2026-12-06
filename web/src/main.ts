@@ -2,7 +2,7 @@ import "./styles/v13-glass.css";
 import "./inspector.css";
 import "./print.css";
 
-import { apiUrl, authorizedFetch, currentIdToken, loadRuntimeConfig } from "./api";
+import { apiUrl, authorizedFetch, currentIdToken, deleteAccount, deleteJob, listJobs, loadRuntimeConfig } from "./api";
 import { makeCorrectionBundle } from "./correction-export";
 import { Editor } from "./editor";
 import type { PitchContourEvent } from "./events";
@@ -571,6 +571,12 @@ async function rehydrateIndexedDbMedia(): Promise<void> {
         }
         layer.missingMedia = missing;
       }
+      // Restore a local reference video's object URL after a reload.
+      const rv = proj.refVideo;
+      if (rv?.type === "local" && rv.mediaId && !rv.objectUrl && ids.has(rv.mediaId)) {
+        const record = await storage.getMediaBlob(rv.mediaId);
+        if (record?.blob) rv.objectUrl = URL.createObjectURL(record.blob);
+      }
     }
   } catch {
     /* IndexedDB unavailable */
@@ -753,6 +759,53 @@ async function refreshCloudProjectsUi(): Promise<void> {
       .join("");
   } catch {
     cloudGrid.innerHTML = `<p style="color:var(--text-3);font-size:13px">ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ในขณะนี้</p>`;
+  }
+}
+
+function formatJobTime(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+async function renderJobHistory(): Promise<void> {
+  const list = $("jobHistoryList");
+  if (!list) return;
+  if (!authState.signedIn) {
+    list.innerHTML = `<p style="color:var(--text-3);font-size:12.5px;margin:0">${escapeHtml(
+      t("jobHistorySignedOut", "เข้าสู่ระบบเพื่อดูประวัติงานบนเซิร์ฟเวอร์"),
+    )}</p>`;
+    return;
+  }
+  list.innerHTML = `<p style="color:var(--text-3);font-size:12.5px;margin:0">${escapeHtml(t("jobHistoryLoading", "กำลังโหลด..."))}</p>`;
+  try {
+    const jobs = await listJobs();
+    if (!jobs.length) {
+      list.innerHTML = `<p style="color:var(--text-3);font-size:12.5px;margin:0">${escapeHtml(
+        t("jobHistoryEmpty", "ยังไม่มีงานที่ถอดไว้บนเซิร์ฟเวอร์"),
+      )}</p>`;
+      return;
+    }
+    list.innerHTML = jobs
+      .map((job) => {
+        const when = job.created ? new Date(job.created).toLocaleString() : "—";
+        const range = `${formatJobTime(job.start_s)}–${job.end_s != null ? formatJobTime(job.end_s) : "?"}`;
+        const meta = [range, job.instrument, job.lai || "", job.edited ? t("jobHistoryEdited", "แก้ไขแล้ว") : ""]
+          .filter(Boolean)
+          .join(" · ");
+        return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:8px">
+          <div style="min-width:0">
+            <div style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(job.filename || `#${job.id}`)}</div>
+            <div style="font-size:11.5px;color:var(--text-2)">${escapeHtml(meta)}</div>
+            <div style="font-size:11px;color:var(--text-3)">${escapeHtml(when)}</div>
+          </div>
+          <button type="button" class="btn btn-sm btn-danger" data-job-delete="${job.id}" data-i18n-title="btnDeleteJob" title="${escapeHtml(t("btnDeleteJob", "ลบงานนี้"))}">✕</button>
+        </div>`;
+      })
+      .join("");
+  } catch {
+    list.innerHTML = `<p style="color:var(--text-3);font-size:12.5px;margin:0">${escapeHtml(
+      t("jobHistoryError", "ไม่สามารถโหลดประวัติงานได้ในขณะนี้"),
+    )}</p>`;
   }
 }
 
@@ -1280,6 +1333,7 @@ async function runUploadConfirm(): Promise<void> {
       startSec: start,
       endSec: end,
     };
+    project.videoHidden = false;
 
     if (dest === "score") {
       try {
@@ -1363,6 +1417,7 @@ async function runUploadConfirm(): Promise<void> {
     const decoded = await audioEngine.decodeMediaBlob(mediaId, pending.blob);
     if (pending.kind === "video") {
       project.refVideo = { type: "local", mediaId, title: pending.name, objectUrl: pending.objectUrl };
+      project.videoHidden = false;
     }
 
     // Always add original media clip to Studio
@@ -1600,7 +1655,25 @@ function applyPrefsToUi(): void {
   if (fretCard) fretCard.classList.toggle("hidden", !state.prefs.showFretboard);
   audioEngine.setSoundEnabled(state.prefs.soundEnabled);
   const hud = $("mousePosHud");
-  if (hud) hud.classList.toggle("hidden", !state.prefs.mouseHud);
+  if (hud) {
+    hud.classList.toggle("hidden", !state.prefs.mouseHud);
+    if (typeof state.prefs.mouseHudX === "number") {
+      hud.style.left = `${state.prefs.mouseHudX}px`;
+      hud.style.top = `${state.prefs.mouseHudY ?? 0}px`;
+      hud.style.right = "auto";
+      hud.style.bottom = "auto";
+    }
+  }
+
+  const setChk = (id: string, value: boolean) => {
+    const el = $<HTMLInputElement>(id);
+    if (el) el.checked = value;
+  };
+  setChk("prefBeginnerChk", state.prefs.beginnerMode);
+  setChk("prefMouseHudChk", state.prefs.mouseHud);
+  setChk("prefSoundChk", state.prefs.soundEnabled);
+  setChk("prefAutoSaveChk", state.prefs.autoSave);
+  setChk("prefFretChk", state.prefs.showFretboard);
 
   if (state.prefs.mouseHud && !mouseHudMoveListener) {
     mouseHudMoveListener = (e: PointerEvent) => {
@@ -1646,7 +1719,11 @@ function bindEvents(): void {
     showToast(t("toastPanicStop", "หยุดเสียงทั้งหมดแล้ว"));
   });
   $("authTopBtn")?.addEventListener("click", () => openModal("authModal"));
-  $("settingsTopBtn")?.addEventListener("click", () => openModal("settingsModal"));
+  $("settingsTopBtn")?.addEventListener("click", () => {
+    openModal("settingsModal");
+    void renderJobHistory();
+  });
+  $("btnRefreshJobs")?.addEventListener("click", () => void renderJobHistory());
   $("footerShortcutsBtn")?.addEventListener("click", () => openModal("shortcutsModal"));
   $("btnOpenTabGuide")?.addEventListener("click", () => openTabGuideModal());
 
@@ -1845,11 +1922,17 @@ function bindEvents(): void {
   $("btnTranscribeSelection")?.addEventListener("click", () => void transcribeSelectedClipFromStudio());
 
   // Practice Speed / Loop / Latency
-  $<HTMLSelectElement>("practiceSpeed")?.addEventListener("change", (ev) => {
-    const rate = Number((ev.target as HTMLSelectElement).value) || 1;
+  const speedEl = $<HTMLInputElement>("practiceSpeed");
+  const syncPracticeSpeed = (rate: number): void => {
     ui.practiceSpeed = rate;
     audioEngine.setPlaybackRate(rate);
+    if ($("practiceSpeedVal")) $("practiceSpeedVal")!.textContent = `${rate.toFixed(2)}×`;
+  };
+  speedEl?.addEventListener("input", (ev) => {
+    syncPracticeSpeed(Number((ev.target as HTMLInputElement).value) || 1);
   });
+  if (speedEl) speedEl.value = String(ui.practiceSpeed);
+  syncPracticeSpeed(ui.practiceSpeed);
   $<HTMLInputElement>("practiceLoop")?.addEventListener("change", (ev) => {
     ui.practiceLoop = (ev.target as HTMLInputElement).checked;
     ui.loop = ui.practiceLoop;
@@ -1899,7 +1982,11 @@ function bindEvents(): void {
   });
 
   // EQ Drawer & More Tools Popover
-  $("btnStudioEq")?.addEventListener("click", () => $("studioEqDrawer")?.classList.toggle("hidden"));
+  $("btnStudioEq")?.addEventListener("click", () => {
+    ui.showEq = !ui.showEq;
+    persistState();
+    studioCtrl.renderStudio();
+  });
   const syncEq = () => {
     const low = Number($<HTMLInputElement>("eqLowRange")?.value) || 0;
     const mid = Number($<HTMLInputElement>("eqMidRange")?.value) || 0;
@@ -1918,6 +2005,7 @@ function bindEvents(): void {
     if ($("eqHighVal")) $("eqHighVal")!.textContent = `${high} dB`;
     if ($("eqPitchVal")) $("eqPitchVal")!.textContent = `${pitch} st`;
     if ($("masterVolVal")) $("masterVolVal")!.textContent = `${Math.round(vol * 100)}%`;
+    persistState();
   };
   ["eqLowRange", "eqMidRange", "eqHighRange", "eqPitchRange", "masterVolRange"].forEach((id) => {
     $(id)?.addEventListener("input", syncEq);
@@ -1929,6 +2017,17 @@ function bindEvents(): void {
     });
     syncEq();
   });
+  // Restore the persisted EQ / master volume into the sliders at boot.
+  const setRange = (id: string, value: number) => {
+    const el = $<HTMLInputElement>(id);
+    if (el) el.value = String(value);
+  };
+  setRange("eqLowRange", state.eq.low);
+  setRange("eqMidRange", state.eq.mid);
+  setRange("eqHighRange", state.eq.high);
+  setRange("eqPitchRange", state.eq.pitch);
+  setRange("masterVolRange", state.masterVol);
+  syncEq();
 
   $("btnMoreStudioTools")?.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -1944,7 +2043,27 @@ function bindEvents(): void {
   $("btnStudioJoin")?.addEventListener("click", () => studioCtrl.joinClipsOnSelectedLayer());
   $("btnStudioTrim")?.addEventListener("click", () => studioCtrl.applyClipTransform("trim" as ClipTransformKind));
   $("btnStudioFade")?.addEventListener("click", () => studioCtrl.applyClipTransform("fade" as ClipTransformKind));
-  $("btnStudioNorm")?.addEventListener("click", () => studioCtrl.applyClipTransform("normalize" as ClipTransformKind));
+  $("btnStudioNorm")?.addEventListener("click", async () => {
+    const project = getActiveProject();
+    const layer = project.layers.find((l) => l.id === ui.selectedLayerId);
+    const clip = layer?.clips.find((c) => c.id === ui.selectedClipId);
+    if (clip?.mediaId) {
+      const res = await audioEngine.applyRealClipFx(clip.mediaId, "normalize");
+      if (res.ok && res.newMediaId && res.blob) {
+        pushUndoSnapshot();
+        await storage.saveMediaBlob(res.newMediaId, res.blob, { name: clip.name, kind: "audio" });
+        clip.mediaId = res.newMediaId;
+        if (res.peaks) clip.peaks = res.peaks;
+        if (res.duration) clip.duration = Number(res.duration.toFixed(2));
+        clip.fxTag = "NORMALIZE";
+        persistState();
+        studioCtrl.renderStudio();
+        showToast("Normalize คลิปแล้ว", { undoable: true });
+        return;
+      }
+    }
+    studioCtrl.applyClipTransform("normalize" as ClipTransformKind);
+  });
   $("btnStretchMinus")?.addEventListener("click", () => studioCtrl.stretchSelectedClip(0.9));
   $("btnStretchPlus")?.addEventListener("click", () => studioCtrl.stretchSelectedClip(1.1));
   $("btnStretchReset")?.addEventListener("click", () => studioCtrl.stretchSelectedClip(0));
@@ -1969,6 +2088,97 @@ function bindEvents(): void {
     if (ui.selectedLayerId && ui.selectedClipId) openTrackSettingsModal(ui.selectedLayerId, ui.selectedClipId);
   });
   $("btnSwapLayer")?.addEventListener("click", openSwapLayerModal);
+
+  const moveSelectedClipToAdjacentLayer = (delta: number): void => {
+    const project = getActiveProject();
+    const idx = project.layers.findIndex((l) => l.id === ui.selectedLayerId);
+    if (idx < 0 || !ui.selectedClipId) return;
+    const target = project.layers[idx + delta];
+    if (!target) {
+      showToast(t("toastNoAdjacentLayer", "ไม่มีเลเยอร์ให้ย้ายไปในทิศทางนี้"), { variant: "warn" });
+      return;
+    }
+    pushUndoSnapshot();
+    studioCtrl.moveClipToLayer(project.layers[idx].id, ui.selectedClipId, target.id, undefined, true);
+    closeModal("trackSettingsModal");
+    persistState();
+    studioCtrl.renderStudio();
+    showToast(t("toastTrackMoved", "ย้ายแทร็กไปยังเลเยอร์ใหม่แล้ว"), { undoable: true });
+  };
+  $("btnTrackMoveUp")?.addEventListener("click", () => moveSelectedClipToAdjacentLayer(-1));
+  $("btnTrackMoveDown")?.addEventListener("click", () => moveSelectedClipToAdjacentLayer(1));
+  $<HTMLInputElement>("trackSetGainRange")?.addEventListener("input", (ev) => {
+    const gain = Number((ev.target as HTMLInputElement).value) || 1;
+    if ($("trackSetGainVal")) $("trackSetGainVal")!.textContent = `${Math.round(gain * 100)}%`;
+  });
+  $("btnLoadDemo")?.addEventListener("click", () => {
+    const project = getActiveProject();
+    pushUndoSnapshot();
+    const demoLayer: StudioLayer = {
+      id: defaultMakeId("lyr"),
+      name: "เดโมพิณ (Demo Riff)",
+      color: LAYER_COLORS[project.layers.length % LAYER_COLORS.length],
+      instrument: project.instrument || "phin",
+      volume: 0.9,
+      muted: false,
+      solo: false,
+      channelMode: "stereo",
+      waveMode: "wave",
+      missingMedia: false,
+      clips: [
+        {
+          id: defaultMakeId("clp"),
+          name: "Lam Plearn Demo",
+          startSec: Number(ui.playheadSec.toFixed(1)),
+          duration: 8,
+          trimStart: 0,
+          gain: 1,
+          stretchRate: 1,
+          fadeIn: false,
+          fadeOut: false,
+          mediaId: null,
+          peaks: makeWavePeaks(29, 48),
+          synthNotes: [69, 72, 74, 76, 74, 72, 69, 67, 64, 67, 69],
+        },
+      ],
+    };
+    project.layers.push(demoLayer);
+    ui.selectedLayerId = demoLayer.id;
+    ui.selectedClipId = demoLayer.clips[0].id;
+    persistState();
+    studioCtrl.renderStudio();
+    closePopovers();
+    showToast(t("toastDemoLoaded", "โหลดเสียงเดโมลงไทม์ไลน์แล้ว"), { undoable: true });
+  });
+
+  // Relink a missing media file onto the layer that requested it.
+  $<HTMLInputElement>("relinkAudioInput")?.addEventListener("change", async (ev) => {
+    const file = (ev.target as HTMLInputElement).files?.[0];
+    const layerId = ui.relinkLayerId;
+    if (!file || !layerId) return;
+    const project = getActiveProject();
+    const layer = project.layers.find((l) => l.id === layerId);
+    const clip = layer?.clips[0];
+    if (!layer || !clip) return;
+    pushUndoSnapshot();
+    const mediaId = defaultMakeId("med");
+    await storage.saveMediaBlob(mediaId, file, {
+      name: file.name,
+      mimeType: file.type,
+      kind: "audio",
+    });
+    clip.mediaId = mediaId;
+    layer.missingMedia = false;
+    const decoded = await audioEngine.decodeMediaBlob(mediaId, file);
+    if (decoded) {
+      clip.peaks = decoded.peaks;
+      clip.duration = Math.max(1.5, Number(decoded.duration.toFixed(2)));
+    }
+    ui.relinkLayerId = null;
+    persistState();
+    studioCtrl.renderStudio();
+    showToast(t("toastRelinkOk", "เชื่อมไฟล์เสียงใหม่แล้ว"), { undoable: true });
+  });
 
   // Real OfflineAudioContext DSP FX buttons
   document.querySelectorAll<HTMLButtonElement>("[data-v11-fx]").forEach((btn) => {
@@ -2032,7 +2242,10 @@ function bindEvents(): void {
     studioCtrl.renderStudio();
   });
   $("btnHidePracticeVideo")?.addEventListener("click", () => {
-    $("studioVideoDock")?.classList.add("hidden");
+    const project = getActiveProject();
+    project.videoHidden = true;
+    persistState();
+    studioCtrl.renderPracticeVideoDock(project);
   });
 
   // Edit Layer / Swap Layer / Track Settings save buttons
@@ -2072,11 +2285,25 @@ function bindEvents(): void {
     studioCtrl.renderStudio();
   });
   $("btnConfirmSwapLayer")?.addEventListener("click", () => {
+    const project = getActiveProject();
     const srcId = $<HTMLSelectElement>("swapSourceSelect")?.value;
     const tgtId = $<HTMLSelectElement>("swapTargetSelect")?.value;
     const clipId = $<HTMLSelectElement>("swapClipSelect")?.value;
-    if (srcId && tgtId && clipId && srcId !== tgtId) {
-      studioCtrl.moveClipToLayer(srcId, clipId, tgtId);
+    const action = $<HTMLSelectElement>("swapActionSelect")?.value || "move";
+    if (srcId && tgtId && srcId !== tgtId) {
+      if (action === "swap") {
+        const srcIdx = project.layers.findIndex((l) => l.id === srcId);
+        const tgtIdx = project.layers.findIndex((l) => l.id === tgtId);
+        if (srcIdx >= 0 && tgtIdx >= 0) {
+          pushUndoSnapshot();
+          [project.layers[srcIdx], project.layers[tgtIdx]] = [project.layers[tgtIdx], project.layers[srcIdx]];
+          persistState();
+          studioCtrl.renderStudio();
+          showToast(t("toastLayersSwapped", "สลับตำแหน่งเลเยอร์แล้ว"), { undoable: true });
+        }
+      } else if (clipId) {
+        studioCtrl.moveClipToLayer(srcId, clipId, tgtId);
+      }
     }
     closeModal("swapLayerModal");
   });
@@ -2324,6 +2551,46 @@ function bindEvents(): void {
     closeModal("authModal");
   });
   $("authGuestBtn")?.addEventListener("click", () => closeModal("authModal"));
+  $("jobHistoryList")?.addEventListener("click", (ev) => {
+    const btn = (ev.target as HTMLElement).closest<HTMLElement>("[data-job-delete]");
+    if (!btn) return;
+    const id = Number(btn.dataset.jobDelete);
+    if (!Number.isFinite(id)) return;
+    openConfirmModal(
+      t("jobDeleteConfirmTitle", "ลบงานถอดโน้ตนี้?"),
+      t("jobDeleteConfirmBody", "ผลถอดโน้ตและไฟล์ที่เกี่ยวข้องบนเซิร์ฟเวอร์จะถูกลบถาวร"),
+      () => {
+        void deleteJob(id)
+          .then(() => {
+            showToast(t("jobDeleted", "ลบงานแล้ว"));
+            void renderJobHistory();
+          })
+          .catch((err: Error) => showToast(err.message, { variant: "danger" }));
+      },
+    );
+  });
+  $("authDeleteAccountBtn")?.addEventListener("click", () => {
+    openConfirmModal(
+      t("deleteAccountConfirmTitle", "ลบบัญชีและข้อมูลทั้งหมด?"),
+      t("deleteAccountConfirmBody", "บัญชี งานถอดโน้ต และข้อมูลบนเซิร์ฟเวอร์จะถูกลบถาวร กู้คืนไม่ได้"),
+      () => {
+        void deleteAccount()
+          .then((res) => {
+            authState = backend.signOutBackend();
+            renderAuthUi();
+            void refreshCloudProjectsUi();
+            void renderJobHistory();
+            closeModal("authModal");
+            showToast(
+              res.status === "pending"
+                ? t("deleteAccountPending", "ส่งคำขอลบบัญชีแล้ว ระบบจะลบข้อมูลให้เสร็จเร็ว ๆ นี้")
+                : t("deleteAccountDone", "ลบบัญชีและข้อมูลทั้งหมดแล้ว"),
+            );
+          })
+          .catch((err: Error) => showToast(err.message, { variant: "danger" }));
+      },
+    );
+  });
   $("confirmModalOk")?.addEventListener("click", () => {
     closeModal("confirmModal");
     ui.confirmCallback?.();
@@ -2342,6 +2609,53 @@ function bindEvents(): void {
   bindPref("prefSoundChk", "soundEnabled");
   bindPref("prefAutoSaveChk", "autoSave");
   bindPref("prefFretChk", "showFretboard");
+
+  // Draggable mouse position HUD.
+  const hud = $("mousePosHud");
+  if (hud) {
+    let dragging = false;
+    let offsetX = 0;
+    let offsetY = 0;
+    hud.addEventListener("pointerdown", (ev) => {
+      dragging = true;
+      const rect = hud.getBoundingClientRect();
+      offsetX = ev.clientX - rect.left;
+      offsetY = ev.clientY - rect.top;
+      hud.setPointerCapture?.(ev.pointerId);
+      hud.classList.add("dragging");
+    });
+    hud.addEventListener("pointermove", (ev) => {
+      if (!dragging) return;
+      const x = Math.max(0, Math.min(window.innerWidth - 60, ev.clientX - offsetX));
+      const y = Math.max(0, Math.min(window.innerHeight - 30, ev.clientY - offsetY));
+      hud.style.left = `${x}px`;
+      hud.style.top = `${y}px`;
+      hud.style.right = "auto";
+      hud.style.bottom = "auto";
+    });
+    const endDrag = (): void => {
+      if (!dragging) return;
+      dragging = false;
+      hud.classList.remove("dragging");
+      state.prefs.mouseHudX = hud.offsetLeft;
+      state.prefs.mouseHudY = hud.offsetTop;
+      persistState();
+    };
+    hud.addEventListener("pointerup", endDrag);
+    hud.addEventListener("pointercancel", endDrag);
+  }
+
+  // Retry queued uploads as soon as the browser reports it is online again.
+  window.addEventListener("online", () => {
+    if (!authState.signedIn) return;
+    void backend
+      .flushOfflineJobs()
+      .then((res) => {
+        if (res.sent > 0) showToast(t("offlineFlushed", "ส่งงานที่ค้างในคิวออฟไลน์แล้ว"));
+        void renderJobHistory();
+      })
+      .catch(() => {});
+  });
 
   // Clear the print snapshot after printing so the next Ctrl+P is never stale.
   window.addEventListener("afterprint", () => {
@@ -2437,6 +2751,24 @@ function bindEvents(): void {
       return;
     }
     if (typing) return;
+    if (ev.key.toLowerCase() === "i" && !ev.ctrlKey && !ev.metaKey) {
+      ev.preventDefault();
+      $("btnDockToggle")?.click();
+      return;
+    }
+    // Score view: piano keys (no modifier) and chord-pad keys (Shift).
+    if (state.activeTab === "score" && ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      const key = ev.key.toUpperCase();
+      const sel = ev.shiftKey ? "#melodyPadChords [data-key]" : "#pianoKeysWrap [data-key]";
+      const btn = [...document.querySelectorAll<HTMLButtonElement>(sel)].find(
+        (b) => b.dataset.key === key,
+      );
+      if (btn) {
+        ev.preventDefault();
+        btn.click();
+        return;
+      }
+    }
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") {
       ev.preventDefault();
       performUndo();
@@ -2459,7 +2791,11 @@ function bindEvents(): void {
   });
 
   window.addEventListener("click", (ev) => {
-    if (!(ev.target as HTMLElement).closest("#langMenuWrap")) $("langDropdown")?.classList.add("hidden");
+    const target = ev.target as HTMLElement;
+    if (!target.closest("#langMenuWrap")) $("langDropdown")?.classList.add("hidden");
+    if (!target.closest("#moreToolsPopover") && !target.closest("#btnMoreStudioTools")) {
+      closePopovers();
+    }
   });
 }
 
@@ -2497,6 +2833,14 @@ async function init(): Promise<void> {
 
   await initI18n(state.prefs.lang);
   applyI18nDom();
+  // Reflect the active language in the picker (cold boot or restored pref).
+  const activeLang = getLang();
+  if ($("langBtnShort")) $("langBtnShort")!.textContent = LANG_LABELS[activeLang]?.short ?? activeLang.toUpperCase();
+  document.querySelectorAll<HTMLButtonElement>(".lang-option").forEach((opt) => {
+    const active = opt.dataset.lang === activeLang;
+    opt.classList.toggle("active", active);
+    opt.setAttribute("aria-checked", String(active));
+  });
   renderAll();
   await rehydrateIndexedDbMedia();
   renderAll();
@@ -2505,6 +2849,7 @@ async function init(): Promise<void> {
     authState = nextAuth;
     renderAuthUi();
     void refreshCloudProjectsUi();
+    void renderJobHistory();
     if (nextAuth.signedIn) void backend.flushOfflineJobs();
   });
 }

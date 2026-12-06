@@ -215,7 +215,7 @@ export function createCassetteController(deps: CassetteDeps): CassetteController
 
     const safeIdx = wrapIndex(targetIdx, projects.length);
     const project = projects[safeIdx];
-    const firstLayer = project.layers[0];
+    const firstLayer = (project.layers || [])[0];
 
     deps.stopStudio();
     deps.applySwitch({

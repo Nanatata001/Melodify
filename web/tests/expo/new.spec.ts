@@ -7,7 +7,7 @@ test("new transcription needs a file and consent", async ({ page }) => {
   await expect(page.getByRole("tab", { name: "อัดเสียง" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "YouTube" })).toBeVisible();
   await page.getByRole("tab", { name: "YouTube" }).click();
-  await expect(page.getByText(/ระบบจะไม่ดึงเสียงจาก YouTube/)).toBeVisible();
+  await expect(page.getByText(/ยังไม่เปิดใช้งานบนเซิร์ฟเวอร์นี้/)).toBeVisible();
   await expect(page.getByRole("button", { name: /ถอดโน้ต/ })).toBeDisabled();
   await page.getByRole("tab", { name: "ไฟล์" }).click();
   await expect(page.getByText("ลายใหญ่", { exact: true })).toBeVisible();
@@ -46,22 +46,19 @@ test("remembers a draft across reload and asks for the sound again", async ({ pa
   await expect.poll(() => page.evaluate(() =>
     Object.values((JSON.parse(localStorage.getItem("melodify-state-v1") ?? "{}").workspaces ?? {}) as Record<string, { draft?: { audioHint?: { name?: string } } }>).find((workspace) => workspace.draft?.audioHint)?.draft?.audioHint?.name
   )).toBe("draft.wav");
-  // Give the fixture a shorter saved range to verify restoration separately from the default.
+  // Give the pending draft a shorter saved range to verify restoration separately from the default.
   await page.evaluate(() => {
-    const key = "melodify-state-v1";
-    const state = JSON.parse(localStorage.getItem(key) ?? "{}");
-    const workspaces = state.workspaces as Record<string, { draft: { audioHint?: { name: string }; sel: number[] } }>;
-    const workspace = Object.values(workspaces).find((item) => item.draft?.audioHint?.name === "draft.wav");
-    if (!workspace) throw new Error("Draft fixture was not persisted");
-    workspace.draft.sel = [2, 8];
-    localStorage.setItem(key, JSON.stringify(state));
+    const key = "melodify-new-draft-v1";
+    const pending = JSON.parse(localStorage.getItem(key) ?? "{}");
+    if (!pending?.draft) throw new Error("Pending draft fixture was not persisted");
+    pending.draft.sel = [2, 8];
+    localStorage.setItem(key, JSON.stringify(pending));
   });
   await page.reload();
   await expect(page.getByRole("textbox", { name: "ชื่อท่อน" })).toHaveValue("ท่อนทดสอบร่าง");
-  await expect(page.getByText(/ค่าที่ตั้งยังอยู่/)).toBeVisible();
+  await expect(page.getByText(/มีร่างที่ทำค้างไว้/)).toBeVisible();
   await expect(page.getByRole("button", { name: "ถอดโน้ต", exact: true })).toBeDisabled();
-  await selectAudio();
-  await expect(page.getByText(/0:02–0:08/)).toBeVisible();
+  await expect(page.getByText(/0:02–0:08/).first()).toBeVisible();
 });
 
 test("built-in samples open in practice without becoming the latest personal project", async ({ page }) => {

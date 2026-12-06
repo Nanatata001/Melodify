@@ -55,7 +55,7 @@ test('Expo uses the identity verified by the worker and clears it on sign-out', 
   await page.getByRole('button', { name: 'Google fixture' }).click();
   await expect(page.getByText('judge@example.org', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'กลับ', exact: true }).click();
-  const account = page.getByRole('button', { name: 'จัดการบัญชี Melodify Judge' });
+  const account = page.getByRole('button', { name: 'จัดการบัญชี', exact: true });
   await expect(account.locator('img')).toHaveAttribute('src', profile.picture);
   await page.reload();
   await expect(account).toBeVisible();

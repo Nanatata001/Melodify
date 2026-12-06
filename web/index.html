@@ -746,6 +746,7 @@
           <button type="button" class="btn" data-close-modal="authModal" data-i18n="btnClose">ปิด</button>
           <button type="button" id="authLogoutBtn" class="btn btn-danger" data-i18n="authLogoutBtn">ออกจากระบบ</button>
         </div>
+        <button type="button" id="authDeleteAccountBtn" class="btn btn-sm btn-danger" style="width:100%" data-i18n="btnDeleteAccount">ลบบัญชีและข้อมูลบนเซิร์ฟเวอร์ถาวร</button>
       </div>
       <div id="authGuestView" style="display:flex;flex-direction:column;gap:12px">
         <div id="googleSignIn" class="google-signin-mount"></div>
@@ -855,6 +856,13 @@
         <div class="pref-row"><div class="pref-copy"><h4 data-i18n="prefSoundTitle">เปิดเสียงซินธ์และเมโทรโนม</h4><p data-i18n="prefSoundDesc">ควบคุมการออกเสียงเวลาคลิกโน้ตและเมโทรโนม</p></div><label class="switch"><input id="prefSoundChk" type="checkbox" checked /><span class="switch-track"></span></label></div>
         <div class="pref-row"><div class="pref-copy"><h4 data-i18n="prefAutoSaveTitle">บันทึกอัตโนมัติ (Local + IndexedDB)</h4><p data-i18n="prefAutoSaveDesc">บันทึกโปรเจกต์และไฟล์เสียงอัตโนมัติ</p></div><label class="switch"><input id="prefAutoSaveChk" type="checkbox" checked /><span class="switch-track"></span></label></div>
         <div class="pref-row"><div class="pref-copy"><h4 data-i18n="prefFretTitle">แสดงคอพิณ 3 สายในหน้าโน้ตเพลง</h4><p data-i18n="prefFretDesc">เปิดหรือซ่อนแผงคอพิณโต้ตอบได้</p></div><label class="switch"><input id="prefFretChk" type="checkbox" checked /><span class="switch-track"></span></label></div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <h4 style="margin:0;font-size:13.5px" data-i18n="jobHistoryTitle">ประวัติงานถอดโน้ตบนเซิร์ฟเวอร์</h4>
+          <button type="button" id="btnRefreshJobs" class="btn btn-sm" data-i18n="btnRefreshJobs">รีเฟรช</button>
+        </div>
+        <div id="jobHistoryList" class="job-history-list" aria-live="polite" style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow:auto"></div>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
         <button type="button" id="btnExportDb" class="btn btn-sm" data-i18n="btnExportDb">ส่งออกข้อมูลสำรอง (.json)</button>
