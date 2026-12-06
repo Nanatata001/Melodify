@@ -311,6 +311,7 @@
                   <option value="piano" data-i18n="studioInstPiano">เปียโน</option>
                   <option value="khaen" data-i18n="studioInstKhaen">แคน</option>
                   <option value="ranat" data-i18n="studioInstRanat">ระนาด</option>
+                  <option value="guitar" data-i18n="studioInstGuitar">กีตาร์ 6 สาย (Guitar)</option>
                 </select>
               </div>
 
@@ -333,7 +334,7 @@
             </div>
 
             <div class="practice" id="practiceControls" aria-label="ตัวควบคุมการฝึกซ้อม">
-              <label for="practiceSpeed"><span data-i18n="practiceSpeedLbl">ความเร็ว</span><input id="practiceSpeed" type="range" min="0.5" max="1.5" step="0.05" value="1" aria-label="ความเร็วการฝึกซ้อม" /></label>
+              <label for="practiceSpeed"><span data-i18n="practiceSpeedLbl">ความเร็ว</span><input id="practiceSpeed" type="range" min="0.5" max="1.25" step="0.05" value="1" aria-label="ความเร็วการฝึกซ้อม" /><span id="practiceSpeedVal" class="mono">1.00×</span></label>
               <label for="practiceLoop"><input id="practiceLoop" type="checkbox" /><span data-i18n="practiceLoopLbl">วนลูป</span></label>
               <div class="latency">
                 <span data-i18n="latencyLbl">Latency</span>
@@ -795,9 +796,7 @@
           <label class="field-label" for="upInstrumentSelect" data-i18n="upInstrumentLbl">เครื่องดนตรี</label>
           <select id="upInstrumentSelect" class="select" style="width:100%">
             <option value="phin" data-i18n="studioInstPhin">พิณอีสาน</option>
-            <option value="piano" data-i18n="studioInstPiano">เปียโน</option>
-            <option value="khaen" data-i18n="studioInstKhaen">แคน</option>
-            <option value="ranat" data-i18n="studioInstRanat">ระนาด</option>
+            <option value="guitar" data-i18n="studioInstGuitar">กีตาร์ 6 สาย (Guitar)</option>
           </select>
         </div>
         <div>
@@ -812,9 +811,9 @@
           <label class="field-label" for="upTuningSelect" data-i18n="upTuningLbl">ตั้งสาย</label>
           <select id="upTuningSelect" class="select" style="width:100%">
             <option value="" data-i18n="upTuningAuto">อัตโนมัติ</option>
-            <option value="Am">Am (E4 - A3 - E3)</option>
-            <option value="Gm">Gm (D4 - G3 - D3)</option>
-            <option value="Em">Em (E4 - B3 - E3)</option>
+            <option value="yai">ลายใหญ่ (E4 - A3 - E3)</option>
+            <option value="noi">ลายน้อย (D4 - G3 - D3)</option>
+            <option value="standard">Standard (E4 - B3 - E3)</option>
           </select>
         </div>
         <div>
@@ -829,6 +828,7 @@
       <div style="display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:10px;background:rgba(10,12,18,0.52);border:1px solid var(--border)">
         <label style="display:inline-flex;align-items:flex-start;gap:8px;font-size:13px"><input id="consentAudio" type="checkbox" required style="accent-color:var(--accent);margin-top:3px" /><span data-i18n="consentAudioLbl">ข้าพเจ้ายินยอมให้ส่งเสียงไปประมวลผลบนเซิร์ฟเวอร์ (จำเป็น)</span></label>
         <label style="display:inline-flex;align-items:flex-start;gap:8px;font-size:13px"><input id="consentStoreAudio" type="checkbox" style="accent-color:var(--accent);margin-top:3px" /><span data-i18n="consentStoreLbl">เก็บไฟล์เสียงไว้ในบัญชีเพื่อใช้งานครั้งต่อไป (ไม่บังคับ)</span></label>
+        <div style="font-size:11.5px;color:var(--text-3);margin-left:26px" data-i18n="consentStoreHint">หากต้องการโหลดเสียงที่แยกแล้ว (Demucs stems) เข้า Studio จำเป็นต้องเลือกเก็บไฟล์เสียงไว้</div>
         <label style="display:inline-flex;align-items:flex-start;gap:8px;font-size:13px"><input id="upTranscribeLocalChk" type="checkbox" style="accent-color:var(--accent);margin-top:3px" /><span data-i18n="upTranscribeLocalLbl">ถอดโน้ตบนเครื่อง (ไม่ส่งเสียงออก)</span></label>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:14px;padding:8px 10px;border-radius:10px;background:rgba(10,12,18,0.52);border:1px solid var(--border)">

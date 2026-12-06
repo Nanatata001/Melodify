@@ -134,11 +134,40 @@ export function publicFetch(path: string, init: RequestInit = {}) {
   return fetch(apiUrl(path), init);
 }
 
-export function authorizedFetch(path: string, init: RequestInit = {}) {
-  if (!idToken) throw new Error("กรุณาเข้าสู่ระบบด้วย Google ก่อน");
+export async function authorizedFetch(path: string, init: RequestInit = {}) {
   const headers = new Headers(init.headers);
-  headers.set("Authorization", `Bearer ${idToken}`);
-  return fetch(apiUrl(path), { ...init, headers });
+  if (idToken) headers.set("Authorization", `Bearer ${idToken}`);
+  const res = await fetch(apiUrl(path), { ...init, headers, credentials: "include" });
+  // Cookie-backed sessions are allowed when no bearer token is present; only a
+  // server-side 401 means the caller really has to sign in again.
+  if (!idToken && res.status === 401) throw new Error("กรุณาเข้าสู่ระบบด้วย Google ก่อน");
+  return res;
+}
+
+export interface WebSessionResult {
+  email: string;
+  session_id: string;
+  name?: string;
+  picture?: string;
+}
+
+/** Exchange a Google ID token for an httpOnly D1 cookie session. */
+export function startWebSession(credential: string): Promise<WebSessionResult> {
+  return fetch(apiUrl("/api/auth/session"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ credential, remember: true }),
+  }).then(json<WebSessionResult>);
+}
+
+/** Revoke the D1 cookie session on the server (safe when there is none). */
+export async function endWebSession(): Promise<void> {
+  try {
+    await fetch(apiUrl("/api/auth/session"), { method: "DELETE", credentials: "include" });
+  } catch {
+    // Offline sign-out must still clear local state.
+  }
 }
 
 export async function transcribe(form: {
@@ -247,6 +276,7 @@ export const checkHealth = () =>
       ok: boolean;
       auth_configured?: boolean;
       device?: string;
+      youtube_import_enabled?: boolean;
       queue?: { queued: number; running: number; workers: number; avg_job_s: number };
     }>,
   );

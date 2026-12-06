@@ -214,6 +214,8 @@ const MONOISH = /^[\x20-\x7E\u2010-\u2015]+$/; // ASCII symbols/numbers, incl. d
 let stylesReady = false;
 let langSyncReady = false;
 let generatedModal: HTMLElement | null = null;
+/** Options of the last opened guide, replayed on language change. */
+let lastOptions: TabGuideOptions = {};
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -292,9 +294,13 @@ function ensureLangSync(): void {
   if (langSyncReady) return;
   langSyncReady = true;
   window.addEventListener("melody:langchange", () => {
-    if (!generatedModal?.isConnected || generatedModal.classList.contains("hidden")) return;
-    const body = generatedModal.querySelector<HTMLElement>("#tabGuideBody");
-    if (body) renderTabGuideSection(body);
+    // Works for both the fallback modal and the host #tabGuideModal, which is
+    // static markup in index.html.
+    const body = document.querySelector<HTMLElement>("#tabGuideBody");
+    if (!body) return;
+    const modal = body.closest<HTMLElement>(".modal-backdrop");
+    if (modal && (modal.classList.contains("hidden") || modal.hidden)) return;
+    renderTabGuideSection(body, lastOptions);
   });
 }
 
@@ -521,9 +527,10 @@ function buildModal(): HTMLElement {
  * host page has no such node, an accessible glass modal is created once and
  * reused on later calls.
  */
-export function openTabGuideModal(): void {
+export function openTabGuideModal(opts: TabGuideOptions = {}): void {
   ensureStyles();
   ensureLangSync();
+  lastOptions = { ...opts };
 
   let body = document.querySelector<HTMLElement>("#tabGuideBody");
   let backdrop = body?.closest<HTMLElement>(".modal-backdrop") ?? null;

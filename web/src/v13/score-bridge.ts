@@ -26,6 +26,25 @@ export interface CompositionItemsToSheetOptions {
   instrument?: string;
   tuning?: string;
   strings?: number;
+  /** Studio key (`C_major`, `D_minor`, …) so Thai solfège follows the key. */
+  musicalKey?: string;
+}
+
+/** Semitone offset of ด relative to C4 (MIDI 60) for each studio key. */
+const DO_MIDI_BY_KEY: Record<string, number> = {
+  phin_pentatonic: 69,
+  C_major: 60,
+  D_major: 62,
+  E_major: 64,
+  F_major: 65,
+  G_major: 67,
+  A_major: 69,
+  A_minor: 69,
+  D_minor: 62,
+};
+
+export function doMidiForKey(key: string | undefined): number | undefined {
+  return key ? DO_MIDI_BY_KEY[key] : undefined;
 }
 
 type NoteItem = Extract<CompositionItem, { type: "note" }>;
@@ -60,7 +79,6 @@ function resolveProfile(instrument?: string): InstrumentProfile {
 const TUNING_ALIASES: Record<string, string> = {
   Am: "yai",
   Gm: "noi",
-  Em: "noi",
 };
 
 function resolveTuningId(profile: InstrumentProfile, tuning?: string): string {
@@ -134,7 +152,10 @@ export function compositionItemsToSheet(items: CompositionItem[], opts: Composit
   const bpm = typeof opts.bpm === "number" && Number.isFinite(opts.bpm) && opts.bpm > 0 ? opts.bpm : 0;
   const timed = bpm > 0;
   const beatMs = timed ? 60000 / bpm : 60000 / 108; // free-time reference pulse
-  const doMidi = Number.isFinite(opts.doMidi) ? Math.round(opts.doMidi as number) : 60;
+  const keyDo = doMidiForKey(opts.musicalKey);
+  const doMidi = Number.isFinite(opts.doMidi)
+    ? Math.round(opts.doMidi as number)
+    : keyDo ?? 60;
   const profile = resolveProfile(opts.instrument);
   const tuningId = resolveTuningId(profile, opts.tuning);
   const doPc = mod12(doMidi);
@@ -152,10 +173,14 @@ export function compositionItemsToSheet(items: CompositionItem[], opts: Composit
   let maxEndMs = 0;
 
   items.forEach((item, seq) => {
+    // Chords are annotation items floating above the next note; they must not
+    // advance the beat cursor or they push every following note into a phantom
+    // rest slot.
+    if (item.type === "chord") return;
     const durBeats = Math.max(0.05, Number.isFinite(item.dur) ? item.dur : 1);
     const stepMs = durBeats * beatMs;
-    const startRaw = item.type === "chord" ? undefined : item.startMs;
-    const endRaw = item.type === "chord" ? undefined : item.endMs;
+    const startRaw = item.startMs;
+    const endRaw = item.endMs;
     const hasStart = typeof startRaw === "number" && Number.isFinite(startRaw);
     const startMs = hasStart ? Math.max(0, startRaw as number) : cursorMs;
     const endMs = typeof endRaw === "number" && Number.isFinite(endRaw) ? Math.max(startMs + 1, endRaw) : startMs + stepMs;
@@ -323,6 +348,7 @@ export function syncProjectSheet(project: StudioProject): Sheet {
   return compositionItemsToSheet(project.compositionItems ?? [], {
     bpm: project.bpm,
     doMidi: cached?.doMidi,
+    musicalKey: project.musicalKey,
     instrument: project.instrument,
     tuning: project.tuning ?? project.lai,
     strings: project.strings,

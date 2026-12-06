@@ -12,11 +12,13 @@
 import {
   authorizedFetch,
   checkHealth,
+  endWebSession,
   hasIdToken,
   isServerUnavailableError,
   loadRuntimeConfig,
   publicFetch,
   setIdToken,
+  startWebSession,
   transcribe,
   type QueueStatus,
   type RuntimeConfig,
@@ -126,10 +128,19 @@ export interface TeamCorrectionOptions {
   meta: Record<string, unknown>;
 }
 
+export interface TeamCorrectionServerPayload {
+  raw_events: PitchContourEvent[];
+  edited_events: PitchContourEvent[];
+  edit_ops: EditOp[];
+  meta: Record<string, unknown>;
+}
+
 export interface TeamCorrectionResult {
   filename: string;
   bundle: Awaited<ReturnType<typeof makeCorrectionBundle>>;
   blob: Blob;
+  /** Body for `POST /api/jobs/{id}/corrections` (FastAPI `CorrectionIn`). */
+  serverPayload: TeamCorrectionServerPayload;
 }
 
 const projectsApi = createProjectsApi(authorizedFetch);
@@ -216,8 +227,13 @@ export async function initBackend(
           name: profile.name,
         };
         notify(onAuthChange, state);
-        // Reconcile with the backend profile (name/picture can be richer).
-        void refreshMe().then((next) => notify(onAuthChange, next));
+        // Exchange the Google ID token for the httpOnly D1 session cookie so
+        // cookie-backed backends keep working after a reload.
+        void startWebSession(token)
+          .catch(() => undefined)
+          // Reconcile with the backend profile (name/picture can be richer).
+          .then(() => refreshMe())
+          .then((next) => notify(onAuthChange, next));
       });
     } catch {
       // Google is optional; the guest path still works.
@@ -237,9 +253,10 @@ export async function initBackend(
   return { runtime, auth, health };
 }
 
-/** Clear the bearer token and Google auto-select. */
+/** Clear the bearer token, revoke the cookie session and Google auto-select. */
 export function signOutBackend(): BackendAuthState {
   setIdToken(null);
+  void endWebSession();
   signOutGoogle();
   return { signedIn: false };
 }
@@ -283,11 +300,11 @@ async function fetchSeparatedAudio(jobId: number): Promise<Blob | null> {
  *   persistent offline queue when the server is unreachable.
  */
 export async function submitTranscriptionJob(opts: TranscriptionJobOptions): Promise<TranscriptionJobResult> {
-  if (!opts.consentAudio) throw new Error("กรุณายินยอมให้ส่งเสียงไปประมวลผลก่อน");
   if (!Number.isFinite(opts.start) || !Number.isFinite(opts.end) || opts.end <= opts.start) {
     throw new Error("ช่วงเสียงที่เลือกไม่ถูกต้อง");
   }
 
+  // On-device ONNX never uploads audio, so it must not require upload consent.
   if (opts.useLocalOnnx) {
     const result = await transcribeOnDevice(
       opts.buffer,
@@ -298,6 +315,8 @@ export async function submitTranscriptionJob(opts: TranscriptionJobOptions): Pro
     );
     return { result, jobId: null, onDevice: true, separatedAudio: null };
   }
+
+  if (!opts.consentAudio) throw new Error("กรุณายินยอมให้ส่งเสียงไปประมวลผลก่อน");
 
   const clip = selectedSegmentWav(opts.buffer, opts.start, opts.end, opts.filename);
   const consentAt = new Date().toISOString();
@@ -401,7 +420,9 @@ export async function submitYoutubeImport(url: string, opts: YoutubeImportOption
 }
 
 /** Retry every pending offline upload; returns how many were sent. */
-export async function flushOfflineJobs(): Promise<{ sent: number; remaining: number }> {
+export async function flushOfflineJobs(
+  onJobComplete?: (res: TranscribeResponse) => void,
+): Promise<{ sent: number; remaining: number }> {
   if (!hasIdToken()) return { sent: 0, remaining: (await offlineQueue.list()).length };
   const result = await offlineQueue.flush({
     isOnline: () => (typeof navigator === "undefined" ? true : navigator.onLine !== false),
@@ -410,7 +431,7 @@ export async function flushOfflineJobs(): Promise<{ sent: number; remaining: num
       const file = new File([job.wavBlob], job.filename || "melodify.wav", {
         type: job.wavBlob.type || "audio/wav",
       });
-      await transcribe(
+      const response = await transcribe(
         {
           file,
           filename: file.name,
@@ -427,9 +448,48 @@ export async function flushOfflineJobs(): Promise<{ sent: number; remaining: num
         },
         () => {},
       );
+      onJobComplete?.(response);
     },
   });
   return { sent: result.sent, remaining: result.remaining };
+}
+
+/**
+ * Editable notes for a share snapshot: prefer the synced sheet, then fall back
+ * to the raw composition timeline so shared pages never render 0 notes.
+ */
+function projectPitchEvents(project: StudioProject): PitchContourEvent[] {
+  const sheetNotes = project.sheet?.notes;
+  if (sheetNotes && sheetNotes.length) {
+    return sheetNotes.map((n) => ({
+      start_ms: n.start_ms,
+      end_ms: n.end_ms,
+      midi_pitch: n.midi,
+      confidence: 1,
+      legato_marker: n.tag ?? null,
+    }));
+  }
+  const beatMs = project.bpm > 0 ? 60000 / project.bpm : 60000 / 108;
+  const events: PitchContourEvent[] = [];
+  let cursorMs = 0;
+  for (const item of project.compositionItems ?? []) {
+    if (item.type === "note") {
+      const startMs = typeof item.startMs === "number" ? item.startMs : cursorMs;
+      const endMs = typeof item.endMs === "number" ? item.endMs : startMs + item.dur * beatMs;
+      events.push({
+        start_ms: startMs,
+        end_ms: Math.max(startMs + 1, endMs),
+        midi_pitch: item.midi,
+        confidence: 1,
+        legato_marker: item.tag ?? null,
+      });
+      cursorMs = Math.max(cursorMs, endMs);
+    } else if (item.type === "rest") {
+      const endMs = typeof item.endMs === "number" ? item.endMs : cursorMs + item.dur * beatMs;
+      cursorMs = Math.max(cursorMs, endMs);
+    }
+  }
+  return events;
 }
 
 /* --------------------------------------------------------------- projects */
@@ -437,6 +497,11 @@ export async function flushOfflineJobs(): Promise<{ sent: number; remaining: num
 /** Owner-scoped cloud projects shown in the "งานบนเซิร์ฟเวอร์" grid. */
 export function fetchCloudProjects(): Promise<Project[]> {
   return projectsApi.list();
+}
+
+/** Read one cloud project (sections include the Studio snapshot). */
+export function fetchCloudProject(id: string): Promise<Project> {
+  return projectsApi.get(id);
 }
 
 /**
@@ -472,6 +537,14 @@ export async function saveCloudProject(project: StudioProject): Promise<Project>
     end_s: end,
     content: {
       studio: project,
+      // Flat fields `share-view.ts` reads: without these a shared project
+      // renders an empty sheet (0 notes).
+      instrument: project.instrument,
+      lai: project.lai ?? project.sheet?.tuning ?? "auto",
+      tuning: project.tuning ?? project.sheet?.tuning ?? "",
+      bpm: project.bpm > 0 ? project.bpm : null,
+      free: !(project.bpm > 0),
+      edited_events: projectPitchEvents(project),
       saved_at: new Date().toISOString(),
       consent_version: CONSENT_VERSION,
     },
@@ -510,5 +583,15 @@ export async function exportTeamCorrection(opts: TeamCorrectionOptions): Promise
 
   const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
   const base = opts.sourceFilename.replace(/\.[^.]*$/, "") || "melodify";
-  return { filename: `${base}.correction.json`, bundle, blob };
+  return {
+    filename: `${base}.correction.json`,
+    bundle,
+    blob,
+    serverPayload: {
+      raw_events: opts.rawResult.events ?? [],
+      edited_events: opts.editedEvents,
+      edit_ops: opts.editOps,
+      meta: { ...opts.meta, source_filename: opts.sourceFilename, audio_sha: opts.audioSha },
+    },
+  };
 }

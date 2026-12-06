@@ -50,7 +50,10 @@ describe("toMusicXml", () => {
     expect(xml).toContain("<divisions>4</divisions>");
     expect(xml).toContain("<key><fifths>0</fifths></key>");
     expect(xml).toContain("<time><beats>4</beats><beat-type>4</beat-type></time>");
-    expect(xml).toContain("<clef><sign>G</sign><line>2</line></clef>");
+    // TAB staff details and a G clef would conflict on one staff, so a TAB clef
+    // is emitted instead.
+    expect(xml).toContain("<clef><sign>TAB</sign><line>5</line></clef>");
+    expect(xml).not.toContain("<clef><sign>G</sign><line>2</line></clef>");
     expect(xml).toContain("<staff-lines>3</staff-lines>");
     // line 1 is the lowest line: string 3 first ("E4" -> top line 3).
     expect(xml).toContain('<staff-tuning line="1"><tuning-step>E</tuning-step><tuning-octave>3</tuning-octave></staff-tuning>');
@@ -79,7 +82,15 @@ describe("toMusicXml", () => {
     const xml = toMusicXml(doc([ev("A3", 0, "h"), ev("C4", 500, "p"), ev("D4", 1000, "~")]));
     expect(xml).toContain('<hammer-on type="start">H</hammer-on>');
     expect(xml).toContain('<pull-off type="start">P</pull-off>');
-    expect(xml).toContain('<ornaments><wavy-line type="start"/></ornaments>');
+    expect(xml).toContain('<wavy-line type="start" number="1"/>');
+  });
+
+  it("closes every spanner with a matching stop", () => {
+    const xml = toMusicXml(doc([ev("A3", 0, "h"), ev("C4", 500, "p"), ev("D4", 1000, "~")]));
+    const count = (re: RegExp) => (xml.match(re) ?? []).length;
+    expect(count(/<hammer-on type="start">/g)).toBe(count(/<hammer-on type="stop"\/>/g));
+    expect(count(/<pull-off type="start">/g)).toBe(count(/<pull-off type="stop"\/>/g));
+    expect(count(/<wavy-line type="start"/g)).toBe(count(/<wavy-line type="stop"/g));
   });
 
   it("emits the Thai solfège as lyric 1", () => {

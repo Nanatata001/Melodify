@@ -2020,3 +2020,32 @@ svg.tabrow .n.offscale .syl { fill: var(--offscale); }
   .tabdoc svg.tabrow,
   #printArea svg.tabrow { min-width: 0 !important; break-inside: avoid; page-break-inside: avoid; }
 }
+
+/* ---------------------------------------------------------------- */
+/* Print safety: never emit a blank page when no snapshot is ready. */
+/* When #printArea is empty (e.g. Ctrl+P from Edit mode) the visible */
+/* score sheet is printed instead of hiding the whole app.          */
+/* ---------------------------------------------------------------- */
+@media print {
+  body:has(#printArea:empty) #appMain { display: block !important; }
+  body:has(#printArea:empty) .topbar,
+  body:has(#printArea:empty) .app-footer,
+  body:has(#printArea:empty) .score-header-bar,
+  body:has(#printArea:empty) .score-toolbar,
+  body:has(#printArea:empty) .inspector-bar,
+  body:has(#printArea:empty) .score-editors-dock,
+  body:has(#printArea:empty) .notesheet,
+  body:has(#printArea:empty) .paper-a4-banner { display: none !important; }
+  body:has(#printArea:empty) #view-home,
+  body:has(#printArea:empty) #view-studio,
+  body:has(#printArea:empty) #view-publish { display: none !important; }
+  body:has(#printArea:empty) #view-score { display: block !important; }
+  body:has(#printArea:empty) #scoreSheetShell {
+    display: block !important;
+    margin: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #fff !important;
+    color: #111 !important;
+  }
+}

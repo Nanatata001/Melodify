@@ -26,7 +26,20 @@ export interface InstrumentProfile {
   default_lai: string;
 }
 
+/** Extra tunings the UI offers but the profile JSON does not ship. */
+const EXTRA_TUNINGS: Record<string, Record<string, TuningDef>> = {
+  phin: {
+    Em: { name_th: "ลาย Em (E4 - B3 - E3)", strings: ["E4", "B3", "E3"], drone: ["E3"] },
+  },
+};
+
+function withExtraTunings(profile: InstrumentProfile): InstrumentProfile {
+  const extra = EXTRA_TUNINGS[profile.id];
+  if (!extra) return profile;
+  return { ...profile, tunings: { ...profile.tunings, ...extra } };
+}
+
 export const PROFILES: Record<string, InstrumentProfile> = {
-  phin: phin as unknown as InstrumentProfile,
-  guitar: guitar as unknown as InstrumentProfile,
+  phin: withExtraTunings(phin as unknown as InstrumentProfile),
+  guitar: withExtraTunings(guitar as unknown as InstrumentProfile),
 };

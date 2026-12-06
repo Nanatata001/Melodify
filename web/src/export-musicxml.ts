@@ -100,14 +100,18 @@ function measuresOf(sheet: Sheet): Measure[] {
 
 function attributesXml(doc: ExportDoc, indent: string): string {
   const pad = indent + "  ";
+  const tabStaff = doc.pos !== "none" && doc.strings > 0;
   const lines = [
     `${indent}<attributes>`,
     `${pad}<divisions>${DIVISIONS}</divisions>`,
     `${pad}<key><fifths>0</fifths></key>`,
     `${pad}<time><beats>4</beats><beat-type>4</beat-type></time>`,
-    `${pad}<clef><sign>G</sign><line>2</line></clef>`,
+    // A TAB staff cannot also be a G clef: emit one clef only.
+    tabStaff
+      ? `${pad}<clef><sign>TAB</sign><line>5</line></clef>`
+      : `${pad}<clef><sign>G</sign><line>2</line></clef>`,
   ];
-  if (doc.pos !== "none" && doc.strings > 0) {
+  if (tabStaff) {
     const details: string[] = [`${pad}  <staff-type>tab</staff-type>`, `${pad}  <staff-lines>${doc.strings}</staff-lines>`];
     const tunings: Array<PitchParts & { line: number }> = [];
     (doc.tuningNotes ?? []).forEach((name, i) => {
@@ -140,17 +144,31 @@ function directionXml(bpm: number, indent: string): string {
   ].join("\n");
 }
 
-function notationsXml(note: MappedNote, indent: string): string {
+function notationsXml(note: MappedNote, indent: string, next?: MappedNote): string {
   const pad = indent + "  ";
   const body: string[] = [];
-  if (note.tag === "~") body.push(`${pad}<ornaments><wavy-line type="start"/></ornaments>`);
+  if (note.tag === "~") {
+    // Start and stop on the same note keeps every spanner closed and paired,
+    // which MuseScore and Guitar Pro both import cleanly.
+    body.push(
+      `${pad}<ornaments><wavy-line type="start" number="1"/><wavy-line type="stop" number="1"/></ornaments>`,
+    );
+  }
   const tech: string[] = [];
   if (note.string && note.fret != null) {
     tech.push(`${pad}  <string>${note.string}</string>`);
     tech.push(`${pad}  <fret>${note.fret}</fret>`);
   }
-  if (note.tag === "h") tech.push(`${pad}  <hammer-on type="start">H</hammer-on>`);
-  if (note.tag === "p") tech.push(`${pad}  <pull-off type="start">P</pull-off>`);
+  // Hammer-on/pull-off are start/stop pairs on a single note: both are emitted
+  // so MuseScore and Guitar Pro import a closed, valid spanner.
+  if (note.tag === "h") {
+    tech.push(`${pad}  <hammer-on type="start">H</hammer-on>`);
+    tech.push(`${pad}  <hammer-on type="stop"/>`);
+  }
+  if (note.tag === "p") {
+    tech.push(`${pad}  <pull-off type="start">P</pull-off>`);
+    tech.push(`${pad}  <pull-off type="stop"/>`);
+  }
   if (tech.length) body.push(`${pad}<technical>`, ...tech, `${pad}</technical>`);
   if (!body.length) return "";
   return [`${indent}<notations>`, ...body, `${indent}</notations>`].join("\n");
@@ -162,7 +180,7 @@ function lyricXml(note: MappedNote): string {
   return `<lyric number="1"><syllabic>single</syllabic><text>${text}</text></lyric>`;
 }
 
-function noteXml(note: MappedNote, duration: number, chord: boolean, indent: string): string {
+function noteXml(note: MappedNote, duration: number, chord: boolean, indent: string, next?: MappedNote): string {
   const pad = indent + "  ";
   const pitch = midiParts(note.midi);
   const kind = typeOf(duration);
@@ -173,7 +191,7 @@ function noteXml(note: MappedNote, duration: number, chord: boolean, indent: str
   lines.push(`${pad}  <octave>${pitch.octave}</octave>`, `${pad}</pitch>`);
   lines.push(`${pad}<duration>${duration}</duration>`, `${pad}<voice>1</voice>`, `${pad}<type>${kind.type}</type>`);
   if (kind.dot) lines.push(`${pad}<dot/>`);
-  const notations = notationsXml(note, pad);
+  const notations = notationsXml(note, pad, next);
   if (notations) lines.push(notations);
   if (note.syllable) lines.push(`${pad}${lyricXml(note)}`);
   lines.push(`${indent}</note>`);
@@ -185,7 +203,7 @@ function restXml(indent: string): string {
   return [`${indent}<note>`, `${pad}<rest/>`, `${pad}<duration>${DIVISIONS}</duration>`, `${pad}<type>quarter</type>`, `${indent}</note>`].join("\n");
 }
 
-function cellXml(cell: Cell, beatMs: number, indent: string): string[] {
+function cellXml(cell: Cell, beatMs: number, indent: string, nextOf: Map<MappedNote, MappedNote>): string[] {
   if (!cell.notes.length) return [restXml(indent)];
   const sorted = [...cell.notes].sort((a, b) => a.start_ms - b.start_ms || a.midi - b.midi);
   const groups: MappedNote[][] = [];
@@ -203,18 +221,24 @@ function cellXml(cell: Cell, beatMs: number, indent: string): string[] {
   groups.forEach((group, i) => {
     const next = i + 1 < groups.length ? starts[i + 1] : DIVISIONS;
     const duration = Math.max(1, Math.min(DIVISIONS * 4, next - starts[i]));
-    group.forEach((note, k) => out.push(noteXml(note, duration, k > 0, indent)));
+    group.forEach((note, k) => out.push(noteXml(note, duration, k > 0, indent, nextOf.get(note))));
   });
   return out;
 }
 
-function measureXml(measure: Measure, first: boolean, doc: ExportDoc, beatMs: number): string[] {
+function measureXml(
+  measure: Measure,
+  first: boolean,
+  doc: ExportDoc,
+  beatMs: number,
+  nextOf: Map<MappedNote, MappedNote>,
+): string[] {
   const lines = [`    <measure number="${measure.number}"${measure.implicit ? ' implicit="yes"' : ""}>`];
   if (first) {
     lines.push(attributesXml(doc, "      "));
     if ((doc.sheet.bpm ?? 0) > 0) lines.push(directionXml(doc.sheet.bpm as number, "      "));
   }
-  for (const cell of measure.cells) lines.push(...cellXml(cell, beatMs, "      "));
+  for (const cell of measure.cells) lines.push(...cellXml(cell, beatMs, "      ", nextOf));
   lines.push("    </measure>");
   return lines;
 }
@@ -225,6 +249,13 @@ export function toMusicXml(doc: ExportDoc): string {
   const beatMs = bpm > 0 ? 60000 / bpm : 500;
   const partName = doc.lai ? `${doc.instrument} · ${doc.lai}` : doc.instrument;
   const measures = measuresOf(doc.sheet);
+  // Pair every spanner with the note that follows it in performance order.
+  const ordered: MappedNote[] = [];
+  for (const measure of measures) for (const cell of measure.cells) ordered.push(...cell.notes);
+  const nextOf = new Map<MappedNote, MappedNote>();
+  ordered.forEach((note, i) => {
+    if (i + 1 < ordered.length) nextOf.set(note, ordered[i + 1]);
+  });
   const lines = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<score-partwise version="4.0">',
@@ -243,7 +274,7 @@ export function toMusicXml(doc: ExportDoc): string {
     "    </score-part>",
     "  </part-list>",
     '  <part id="P1">',
-    ...measures.flatMap((m, i) => measureXml(m, i === 0, doc, beatMs)),
+    ...measures.flatMap((m, i) => measureXml(m, i === 0, doc, beatMs, nextOf)),
     "  </part>",
     "</score-partwise>",
   ];

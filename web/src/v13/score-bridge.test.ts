@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { PROFILES } from "../notemapper/profile";
 import type { CompositionItem, StudioProject } from "./types";
 import {
   compositionItemsToSheet,
@@ -74,14 +75,36 @@ describe("compositionItemsToSheet", () => {
     expect(sheet.lines).toEqual([[0, 1]]);
   });
 
-  it("keeps chord items from shifting later note timing", () => {
+  it("floats chord items above the next note without a phantom rest", () => {
     const items: CompositionItem[] = [
       { id: "c", type: "chord", chord: "Am", dur: 2 },
       note("a", 60, { dur: 1 }),
     ];
     const sheet = compositionItemsToSheet(items, { bpm: 120 });
     expect(sheet.notes).toHaveLength(1);
-    expect(sheet.notes[0].start_ms).toBe(1000);
+    // The chord no longer advances the cursor, so the note stays on beat 1.
+    expect(sheet.notes[0].start_ms).toBe(0);
+  });
+
+  it("honours the musical key when choosing ด (doMidi)", () => {
+    const items: CompositionItem[] = [note("a", 62, { dur: 1 })];
+    const cMajor = compositionItemsToSheet(items, { bpm: 120, musicalKey: "C_major" });
+    const dMinor = compositionItemsToSheet(items, { bpm: 120, musicalKey: "D_minor" });
+    // D4 is ร (re) relative to C, but ด (do) relative to D minor.
+    expect(cMajor.notes[0].syllable).toBe("ร");
+    expect(dMinor.notes[0].syllable).toBe("ด");
+    expect(dMinor.doMidi).toBe(62);
+  });
+
+  it("renders the Em tuning as E4–B3–E3 instead of Gm", () => {
+    const sheet = compositionItemsToSheet([note("a", 59, { dur: 1 })], {
+      bpm: 120,
+      instrument: "phin",
+      tuning: "Em",
+    });
+    const profile = PROFILES.phin;
+    expect(sheet.tuning).toBe("Em");
+    expect(profile.tunings.Em.strings).toEqual(["E4", "B3", "E3"]);
   });
 });
 

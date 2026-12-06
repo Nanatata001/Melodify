@@ -90,6 +90,8 @@ const mediaBuffers = new Map<string, DecodedMedia>();
 const activeSources = new Set<AudioScheduledSourceNode>();
 /** Base playback rate per source (pitch shift × clip stretch) so practice speed can be re-applied. */
 const sourceBaseRates = new Map<AudioBufferSourceNode, number>();
+/** Pitch-shift factor each source was scheduled with (for live pitch changes). */
+const sourcePitchFactors = new Map<AudioBufferSourceNode, number>();
 const scoreTimers: Array<ReturnType<typeof setTimeout>> = [];
 
 const CHORD_MIDI: Record<string, number[]> = {
@@ -200,7 +202,9 @@ export function setSoundEnabled(flag: boolean): void {
 export function setMasterVolume(val: number): void {
   const ac = ensureContext();
   if (ac && masterGain) {
-    const vol = Math.max(0, Math.min(1.2, Number(val) || 0.8));
+    const parsed = Number(val);
+    // `|| 0.8` would turn a deliberate mute (0) back into 80 % volume.
+    const vol = Math.max(0, Math.min(1.2, Number.isFinite(parsed) ? parsed : 0.82));
     masterGain.gain.setTargetAtTime(vol, ac.currentTime, 0.02);
   }
 }
@@ -216,6 +220,19 @@ export function setEq(lowDb: number, midDb: number, highDb: number): void {
 
 export function setPitchShift(semi: number): void {
   pitchShiftSemitones = Math.max(-12, Math.min(12, Number(semi) || 0));
+  const pitchFactor = Math.pow(2, pitchShiftSemitones / 12);
+  sourceBaseRates.forEach((base, src) => {
+    const previousPitch = sourcePitchFactors.get(src) ?? 1;
+    const clipRate = base / previousPitch;
+    const next = clipRate * pitchFactor;
+    try {
+      src.playbackRate.value = next * playbackRate;
+      sourceBaseRates.set(src, next);
+      sourcePitchFactors.set(src, pitchFactor);
+    } catch {
+      /* source already stopped */
+    }
+  });
 }
 
 export function midiToFreq(midi: number): number {
@@ -268,7 +285,10 @@ function registerSource(node: AudioScheduledSourceNode): void {
   activeSources.add(node);
   node.onended = () => {
     activeSources.delete(node);
-    if (node instanceof AudioBufferSourceNode) sourceBaseRates.delete(node);
+    if (node instanceof AudioBufferSourceNode) {
+      sourceBaseRates.delete(node);
+      sourcePitchFactors.delete(node);
+    }
   };
 }
 
@@ -324,6 +344,18 @@ export function playNote(
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.linearRampToValueAtTime(vel * 0.6, now + 0.004);
     gain.gain.exponentialRampToValueAtTime(0.0008, now + Math.min(0.45, dur + 0.1));
+  } else if (inst === "guitar") {
+    // Plucked string: bright sawtooth attack that decays into a warm triangle.
+    osc1.type = "sawtooth";
+    osc2.type = "triangle";
+    osc1.frequency.setValueAtTime(freq, now);
+    osc2.frequency.setValueAtTime(freq * 2.001, now);
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(Math.min(6500, freq * 9), now);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(420, freq * 1.4), now + Math.min(0.9, dur + 0.2));
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(vel * 0.52, now + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + dur + 0.35);
   } else {
     osc1.type = "triangle";
     osc2.type = "sine";
@@ -647,6 +679,7 @@ export function stopStudioPlayback(): void {
   });
   activeSources.clear();
   sourceBaseRates.clear();
+  sourcePitchFactors.clear();
 }
 
 export function stopAllAudio(): void {
@@ -759,6 +792,7 @@ export function startStudioPlayback(opts: StudioPlaybackOpts): void {
         const baseRate = pitchFactor * (clip.stretchRate || 1);
         src.playbackRate.value = baseRate * rate;
         sourceBaseRates.set(src, baseRate);
+        sourcePitchFactors.set(src, pitchFactor);
 
         const g = ac.createGain();
         const clipGain = vol * (clip.gain || 1);
@@ -793,8 +827,10 @@ export function startStudioPlayback(opts: StudioPlaybackOpts): void {
         try {
           const bufferDuration = decoded.buffer.duration;
           const offsetIntoBuffer = Math.min(bufferDuration - 0.05, (clip.trimStart || 0) + offset);
-          const bufferSpan = playDur * (clip.stretchRate || 1);
-          src.start(now + delay, Math.max(0, offsetIntoBuffer), Math.max(0.01, bufferSpan));
+          // `start(when, offset, duration)` measures duration in source-buffer
+          // seconds, not wall-clock seconds — do not divide by playbackRate.
+          const bufferSpan = Math.max(0.05, (clipDur - offset) * (clip.stretchRate || 1));
+          src.start(now + delay, Math.max(0, offsetIntoBuffer), bufferSpan);
         } catch {
           /* source out of range — skip */
         }

@@ -2,9 +2,10 @@ import "./styles/v13-glass.css";
 import "./inspector.css";
 import "./print.css";
 
-import { authorizedFetch } from "./api";
+import { apiUrl, authorizedFetch, currentIdToken, loadRuntimeConfig } from "./api";
 import { makeCorrectionBundle } from "./correction-export";
 import { Editor } from "./editor";
+import type { PitchContourEvent } from "./events";
 import { download, renderDoc, renderPrint, safeFilename, toDocx, toText, type ExportDoc } from "./export";
 import { toMusicXml } from "./export-musicxml";
 import { renderInspector } from "./inspector";
@@ -14,6 +15,7 @@ import { PROFILES } from "./notemapper/profile";
 import { saveLatencyMs, storedLatencyMs } from "./settings";
 import { mountShareView } from "./share-view";
 import { isLegatoUnsure, isUnsure } from "./sheetview";
+import { setScorePlayhead } from "./tabsheet";
 import { clampLatency, defaultLatencyMs, LATENCY_STEP_MS } from "./timing";
 import { parseYouTubeLink } from "./youtube-link";
 
@@ -67,7 +69,19 @@ if (isShareMode && shareToken) {
   const shareRoot = $("sharePage");
   if (shareRoot) {
     shareRoot.hidden = false;
-    mountShareView(shareRoot, shareToken);
+    // Resolve runtime config first so cross-origin APIs and “คัดลอกไปยัง
+    // บัญชีของฉัน” work on a cold share link.
+    void (async () => {
+      try {
+        await loadRuntimeConfig();
+      } catch {
+        /* fall back to same-origin */
+      }
+      mountShareView(shareRoot, shareToken, {
+        apiUrl,
+        authenticate: async () => currentIdToken(),
+      });
+    })();
   }
 }
 
@@ -313,6 +327,8 @@ const ui: UiState = {
 
 let authState: backend.BackendAuthState = { signedIn: false };
 let selectedTabNoteIdx: number | null = null;
+/** True while the Score transport is running (Space toggles Play/Stop). */
+let scorePlaying = false;
 let lastUploadedFile: File | null = null;
 let lastTranscriptionResult: Parameters<typeof backend.exportTeamCorrection>[0]["rawResult"] | null = null;
 let lastAudioSha: string | null = null;
@@ -785,11 +801,52 @@ function renderNoteInspector(project: StudioProject, sheet: Sheet): void {
     summary.textContent = `โน้ต #${selectedTabNoteIdx + 1} / ${sheet.notes.length}`;
   }
 
-  const commitSheet = (mutator: (s: Sheet) => void) => {
+  const commitSheet = (mutator: (s: Sheet) => void, op?: "pitch" | "tag" | "position" | "string" | "move") => {
     pushUndoSnapshot();
     mutator(sheet);
+    // Re-map through the NoteMapper so Thai syllables, bars, string hints and
+    // Free-Time lines stay valid after an Inspector edit.
+    const events: PitchContourEvent[] = sheet.notes.map((n) => ({
+      start_ms: n.start_ms,
+      end_ms: n.end_ms,
+      midi_pitch: n.midi,
+      confidence: n.confidence ?? 1,
+      legato_marker: n.tag,
+      legato_confidence: n.legatoConfidence ?? null,
+      legato_source: n.legatoSource ?? null,
+      string_hint: n.string ?? null,
+    }));
+    const remapped = mapSheet(events, {
+      profile,
+      lai: info.lai,
+      tuning: info.tuningKey,
+      // project.bpm === 0 means Free-Time: keep it free instead of forcing 108.
+      bpm: project.bpm > 0 ? project.bpm : null,
+    });
+    Object.assign(sheet, remapped);
     project.sheet = sheet;
-    project.compositionItems = sheetToCompositionItems(sheet);
+
+    // Merge the rebuilt items back in the old order so chord items survive.
+    const oldItems = [...project.compositionItems];
+    const rebuilt = sheetToCompositionItems(sheet);
+    const rebuiltNotes = rebuilt.filter((it) => it.type !== "chord");
+    const merged: CompositionItem[] = [];
+    let noteCursor = 0;
+    for (const item of oldItems) {
+      if (item.type === "chord") merged.push(item);
+      else if (rebuiltNotes[noteCursor]) merged.push(rebuiltNotes[noteCursor++]);
+    }
+    while (noteCursor < rebuiltNotes.length) merged.push(rebuiltNotes[noteCursor++]);
+    project.compositionItems = merged;
+
+    if (op && selectedTabNoteIdx !== null) {
+      tabEditor.ops.push({
+        op,
+        index: selectedTabNoteIdx,
+        after: sheet.notes[selectedTabNoteIdx]?.midi,
+        t: Math.round(performance.now()),
+      });
+    }
     persistState();
     renderScoreView();
   };
@@ -817,7 +874,7 @@ function renderNoteInspector(project: StudioProject, sheet: Sheet): void {
             { profile, lai: info.lai, tuning: info.tuningKey, bpm: project.bpm || 108 },
           );
           Object.assign(s, mapped);
-        }),
+        }, "pitch"),
       position: (stringNo, midi) =>
         commitSheet((s) => {
           const target = s.notes[selectedTabNoteIdx!];
@@ -826,7 +883,7 @@ function renderNoteInspector(project: StudioProject, sheet: Sheet): void {
           const opens = openStrings(profile, info.tuningKey);
           const openMidi = opens[stringNo - 1];
           if (typeof openMidi === "number") target.fret = Math.max(0, midi - openMidi);
-        }),
+        }, "position"),
       string: (stringNo) =>
         commitSheet((s) => {
           const target = s.notes[selectedTabNoteIdx!];
@@ -841,17 +898,23 @@ function renderNoteInspector(project: StudioProject, sheet: Sheet): void {
               target.fret = target.midi - openMidi;
             }
           }
-        }),
+        }, "string"),
       tag: (tag) =>
         commitSheet((s) => {
-          s.notes[selectedTabNoteIdx!].tag = tag;
-        }),
+          const target = s.notes[selectedTabNoteIdx!];
+          target.tag = tag;
+          // A hand-typed technique is authoritative, not an AI guess.
+          target.legatoSource = "user";
+          target.legatoConfidence = 1;
+          const marks = target.octave > 0 ? "'".repeat(target.octave) : ",".repeat(-target.octave);
+          target.text = target.syllable + marks + (tag ? `(${tag})` : "");
+        }, "tag"),
       nudge: (ms) =>
         commitSheet((s) => {
           const tNote = s.notes[selectedTabNoteIdx!];
           tNote.start_ms = Math.max(0, tNote.start_ms + ms);
           tNote.end_ms = Math.max(tNote.start_ms + 80, tNote.end_ms + ms);
-        }),
+        }, "move"),
       remove: () => {
         if (selectedTabNoteIdx === null) return;
         const removeIdx = selectedTabNoteIdx;
@@ -861,7 +924,7 @@ function renderNoteInspector(project: StudioProject, sheet: Sheet): void {
           s.notes.forEach((n, idx) => {
             n.index = idx;
           });
-        });
+        }, "pitch");
       },
       play: () => audioEngine.playNote(note.midi, 0.45, project.instrument),
       step: (delta) => {
@@ -1466,8 +1529,27 @@ async function executeExport(): Promise<void> {
     }
     return;
   } else if (fmt === "svg") {
-    const svg = $("tabSheetContainer")?.querySelector("svg") || $("unifiedStaffSvg");
-    const xml = svg ? new XMLSerializer().serializeToString(svg) : '<svg xmlns="http://www.w3.org/2000/svg"></svg>';
+    // Combine every TAB row (or the staff) and inline the styles so a single
+    // standalone .svg file renders correctly offline.
+    const tabRoot = $("tabSheetContainer");
+    const rows = tabRoot ? [...tabRoot.querySelectorAll<SVGSVGElement>("svg.tabrow")] : [];
+    const serializer = new XMLSerializer();
+    const style = `<style>
+      .tab-line,.staff-line{stroke:#777;stroke-width:1}
+      .tab-num,.fret{fill:#222;font-family:monospace;font-size:11px;text-anchor:middle}
+      .thai{fill:#111;font-family:sans-serif;font-size:12px;text-anchor:middle}
+      .measure{stroke:#e0e0e0;stroke-width:1}
+      text{fill:#111;font-family:sans-serif}
+    </style>`;
+    const body = rows.length
+      ? rows.map((svg) => serializer.serializeToString(svg)).join("")
+      : (() => {
+          const svg = $("unifiedStaffSvg");
+          return svg ? serializer.serializeToString(svg) : '<svg xmlns="http://www.w3.org/2000/svg"></svg>';
+        })();
+    const xml = body.includes("xmlns=")
+      ? body.replace(/(<svg\b[^>]*>)/, (m) => m.replace("<svg", `<svg xmlns="http://www.w3.org/2000/svg"`)).replace(/(<svg\b[^>]*>)/, `$1${style}`)
+      : `<svg xmlns="http://www.w3.org/2000/svg">${style}${body}</svg>`;
     download(new Blob([xml], { type: "image/svg+xml" }), `${safeName}.svg`);
   } else if (fmt === "txt") {
     download(new Blob([toText(doc)], { type: "text/plain;charset=utf-8" }), `${safeName}.txt`);
@@ -1742,6 +1824,9 @@ function bindEvents(): void {
       onTick: (sec) => {
         ui.playheadSec = sec;
         studioCtrl.updatePlayheadVisual(project);
+        // Keep the TAB playhead in sync with Studio playback (latency-aware).
+        const tabRoot = $("tabSheetContainer");
+        if (tabRoot) setScorePlayhead(tabRoot, (sec + ui.latencyOffsetMs / 1000) * 1000);
       },
       onEnd: () => {
         ui.isPlayingStudio = false;
@@ -1820,7 +1905,9 @@ function bindEvents(): void {
     const mid = Number($<HTMLInputElement>("eqMidRange")?.value) || 0;
     const high = Number($<HTMLInputElement>("eqHighRange")?.value) || 0;
     const pitch = Number($<HTMLInputElement>("eqPitchRange")?.value) || 0;
-    const vol = Number($<HTMLInputElement>("masterVolRange")?.value) || 0.82;
+    // Parse 0 as a real mute instead of falling back to 82 %.
+    const rawVol = Number($<HTMLInputElement>("masterVolRange")?.value);
+    const vol = Number.isFinite(rawVol) ? rawVol : 0.82;
     state.eq = { low, mid, high, pitch };
     state.masterVol = vol;
     audioEngine.setEq(low, mid, high);
@@ -2005,17 +2092,38 @@ function bindEvents(): void {
   });
   $("btnPlayScore")?.addEventListener("click", () => {
     const project = getActiveProject();
+    const bpm = project.bpm > 0 ? project.bpm : 105;
+    const beatMs = 60000 / bpm;
+    let cursor = 0;
+    const starts = project.compositionItems.map((item) => {
+      const at = "startMs" in item && typeof item.startMs === "number" ? item.startMs : cursor;
+      cursor = Math.max(cursor, at + (Number(item.dur) || 1) * beatMs);
+      return at;
+    });
+    scorePlaying = true;
     audioEngine.playScoreSequence(
       project.compositionItems,
       project.bpm,
       project.instrument,
-      (idx) => scoreEditor.highlightPlaybackIndex(idx),
-      () => scoreEditor.highlightPlaybackIndex(-1),
+      (idx) => {
+        scoreEditor.highlightPlaybackIndex(idx);
+        const tabRoot = $("tabSheetContainer");
+        if (tabRoot) setScorePlayhead(tabRoot, starts[idx] ?? 0);
+      },
+      () => {
+        scorePlaying = false;
+        scoreEditor.highlightPlaybackIndex(-1);
+        const tabRoot = $("tabSheetContainer");
+        if (tabRoot) setScorePlayhead(tabRoot, null);
+      },
     );
   });
   $("btnStopScore")?.addEventListener("click", () => {
+    scorePlaying = false;
     audioEngine.stopScorePlayback();
     scoreEditor.highlightPlaybackIndex(-1);
+    const tabRoot = $("tabSheetContainer");
+    if (tabRoot) setScorePlayhead(tabRoot, null);
   });
   $("btnPrintA4")?.addEventListener("click", () => {
     const printArea = $("printArea");
@@ -2038,7 +2146,12 @@ function bindEvents(): void {
   });
   $<HTMLSelectElement>("phinTuningSelect")?.addEventListener("change", (ev) => {
     ui.phinTuning = (ev.target as HTMLSelectElement).value as PhinTuningId;
-    renderScoreView();
+    const project = getActiveProject();
+    project.tuning = ui.phinTuning;
+    // Force the cached sheet to be rebuilt for the new tuning.
+    project.sheet = null;
+    persistState();
+    renderAll();
   });
   $<HTMLSelectElement>("scaleLockSelect")?.addEventListener("change", (ev) => {
     ui.scaleLock = (ev.target as HTMLSelectElement).value as ScaleLockId;
@@ -2177,15 +2290,26 @@ function bindEvents(): void {
       audioSha: lastAudioSha,
       sourceFilename: p.title || lastUploadedFile.name,
       rawResult: lastTranscriptionResult,
-      editedEvents: [],
+      // Real edited events, not an empty array.
+      editedEvents: (p.sheet?.notes ?? []).map((n) => ({
+        start_ms: n.start_ms,
+        end_ms: n.end_ms,
+        midi_pitch: n.midi,
+        confidence: 1,
+        legato_marker: n.tag,
+        legato_confidence: n.legatoConfidence ?? null,
+        legato_source: n.legatoSource ?? null,
+        string_hint: n.string ?? null,
+      })),
       editOps: tabEditor.ops,
       meta: { instrument: p.instrument, lai: p.lai, tuning: p.tuning },
     });
     if (p.lastJobId && authState.signedIn) {
+      // Send the FastAPI CorrectionIn-shaped body so the endpoint does not 422.
       await authorizedFetch(`/api/jobs/${p.lastJobId}/corrections`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(bundleRes.bundle),
+        body: JSON.stringify(bundleRes.serverPayload),
       }).catch(() => {});
     }
     download(bundleRes.blob, bundleRes.filename);
@@ -2218,6 +2342,53 @@ function bindEvents(): void {
   bindPref("prefSoundChk", "soundEnabled");
   bindPref("prefAutoSaveChk", "autoSave");
   bindPref("prefFretChk", "showFretboard");
+
+  // Clear the print snapshot after printing so the next Ctrl+P is never stale.
+  window.addEventListener("afterprint", () => {
+    $("printArea")?.replaceChildren();
+  });
+
+  // Open a cloud project snapshot in Studio.
+  $("cloudProjectsGrid")?.addEventListener("click", async (ev) => {
+    const btn = (ev.target as HTMLElement).closest<HTMLElement>("[data-cloud-open]");
+    if (!btn) return;
+    const id = btn.dataset.cloudOpen;
+    if (!id) return;
+    try {
+      const cloud = await backend.fetchCloudProject(id);
+      const section = cloud.sections.find((s) => s.content && typeof s.content.studio === "object");
+      const snapshot = section?.content?.studio as StudioProject | undefined;
+      if (!snapshot) {
+        showToast("โปรเจกต์นี้ไม่มีสแนปช็อต Studio", { variant: "warn" });
+        return;
+      }
+      const loaded: StudioProject = {
+        ...snapshot,
+        id: snapshot.id || defaultMakeId("proj"),
+        cloudProjectId: cloud.id,
+        updatedAt: Date.now(),
+      };
+      const existing = state.projects.findIndex((p) => p.id === loaded.id);
+      if (existing >= 0) state.projects[existing] = loaded;
+      else state.projects.push(loaded);
+      state.activeProjectId = loaded.id;
+      selectedTabNoteIdx = null;
+      persistState(true);
+      renderAll();
+      switchTab("studio");
+      showToast("เปิดโปรเจกต์จากเซิร์ฟเวอร์แล้ว");
+    } catch (err) {
+      showToast((err as Error).message, { variant: "danger" });
+    }
+  });
+
+  // Collapse/expand the Inspector dock.
+  $("btnDockToggle")?.addEventListener("click", () => {
+    const dock = $("dock");
+    if (!dock) return;
+    dock.classList.toggle("collapsed");
+    $("btnDockToggle")?.setAttribute("aria-expanded", String(!dock.classList.contains("collapsed")));
+  });
 
   $("btnExportDb")?.addEventListener("click", () => storage.exportSnapshotJson(state, "melodify-backup.json"));
   $("btnImportDb")?.addEventListener("click", () => $<HTMLInputElement>("importDbInput")?.click());
@@ -2275,7 +2446,11 @@ function bindEvents(): void {
     } else if (ev.code === "Space") {
       ev.preventDefault();
       if (state.activeTab === "studio") $("btnStudioPlay")?.click();
-      else if (state.activeTab === "score") $("btnPlayScore")?.click();
+      else if (state.activeTab === "score") {
+        // Space toggles Play/Stop in the Score view instead of restarting.
+        if (scorePlaying) $("btnStopScore")?.click();
+        else $("btnPlayScore")?.click();
+      }
     } else if (ev.key.toLowerCase() === "s" && state.activeTab === "studio") {
       studioCtrl.splitActiveClip();
     } else if (ev.key === "?") {
