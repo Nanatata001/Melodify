@@ -336,6 +336,12 @@
             <div class="practice" id="practiceControls" aria-label="ตัวควบคุมการฝึกซ้อม">
               <label for="practiceSpeed"><span data-i18n="practiceSpeedLbl">ความเร็ว</span><input id="practiceSpeed" type="range" min="0.5" max="1.25" step="0.05" value="1" aria-label="ความเร็วการฝึกซ้อม" /><span id="practiceSpeedVal" class="mono">1.00×</span></label>
               <label for="practiceLoop"><input id="practiceLoop" type="checkbox" /><span data-i18n="practiceLoopLbl">วนลูป</span></label>
+              <div class="loop-ab-group" style="display:inline-flex;align-items:center;gap:4px">
+                <button type="button" id="btnSetLoopA" class="btn btn-sm" title="ตั้งจุดเริ่มวน A ที่ Playhead">A</button>
+                <button type="button" id="btnSetLoopB" class="btn btn-sm" title="ตั้งจุดจบวน B ที่ Playhead">B</button>
+                <span id="loopRangeBadge" class="mono" style="font-size:11.5px;color:var(--text-3)">ทั้งเพลง</span>
+                <button type="button" id="btnClearLoopAB" class="btn btn-sm" title="ล้างช่วงวน A-B">✕</button>
+              </div>
               <div class="latency">
                 <span data-i18n="latencyLbl">Latency</span>
                 <button type="button" id="latencyDown" class="btn btn-sm" aria-label="ลด latency">−</button>

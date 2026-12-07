@@ -528,6 +528,8 @@ function updateTransportButtons(): void {
   $("btnStudioRew")?.classList.toggle("btn-active", ui.scrubSpeed < 0);
   $("btnStudioFf")?.classList.toggle("btn-active", ui.scrubSpeed > 0);
   $("btnStudioLoop")?.classList.toggle("btn-active", ui.loop);
+  const loopChk = $<HTMLInputElement>("practiceLoop");
+  if (loopChk) loopChk.checked = ui.loop;
   $("btnStudioClick")?.classList.toggle("btn-active", ui.click);
 
   const stateLbl = $("cassetteStateLabel");
@@ -540,8 +542,24 @@ function updateTransportButtons(): void {
   }
 }
 
+function syncPracticeVideoElement(action: "play" | "pause" | "seek", sec?: number): void {
+  const vid = $("studioVideoFrame")?.querySelector("video") as HTMLVideoElement | null;
+  if (!vid) return;
+  try {
+    vid.playbackRate = Math.max(0.5, Math.min(1.25, ui.practiceSpeed || 1));
+    if (typeof sec === "number" && Number.isFinite(sec)) {
+      if (Math.abs(vid.currentTime - sec) > 0.25) vid.currentTime = sec;
+    }
+    if (action === "play") void vid.play().catch(() => {});
+    else if (action === "pause") vid.pause();
+  } catch {
+    /* video element not ready */
+  }
+}
+
 function stopStudio(): void {
   audioEngine.stopStudioPlayback();
+  syncPracticeVideoElement("pause");
   ui.isPlayingStudio = false;
   ui.scrubSpeed = 0;
   updateTransportButtons();
@@ -1510,8 +1528,9 @@ async function transcribeSelectedClipFromStudio(): Promise<void> {
     showToast("กรุณาเลือกคลิปที่มีไฟล์เสียงจริงก่อนส่งถอดโน้ต (หรืออัปโหลดไฟล์ใหม่)", { variant: "warn" });
     return;
   }
+  const useLocalOnnx = Boolean($<HTMLInputElement>("upTranscribeLocalChk")?.checked);
   const consentOk = Boolean($<HTMLInputElement>("consentAudio")?.checked);
-  if (!consentOk) {
+  if (!useLocalOnnx && !consentOk) {
     openModal("uploadModal");
     showToast("กรุณาติ๊กยินยอมการส่งเสียงในหน้าต่างนำเข้าก่อน", { variant: "warn" });
     return;
@@ -1527,30 +1546,43 @@ async function transcribeSelectedClipFromStudio(): Promise<void> {
     return;
   }
   const info = resolveTuningInfo(project);
-  const res = await backend.submitTranscriptionJob({
-    buffer: decoded.buffer,
-    filename: clip.name || "clip.wav",
-    start: clip.trimStart || 0,
-    end: Math.min(decoded.duration, (clip.trimStart || 0) + clip.duration),
-    instrument: info.profileId,
-    lai: info.lai,
-    tuning: info.tuningKey,
-    separation: $<HTMLSelectElement>("upSeparationSelect")?.value || "auto",
-    consentAudio: true,
-    consentStoreAudio: Boolean($<HTMLInputElement>("consentStoreAudio")?.checked),
-    useLocalOnnx: Boolean($<HTMLInputElement>("upTranscribeLocalChk")?.checked),
-  });
-  pushUndoSnapshot();
-  applyTranscriptionToProject(project, res, info.profileId, info.lai, info.tuningKey);
-  if (res.separatedAudio) {
-    await addAudioLayerToProject(project, "แยกเสียงพิณ (Demucs)", res.separatedAudio, {
-      instrument: project.instrument,
-      color: "#6bc28c",
+  try {
+    showToast(useLocalOnnx ? "กำลังถอดโน้ตบนเครื่อง (ONNX)..." : "กำลังส่งคิวถอดโน้ตจากคลิป...");
+    const res = await backend.submitTranscriptionJob({
+      buffer: decoded.buffer,
+      filename: clip.name || "clip.wav",
+      start: clip.trimStart || 0,
+      end: Math.min(decoded.duration, (clip.trimStart || 0) + clip.duration),
+      instrument: info.profileId,
+      lai: info.lai,
+      tuning: info.tuningKey,
+      separation: $<HTMLSelectElement>("upSeparationSelect")?.value || "auto",
+      consentAudio: consentOk,
+      consentStoreAudio: Boolean($<HTMLInputElement>("consentStoreAudio")?.checked),
+      useLocalOnnx,
+      onStatus: (st) => {
+        if ($("footerStatusText")) $("footerStatusText")!.textContent = st.step_th || st.status;
+      },
+      onLocalStep: (lbl) => {
+        if ($("footerStatusText")) $("footerStatusText")!.textContent = lbl;
+      },
     });
+    pushUndoSnapshot();
+    applyTranscriptionToProject(project, res, info.profileId, info.lai, info.tuningKey);
+    if (res.separatedAudio) {
+      await addAudioLayerToProject(project, "แยกเสียงพิณ (Demucs)", res.separatedAudio, {
+        instrument: project.instrument,
+        color: "#6bc28c",
+      });
+    }
+    persistState();
+    switchTab("score");
+    showToast(res.offline ? "ออฟไลน์: บันทึกลงคิวรอส่งแล้ว" : t("scoreAiComplete", "ถอดโน้ตจากคลิปเรียบร้อย"), {
+      undoable: true,
+    });
+  } catch (err) {
+    showToast((err as Error).message || "ถอดโน้ตไม่สำเร็จ", { variant: "danger" });
   }
-  persistState();
-  switchTab("score");
-  showToast(t("scoreAiComplete", "ถอดโน้ตจากคลิปเรียบร้อย"), { undoable: true });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1875,37 +1907,143 @@ function bindEvents(): void {
   });
   $("btnConfirmUpload")?.addEventListener("click", () => void runUploadConfirm());
 
-  // Studio dropzone & controls
-  $("studioDropzone")?.addEventListener("click", () => $("btnUploadTop")?.click());
+  // Studio dropzone (click + drag-and-drop audio/video directly into Studio)
+  const dropzone = $("studioDropzone");
+  dropzone?.addEventListener("click", () => $("btnUploadTop")?.click());
+  dropzone?.addEventListener("dragover", (ev) => {
+    ev.preventDefault();
+    dropzone.classList.add("drag-over");
+  });
+  dropzone?.addEventListener("dragleave", () => dropzone.classList.remove("drag-over"));
+  dropzone?.addEventListener("drop", async (ev) => {
+    ev.preventDefault();
+    dropzone.classList.remove("drag-over");
+    const file = ev.dataTransfer?.files?.[0];
+    if (!file) return;
+    const isVideo = file.type.startsWith("video/") || /\.(mp4|webm|mov|mkv)$/i.test(file.name);
+    const project = getActiveProject();
+    pushUndoSnapshot();
+    const mediaId = defaultMakeId("med");
+    await storage.saveMediaBlob(mediaId, file, { name: file.name, mimeType: file.type, kind: isVideo ? "video" : "audio" });
+    const decoded = await audioEngine.decodeMediaBlob(mediaId, file);
+    if (isVideo) {
+      project.refVideo = { type: "local", mediaId, title: file.name, objectUrl: URL.createObjectURL(file) };
+      project.videoHidden = false;
+    }
+    const dur = decoded ? Math.max(1.5, Math.min(60, decoded.duration)) : 8;
+    const newLayer: StudioLayer = {
+      id: defaultMakeId("lyr"),
+      name: file.name.slice(0, 32),
+      color: LAYER_COLORS[project.layers.length % LAYER_COLORS.length],
+      instrument: project.instrument || "phin",
+      volume: 0.9,
+      muted: false,
+      solo: false,
+      channelMode: "stereo",
+      waveMode: "wave",
+      missingMedia: false,
+      clips: [
+        {
+          id: defaultMakeId("clp"),
+          name: file.name.slice(0, 28),
+          startSec: Number(ui.playheadSec.toFixed(1)),
+          duration: Number(dur.toFixed(2)),
+          trimStart: 0,
+          gain: 1,
+          stretchRate: 1,
+          fadeIn: false,
+          fadeOut: false,
+          mediaId,
+          peaks: decoded?.peaks ?? makeWavePeaks(file.name.length * 19, 48),
+          synthNotes: null,
+        },
+      ],
+    };
+    project.layers.push(newLayer);
+    ui.selectedLayerId = newLayer.id;
+    ui.selectedClipId = newLayer.clips[0].id;
+    persistState();
+    studioCtrl.renderStudio();
+    showToast(t("toastImportOk", "นำเข้าไฟล์ลง Studio แล้ว"), { undoable: true });
+  });
+
   cassetteCtrl.init3DCassetteGestures();
   $("btnCassettePrev")?.addEventListener("click", () => cassetteCtrl.triggerCassetteSongSwitch(-1));
   $("btnCassetteNext")?.addEventListener("click", () => cassetteCtrl.triggerCassetteSongSwitch(1));
+  const updateLoopRangeBadge = (): void => {
+    const badge = $("loopRangeBadge");
+    if (!badge) return;
+    if (ui.loopEndSec > ui.loopStartSec + 0.1) {
+      badge.textContent = `${ui.loopStartSec.toFixed(1)}s–${ui.loopEndSec.toFixed(1)}s`;
+    } else {
+      badge.textContent = "ทั้งเพลง";
+    }
+  };
+  ui.loopStartSec = 0;
+  ui.loopEndSec = 0;
+  updateLoopRangeBadge();
+
+  $("btnSetLoopA")?.addEventListener("click", () => {
+    ui.loopStartSec = Number(ui.playheadSec.toFixed(2));
+    if (ui.loopEndSec > 0 && ui.loopEndSec <= ui.loopStartSec + 0.1) ui.loopEndSec = 0;
+    ui.loop = true;
+    ui.practiceLoop = true;
+    updateLoopRangeBadge();
+    updateTransportButtons();
+  });
+  $("btnSetLoopB")?.addEventListener("click", () => {
+    const b = Number(ui.playheadSec.toFixed(2));
+    if (b <= ui.loopStartSec + 0.1) {
+      showToast("จุด B ต้องอยู่หลังจุด A", { variant: "warn" });
+      return;
+    }
+    ui.loopEndSec = b;
+    ui.loop = true;
+    ui.practiceLoop = true;
+    updateLoopRangeBadge();
+    updateTransportButtons();
+  });
+  $("btnClearLoopAB")?.addEventListener("click", () => {
+    ui.loopStartSec = 0;
+    ui.loopEndSec = 0;
+    updateLoopRangeBadge();
+  });
+
   $("btnStudioPlay")?.addEventListener("click", () => {
     if (ui.isPlayingStudio) {
       stopStudio();
       return;
     }
     const project = getActiveProject();
+    const hasAB = ui.loop && ui.loopEndSec > ui.loopStartSec + 0.1;
+    if (hasAB && (ui.playheadSec < ui.loopStartSec || ui.playheadSec >= ui.loopEndSec)) {
+      ui.playheadSec = ui.loopStartSec;
+    }
     ui.isPlayingStudio = true;
     ui.scrubSpeed = 0;
     updateTransportButtons();
+    syncPracticeVideoElement("play", ui.playheadSec);
     audioEngine.startStudioPlayback({
       layers: project.layers,
       startSec: ui.playheadSec,
       totalSec: studioCtrl.getTimelineTotalSec(project),
       bpm: project.bpm,
       loop: ui.loop,
+      loopStartSec: hasAB ? ui.loopStartSec : undefined,
+      loopEndSec: hasAB ? ui.loopEndSec : undefined,
       click: ui.click,
       instrument: project.instrument,
       refVideo: project.refVideo,
       onTick: (sec) => {
         ui.playheadSec = sec;
         studioCtrl.updatePlayheadVisual(project);
+        syncPracticeVideoElement("seek", sec);
         // Keep the TAB playhead in sync with Studio playback (latency-aware).
         const tabRoot = $("tabSheetContainer");
         if (tabRoot) setScorePlayhead(tabRoot, (sec + ui.latencyOffsetMs / 1000) * 1000);
       },
       onEnd: () => {
+        syncPracticeVideoElement("pause");
         ui.isPlayingStudio = false;
         updateTransportButtons();
       },
@@ -1914,6 +2052,7 @@ function bindEvents(): void {
   $("btnStudioStop")?.addEventListener("click", () => {
     stopStudio();
     ui.playheadSec = 0;
+    syncPracticeVideoElement("seek", 0);
     studioCtrl.updatePlayheadVisual();
   });
   $("btnStudioRew")?.addEventListener("click", () => cassetteCtrl.cycleScrubSpeed(-1));
@@ -1926,6 +2065,7 @@ function bindEvents(): void {
   const syncPracticeSpeed = (rate: number): void => {
     ui.practiceSpeed = rate;
     audioEngine.setPlaybackRate(rate);
+    syncPracticeVideoElement("seek");
     if ($("practiceSpeedVal")) $("practiceSpeedVal")!.textContent = `${rate.toFixed(2)}×`;
   };
   speedEl?.addEventListener("input", (ev) => {
@@ -2047,19 +2187,31 @@ function bindEvents(): void {
     const project = getActiveProject();
     const layer = project.layers.find((l) => l.id === ui.selectedLayerId);
     const clip = layer?.clips.find((c) => c.id === ui.selectedClipId);
-    if (clip?.mediaId) {
-      const res = await audioEngine.applyRealClipFx(clip.mediaId, "normalize");
-      if (res.ok && res.newMediaId && res.blob) {
-        pushUndoSnapshot();
-        await storage.saveMediaBlob(res.newMediaId, res.blob, { name: clip.name, kind: "audio" });
-        clip.mediaId = res.newMediaId;
-        if (res.peaks) clip.peaks = res.peaks;
-        if (res.duration) clip.duration = Number(res.duration.toFixed(2));
-        clip.fxTag = "NORMALIZE";
-        persistState();
-        studioCtrl.renderStudio();
-        showToast("Normalize คลิปแล้ว", { undoable: true });
-        return;
+    if (layer && clip) {
+      let mediaId = clip.mediaId;
+      if (!mediaId && clip.synthNotes?.length) {
+        const bakedId = defaultMakeId("med");
+        const baked = await audioEngine.renderSynthClipToMedia(bakedId, clip.synthNotes, clip.duration, layer.instrument);
+        if (baked) {
+          await storage.saveMediaBlob(bakedId, baked.blob, { name: clip.name, mimeType: "audio/wav", kind: "audio" });
+          clip.mediaId = bakedId;
+          mediaId = bakedId;
+        }
+      }
+      if (mediaId) {
+        const res = await audioEngine.applyRealClipFx(mediaId, "normalize");
+        if (res.ok && res.newMediaId && res.blob) {
+          pushUndoSnapshot();
+          await storage.saveMediaBlob(res.newMediaId, res.blob, { name: clip.name, kind: "audio" });
+          clip.mediaId = res.newMediaId;
+          if (res.peaks) clip.peaks = res.peaks;
+          if (res.duration) clip.duration = Number(res.duration.toFixed(2));
+          clip.fxTag = "NORMALIZE";
+          persistState();
+          studioCtrl.renderStudio();
+          showToast("Normalize คลิปแล้ว", { undoable: true });
+          return;
+        }
       }
     }
     studioCtrl.applyClipTransform("normalize" as ClipTransformKind);
@@ -2180,27 +2332,42 @@ function bindEvents(): void {
     showToast(t("toastRelinkOk", "เชื่อมไฟล์เสียงใหม่แล้ว"), { undoable: true });
   });
 
-  // Real OfflineAudioContext DSP FX buttons
+  // Real OfflineAudioContext DSP FX buttons (bakes synth-only clips into PCM first if needed)
+  const ensureClipMediaForFx = async (layer: StudioLayer, clip: StudioLayer["clips"][number]): Promise<string | null> => {
+    if (clip.mediaId) return clip.mediaId;
+    if (!clip.synthNotes?.length) return null;
+    const bakedId = defaultMakeId("med");
+    const baked = await audioEngine.renderSynthClipToMedia(bakedId, clip.synthNotes, clip.duration, layer.instrument);
+    if (!baked) return null;
+    await storage.saveMediaBlob(bakedId, baked.blob, { name: clip.name, mimeType: "audio/wav", kind: "audio" });
+    clip.mediaId = bakedId;
+    clip.peaks = baked.peaks;
+    return bakedId;
+  };
+
   document.querySelectorAll<HTMLButtonElement>("[data-v11-fx]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const fx = btn.dataset.v11Fx as AudacityEffect;
       const project = getActiveProject();
       const layer = project.layers.find((l) => l.id === ui.selectedLayerId);
       const clip = layer?.clips.find((c) => c.id === ui.selectedClipId);
-      if (!clip) return;
-      if (clip.mediaId && fx !== "silence") {
-        const res = await audioEngine.applyRealClipFx(clip.mediaId, fx);
-        if (res.ok && res.newMediaId && res.blob) {
-          pushUndoSnapshot();
-          await storage.saveMediaBlob(res.newMediaId, res.blob, { name: clip.name, kind: "audio" });
-          clip.mediaId = res.newMediaId;
-          if (res.peaks) clip.peaks = res.peaks;
-          if (res.duration) clip.duration = Number(res.duration.toFixed(2));
-          clip.fxTag = fx.toUpperCase();
-          persistState();
-          studioCtrl.renderStudio();
-          showToast(`ประมวลผลเสียง ${fx} แล้ว`, { undoable: true });
-          return;
+      if (!layer || !clip) return;
+      if (fx !== "silence") {
+        const mediaId = await ensureClipMediaForFx(layer, clip);
+        if (mediaId) {
+          const res = await audioEngine.applyRealClipFx(mediaId, fx);
+          if (res.ok && res.newMediaId && res.blob) {
+            pushUndoSnapshot();
+            await storage.saveMediaBlob(res.newMediaId, res.blob, { name: clip.name, kind: "audio" });
+            clip.mediaId = res.newMediaId;
+            if (res.peaks) clip.peaks = res.peaks;
+            if (res.duration) clip.duration = Number(res.duration.toFixed(2));
+            clip.fxTag = fx.toUpperCase();
+            persistState();
+            studioCtrl.renderStudio();
+            showToast(`ประมวลผลเสียง ${fx} แล้ว`, { undoable: true });
+            return;
+          }
         }
       }
       studioCtrl.applyAudacityEffect(fx);
@@ -2279,6 +2446,8 @@ function bindEvents(): void {
     const targetLayerId = $<HTMLSelectElement>("trackSetLayerSelect")?.value;
     if (targetLayerId && targetLayerId !== layer.id) {
       studioCtrl.moveClipToLayer(layer.id, clip.id, targetLayerId, clip.startSec, true);
+    } else {
+      studioCtrl.resolveLayerCollisions(layer, clip.id, state.prefs.sameLayerPushSnap);
     }
     closeModal("trackSettingsModal");
     persistState();

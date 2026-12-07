@@ -41,6 +41,8 @@ export interface StudioPlaybackOpts {
   totalSec?: number;
   bpm?: number;
   loop?: boolean;
+  loopStartSec?: number;
+  loopEndSec?: number;
   click?: boolean;
   instrument?: StudioInstrument;
   /** Practice/reference video kept in sync with the timeline (consumed by the UI). */
@@ -855,6 +857,14 @@ export function startStudioPlayback(opts: StudioPlaybackOpts): void {
   const startedAt = nowMs();
   let lastBeat = Math.floor((startSec * bpm) / 60);
 
+  const hasABLoop =
+    loop &&
+    typeof opts.loopStartSec === "number" &&
+    typeof opts.loopEndSec === "number" &&
+    opts.loopEndSec > opts.loopStartSec + 0.1;
+  const loopEnd = hasABLoop ? Math.min(totalSec, opts.loopEndSec!) : totalSec;
+  const loopStart = hasABLoop ? Math.max(0, opts.loopStartSec!) : 0;
+
   studioTickInterval = setInterval(() => {
     const elapsed = ((nowMs() - startedAt) / 1000) * rate;
     const cur = startSec + elapsed;
@@ -868,9 +878,9 @@ export function startStudioPlayback(opts: StudioPlaybackOpts): void {
       }
     }
 
-    if (cur >= totalSec) {
+    if (cur >= loopEnd) {
       if (loop) {
-        startStudioPlayback({ ...opts, startSec: 0 });
+        startStudioPlayback({ ...opts, startSec: loopStart });
       } else {
         stopStudioPlayback();
         onTick?.(0);
@@ -880,6 +890,50 @@ export function startStudioPlayback(opts: StudioPlaybackOpts): void {
     }
     onTick?.(cur);
   }, 50);
+}
+
+/**
+ * Bake a synth-only clip (`clip.synthNotes`) into a real PCM AudioBuffer and register it
+ * under `mediaId`, so real OfflineAudioContext FX (`denoise`, `compress`, `reverb`, etc.)
+ * can run on starter/synth clips too.
+ */
+export async function renderSynthClipToMedia(
+  mediaId: string,
+  notes: readonly number[],
+  durationSec: number,
+  instrument: StudioInstrument = "phin",
+): Promise<{ blob: Blob; peaks: number[]; duration: number } | null> {
+  const OfflineCtor = getOfflineCtor();
+  if (!OfflineCtor || !notes.length) return null;
+
+  const sampleRate = 44100;
+  const dur = Math.max(0.6, Math.min(45, Number(durationSec) || 4));
+  const off = new OfflineCtor(2, Math.ceil(dur * sampleRate), sampleRate);
+  const stepSec = Math.max(0.18, dur / notes.length);
+
+  notes.forEach((midi, idx) => {
+    const t0 = idx * stepSec;
+    if (t0 >= dur) return;
+    const noteDur = Math.min(stepSec * 0.9, dur - t0);
+    const freq = 440 * Math.pow(2, (midi - 69) / 12);
+    const osc = off.createOscillator();
+    const g = off.createGain();
+    osc.type = instrument === "phin" || instrument === "khaen" ? "sawtooth" : "triangle";
+    osc.frequency.setValueAtTime(freq, t0);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.linearRampToValueAtTime(0.32, t0 + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0008, t0 + Math.max(0.06, noteDur));
+    osc.connect(g);
+    g.connect(off.destination);
+    osc.start(t0);
+    osc.stop(t0 + Math.max(0.08, noteDur + 0.02));
+  });
+
+  const rendered = await off.startRendering();
+  const peaks = extractPeaks(rendered, 48);
+  const blob = audioBufferToWavBlob(rendered);
+  mediaBuffers.set(mediaId, { buffer: rendered, peaks, duration: rendered.duration });
+  return { blob, peaks, duration: rendered.duration };
 }
 
 /* ------------------------------------------------------------------ */

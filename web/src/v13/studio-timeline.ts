@@ -696,7 +696,37 @@ export function createStudioController(deps: StudioDeps): StudioController {
       const sec = Math.max(0, Math.min(totalSec, (clientX - rect.left) / pxPerSec));
       ui.playheadSec = sec;
       updatePlayheadVisual(session.project, totalSec);
+      const vid = byId(session, "studioVideoFrame")?.querySelector("video");
+      if (vid && Number.isFinite(sec)) {
+        try {
+          vid.currentTime = sec;
+        } catch {
+          /* video not ready */
+        }
+      }
     };
+    // Hover time guide hairline & timecode badge across the timeline grid.
+    const grid = byId(session, "studioTimelineGrid");
+    const hoverGuide = byId(session, "hoverTimeGuide");
+    const hoverBadge = byId(session, "hoverTimeBadge");
+    if (grid && hoverGuide) {
+      const headerW = getTrackHeaderWidth(viewportWidth());
+      grid.onpointermove = (ev: PointerEvent) => {
+        const rect = grid.getBoundingClientRect();
+        const relX = ev.clientX - rect.left - headerW;
+        if (relX < 0 || relX > laneWidthPx) {
+          hoverGuide.classList.add("hidden");
+          return;
+        }
+        const sec = Math.max(0, Math.min(totalSec, relX / pxPerSec));
+        hoverGuide.classList.remove("hidden");
+        hoverGuide.style.left = `${Math.round(headerW + relX)}px`;
+        if (hoverBadge) hoverBadge.textContent = formatSec(sec);
+      };
+      grid.onpointerleave = () => {
+        hoverGuide.classList.add("hidden");
+      };
+    }
     ruler.onpointerdown = (ev: PointerEvent) => {
       ruler.setPointerCapture?.(ev.pointerId);
       scrubTo(ev.clientX);
@@ -1375,8 +1405,9 @@ export function createStudioController(deps: StudioDeps): StudioController {
     session.undo.push();
 
     if (factor === 0) {
+      const prevRate = clip.stretchRate || 1;
+      clip.duration = Number(Math.max(0.6, Math.min(40, clip.duration * prevRate)).toFixed(2));
       clip.stretchRate = 1;
-      clip.duration = Number(Math.max(1, clip.duration).toFixed(2));
     } else {
       clip.duration = Math.max(0.6, Math.min(40, Number((clip.duration * factor).toFixed(2))));
       clip.stretchRate = Number(((clip.stretchRate || 1) / factor).toFixed(2));
