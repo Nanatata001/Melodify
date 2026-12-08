@@ -506,6 +506,23 @@
         </div>
       </div>
 
+      <div id="scoreAudioBar" class="score-audio-bar hidden" aria-label="Real audio playback">
+        <button type="button" id="btnScoreAudioToggle" class="btn btn-primary btn-sm" style="min-height:34px">
+          <svg class="ico ico-sm" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          <span id="scoreAudioToggleLabel">เล่นเสียงจริง</span>
+        </button>
+        <select id="scoreAudioSourceSelect" class="select" aria-label="Score audio source" style="max-width:260px"></select>
+        <input id="scoreAudioSeek" type="range" min="0" max="1000" value="0" class="score-audio-seek" aria-label="Audio position" />
+        <span id="scoreAudioTime" class="mono score-audio-time">00:00 / 00:00</span>
+        <select id="scoreAudioSpeed" class="select" aria-label="Playback speed" style="width:auto">
+          <option value="0.5">0.5×</option>
+          <option value="0.75">0.75×</option>
+          <option value="1" selected>1.0×</option>
+          <option value="1.25">1.25×</option>
+        </select>
+        <audio id="scoreRealAudioEl" preload="metadata" hidden></audio>
+      </div>
+
       <div class="inspector-bar">
         <span data-i18n="inspectorReady">ชี้เมาส์บนบรรทัด 5 เส้น หรือกดเฟรตพิณเพื่อดูตำแหน่งโน้ต</span>
         <span id="noteInspectorLive" class="inspector-live mono">—</span>

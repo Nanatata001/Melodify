@@ -329,6 +329,12 @@ let authState: backend.BackendAuthState = { signedIn: false };
 let selectedTabNoteIdx: number | null = null;
 /** True while the Score transport is running (Space toggles Play/Stop). */
 let scorePlaying = false;
+let scoreAudioRaf: number | null = null;
+let scoreAudioObjectUrl: string | null = null;
+let scoreAudioLoadedMediaId: string | null = null;
+let scoreAudioSourceChoice: string | null = null;
+let scoreAudioProjectId: string | null = null;
+let scoreAudioPreferredMediaId: string | null = null;
 let lastUploadedFile: File | null = null;
 let lastTranscriptionResult: Parameters<typeof backend.exportTeamCorrection>[0]["rawResult"] | null = null;
 let lastAudioSha: string | null = null;
@@ -490,6 +496,9 @@ function openConfirmModal(title: string, body: string, onConfirm: () => void): v
 }
 
 function switchTab(tabId: WorkspaceTab): void {
+  if (state.activeTab === "score" && tabId !== "score" && scorePlaying) {
+    stopScorePlaybackAll();
+  }
   state.activeTab = tabId;
   closePopovers();
   document.querySelectorAll<HTMLElement>(".nav-tab").forEach((btn) => {
@@ -1075,6 +1084,251 @@ function renderScoreView(): void {
   });
 
   renderTabBookAndInspector(project);
+  void syncScoreAudioBar(project);
+}
+
+interface ScoreAudioClipRef {
+  mediaId: string;
+  label: string;
+  trimStart: number;
+  duration: number;
+}
+
+function formatMmSs(sec: number): string {
+  const s = Math.max(0, Math.floor(Number.isFinite(sec) ? sec : 0));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+
+function getProjectAudioClips(project: StudioProject): ScoreAudioClipRef[] {
+  const raw: (ScoreAudioClipRef & { isDemucs: boolean; order: number })[] = [];
+  const seen = new Set<string>();
+  let order = 0;
+  for (const layer of project.layers) {
+    for (const clip of layer.clips) {
+      if (!clip.mediaId || seen.has(clip.mediaId)) continue;
+      seen.add(clip.mediaId);
+      const isDemucs = /demucs|แยกเสียง/i.test(layer.name) || /demucs|แยกเสียง/i.test(clip.name);
+      const prefix = isDemucs ? "เสียงแยกพิณ" : "เสียงจริง";
+      raw.push({
+        mediaId: clip.mediaId,
+        label: `${prefix}: ${clip.name || layer.name}`,
+        trimStart: Math.max(0, clip.trimStart || 0),
+        duration: Math.max(0.5, clip.duration || 0),
+        isDemucs,
+        order: order++,
+      });
+    }
+  }
+  raw.sort((a, b) => {
+    if (scoreAudioPreferredMediaId) {
+      if (a.mediaId === scoreAudioPreferredMediaId && b.mediaId !== scoreAudioPreferredMediaId) return -1;
+      if (b.mediaId === scoreAudioPreferredMediaId && a.mediaId !== scoreAudioPreferredMediaId) return 1;
+    }
+    if (a.isDemucs !== b.isDemucs) return a.isDemucs ? 1 : -1;
+    return b.order - a.order;
+  });
+  return raw.map(({ mediaId, label, trimStart, duration }) => ({ mediaId, label, trimStart, duration }));
+}
+
+function updateScorePlayButtonLabels(): void {
+  const sel = $<HTMLSelectElement>("scoreAudioSourceSelect");
+  const isReal = Boolean(sel && sel.value && sel.value !== "synth" && !$("scoreAudioBar")?.classList.contains("hidden"));
+  const topSpan = $("btnPlayScore")?.querySelector("span");
+  if (topSpan) {
+    topSpan.textContent = scorePlaying
+      ? t("btnPause", "หยุดชั่วคราว")
+      : isReal
+        ? "เล่นเสียงจริง"
+        : t("btnPlayScore", "เล่นโน้ต");
+  }
+  const barLbl = $("scoreAudioToggleLabel");
+  if (barLbl) {
+    barLbl.textContent = scorePlaying ? t("btnPause", "หยุดชั่วคราว") : isReal ? "เล่นเสียงจริง" : "เล่นโน้ต";
+  }
+}
+
+async function ensureScoreAudioLoaded(mediaId: string): Promise<HTMLAudioElement | null> {
+  const audioEl = $<HTMLAudioElement>("scoreRealAudioEl");
+  if (!audioEl) return null;
+  if (scoreAudioLoadedMediaId === mediaId && audioEl.src) return audioEl;
+  const record = await storage.getMediaBlob(mediaId);
+  if (!record?.blob) return null;
+  if (scoreAudioObjectUrl) {
+    try {
+      URL.revokeObjectURL(scoreAudioObjectUrl);
+    } catch {
+      /* ignore */
+    }
+  }
+  scoreAudioObjectUrl = URL.createObjectURL(record.blob);
+  scoreAudioLoadedMediaId = mediaId;
+  audioEl.src = scoreAudioObjectUrl;
+  audioEl.load();
+  return audioEl;
+}
+
+async function syncScoreAudioBar(project: StudioProject): Promise<void> {
+  const bar = $("scoreAudioBar");
+  const sel = $<HTMLSelectElement>("scoreAudioSourceSelect");
+  if (!bar || !sel) return;
+
+  if (scoreAudioProjectId !== project.id) {
+    scoreAudioProjectId = project.id;
+    scoreAudioSourceChoice = null;
+  }
+
+  const clips = getProjectAudioClips(project);
+  if (!clips.length) {
+    bar.classList.add("hidden");
+    updateScorePlayButtonLabels();
+    return;
+  }
+
+  bar.classList.remove("hidden");
+  const validChoice: string =
+    scoreAudioSourceChoice !== null &&
+    (scoreAudioSourceChoice === "synth" || clips.some((c) => c.mediaId === scoreAudioSourceChoice))
+      ? scoreAudioSourceChoice
+      : clips[0].mediaId;
+
+  const optsHtml =
+    clips.map((c) => `<option value="${escapeHtml(c.mediaId)}">${escapeHtml(c.label)}</option>`).join("") +
+    `<option value="synth">เสียงโน้ต (Synth)</option>`;
+  if (sel.innerHTML !== optsHtml) sel.innerHTML = optsHtml;
+  sel.value = validChoice;
+  scoreAudioSourceChoice = validChoice;
+
+  const seek = $<HTMLInputElement>("scoreAudioSeek");
+  const timeEl = $("scoreAudioTime");
+  const activeClip = clips.find((c) => c.mediaId === validChoice) ?? null;
+  if (activeClip) {
+    if (seek) seek.disabled = false;
+    if (timeEl && !scorePlaying) {
+      timeEl.textContent = `00:00 / ${formatMmSs(activeClip.duration)}`;
+    }
+    await ensureScoreAudioLoaded(activeClip.mediaId);
+  } else {
+    if (seek) {
+      seek.value = "0";
+      seek.disabled = true;
+    }
+    if (timeEl) timeEl.textContent = "Synth";
+  }
+  updateScorePlayButtonLabels();
+}
+
+function stopScorePlaybackAll(): void {
+  scorePlaying = false;
+  audioEngine.stopScorePlayback();
+  if (scoreAudioRaf !== null) {
+    window.cancelAnimationFrame(scoreAudioRaf);
+    scoreAudioRaf = null;
+  }
+  const audioEl = $<HTMLAudioElement>("scoreRealAudioEl");
+  if (audioEl && !audioEl.paused) {
+    audioEl.pause();
+  }
+  scoreEditor.highlightPlaybackIndex(-1);
+  const tabRoot = $("tabSheetContainer");
+  if (tabRoot) setScorePlayhead(tabRoot, null);
+  updateScorePlayButtonLabels();
+}
+
+async function playScorePlayback(toggleIfPlaying = false): Promise<void> {
+  if (scorePlaying && toggleIfPlaying) {
+    stopScorePlaybackAll();
+    return;
+  }
+  stopScorePlaybackAll();
+  const project = getActiveProject();
+  const bpm = project.bpm > 0 ? project.bpm : 105;
+  const beatMs = 60000 / bpm;
+  let cursor = 0;
+  const starts = project.compositionItems.map((item) => {
+    const at = "startMs" in item && typeof item.startMs === "number" ? item.startMs : cursor;
+    cursor = Math.max(cursor, at + (Number(item.dur) || 1) * beatMs);
+    return at;
+  });
+
+  const clips = getProjectAudioClips(project);
+  const chosen = scoreAudioSourceChoice ?? clips[0]?.mediaId ?? "synth";
+  const activeClip = chosen !== "synth" ? clips.find((c) => c.mediaId === chosen) ?? null : null;
+
+  if (activeClip) {
+    const audioEl = await ensureScoreAudioLoaded(activeClip.mediaId);
+    if (!audioEl) {
+      showToast("ไม่พบไฟล์เสียงต้นฉบับในเครื่อง — สลับเล่นเสียงโน้ตแทน", { variant: "warn" });
+    } else {
+      const speed = Number($<HTMLSelectElement>("scoreAudioSpeed")?.value) || 1;
+      audioEl.playbackRate = Math.max(0.5, Math.min(1.5, speed));
+      const clipStart = activeClip.trimStart;
+      const clipEnd = Math.min(
+        Number.isFinite(audioEl.duration) && audioEl.duration > 0 ? audioEl.duration : clipStart + activeClip.duration,
+        clipStart + activeClip.duration,
+      );
+      const totalDur = Math.max(0.2, clipEnd - clipStart);
+      if (audioEl.currentTime < clipStart || audioEl.currentTime >= clipEnd - 0.08) {
+        audioEl.currentTime = clipStart;
+      }
+      scorePlaying = true;
+      updateScorePlayButtonLabels();
+      try {
+        await audioEl.play();
+      } catch {
+        stopScorePlaybackAll();
+        return;
+      }
+      const tick = (): void => {
+        if (!scorePlaying || audioEl.paused) return;
+        const relSec = Math.max(0, audioEl.currentTime - clipStart);
+        const seek = $<HTMLInputElement>("scoreAudioSeek");
+        if (seek) seek.value = String(Math.round(Math.min(1, relSec / totalDur) * 1000));
+        const timeEl = $("scoreAudioTime");
+        if (timeEl) timeEl.textContent = `${formatMmSs(relSec)} / ${formatMmSs(totalDur)}`;
+        const relMs = relSec * 1000;
+        const tabRoot = $("tabSheetContainer");
+        if (tabRoot) setScorePlayhead(tabRoot, relMs);
+        let activeIdx = -1;
+        for (let i = 0; i < starts.length; i++) {
+          if (starts[i] <= relMs) activeIdx = i;
+          else break;
+        }
+        scoreEditor.highlightPlaybackIndex(activeIdx);
+        if (audioEl.currentTime >= clipEnd) {
+          audioEl.currentTime = clipStart;
+          stopScorePlaybackAll();
+          if (seek) seek.value = "0";
+          if (timeEl) timeEl.textContent = `00:00 / ${formatMmSs(totalDur)}`;
+          return;
+        }
+        scoreAudioRaf = window.requestAnimationFrame(tick);
+      };
+      scoreAudioRaf = window.requestAnimationFrame(tick);
+      return;
+    }
+  }
+
+  scorePlaying = true;
+  updateScorePlayButtonLabels();
+  audioEngine.playScoreSequence(
+    project.compositionItems,
+    project.bpm,
+    project.instrument,
+    (idx) => {
+      scoreEditor.highlightPlaybackIndex(idx);
+      const tabRoot = $("tabSheetContainer");
+      if (tabRoot) setScorePlayhead(tabRoot, starts[idx] ?? 0);
+    },
+    () => {
+      scorePlaying = false;
+      scoreEditor.highlightPlaybackIndex(-1);
+      const tabRoot = $("tabSheetContainer");
+      if (tabRoot) setScorePlayhead(tabRoot, null);
+      updateScorePlayButtonLabels();
+    },
+  );
 }
 
 function renderPublishView(): void {
@@ -1376,6 +1630,7 @@ async function runUploadConfirm(): Promise<void> {
           },
         });
         applyTranscriptionToProject(project, res, instrument, lai, tuning, pending.name);
+        scoreAudioSourceChoice = null;
         if (res.separatedAudio) {
           await addAudioLayerToProject(project, "แยกเสียงพิณ (Demucs)", res.separatedAudio, {
             instrument,
@@ -1504,6 +1759,8 @@ async function runUploadConfirm(): Promise<void> {
           },
         });
         applyTranscriptionToProject(project, res, instrument, lai, tuning, pending.name);
+        scoreAudioPreferredMediaId = mediaId;
+        scoreAudioSourceChoice = mediaId;
         if (res.separatedAudio) {
           await addAudioLayerToProject(project, "แยกเสียงพิณ (Demucs)", res.separatedAudio, {
             instrument,
@@ -1610,6 +1867,8 @@ async function transcribeSelectedClipFromStudio(consentConfirmed?: boolean): Pro
     });
     pushUndoSnapshot();
     applyTranscriptionToProject(project, res, info.profileId, info.lai, info.tuningKey, clip.name);
+    scoreAudioPreferredMediaId = clip.mediaId;
+    scoreAudioSourceChoice = clip.mediaId;
     if (res.separatedAudio) {
       await addAudioLayerToProject(project, "แยกเสียงพิณ (Demucs)", res.separatedAudio, {
         instrument: project.instrument,
@@ -2534,39 +2793,53 @@ function bindEvents(): void {
     renderScoreView();
   });
   $("btnPlayScore")?.addEventListener("click", () => {
-    const project = getActiveProject();
-    const bpm = project.bpm > 0 ? project.bpm : 105;
-    const beatMs = 60000 / bpm;
-    let cursor = 0;
-    const starts = project.compositionItems.map((item) => {
-      const at = "startMs" in item && typeof item.startMs === "number" ? item.startMs : cursor;
-      cursor = Math.max(cursor, at + (Number(item.dur) || 1) * beatMs);
-      return at;
-    });
-    scorePlaying = true;
-    audioEngine.playScoreSequence(
-      project.compositionItems,
-      project.bpm,
-      project.instrument,
-      (idx) => {
-        scoreEditor.highlightPlaybackIndex(idx);
-        const tabRoot = $("tabSheetContainer");
-        if (tabRoot) setScorePlayhead(tabRoot, starts[idx] ?? 0);
-      },
-      () => {
-        scorePlaying = false;
-        scoreEditor.highlightPlaybackIndex(-1);
-        const tabRoot = $("tabSheetContainer");
-        if (tabRoot) setScorePlayhead(tabRoot, null);
-      },
-    );
+    void playScorePlayback(true);
+  });
+  $("btnScoreAudioToggle")?.addEventListener("click", () => {
+    void playScorePlayback(true);
   });
   $("btnStopScore")?.addEventListener("click", () => {
-    scorePlaying = false;
-    audioEngine.stopScorePlayback();
-    scoreEditor.highlightPlaybackIndex(-1);
+    stopScorePlaybackAll();
+    const audioEl = $<HTMLAudioElement>("scoreRealAudioEl");
+    const clips = getProjectAudioClips(getActiveProject());
+    const active = clips.find((c) => c.mediaId === scoreAudioSourceChoice);
+    if (audioEl && active) {
+      audioEl.currentTime = active.trimStart;
+      const seek = $<HTMLInputElement>("scoreAudioSeek");
+      if (seek) seek.value = "0";
+      const timeEl = $("scoreAudioTime");
+      if (timeEl) timeEl.textContent = `00:00 / ${formatMmSs(active.duration)}`;
+    }
+  });
+  $<HTMLSelectElement>("scoreAudioSourceSelect")?.addEventListener("change", (ev) => {
+    stopScorePlaybackAll();
+    scoreAudioSourceChoice = (ev.target as HTMLSelectElement).value;
+    void syncScoreAudioBar(getActiveProject());
+  });
+  $<HTMLSelectElement>("scoreAudioSpeed")?.addEventListener("change", (ev) => {
+    const audioEl = $<HTMLAudioElement>("scoreRealAudioEl");
+    if (audioEl) audioEl.playbackRate = Math.max(0.5, Math.min(1.5, Number((ev.target as HTMLSelectElement).value) || 1));
+  });
+  $<HTMLInputElement>("scoreAudioSeek")?.addEventListener("input", (ev) => {
+    const audioEl = $<HTMLAudioElement>("scoreRealAudioEl");
+    const clips = getProjectAudioClips(getActiveProject());
+    const active = clips.find((c) => c.mediaId === scoreAudioSourceChoice);
+    if (!audioEl || !active) return;
+    const frac = Math.max(0, Math.min(1, Number((ev.target as HTMLInputElement).value) / 1000));
+    const clipEnd = Math.min(
+      Number.isFinite(audioEl.duration) && audioEl.duration > 0 ? audioEl.duration : active.trimStart + active.duration,
+      active.trimStart + active.duration,
+    );
+    const totalDur = Math.max(0.2, clipEnd - active.trimStart);
+    const relSec = frac * totalDur;
+    audioEl.currentTime = active.trimStart + relSec;
+    const timeEl = $("scoreAudioTime");
+    if (timeEl) timeEl.textContent = `${formatMmSs(relSec)} / ${formatMmSs(totalDur)}`;
     const tabRoot = $("tabSheetContainer");
-    if (tabRoot) setScorePlayhead(tabRoot, null);
+    if (tabRoot) setScorePlayhead(tabRoot, relSec * 1000);
+  });
+  $<HTMLAudioElement>("scoreRealAudioEl")?.addEventListener("ended", () => {
+    stopScorePlaybackAll();
   });
   $("btnPrintA4")?.addEventListener("click", () => {
     const printArea = $("printArea");
