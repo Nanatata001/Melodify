@@ -1472,7 +1472,11 @@ async function runUploadConfirm(): Promise<void> {
     ui.selectedLayerId = addedLayer.id;
     ui.selectedClipId = addedLayer.clips[0].id;
 
-    if (dest === "score" && decoded?.buffer) {
+    if (dest === "score") {
+      if (!decoded?.buffer) {
+        showToast("อ่านไฟล์เสียงนี้ไม่ได้ กรุณาลองไฟล์ .WAV หรือ .MP3", { variant: "danger" });
+        return;
+      }
       try {
         showToast(useLocalOnnx ? "กำลังถอดโน้ตบนเครื่อง (ONNX)..." : "กำลังส่งคิวถอดโน้ต...");
         const res = await backend.submitTranscriptionJob({
@@ -1509,7 +1513,20 @@ async function runUploadConfirm(): Promise<void> {
         });
         return;
       } catch (err) {
-        showToast((err as Error).message, { variant: "danger" });
+        // Roll back the newly added Studio layer on failed transcription so no orphan layer is left behind.
+        project.layers = project.layers.filter((l) => l.id !== addedLayer.id);
+        ui.selectedLayerId = project.layers[0]?.id ?? null;
+        ui.selectedClipId = project.layers[0]?.clips[0]?.id ?? null;
+        const msg = (err as Error).message || "ถอดโน้ตไม่สำเร็จ";
+        if (useLocalOnnx && /onnx|model|fetch|404|proto/i.test(msg)) {
+          showToast("ไม่พบโมเดล ONNX บนเครื่องใน build นี้ — กรุณาปิดโหมดออฟไลน์และเข้าสู่ระบบเพื่อถอดผ่านเซิร์ฟเวอร์", {
+            variant: "danger",
+          });
+        } else {
+          showToast(msg, { variant: "danger" });
+        }
+        if ($("footerStatusText")) $("footerStatusText")!.textContent = t("footerReady", "พร้อมใช้งาน");
+        return;
       }
     }
   }
@@ -2920,7 +2937,7 @@ function bindEvents(): void {
       return;
     }
     if (typing) return;
-    if (ev.key.toLowerCase() === "i" && !ev.ctrlKey && !ev.metaKey) {
+    if (ev.code === "KeyI" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
       ev.preventDefault();
       $("btnDockToggle")?.click();
       return;
@@ -2938,12 +2955,17 @@ function bindEvents(): void {
         return;
       }
     }
-    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") {
+    // Use physical ev.code so Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z / S / Delete work on BOTH Thai and English keyboards!
+    if ((ev.ctrlKey || ev.metaKey) && ev.code === "KeyZ") {
       ev.preventDefault();
-      performUndo();
-    } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "y") {
+      if (ev.shiftKey) performRedo();
+      else performUndo();
+    } else if ((ev.ctrlKey || ev.metaKey) && ev.code === "KeyY") {
       ev.preventDefault();
       performRedo();
+    } else if ((ev.key === "Delete" || ev.key === "Backspace") && state.activeTab === "studio" && !ev.ctrlKey && !ev.metaKey) {
+      ev.preventDefault();
+      studioCtrl.deleteSelectedClipOrLayer(ev.shiftKey);
     } else if (ev.code === "Space") {
       ev.preventDefault();
       if (state.activeTab === "studio") $("btnStudioPlay")?.click();
@@ -2952,7 +2974,7 @@ function bindEvents(): void {
         if (scorePlaying) $("btnStopScore")?.click();
         else $("btnPlayScore")?.click();
       }
-    } else if (ev.key.toLowerCase() === "s" && state.activeTab === "studio") {
+    } else if (ev.code === "KeyS" && state.activeTab === "studio" && !ev.ctrlKey && !ev.metaKey) {
       studioCtrl.splitActiveClip();
     } else if (ev.key === "?") {
       openModal("shortcutsModal");

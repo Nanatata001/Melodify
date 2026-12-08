@@ -126,6 +126,7 @@ export interface StudioController {
   addTrackLayer(): void;
   duplicateSelectedLayer(): void;
   deleteSelectedLayer(): void;
+  deleteSelectedClipOrLayer(forceLayer?: boolean): void;
   applyMagneticEdgeSnap(
     layer: StudioLayer,
     movingClipId: string,
@@ -844,6 +845,18 @@ export function createStudioController(deps: StudioDeps): StudioController {
       editBtn.setAttribute("title", `${session.t("btnEditLayerTop")}: ${layer.name}`);
       editBtn.addEventListener("click", () => session.openEditLayer?.(layer.id));
 
+      const delBtn = doc.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "mini-toggle";
+      delBtn.textContent = "✕";
+      delBtn.setAttribute("aria-label", `${session.t("btnDelLayer")}: ${layer.name}`);
+      delBtn.setAttribute("title", `${session.t("btnDelLayer")}: ${layer.name}`);
+      delBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        ui.selectedLayerId = layer.id;
+        deleteSelectedLayer();
+      });
+
       const volRange = doc.createElement("input");
       volRange.type = "range";
       volRange.className = "track-vol";
@@ -860,6 +873,7 @@ export function createStudioController(deps: StudioDeps): StudioController {
       controls.appendChild(muteBtn);
       controls.appendChild(soloBtn);
       controls.appendChild(editBtn);
+      controls.appendChild(delBtn);
       controls.appendChild(volRange);
       header.appendChild(controls);
 
@@ -1559,6 +1573,29 @@ export function createStudioController(deps: StudioDeps): StudioController {
     }
   }
 
+  function deleteSelectedClipOrLayer(forceLayer = false): void {
+    const session = requireSession();
+    if (!session) return;
+
+    const layer = session.project.layers.find((l) => l.id === session.ui.selectedLayerId);
+    if (!layer) return;
+
+    if (!forceLayer && session.ui.selectedClipId) {
+      const clipIdx = (layer.clips || []).findIndex((c) => c.id === session.ui.selectedClipId);
+      if (clipIdx >= 0) {
+        session.undo.push();
+        layer.clips.splice(clipIdx, 1);
+        session.ui.selectedClipId = layer.clips[0]?.id ?? null;
+        session.persistState();
+        rerender(session);
+        session.showToast("ลบคลิปที่เลือกแล้ว", { undoable: true });
+        return;
+      }
+    }
+
+    deleteSelectedLayer();
+  }
+
   function moveClipToLayerAction(
     fromLayerId: string,
     clipId: string,
@@ -1642,6 +1679,7 @@ export function createStudioController(deps: StudioDeps): StudioController {
     addTrackLayer,
     duplicateSelectedLayer,
     deleteSelectedLayer,
+    deleteSelectedClipOrLayer,
     applyMagneticEdgeSnap,
     sliceClipAudioData,
     resolveLayerCollisions: (layer, anchorClipId, pushMode) => {
