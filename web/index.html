@@ -537,23 +537,29 @@
           <input id="scoreTitleInput" class="input sheet-title-input" type="text" data-i18n-placeholder="scoreTitlePlaceholder" placeholder="ชื่อเพลง / ลายพิณ..." />
           <input id="scoreComposerInput" class="input sheet-composer-input" type="text" data-i18n-placeholder="scoreComposerPlaceholder" placeholder="ผู้แต่ง / เรียบเรียง" />
         </div>
-        <div id="scoreSectionStaff">
-          <h3 class="sheet-section-title" data-i18n="secStaff">1. บรรทัด 5 เส้นสากล (คลิกวางโน้ตได้ทันที)</h3>
-          <div class="staff-canvas-wrap scroll-x-shell"><svg id="unifiedStaffSvg" viewBox="0 0 1100 185" role="img" aria-label="5-Line Musical Staff"></svg></div>
-        </div>
-        <div id="scoreSectionThai">
-          <h3 class="sheet-section-title" data-i18n="secThai">2. โน้ตอักษรไทย 4 ห้อง (ด ร ม ฟ ซ ล ท)</h3>
-          <div id="thaiBarsGrid" class="thai-grid"></div>
-        </div>
-        <div id="scoreSectionStamps">
-          <h3 class="sheet-section-title" data-i18n="secStamps">3. ลำดับโน้ตและคอร์ดที่บันทึก (ซิงค์ชุดเดียวกับบรรทัด)</h3>
-          <div id="scoreStampsRow" class="stamps-row"></div>
-        </div>
         <div id="scoreSectionTab">
-          <h3 class="sheet-section-title" data-i18n="secTab">4. แท็บพิณอีสาน 3 สาย</h3>
+          <div class="sheet-section-head">
+            <h3 class="sheet-section-title" data-i18n="secTab">1. แท็บสากล &amp; แท็บพิณ (Standard TAB)</h3>
+            <div class="tab-style-switch" role="group" aria-label="TAB display style">
+              <button type="button" id="btnTabStyleStd" class="tab-style-btn active" aria-pressed="true">แท็บสากลล้วน (Guitar Pro)</button>
+              <button type="button" id="btnTabStyleFull" class="tab-style-btn" aria-pressed="false">แท็บ + โน้ตไทย</button>
+            </div>
+          </div>
           <div id="reviewSummary" class="review"></div>
           <div id="tabSheetContainer" class="tabdoc"></div>
           <div class="scroll-x-shell" hidden><pre id="phinTabBox" class="tab-box"></pre></div>
+        </div>
+        <div id="scoreSectionThai">
+          <h3 class="sheet-section-title" data-i18n="secThai">2. ตารางโน้ตอักษรไทย 8 ห้อง (ด ร ม ฟ ซ ล ท)</h3>
+          <div id="thaiBarsGrid" class="thai-grid-wrap"></div>
+        </div>
+        <div id="scoreSectionStaff">
+          <h3 class="sheet-section-title" data-i18n="secStaff">3. บรรทัด 5 เส้นสากล (คลิกวางโน้ตได้ทันที)</h3>
+          <div class="staff-canvas-wrap scroll-x-shell"><svg id="unifiedStaffSvg" viewBox="0 0 1100 185" role="img" aria-label="5-Line Musical Staff"></svg></div>
+        </div>
+        <div id="scoreSectionStamps">
+          <h3 class="sheet-section-title" data-i18n="secStamps">4. ลำดับโน้ตและคอร์ดที่บันทึก (ซิงค์ชุดเดียวกับบรรทัด)</h3>
+          <div id="scoreStampsRow" class="stamps-row"></div>
         </div>
         <div>
           <h3 class="sheet-section-title" data-i18n="secLyrics">5. เนื้อร้อง &amp; บันทึกเพิ่มเติม</h3>

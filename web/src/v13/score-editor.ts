@@ -416,7 +416,7 @@ export function renderUnifiedScore(ctx: ScoreRenderContext): void {
   }
 
   renderStaffSvg(items, paperMode, ui.scoreZoom || 100);
-  renderThaiGrid(items);
+  renderThaiGrid(items, project.sheet);
   renderUnifiedStamps(items, ctx.onDeleteItem, ctx.onAuditionItem, t);
   renderPhinTab(items, tuningId);
   renderFretboard(tuningId, ui.scaleLock || "free", ctx.onFretClick, t);
@@ -528,33 +528,135 @@ function renderStaffSvg(
   svg.innerHTML = html;
 }
 
-function renderThaiGrid(items: readonly CompositionItem[]): void {
+function formatThaiCellOctave(syl: string, octave: number): string {
+  if (octave > 0) return `${syl}\u0E4D`; // high dot (นิคหิต ํ)
+  if (octave < 0) return `${syl}\u0E3A`; // low dot (พินทุ ฺ)
+  return syl;
+}
+
+/**
+ * Render standard Thai 8-room × 4-subbeat grid table (โน้ตเพลงไทย/ลายพิณ 8 ห้องต่อแถว),
+ * using "." for silent/held subbeats (e.g. "...ม", ".ซ.ล", "ซลทม") across the full song.
+ */
+function renderThaiGrid(items: readonly CompositionItem[], sheet?: StudioProject["sheet"]): void {
   const grid = byId("thaiBarsGrid");
   if (!grid) return;
 
-  const noteSlots = items
-    .map((item, idx) => ({ item, idx }))
-    .filter(
-      (entry): entry is { item: NoteOrRest; idx: number } =>
-        isNoteOrRest(entry.item),
-    );
-
-  let html = "";
-  for (let bar = 0; bar < 4; bar++) {
-    html += `<div class="thai-bar-box"><div class="thai-bar-head">BAR ${bar + 1}</div><div class="thai-bar-cells">`;
-    for (let beat = 0; beat < 4; beat++) {
-      const slotIdx = bar * 4 + beat;
-      const entry = noteSlots[slotIdx];
-      if (entry) {
-        const txt =
-          entry.item.type === "rest" ? "-" : midiToThaiNote(entry.item.midi);
-        html += `<div class="thai-cell" data-idx="${entry.idx}">${escapeXml(txt)}</div>`;
-      } else {
-        html += `<div class="thai-cell" style="opacity:0.35">·</div>`;
-      }
-    }
-    html += `</div></div>`;
+  interface RoomCell {
+    tokens: { text: string; idx: number | null }[];
   }
+  const rooms: RoomCell[] = [];
+
+  if (sheet?.bars?.length) {
+    // Build a lookup from note.index -> compositionItems index (skipping chord items)
+    const itemIdxByNoteIdx: number[] = [];
+    items.forEach((it, idx) => {
+      if (isNoteOrRest(it)) itemIdxByNoteIdx.push(idx);
+    });
+
+    for (let bIdx = 0; bIdx < sheet.bars.length; bIdx++) {
+      const bar = sheet.bars[bIdx];
+      const nextBar = sheet.bars[bIdx + 1];
+      const defaultBeatMs = 60000 / (sheet.bpm && sheet.bpm > 0 ? sheet.bpm : 108);
+      const barDur = nextBar
+        ? Math.max(200, nextBar.startMs - bar.startMs)
+        : Math.max(200, defaultBeatMs * Math.max(1, bar.cells.length));
+      const beatDur = barDur / Math.max(1, bar.cells.length);
+      bar.cells.forEach((cell, beatIdx) => {
+        const slots: { text: string; idx: number | null }[] = [
+          { text: ".", idx: null },
+          { text: ".", idx: null },
+          { text: ".", idx: null },
+          { text: ".", idx: null },
+        ];
+        const beatStart = bar.startMs + beatIdx * beatDur;
+        const notes = cell.notes.map((ni) => sheet.notes[ni]).filter(Boolean);
+        if (notes.length === 1) {
+          const n = notes[0];
+          const frac = Math.max(0, Math.min(0.99, (n.start_ms - beatStart) / beatDur));
+          const pos = frac < 0.25 ? 3 : Math.min(3, Math.floor(frac * 4));
+          slots[pos] = {
+            text: formatThaiCellOctave(n.syllable, n.octave),
+            idx: itemIdxByNoteIdx[n.index] ?? null,
+          };
+        } else if (notes.length === 2) {
+          slots[1] = {
+            text: formatThaiCellOctave(notes[0].syllable, notes[0].octave),
+            idx: itemIdxByNoteIdx[notes[0].index] ?? null,
+          };
+          slots[3] = {
+            text: formatThaiCellOctave(notes[1].syllable, notes[1].octave),
+            idx: itemIdxByNoteIdx[notes[1].index] ?? null,
+          };
+        } else if (notes.length === 3) {
+          for (let k = 0; k < 3; k++) {
+            slots[k + 1] = {
+              text: formatThaiCellOctave(notes[k].syllable, notes[k].octave),
+              idx: itemIdxByNoteIdx[notes[k].index] ?? null,
+            };
+          }
+        } else if (notes.length >= 4) {
+          for (let k = 0; k < 4; k++) {
+            slots[k] = {
+              text: formatThaiCellOctave(notes[k].syllable, notes[k].octave),
+              idx: itemIdxByNoteIdx[notes[k].index] ?? null,
+            };
+          }
+        }
+        rooms.push({ tokens: slots });
+      });
+    }
+  } else {
+    // Manual / unbarred items: pack into 4-subbeat rooms using each item's beat duration
+    const subbeats: { text: string; idx: number | null }[] = [];
+    items.forEach((item, idx) => {
+      if (!isNoteOrRest(item)) return;
+      const steps = Math.max(1, Math.round((Number(item.dur) || 1) * 2));
+      const label = item.type === "rest" ? "." : midiToThaiNote(item.midi);
+      for (let k = 0; k < steps - 1; k++) subbeats.push({ text: ".", idx: null });
+      subbeats.push({ text: label, idx: item.type === "rest" ? null : idx });
+    });
+    const totalRooms = Math.max(8, Math.ceil(subbeats.length / 4));
+    for (let r = 0; r < totalRooms; r++) {
+      const tokens: { text: string; idx: number | null }[] = [];
+      for (let s = 0; s < 4; s++) {
+        tokens.push(subbeats[r * 4 + s] ?? { text: ".", idx: null });
+      }
+      rooms.push({ tokens });
+    }
+  }
+
+  // Pad to a complete 8-room row
+  const paddedTotal = Math.max(8, Math.ceil(rooms.length / 8) * 8);
+  while (rooms.length < paddedTotal) {
+    rooms.push({
+      tokens: [
+        { text: ".", idx: null },
+        { text: ".", idx: null },
+        { text: ".", idx: null },
+        { text: ".", idx: null },
+      ],
+    });
+  }
+
+  let html = `<div class="thai-std-table" role="grid" aria-label="Thai 8-room notation table">`;
+  for (let i = 0; i < rooms.length; i += 8) {
+    html += `<div class="thai-std-row" role="row">`;
+    for (let c = 0; c < 8; c++) {
+      const room = rooms[i + c];
+      const firstIdx = room.tokens.find((tk) => tk.idx !== null)?.idx ?? null;
+      const inner = room.tokens
+        .map((tk) =>
+          tk.idx !== null
+            ? `<span class="thai-sub thai-cell" data-idx="${tk.idx}">${escapeXml(tk.text)}</span>`
+            : `<span class="thai-sub is-dot">${escapeXml(tk.text)}</span>`,
+        )
+        .join("");
+      html += `<div class="thai-std-cell" role="gridcell"${firstIdx !== null ? ` data-room-idx="${firstIdx}"` : ""}>${inner}</div>`;
+    }
+    html += `</div>`;
+  }
+  html += `</div>`;
   grid.innerHTML = html;
 }
 

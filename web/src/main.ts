@@ -335,6 +335,7 @@ let scoreAudioLoadedMediaId: string | null = null;
 let scoreAudioSourceChoice: string | null = null;
 let scoreAudioProjectId: string | null = null;
 let scoreAudioPreferredMediaId: string | null = null;
+let scoreTabOnly = true;
 let lastUploadedFile: File | null = null;
 let lastTranscriptionResult: Parameters<typeof backend.exportTeamCorrection>[0]["rawResult"] | null = null;
 let lastAudioSha: string | null = null;
@@ -854,7 +855,11 @@ function renderTabBookAndInspector(project: StudioProject): void {
       (legatoUnsureCount ? `<span class="badge warn">เทคนิคไม่แน่ใจ ${legatoUnsureCount}</span>` : "");
   }
 
-  renderDoc(tabEl, doc, { selected: selectedTabNoteIdx });
+  renderDoc(tabEl, doc, { selected: selectedTabNoteIdx, tabOnly: scoreTabOnly });
+  $("btnTabStyleStd")?.classList.toggle("active", scoreTabOnly);
+  $("btnTabStyleStd")?.setAttribute("aria-pressed", String(scoreTabOnly));
+  $("btnTabStyleFull")?.classList.toggle("active", !scoreTabOnly);
+  $("btnTabStyleFull")?.setAttribute("aria-pressed", String(!scoreTabOnly));
   renderNoteInspector(project, sheet);
 }
 
@@ -2784,6 +2789,14 @@ function bindEvents(): void {
   });
 
   // Score View interactions
+  $("btnTabStyleStd")?.addEventListener("click", () => {
+    scoreTabOnly = true;
+    renderScoreView();
+  });
+  $("btnTabStyleFull")?.addEventListener("click", () => {
+    scoreTabOnly = false;
+    renderScoreView();
+  });
   $("btnScoreModeEdit")?.addEventListener("click", () => {
     ui.scoreMode = "edit";
     renderScoreView();
