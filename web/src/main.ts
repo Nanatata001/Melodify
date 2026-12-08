@@ -1291,6 +1291,7 @@ function applyTranscriptionToProject(
   instrument: string,
   lai: string,
   tuning: string,
+  sourceName?: string,
 ): void {
   const profileId = instrument === "guitar" ? "guitar" : "phin";
   const profile = PROFILES[profileId] ?? PROFILES.phin;
@@ -1300,6 +1301,10 @@ function applyTranscriptionToProject(
     tuning: tuning || undefined,
     bpm: res.result.estimated_bpm || project.bpm || 108,
   });
+  const cleanedTitle = (sourceName || "").replace(/\.[a-z0-9]{2,5}$/i, "").trim();
+  if (cleanedTitle) {
+    project.title = cleanedTitle.slice(0, 64);
+  }
   project.instrument = profileId;
   project.lai = lai || profile.default_lai;
   project.tuning = tuning || profile.lai[project.lai]?.tuning;
@@ -1370,7 +1375,7 @@ async function runUploadConfirm(): Promise<void> {
             if ($("footerStatusText")) $("footerStatusText")!.textContent = st.step_th || st.status;
           },
         });
-        applyTranscriptionToProject(project, res, instrument, lai, tuning);
+        applyTranscriptionToProject(project, res, instrument, lai, tuning, pending.name);
         if (res.separatedAudio) {
           await addAudioLayerToProject(project, "แยกเสียงพิณ (Demucs)", res.separatedAudio, {
             instrument,
@@ -1498,7 +1503,7 @@ async function runUploadConfirm(): Promise<void> {
             if ($("footerStatusText")) $("footerStatusText")!.textContent = lbl;
           },
         });
-        applyTranscriptionToProject(project, res, instrument, lai, tuning);
+        applyTranscriptionToProject(project, res, instrument, lai, tuning, pending.name);
         if (res.separatedAudio) {
           await addAudioLayerToProject(project, "แยกเสียงพิณ (Demucs)", res.separatedAudio, {
             instrument,
@@ -1537,7 +1542,8 @@ async function runUploadConfirm(): Promise<void> {
   showToast(t("toastImportOk"), { undoable: true });
 }
 
-async function transcribeSelectedClipFromStudio(): Promise<void> {
+async function transcribeSelectedClipFromStudio(consentConfirmed?: boolean): Promise<void> {
+  const isConsentConfirmed = consentConfirmed === true;
   const project = getActiveProject();
   const layer = project.layers.find((l) => l.id === ui.selectedLayerId) ?? project.layers[0];
   const clip = layer?.clips.find((c) => c.id === ui.selectedClipId) ?? layer?.clips[0];
@@ -1546,10 +1552,22 @@ async function transcribeSelectedClipFromStudio(): Promise<void> {
     return;
   }
   const useLocalOnnx = Boolean($<HTMLInputElement>("upTranscribeLocalChk")?.checked);
+  if (!useLocalOnnx && !authState.signedIn) {
+    showToast("กรุณาเข้าสู่ระบบก่อนส่งถอดโน้ต", { variant: "warn" });
+    openModal("authModal");
+    return;
+  }
   const consentOk = Boolean($<HTMLInputElement>("consentAudio")?.checked);
-  if (!useLocalOnnx && !consentOk) {
-    openModal("uploadModal");
-    showToast("กรุณาติ๊กยินยอมการส่งเสียงในหน้าต่างนำเข้าก่อน", { variant: "warn" });
+  if (!useLocalOnnx && !consentOk && !isConsentConfirmed) {
+    openConfirmModal(
+      "ยืนยันส่งคลิปนี้ไปถอดโน้ต?",
+      `ระบบจะส่งเสียงคลิป "${clip.name}" ไปประมวลผลเป็นโน้ต 5 เส้นและแท็บพิณ (กดยืนยันเพื่อยินยอมส่งเสียงและเริ่มถอดโน้ตทันที)`,
+      () => {
+        const c = $<HTMLInputElement>("consentAudio");
+        if (c) c.checked = true;
+        void transcribeSelectedClipFromStudio(true);
+      },
+    );
     return;
   }
   const record = await storage.getMediaBlob(clip.mediaId);
@@ -1563,6 +1581,12 @@ async function transcribeSelectedClipFromStudio(): Promise<void> {
     return;
   }
   const info = resolveTuningInfo(project);
+  const btn = $<HTMLButtonElement>("btnTranscribeSelection");
+  const prevBtnHtml = btn?.innerHTML ?? "";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "กำลังถอดโน้ต...";
+  }
   try {
     showToast(useLocalOnnx ? "กำลังถอดโน้ตบนเครื่อง (ONNX)..." : "กำลังส่งคิวถอดโน้ตจากคลิป...");
     const res = await backend.submitTranscriptionJob({
@@ -1574,7 +1598,7 @@ async function transcribeSelectedClipFromStudio(): Promise<void> {
       lai: info.lai,
       tuning: info.tuningKey,
       separation: $<HTMLSelectElement>("upSeparationSelect")?.value || "auto",
-      consentAudio: consentOk,
+      consentAudio: consentOk || isConsentConfirmed,
       consentStoreAudio: Boolean($<HTMLInputElement>("consentStoreAudio")?.checked),
       useLocalOnnx,
       onStatus: (st) => {
@@ -1585,7 +1609,7 @@ async function transcribeSelectedClipFromStudio(): Promise<void> {
       },
     });
     pushUndoSnapshot();
-    applyTranscriptionToProject(project, res, info.profileId, info.lai, info.tuningKey);
+    applyTranscriptionToProject(project, res, info.profileId, info.lai, info.tuningKey, clip.name);
     if (res.separatedAudio) {
       await addAudioLayerToProject(project, "แยกเสียงพิณ (Demucs)", res.separatedAudio, {
         instrument: project.instrument,
@@ -1599,6 +1623,12 @@ async function transcribeSelectedClipFromStudio(): Promise<void> {
     });
   } catch (err) {
     showToast((err as Error).message || "ถอดโน้ตไม่สำเร็จ", { variant: "danger" });
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = prevBtnHtml;
+    }
+    if ($("footerStatusText")) $("footerStatusText")!.textContent = t("footerReady", "พร้อมใช้งาน");
   }
 }
 

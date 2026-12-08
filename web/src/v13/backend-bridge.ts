@@ -240,13 +240,21 @@ export async function initBackend(
     }
   }
 
-  const auth = await refreshMe();
+  let auth = await refreshMe();
 
   let health: BackendHealth | null = null;
   try {
     health = await checkHealth();
   } catch {
     health = null;
+  }
+
+  // On local dev servers where MELODIFY_DEV_LOGIN_EMAIL is explicitly enabled,
+  // auto-authenticate with the dev-login bearer token so transcription works
+  // out of the box without Google OAuth configured on localhost.
+  if (!auth.signedIn && health?.dev_login === true) {
+    setIdToken("dev-login");
+    auth = await refreshMe();
   }
 
   notify(onAuthChange, { ...auth, healthy: Boolean(health?.ok) });

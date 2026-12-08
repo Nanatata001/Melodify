@@ -275,6 +275,7 @@ export const checkHealth = () =>
     json<{
       ok: boolean;
       auth_configured?: boolean;
+      dev_login?: boolean;
       device?: string;
       youtube_import_enabled?: boolean;
       queue?: { queued: number; running: number; workers: number; avg_job_s: number };
