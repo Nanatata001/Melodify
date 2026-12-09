@@ -32,7 +32,7 @@ export function moveCost(a: Pos, b: Pos, tag: LegatoMarker, hand: HandModel): nu
   let c = 0;
   if (a.string !== b.string) c += 0.6;
   if (a.fret > 0 && b.fret > 0) c += Math.abs(a.fret - b.fret) * 0.3 * (hand.scaledMove ? 1 / (1 + (a.fret + b.fret) / 24) : 1);
-  if ((tag === "h" || tag === "p") && a.string !== b.string) c += hand.legatoPenalty; // legato needs the same string
+  if ((tag === "h" || tag === "p" || tag === "s") && a.string !== b.string) c += hand.legatoPenalty; // legato needs the same string
   return c;
 }
 
@@ -63,6 +63,7 @@ export interface MappedNote {
   degree: number; // semitones above ด, 0..11
   octave: number; // 0 = middle octave, +1 = one dot above, -1 = one dot below
   syllable: string; // ด, ร#, ...
+  accent?: boolean; // accent mark (>) set in the editor
   text: string; // syllable + ' or , per octave + (tag)
   inScale: boolean;
   string: number | null; // 1 = highest string

@@ -1,5 +1,8 @@
-/** Demo data so every screen has something real-looking before the API client is wired. */
-import { getApiBase, isDemoMode } from '@/lib/api';
+/**
+ * Sample data for the "try a sample" screens (explore) and for tests. It is NOT put into a fresh
+ * install: seedState() starts empty. dropUntouchedSamples() removes what older installs were seeded with.
+ */
+import { getApiBase } from '@/lib/api';
 import { parseBars } from '@/lib/music';
 import type { AppState, Project, Section } from './store';
 
@@ -74,10 +77,10 @@ export const samples = makeSamples();
 
 export function seedState(): AppState {
   return {
-    // With a real server the user signs in first; demo mode starts signed in.
-    user: isDemoMode() ? { name: 'กานต์', email: 'kan@msu.ac.th' } : null,
-    ...makeSamples(),
-    lastSectionId: 's2',
+    user: null,
+    projects: {},
+    sections: {},
+    lastSectionId: null,
     draft: {
       projectId: null, source: 'file', audio: null, sel: [0, 0], sectionName: 'ท่อนที่ 1',
       instrument: 'phin', lai: 'yai', tuning: 'yai', separation: 'auto', consent: false, storeAudio: false,
@@ -88,4 +91,41 @@ export function seedState(): AppState {
     latencyMs: null,
     showVib: true,
   };
+}
+
+type Workspace = { projects: Record<string, Project>; sections: Record<string, Section>; lastSectionId: string | null };
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** Note ids come from a running counter, so compare notes without them. */
+const sameNotes = (a: Section['notes'], b: Section['notes']) => same(a.map(({ id: _id, ...n }) => n), b.map(({ id: _id, ...n }) => n));
+
+/**
+ * Older installs were seeded with sample projects. Remove the ones the user never touched (still the
+ * seeded id, name, notes, share settings, demo flag and no audio). Anything edited is kept whole.
+ */
+export function dropUntouchedSamples<W extends Workspace>(ws: W): W {
+  const fresh = makeSamples();
+  const untouchedSection = (id: string) => {
+    const sec = ws.sections[id];
+    const seed = fresh.sections[id];
+    if (!sec || !seed) return false;
+    const { notes, origNotes, ...rest } = sec;
+    const { notes: seedNotes, origNotes: seedOrigNotes, ...seedRest } = seed;
+    return same(rest, seedRest) && sameNotes(notes, seedNotes) && sameNotes(origNotes, seedOrigNotes);
+  };
+  const dropProjects = new Set<string>();
+  for (const project of Object.values(ws.projects)) {
+    const seed = fresh.projects[project.id];
+    if (!seed) continue;
+    const { updatedAt: _updatedAt, ...rest } = project;
+    const { updatedAt: _seedUpdatedAt, ...seedRest } = seed;
+    if (!same(rest, seedRest)) continue;
+    const ids = Object.values(ws.sections).filter((s) => s.projectId === project.id).map((s) => s.id);
+    if (project.sectionIds.every(untouchedSection) && ids.every((id) => project.sectionIds.includes(id))) dropProjects.add(project.id);
+  }
+  if (dropProjects.size === 0) return ws;
+  const projects = Object.fromEntries(Object.entries(ws.projects).filter(([id]) => !dropProjects.has(id)));
+  const sections = Object.fromEntries(Object.entries(ws.sections).filter(([, s]) => !dropProjects.has(s.projectId)));
+  const lastSectionId = ws.lastSectionId && sections[ws.lastSectionId] ? ws.lastSectionId : null;
+  return { ...ws, projects, sections, lastSectionId };
 }

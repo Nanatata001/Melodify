@@ -9,7 +9,7 @@ import { Button, IconButton } from '@/components/ui/button';
 import { Badge, Chip, Row } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import {
-  DUR_CHOICES, SYL_PCS, confirmOk, setGuitarPosition, setDuration, setOctave, setString, setSyllable, setTremoloRate, shiftSemitones, stringCount, toggleTag, toggleTremolo, toggleVib,
+  DUR_CHOICES, SYL_PCS, confirmOk, setGuitarPosition, setDuration, setOctave, setString, setSyllable, setTremoloRate, shiftSemitones, stringCount, toggleAccent, toggleTag, toggleTremolo, toggleVib,
   type Edit,
 } from '@/lib/note-edit';
 import { TAG_TH, maxFret, fretOf, playable, noteName, oct, outOfScale, pc, SOLF, sylOf, validString, type Instrument, type Note } from '@/lib/music';
@@ -189,6 +189,7 @@ export function NoteEditor({
           <IconButton icon="left" label="เลื่อนโน้ตไปก่อนครึ่งจังหวะ" kind="soft" onPress={() => onNudge(-0.5)} />
           <IconButton icon="right" label="เลื่อนโน้ตไปหลังครึ่งจังหวะ" kind="soft" onPress={() => onNudge(0.5)} />
           <Chip label="/// กรอปิ๊ก" selected={!!note.tremolo} onPress={() => commit(toggleTremolo(note))} />
+          <Chip label="> เน้น" selected={!!note.accent} onPress={() => commit(toggleAccent(note))} />
           <IconButton icon="trash" label="ลบ" kind="danger" onPress={onDelete} />
         </Row>
       </View>
@@ -265,7 +266,8 @@ export function NoteEditor({
 
       <Group label="เทคนิค">
         <Row gap={S.sm} wrap>
-          {(['h', 'p'] as const).map((t) => (
+          {/* guitar already has its own slide (guitarTechnique) below: one slide chip per instrument */}
+          {(guitar ? (['h', 'p'] as const) : (['h', 'p', 's'] as const)).map((t) => (
             <Chip key={t} label={`${t.toUpperCase()} ${TAG_TH[t]}`} selected={note.tag === t} onPress={() => commit(toggleTag(note, t))} />
           ))}
           {guitar ? (['slide', 'bend'] as const).map((technique) => (
@@ -277,6 +279,7 @@ export function NoteEditor({
           )) : null}
           <Chip label="/// กรอปิ๊ก" selected={!!note.tremolo} onPress={() => commit(toggleTremolo(note))} />
           <Chip label="~ สั่นสาย" selected={!!note.vib} onPress={() => commit(toggleVib(note))} />
+          <Chip label="> เน้น" selected={!!note.accent} onPress={() => commit(toggleAccent(note))} />
         </Row>
         {note.tremolo ? (
           <Row gap={S.sm} wrap>

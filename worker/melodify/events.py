@@ -8,9 +8,9 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Literal
 
-LegatoMarker = Literal["h", "p", "~"] | None
+LegatoMarker = Literal["h", "p", "~", "s"] | None
 PhinLai = Literal["yai", "noi"]
-LEGATO_MARKERS = ("h", "p", "~")
+LEGATO_MARKERS = ("h", "p", "~", "s")  # s = slide; set by the editor, never by the transcriber
 VOICE_ROLES = ("pair",)
 OPTIONAL_EVENT_KEYS = (
     "part",

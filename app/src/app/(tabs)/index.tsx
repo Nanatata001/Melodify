@@ -53,6 +53,20 @@ export default function Home() {
     router.push(`/section/${sec.id}?mode=edit`);
   };
 
+  if (Object.keys(projects).length === 0 && !draftFile) {
+    return (
+      <Screen hasNav widthPreset="read">
+        <View style={{ alignItems: 'center', gap: S.md, paddingVertical: S.xl }}>
+          <Mascot size={96} mood="happy" />
+          <T v="h2" center accessibilityRole="header">เริ่มเพลงแรกของคุณ</T>
+          <T v="small" muted center>เลือกคลิปเสียงหรืออัดเสียง แล้วแอปจะถอดโน้ตให้ฝึกทีละท่อน</T>
+          <Button big icon="music" label="ถอดลายใหม่" onPress={startNew} />
+          <Button icon="pen" kind="ghost" label="เขียนโน้ตเอง" onPress={compose} />
+        </View>
+      </Screen>
+    );
+  }
+
   const greeting = (
     <Row gap={S.md}>
       <Mascot size={72} mood="happy" />

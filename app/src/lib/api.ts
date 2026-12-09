@@ -11,7 +11,7 @@ import * as SecureStore from 'expo-secure-store';
 
 import type { Note } from './music';
 
-export type LegatoMarker = 'h' | 'p' | '~' | null;
+export type LegatoMarker = 'h' | 'p' | '~' | 's' | null;
 export type PhinLai = 'yai' | 'noi';
 
 /** Mirror of worker/melodify/events.py */

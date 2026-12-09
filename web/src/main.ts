@@ -1,12 +1,15 @@
 import "./styles/v13-glass.css";
+import "./styles/score-layout.css";
+import "./styles/header.css";
 import "./inspector.css";
 import "./print.css";
+import "./styles/paper-mode.css";
 
 import { apiUrl, authorizedFetch, currentIdToken, deleteAccount, deleteJob, listJobs, loadRuntimeConfig } from "./api";
 import { makeCorrectionBundle } from "./correction-export";
 import { Editor } from "./editor";
 import type { PitchContourEvent } from "./events";
-import { download, renderDoc, renderPrint, safeFilename, toDocx, toText, type ExportDoc } from "./export";
+import { download, renderDoc, renderPrint, safeFilename, toDocx, toText, type ExportDoc, type PrintLayout } from "./export";
 import { toMusicXml } from "./export-musicxml";
 import { renderInspector } from "./inspector";
 import { mapSheet, type Sheet } from "./notemapper/mapper";
@@ -16,6 +19,7 @@ import { saveLatencyMs, storedLatencyMs } from "./settings";
 import { mountShareView } from "./share-view";
 import { isLegatoUnsure, isUnsure } from "./sheetview";
 import { setScorePlayhead } from "./tabsheet";
+import { clampOffsetMs, itemIndexAtMs, loadOffsetMs, loopContains, seekTargetForNote, loopActive, loopLabel, loopTarget, NO_LOOP, noteTimeMs, saveOffsetMs, setLoopPoint, type AbLoop } from "./score-sync";
 import { clampLatency, defaultLatencyMs, LATENCY_STEP_MS } from "./timing";
 import { parseYouTubeLink } from "./youtube-link";
 
@@ -37,6 +41,8 @@ import {
   type StudioSession,
 } from "./v13/studio-timeline";
 import { openTabGuideModal } from "./v13/tab-guide";
+import { initScoreLayout } from "./v13/score-layout";
+import { initHeaderMenu } from "./v13/header-menu";
 import type {
   AppState,
   ChannelMode,
@@ -93,191 +99,57 @@ const MAX_HISTORY = 35;
 const undoStack: string[] = [];
 const redoStack: string[] = [];
 
+/** A blank phin project: one empty lead layer, no notes. */
+function createEmptyProject(title = "ลายพิณใหม่", composer = "Melodify"): StudioProject {
+  return {
+    id: defaultMakeId("proj"),
+    title,
+    composer,
+    lyrics: "",
+    bpm: 108,
+    musicalKey: "phin_pentatonic",
+    instrument: "phin",
+    lai: "yai",
+    tuning: "yai",
+    strings: 3,
+    refVideo: null,
+    updatedAt: Date.now(),
+    layers: [
+      {
+        id: defaultMakeId("lyr"),
+        name: "พิณอีสาน (Lead)",
+        color: "#d4a857",
+        instrument: "phin",
+        volume: 0.88,
+        muted: false,
+        solo: false,
+        channelMode: "stereo",
+        waveMode: "wave",
+        missingMedia: false,
+        clips: [],
+      },
+    ],
+    compositionItems: [],
+  };
+}
+
+/** New browsers start with a single empty project; demo songs are only added on request (ลายพิณตัวอย่าง). */
 function createStarterProjects(): StudioProject[] {
-  const now = Date.now();
-  return [
-    {
-      id: defaultMakeId("proj"),
-      title: "ลายพิณลำเพลิน (Lam Plearn)",
-      composer: "Melody Studio",
-      lyrics: "",
-      bpm: 108,
-      musicalKey: "phin_pentatonic",
-      instrument: "phin",
-      lai: "yai",
-      tuning: "yai",
-      strings: 3,
-      refVideo: null,
-      updatedAt: now,
-      layers: [
-        {
-          id: defaultMakeId("lyr"),
-          name: "พิณอีสานหลัก (Lead Phin)",
-          color: "#d4a857",
-          instrument: "phin",
-          volume: 0.88,
-          muted: false,
-          solo: false,
-          channelMode: "stereo",
-          waveMode: "wave",
-          missingMedia: false,
-          clips: [
-            {
-              id: defaultMakeId("clp"),
-              name: "Lam Plearn Riff A",
-              startSec: 0.5,
-              duration: 5.5,
-              trimStart: 0,
-              gain: 1,
-              stretchRate: 1,
-              fadeIn: false,
-              fadeOut: false,
-              mediaId: null,
-              peaks: makeWavePeaks(13, 44),
-              synthNotes: [69, 72, 74, 76, 74, 72, 69, 67, 64, 67, 69],
-            },
-          ],
-        },
-        {
-          id: defaultMakeId("lyr"),
-          name: "แคนประสาน (Khaen Drone)",
-          color: "#7fa8d4",
-          instrument: "khaen",
-          volume: 0.65,
-          muted: false,
-          solo: false,
-          channelMode: "stereo",
-          waveMode: "wave",
-          missingMedia: false,
-          clips: [
-            {
-              id: defaultMakeId("clp"),
-              name: "Am Harmony Pad",
-              startSec: 1.5,
-              duration: 6.0,
-              trimStart: 0,
-              gain: 0.9,
-              stretchRate: 1,
-              fadeIn: true,
-              fadeOut: true,
-              mediaId: null,
-              peaks: makeWavePeaks(41, 44),
-              synthNotes: [57, 64, 57, 60, 57, 64],
-            },
-          ],
-        },
-      ],
-      compositionItems: scoreEditor.createPhinDemoItems(),
-    },
-    {
-      id: defaultMakeId("proj"),
-      title: "เสียงแคนริมโขง (Mekong Khaen)",
-      composer: "Isan Folk Ensemble",
-      lyrics: "",
-      bpm: 94,
-      musicalKey: "D_minor",
-      instrument: "khaen",
-      lai: "noi",
-      tuning: "noi",
-      strings: 3,
-      refVideo: null,
-      updatedAt: now - 10_000,
-      layers: [
-        {
-          id: defaultMakeId("lyr"),
-          name: "แคนนำทำนอง (Lead Khaen)",
-          color: "#6bc28c",
-          instrument: "khaen",
-          volume: 0.84,
-          muted: false,
-          solo: false,
-          channelMode: "stereo",
-          waveMode: "infrared",
-          missingMedia: false,
-          clips: [
-            {
-              id: defaultMakeId("clp"),
-              name: "Mekong Phrase 1",
-              startSec: 0.4,
-              duration: 6.2,
-              trimStart: 0,
-              gain: 1,
-              stretchRate: 1,
-              fadeIn: true,
-              fadeOut: false,
-              mediaId: null,
-              peaks: makeWavePeaks(73, 44),
-              synthNotes: [62, 65, 69, 72, 69, 65, 62, 60, 62],
-            },
-          ],
-        },
-      ],
-      compositionItems: [
-        { id: scoreEditor.uid(), type: "chord", chord: "Dm", dur: 1 },
-        { id: scoreEditor.uid(), type: "note", midi: 62, dur: 1 },
-        { id: scoreEditor.uid(), type: "note", midi: 65, dur: 1 },
-        { id: scoreEditor.uid(), type: "note", midi: 69, dur: 1 },
-        { id: scoreEditor.uid(), type: "chord", chord: "C", dur: 1 },
-        { id: scoreEditor.uid(), type: "note", midi: 67, dur: 1 },
-        { id: scoreEditor.uid(), type: "note", midi: 64, dur: 1 },
-        { id: scoreEditor.uid(), type: "chord", chord: "Am", dur: 1 },
-        { id: scoreEditor.uid(), type: "note", midi: 69, dur: 2 },
-      ],
-    },
-    {
-      id: defaultMakeId("proj"),
-      title: "เมโลดี้ราตรี (Midnight Glass)",
-      composer: "Studio Lo-Fi",
-      lyrics: "",
-      bpm: 86,
-      musicalKey: "C_major",
-      instrument: "piano",
-      strings: 3,
-      refVideo: null,
-      updatedAt: now - 20_000,
-      layers: [
-        {
-          id: defaultMakeId("lyr"),
-          name: "เปียโนไฟฟ้า (Glass Keys)",
-          color: "#c688b5",
-          instrument: "piano",
-          volume: 0.86,
-          muted: false,
-          solo: false,
-          channelMode: "stereo",
-          waveMode: "split",
-          missingMedia: false,
-          clips: [
-            {
-              id: defaultMakeId("clp"),
-              name: "Night Chords A",
-              startSec: 0.2,
-              duration: 6.4,
-              trimStart: 0,
-              gain: 1,
-              stretchRate: 1,
-              fadeIn: true,
-              fadeOut: true,
-              mediaId: null,
-              peaks: makeWavePeaks(97, 44),
-              synthNotes: [60, 64, 67, 71, 69, 67, 64, 60],
-            },
-          ],
-        },
-      ],
-      compositionItems: [
-        { id: scoreEditor.uid(), type: "chord", chord: "C", dur: 1 },
-        { id: scoreEditor.uid(), type: "note", midi: 60, dur: 1 },
-        { id: scoreEditor.uid(), type: "note", midi: 64, dur: 1 },
-        { id: scoreEditor.uid(), type: "note", midi: 67, dur: 1 },
-        { id: scoreEditor.uid(), type: "chord", chord: "G", dur: 1 },
-        { id: scoreEditor.uid(), type: "note", midi: 71, dur: 1 },
-        { id: scoreEditor.uid(), type: "note", midi: 69, dur: 1 },
-        { id: scoreEditor.uid(), type: "chord", chord: "F", dur: 1 },
-        { id: scoreEditor.uid(), type: "note", midi: 65, dur: 2 },
-      ],
-    },
-  ];
+  return [createEmptyProject()];
+}
+
+/** Titles of the demo projects older versions seeded into every browser. */
+const LEGACY_DEMO_TITLES = new Set(["ลายพิณลำเพลิน (Lam Plearn)", "เสียงแคนริมโขง (Mekong Khaen)", "เมโลดี้ราตรี (Midnight Glass)"]);
+const DEMO_CLEANUP_KEY = "melodify.legacyDemosRemoved";
+
+/**
+ * One-time cleanup: drop the old seeded demo projects the user never touched (still the demo title and no
+ * audio of their own). A demo the user renamed or loaded audio into is kept.
+ */
+function removeUntouchedDemoProjects(projects: StudioProject[]): StudioProject[] {
+  return projects.filter(
+    (p) => !(LEGACY_DEMO_TITLES.has(p.title) && p.layers.every((l) => l.clips.every((c) => !c.mediaId))),
+  );
 }
 
 let state: AppState = {
@@ -335,6 +207,9 @@ let scoreAudioLoadedMediaId: string | null = null;
 let scoreAudioSourceChoice: string | null = null;
 let scoreAudioProjectId: string | null = null;
 let scoreAudioPreferredMediaId: string | null = null;
+/** Score view A–B loop (sec from the clip start) and audio↔notes offset (ms, per project). */
+let scoreLoop: AbLoop = NO_LOOP;
+let scoreOffsetMs = 0;
 let scoreTabOnly = true;
 let lastUploadedFile: File | null = null;
 let lastTranscriptionResult: Parameters<typeof backend.exportTeamCorrection>[0]["rawResult"] | null = null;
@@ -856,6 +731,14 @@ function renderTabBookAndInspector(project: StudioProject): void {
   }
 
   renderDoc(tabEl, doc, { selected: selectedTabNoteIdx, tabOnly: scoreTabOnly });
+  // the Thai table was built before the sheet sync: rebuild it from the fresh sheet, then mark the selection
+  scoreEditor.renderThaiGridFor(project.compositionItems, sheet);
+  $("thaiBarsGrid")
+    ?.querySelectorAll(".thai-cell.sel")
+    .forEach((el) => el.classList.remove("sel"));
+  if (selectedTabNoteIdx !== null) {
+    $("thaiBarsGrid")?.querySelector(`.thai-cell[data-note="${selectedTabNoteIdx}"]`)?.classList.add("sel");
+  }
   $("btnTabStyleStd")?.classList.toggle("active", scoreTabOnly);
   $("btnTabStyleStd")?.setAttribute("aria-pressed", String(scoreTabOnly));
   $("btnTabStyleFull")?.classList.toggle("active", !scoreTabOnly);
@@ -908,7 +791,12 @@ function renderNoteInspector(project: StudioProject, sheet: Sheet): void {
       // project.bpm === 0 means Free-Time: keep it free instead of forcing 108.
       bpm: project.bpm > 0 ? project.bpm : null,
     });
+    // accent lives only on the sheet note (events have no field for it): carry it across the re-map
+    const accents = sheet.notes.map((n) => !!n.accent);
     Object.assign(sheet, remapped);
+    sheet.notes.forEach((n, i) => {
+      if (accents[i]) n.accent = true;
+    });
     project.sheet = sheet;
 
     // Merge the rebuilt items back in the old order so chord items survive.
@@ -958,7 +846,12 @@ function renderNoteInspector(project: StudioProject, sheet: Sheet): void {
             })),
             { profile, lai: info.lai, tuning: info.tuningKey, bpm: project.bpm || 108 },
           );
+          // events carry no accent: keep it on the same notes across the re-map
+          const accents = s.notes.map((n) => !!n.accent);
           Object.assign(s, mapped);
+          s.notes.forEach((n, i) => {
+            if (accents[i]) n.accent = true;
+          });
         }, "pitch"),
       position: (stringNo, midi) =>
         commitSheet((s) => {
@@ -993,6 +886,12 @@ function renderNoteInspector(project: StudioProject, sheet: Sheet): void {
           target.legatoConfidence = 1;
           const marks = target.octave > 0 ? "'".repeat(target.octave) : ",".repeat(-target.octave);
           target.text = target.syllable + marks + (tag ? `(${tag})` : "");
+        }, "tag"),
+      accent: (on) =>
+        commitSheet((s) => {
+          const target = s.notes[selectedTabNoteIdx!];
+          if (on) target.accent = true;
+          else delete target.accent;
         }, "tag"),
       nudge: (ms) =>
         commitSheet((s) => {
@@ -1182,7 +1081,10 @@ async function syncScoreAudioBar(project: StudioProject): Promise<void> {
   if (scoreAudioProjectId !== project.id) {
     scoreAudioProjectId = project.id;
     scoreAudioSourceChoice = null;
+    scoreLoop = NO_LOOP;
+    scoreOffsetMs = loadOffsetMs(project.id);
   }
+  updateScoreSyncUi();
 
   const clips = getProjectAudioClips(project);
   if (!clips.length) {
@@ -1222,6 +1124,37 @@ async function syncScoreAudioBar(project: StudioProject): Promise<void> {
     if (timeEl) timeEl.textContent = "Synth";
   }
   updateScorePlayButtonLabels();
+}
+
+function updateScoreSyncUi(): void {
+  const badge = $("scoreLoopBadge");
+  if (badge) badge.textContent = loopLabel(scoreLoop, (s) => `${s.toFixed(1)}s`);
+  $("btnScoreLoopA")?.classList.toggle("on", scoreLoop.a !== null);
+  $("btnScoreLoopB")?.classList.toggle("on", loopActive(scoreLoop));
+  const off = $<HTMLInputElement>("scoreSyncOffset");
+  if (off && document.activeElement !== off) off.value = String(scoreOffsetMs);
+}
+
+/** The real-audio clip the score bar plays, with its bounds in the audio element (sec). */
+function activeScoreClip(): { audioEl: HTMLAudioElement; clipStart: number; clipEnd: number; totalDur: number } | null {
+  const audioEl = $<HTMLAudioElement>("scoreRealAudioEl");
+  if (!audioEl || !scoreAudioSourceChoice || scoreAudioSourceChoice === "synth") return null;
+  const active = getProjectAudioClips(getActiveProject()).find((c) => c.mediaId === scoreAudioSourceChoice);
+  if (!active) return null;
+  const clipStart = active.trimStart;
+  const clipEnd = Math.min(
+    Number.isFinite(audioEl.duration) && audioEl.duration > 0 ? audioEl.duration : clipStart + active.duration,
+    clipStart + active.duration,
+  );
+  return { audioEl, clipStart, clipEnd, totalDur: Math.max(0.2, clipEnd - clipStart) };
+}
+
+/** Move the TAB playhead for an audio position (sec from the clip start), applying the sync offset. */
+function showScorePlayheadAt(relSec: number): number {
+  const ms = noteTimeMs(relSec, scoreOffsetMs);
+  const tabRoot = $("tabSheetContainer");
+  if (tabRoot) setScorePlayhead(tabRoot, ms < 0 ? null : ms);
+  return ms;
 }
 
 function stopScorePlaybackAll(): void {
@@ -1277,6 +1210,8 @@ async function playScorePlayback(toggleIfPlaying = false): Promise<void> {
       if (audioEl.currentTime < clipStart || audioEl.currentTime >= clipEnd - 0.08) {
         audioEl.currentTime = clipStart;
       }
+      const loopStart = loopTarget(scoreLoop, audioEl.currentTime - clipStart);
+      if (loopStart !== null) audioEl.currentTime = clipStart + loopStart;
       scorePlaying = true;
       updateScorePlayButtonLabels();
       try {
@@ -1287,14 +1222,18 @@ async function playScorePlayback(toggleIfPlaying = false): Promise<void> {
       }
       const tick = (): void => {
         if (!scorePlaying || audioEl.paused) return;
-        const relSec = Math.max(0, audioEl.currentTime - clipStart);
+        let relSec = Math.max(0, audioEl.currentTime - clipStart);
+        // A–B loop: back to A when B is reached
+        const jump = loopTarget(scoreLoop, relSec);
+        if (jump !== null) {
+          audioEl.currentTime = clipStart + jump;
+          relSec = jump;
+        }
         const seek = $<HTMLInputElement>("scoreAudioSeek");
         if (seek) seek.value = String(Math.round(Math.min(1, relSec / totalDur) * 1000));
         const timeEl = $("scoreAudioTime");
         if (timeEl) timeEl.textContent = `${formatMmSs(relSec)} / ${formatMmSs(totalDur)}`;
-        const relMs = relSec * 1000;
-        const tabRoot = $("tabSheetContainer");
-        if (tabRoot) setScorePlayhead(tabRoot, relMs);
+        const relMs = showScorePlayheadAt(relSec);
         let activeIdx = -1;
         for (let i = 0; i < starts.length; i++) {
           if (starts[i] <= relMs) activeIdx = i;
@@ -1317,23 +1256,76 @@ async function playScorePlayback(toggleIfPlaying = false): Promise<void> {
 
   scorePlaying = true;
   updateScorePlayButtonLabels();
+  startScoreSynthFrom(project, starts, scoreSynthIdx);
+}
+
+/** Synth playback resume position (composition item index): set by note clicks, reset by Stop / end. */
+let scoreSynthIdx = 0;
+
+function startScoreSynthFrom(project: StudioProject, starts: number[], fromIdx: number): void {
+  const startAt = Math.max(0, Math.min(project.compositionItems.length - 1, fromIdx));
   audioEngine.playScoreSequence(
     project.compositionItems,
     project.bpm,
     project.instrument,
     (idx) => {
+      scoreSynthIdx = idx;
       scoreEditor.highlightPlaybackIndex(idx);
       const tabRoot = $("tabSheetContainer");
       if (tabRoot) setScorePlayhead(tabRoot, starts[idx] ?? 0);
     },
     () => {
       scorePlaying = false;
+      scoreSynthIdx = 0;
       scoreEditor.highlightPlaybackIndex(-1);
       const tabRoot = $("tabSheetContainer");
       if (tabRoot) setScorePlayhead(tabRoot, null);
       updateScorePlayButtonLabels();
     },
+    startAt,
   );
+}
+
+/**
+ * Jump the score playhead to a sheet note (TAB / Thai grid click). Keeps playing if it was playing;
+ * otherwise only moves the position so the next Play starts there.
+ */
+function seekScoreToNote(noteIdx: number): void {
+  const project = getActiveProject();
+  const note = project.sheet?.notes[noteIdx];
+  if (!note) return;
+  const startMs = Number(note.start_ms) || 0;
+  const clip = activeScoreClip();
+  if (clip) {
+    const { relSec, audioSec } = seekTargetForNote(startMs, scoreOffsetMs, clip.clipStart, clip.totalDur);
+    if (!loopContains(scoreLoop, relSec)) {
+      scoreLoop = NO_LOOP;
+      updateScoreSyncUi();
+    }
+    clip.audioEl.currentTime = audioSec;
+    const seek = $<HTMLInputElement>("scoreAudioSeek");
+    if (seek) seek.value = String(Math.round(Math.min(1, relSec / clip.totalDur) * 1000));
+    const timeEl = $("scoreAudioTime");
+    if (timeEl) timeEl.textContent = `${formatMmSs(relSec)} / ${formatMmSs(clip.totalDur)}`;
+    showScorePlayheadAt(relSec);
+    return;
+  }
+  // synth: map the note's time onto the composition items
+  let cursor = 0;
+  const beatMs = 60000 / (project.bpm > 0 ? project.bpm : 105);
+  const starts = project.compositionItems.map((item) => {
+    const at = "startMs" in item && typeof item.startMs === "number" ? item.startMs : cursor;
+    cursor = Math.max(cursor, at + (Number(item.dur) || 1) * beatMs);
+    return at;
+  });
+  if (!starts.length) return;
+  scoreSynthIdx = itemIndexAtMs(starts, startMs);
+  if (scorePlaying) {
+    startScoreSynthFrom(project, starts, scoreSynthIdx);
+  } else {
+    const tabRoot = $("tabSheetContainer");
+    if (tabRoot) setScorePlayhead(tabRoot, startMs);
+  }
 }
 
 function renderPublishView(): void {
@@ -1921,8 +1913,8 @@ async function executeExport(): Promise<void> {
     const printArea = $("printArea");
     if (printArea) {
       const dark = Boolean($<HTMLInputElement>("pdfThemeDark")?.checked);
-      const thaiNotes = $<HTMLInputElement>("pdfShowThaiChk")?.checked ?? true;
-      renderPrint(printArea, doc, { theme: dark ? "dark" : "light", thaiNotes });
+      const layout = ($<HTMLSelectElement>("pdfLayoutSelect")?.value || "tab-thai") as PrintLayout;
+      renderPrint(printArea, doc, { theme: dark ? "dark" : "light", layout, items: project.compositionItems });
       window.setTimeout(() => window.print(), 120);
     }
     return;
@@ -1938,6 +1930,11 @@ async function executeExport(): Promise<void> {
       .thai{fill:#111;font-family:sans-serif;font-size:12px;text-anchor:middle}
       .measure{stroke:#e0e0e0;stroke-width:1}
       text{fill:#111;font-family:sans-serif}
+      .string{stroke:#777;stroke-width:.8}.barline,.stem{stroke:#111;stroke-width:1.2}.barline-end{stroke-width:2.8}
+      .beam{fill:#111}.hl,.playhead{display:none}.fretbg{fill:#fff}
+      .arc,.vib,.slide,.accent,.tuplet-bracket{fill:none;stroke:#111;stroke-width:1.2}
+      .syl{font-size:21px;font-weight:600;text-anchor:middle}.tag,.tuplet,.clef,.timesig{text-anchor:middle;font-size:11px;font-weight:700}
+      .fret{font-size:12.5px;font-weight:700}.barnum{font-size:10px;fill:#555}
     </style>`;
     const body = rows.length
       ? rows.map((svg) => serializer.serializeToString(svg)).join("")
@@ -2030,7 +2027,42 @@ function applyPrefsToUi(): void {
   }
 }
 
-function syncUploadFilePreview(file: File, kind: "audio" | "video"): void {
+const VIDEO_EXT = /\.(mp4|m4v|mov|webm|mkv|avi)$/i;
+
+/**
+ * Audio or video? A video MIME type / extension is only a hint: an .mp4 or .webm can carry sound only,
+ * so the browser loads the metadata and a file with a picture track (videoWidth > 0) counts as video.
+ */
+async function detectMediaKind(file: File): Promise<"audio" | "video"> {
+  const looksVideo = file.type.startsWith("video/") || (!file.type.startsWith("audio/") && VIDEO_EXT.test(file.name));
+  if (!looksVideo) return "audio";
+  const url = URL.createObjectURL(file);
+  try {
+    return await new Promise<"audio" | "video">((resolve) => {
+      const v = document.createElement("video");
+      v.preload = "metadata";
+      v.muted = true;
+      const done = (k: "audio" | "video") => {
+        v.removeAttribute("src");
+        v.load();
+        resolve(k);
+      };
+      v.onloadedmetadata = () => done(v.videoWidth > 0 ? "video" : "audio");
+      v.onerror = () => done("video"); // can't decode the picture here: trust the file type
+      window.setTimeout(() => done("video"), 4000);
+      v.src = url;
+    });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+let uploadPreviewUrl: string | null = null;
+
+async function syncUploadFilePreview(file: File, hint?: "audio" | "video"): Promise<void> {
+  const kind = hint === "video" ? "video" : await detectMediaKind(file);
+  if (uploadPreviewUrl) URL.revokeObjectURL(uploadPreviewUrl);
+  uploadPreviewUrl = URL.createObjectURL(file);
   ui.pendingUpload = {
     kind,
     name: file.name,
@@ -2041,7 +2073,13 @@ function syncUploadFilePreview(file: File, kind: "audio" | "video"): void {
   const box = $("uploadPreviewBox");
   if (box) {
     box.classList.remove("hidden");
-    box.innerHTML = `<strong>${escapeHtml(file.name)}</strong> <span class="mono">(${(file.size / 1024).toFixed(1)} KB)</span>`;
+    const badge = kind === "video" ? "คลิปวิดีโอ" : "ไฟล์เสียง";
+    box.innerHTML =
+      `<div class="upload-preview-head"><span class="badge">${badge}</span> <strong>${escapeHtml(file.name)}</strong> ` +
+      `<span class="mono">(${file.size >= 1048576 ? (file.size / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(file.size / 1024)) + " KB"})</span></div>` +
+      (kind === "video"
+        ? `<video class="upload-preview-media" src="${uploadPreviewUrl}" controls playsinline preload="metadata"></video>`
+        : `<audio class="upload-preview-media" src="${uploadPreviewUrl}" controls preload="metadata"></audio>`);
   }
 }
 
@@ -2107,36 +2145,7 @@ function bindEvents(): void {
   });
   $("btnNewProjectHome")?.addEventListener("click", () => {
     pushUndoSnapshot();
-    const p: StudioProject = {
-      id: defaultMakeId("proj"),
-      title: `ลายพิณใหม่ #${state.projects.length + 1}`,
-      composer: authState.name || "Melodify",
-      lyrics: "",
-      bpm: 108,
-      musicalKey: "phin_pentatonic",
-      instrument: "phin",
-      lai: "yai",
-      tuning: "yai",
-      strings: 3,
-      refVideo: null,
-      updatedAt: Date.now(),
-      layers: [
-        {
-          id: defaultMakeId("lyr"),
-          name: "พิณอีสาน (Lead)",
-          color: "#d4a857",
-          instrument: "phin",
-          volume: 0.88,
-          muted: false,
-          solo: false,
-          channelMode: "stereo",
-          waveMode: "wave",
-          missingMedia: false,
-          clips: [],
-        },
-      ],
-      compositionItems: [],
-    };
+    const p = createEmptyProject(`ลายพิณใหม่ #${state.projects.length + 1}`, authState.name || "Melodify");
     state.projects.unshift(p);
     state.activeProjectId = p.id;
     persistState(true);
@@ -2155,35 +2164,35 @@ function bindEvents(): void {
 
   // Upload modal
   document.querySelectorAll<HTMLElement>(".trigger-upload-modal").forEach((btn) => {
+    // No source tabs any more: the file picker (audio or video, auto-detected) and the link box share one pane.
     btn.addEventListener("click", () => {
-      const tab = (btn.dataset.defaultTab || "audio") as "audio" | "video" | "link";
-      ui.uploadTab = tab;
-      document.querySelectorAll<HTMLElement>(".modal-tab-btn").forEach((tBtn) => {
-        tBtn.classList.toggle("active", tBtn.dataset.uptab === tab);
-      });
-      ["audio", "video", "link"].forEach((k) => {
-        $(`uploadPane-${k}`)?.classList.toggle("hidden", k !== tab);
-      });
+      ui.uploadTab = "audio";
       openModal("uploadModal");
+      if (btn.dataset.defaultTab === "link") $<HTMLInputElement>("uploadLinkInput")?.focus();
     });
   });
-  document.querySelectorAll<HTMLButtonElement>(".modal-tab-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const tab = (btn.dataset.uptab || "audio") as "audio" | "video" | "link";
-      ui.uploadTab = tab;
-      document.querySelectorAll<HTMLElement>(".modal-tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
-      ["audio", "video", "link"].forEach((k) => $(`uploadPane-${k}`)?.classList.toggle("hidden", k !== tab));
-    });
+  // Drag a file anywhere onto the drop box.
+  const uploadDrop = $("uploadDropAudio");
+  uploadDrop?.addEventListener("dragover", (ev) => {
+    ev.preventDefault();
+    uploadDrop.classList.add("dragover");
+  });
+  uploadDrop?.addEventListener("dragleave", () => uploadDrop.classList.remove("dragover"));
+  uploadDrop?.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    uploadDrop.classList.remove("dragover");
+    const f = ev.dataTransfer?.files?.[0];
+    if (f) void syncUploadFilePreview(f);
   });
   $("btnPickAudioFile")?.addEventListener("click", () => $("uploadAudioInput")?.click());
   $("btnPickVideoFile")?.addEventListener("click", () => $("uploadVideoInput")?.click());
   $<HTMLInputElement>("uploadAudioInput")?.addEventListener("change", (ev) => {
     const f = (ev.target as HTMLInputElement).files?.[0];
-    if (f) syncUploadFilePreview(f, "audio");
+    if (f) void syncUploadFilePreview(f); // audio or video: detected from the file
   });
   $<HTMLInputElement>("uploadVideoInput")?.addEventListener("change", (ev) => {
     const f = (ev.target as HTMLInputElement).files?.[0];
-    if (f) syncUploadFilePreview(f, "video");
+    if (f) void syncUploadFilePreview(f, "video");
   });
   $("btnCheckUploadLink")?.addEventListener("click", async () => {
     const url = $<HTMLInputElement>("uploadLinkInput")?.value.trim() || "";
@@ -2223,12 +2232,12 @@ function bindEvents(): void {
   dropzone?.addEventListener("click", () => $("btnUploadTop")?.click());
   dropzone?.addEventListener("dragover", (ev) => {
     ev.preventDefault();
-    dropzone.classList.add("drag-over");
+    dropzone.classList.add("dragover");
   });
-  dropzone?.addEventListener("dragleave", () => dropzone.classList.remove("drag-over"));
+  dropzone?.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
   dropzone?.addEventListener("drop", async (ev) => {
     ev.preventDefault();
-    dropzone.classList.remove("drag-over");
+    dropzone.classList.remove("dragover");
     const file = ev.dataTransfer?.files?.[0];
     if (!file) return;
     const isVideo = file.type.startsWith("video/") || /\.(mp4|webm|mov|mkv)$/i.test(file.name);
@@ -2813,6 +2822,7 @@ function bindEvents(): void {
   });
   $("btnStopScore")?.addEventListener("click", () => {
     stopScorePlaybackAll();
+    scoreSynthIdx = 0;
     const audioEl = $<HTMLAudioElement>("scoreRealAudioEl");
     const clips = getProjectAudioClips(getActiveProject());
     const active = clips.find((c) => c.mediaId === scoreAudioSourceChoice);
@@ -2827,6 +2837,8 @@ function bindEvents(): void {
   $<HTMLSelectElement>("scoreAudioSourceSelect")?.addEventListener("change", (ev) => {
     stopScorePlaybackAll();
     scoreAudioSourceChoice = (ev.target as HTMLSelectElement).value;
+    scoreSynthIdx = 0;
+    scoreLoop = NO_LOOP; // A/B points belong to the previous clip
     void syncScoreAudioBar(getActiveProject());
   });
   $<HTMLSelectElement>("scoreAudioSpeed")?.addEventListener("change", (ev) => {
@@ -2848,16 +2860,53 @@ function bindEvents(): void {
     audioEl.currentTime = active.trimStart + relSec;
     const timeEl = $("scoreAudioTime");
     if (timeEl) timeEl.textContent = `${formatMmSs(relSec)} / ${formatMmSs(totalDur)}`;
-    const tabRoot = $("tabSheetContainer");
-    if (tabRoot) setScorePlayhead(tabRoot, relSec * 1000);
+    showScorePlayheadAt(relSec);
   });
+  // A–B loop on the score view (real audio only): A/B take the current audio position.
+  const setScoreLoopPoint = (which: "a" | "b") => {
+    const clip = activeScoreClip();
+    if (!clip) {
+      showToast("A–B Loop ใช้กับเสียงจริงเท่านั้น — เลือกไฟล์เสียงในแถบเล่นก่อน", { variant: "warn" });
+      return;
+    }
+    const rel = Math.max(0, Math.min(clip.totalDur, clip.audioEl.currentTime - clip.clipStart));
+    const before = scoreLoop;
+    scoreLoop = setLoopPoint(scoreLoop, which, rel);
+    if (which === "b" && !loopActive(scoreLoop) && before.a !== null) {
+      showToast("จุด B ต้องอยู่หลังจุด A", { variant: "warn" });
+    }
+    updateScoreSyncUi();
+  };
+  $("btnScoreLoopA")?.addEventListener("click", () => setScoreLoopPoint("a"));
+  $("btnScoreLoopB")?.addEventListener("click", () => setScoreLoopPoint("b"));
+  $("btnScoreLoopClear")?.addEventListener("click", () => {
+    scoreLoop = NO_LOOP;
+    updateScoreSyncUi();
+  });
+  // Sync offset (ms) between the audio and the notes, remembered per project.
+  const setScoreOffset = (ms: number) => {
+    scoreOffsetMs = clampOffsetMs(ms);
+    saveOffsetMs(getActiveProject().id, scoreOffsetMs);
+    updateScoreSyncUi();
+    const clip = activeScoreClip();
+    if (clip) showScorePlayheadAt(Math.max(0, clip.audioEl.currentTime - clip.clipStart));
+  };
+  $<HTMLInputElement>("scoreSyncOffset")?.addEventListener("change", (ev) => {
+    setScoreOffset(Number((ev.target as HTMLInputElement).value));
+    (ev.target as HTMLInputElement).value = String(scoreOffsetMs);
+  });
+  $("scoreOffsetDown")?.addEventListener("click", () => setScoreOffset(scoreOffsetMs - 50));
+  $("scoreOffsetUp")?.addEventListener("click", () => setScoreOffset(scoreOffsetMs + 50));
   $<HTMLAudioElement>("scoreRealAudioEl")?.addEventListener("ended", () => {
     stopScorePlaybackAll();
   });
   $("btnPrintA4")?.addEventListener("click", () => {
     const printArea = $("printArea");
     if (printArea) {
-      renderPrint(printArea, buildExportDoc(getActiveProject()), { theme: "light", thaiNotes: true });
+      const project = getActiveProject();
+      // print what the score view shows: Thai table / TAB only / both
+      const layout: PrintLayout = ui.scoreViewFilter === "thai" ? "thai-grid" : scoreTabOnly ? "tab" : "tab-thai";
+      renderPrint(printArea, buildExportDoc(project), { theme: "light", layout, items: project.compositionItems });
       window.setTimeout(() => window.print(), 120);
     }
   });
@@ -2949,6 +2998,34 @@ function bindEvents(): void {
     if (!g) return;
     selectedTabNoteIdx = Number(g.dataset.i);
     renderScoreView();
+    seekScoreToNote(selectedTabNoteIdx); // after the re-render so the playhead is drawn on the new SVG
+  });
+  // Thai 8-room table: click (or Enter/Space) a note to hear it and open it in the inspector for editing.
+  const activateThaiCell = (target: EventTarget | null): boolean => {
+    const cell = (target as Element | null)?.closest?.<HTMLElement>(".thai-cell[role='button']");
+    if (!cell) return false;
+    const project = getActiveProject();
+    const noteIdx = cell.dataset.note !== undefined ? Number(cell.dataset.note) : NaN;
+    const itemIdx = cell.dataset.idx !== undefined ? Number(cell.dataset.idx) : NaN;
+    const sheetNote = Number.isInteger(noteIdx) ? project.sheet?.notes[noteIdx] : undefined;
+    const item = Number.isInteger(itemIdx) ? project.compositionItems[itemIdx] : undefined;
+    const midi = sheetNote?.midi ?? (item && item.type === "note" ? item.midi : null);
+    if (midi !== null) audioEngine.playNote(midi, 0.45, project.instrument);
+    if (sheetNote) {
+      selectedTabNoteIdx = noteIdx;
+      renderScoreView();
+      seekScoreToNote(noteIdx);
+      // keep keyboard focus on the same note after the re-render
+      $("thaiBarsGrid")?.querySelector<HTMLElement>(`.thai-cell[data-note="${noteIdx}"]`)?.focus();
+    }
+    return true;
+  };
+  $("thaiBarsGrid")?.addEventListener("click", (ev) => {
+    activateThaiCell(ev.target);
+  });
+  $("thaiBarsGrid")?.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter" && ev.key !== " ") return;
+    if (activateThaiCell(ev.target)) ev.preventDefault();
   });
   $("btnDockClose")?.addEventListener("click", () => {
     selectedTabNoteIdx = null;
@@ -3318,6 +3395,17 @@ async function init(): Promise<void> {
   }
 
   const saved = storage.loadStateLocal();
+  if (saved?.projects?.length && !localStorage.getItem(DEMO_CLEANUP_KEY)) {
+    saved.projects = removeUntouchedDemoProjects(saved.projects);
+    if (saved.activeProjectId && !saved.projects.some((p) => p.id === saved.activeProjectId)) {
+      saved.activeProjectId = saved.projects[0]?.id ?? null;
+    }
+  }
+  try {
+    localStorage.setItem(DEMO_CLEANUP_KEY, "1");
+  } catch {
+    /* storage full / private mode: the cleanup simply runs again next time */
+  }
   if (saved?.projects?.length) {
     state = {
       ...state,
@@ -3336,6 +3424,8 @@ async function init(): Promise<void> {
 
   applyPrefsToUi();
   bindEvents();
+  initScoreLayout();
+  initHeaderMenu();
   renderAll();
 
   await initI18n(state.prefs.lang);

@@ -120,3 +120,20 @@ describe("toMusicXml", () => {
     expect((xml.match(/<note>/g) ?? []).length).toBeGreaterThanOrEqual(events.length);
   });
 });
+
+describe("toMusicXml slide and accent", () => {
+  it("opens the slide on the note before and closes it on the tagged note", () => {
+    const xml = toMusicXml(doc([ev("A3", 0), ev("C4", 500, "s")]));
+    const start = xml.indexOf('<slide type="start"');
+    const stop = xml.indexOf('<slide type="stop"');
+    expect(start).toBeGreaterThan(-1);
+    expect(stop).toBeGreaterThan(start);
+  });
+
+  it("writes an accent articulation", () => {
+    const d = doc([ev("A3", 0), ev("C4", 500)]);
+    d.sheet.notes[1].accent = true;
+    const xml = toMusicXml(d);
+    expect(xml.match(/<accent\/>/g)).toHaveLength(1);
+  });
+});

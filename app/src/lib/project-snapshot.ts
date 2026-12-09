@@ -16,6 +16,7 @@ function copyNote(n: Note): Note {
     guitarTechnique: n.guitarTechnique, vibUnsure: n.vibUnsure, tagBy: n.tagBy, scaleOk: n.scaleOk,
     tremolo: n.tremolo, tremoloUnsure: n.tremoloUnsure, tremoloBy: n.tremoloBy,
     tremoloRateHz: n.tremoloRateHz, legatoGroupId: n.legatoGroupId, legatoCluster: n.legatoCluster,
+    accent: n.accent,
   };
 }
 
@@ -46,9 +47,9 @@ export type MergeResult = { workspace: ProjectWorkspace; status: 'imported' | 'u
 function validNote(note: Note): boolean {
   return !!note && [note.id, note.midi, note.beat, note.dur, note.s].every(Number.isFinite) &&
     [note.startMs, note.endMs, note.tremoloRateHz, note.legatoGroupId].every((n) => n === undefined || Number.isFinite(n)) &&
-    [note.tremolo, note.tremoloUnsure, note.legatoCluster].every((b) => b === undefined || typeof b === 'boolean') &&
+    [note.tremolo, note.tremoloUnsure, note.legatoCluster, note.accent].every((b) => b === undefined || typeof b === 'boolean') &&
     (note.tremoloBy === undefined || note.tremoloBy === 'ai' || note.tremoloBy === 'user') &&
-    (note.tag === null || note.tag === 'h' || note.tag === 'p') &&
+    (note.tag === null || note.tag === 'h' || note.tag === 'p' || note.tag === 's') &&
     typeof note.unsure === 'boolean' && typeof note.tagUnsure === 'boolean';
 }
 

@@ -92,7 +92,10 @@ const TH: GuideCopy = {
         { label: "H", value: "Hammer-on · ตีขึ้น" },
         { label: "P", value: "Pull-off · ดึงลง" },
         { label: "~", value: "Vibrato · สั่นสาย" },
-        { label: "(h) (p) (~)", value: "รูปที่ใช้ในไฟล์ข้อความและ Word" },
+        { label: "S /", value: "Slide · สไลด์ (เส้นเฉียงขึ้น = เสียงสูงขึ้น, ลง = ต่ำลง)" },
+        { label: ">", value: "Accent · เน้นเสียง ดีดแรงกว่าโน้ตรอบข้าง" },
+        { label: "└ 6 ┘", value: "Tuplet · โน้ต 3, 5, 6 หรือ 7 ตัวเฉลี่ยในหนึ่งจังหวะ (ลายพิณเร็ว)" },
+        { label: "(h) (p) (s) (~)", value: "รูปที่ใช้ในไฟล์ข้อความและ Word" },
       ],
     },
     {
@@ -168,7 +171,10 @@ const EN: GuideCopy = {
         { label: "H", value: "Hammer-on" },
         { label: "P", value: "Pull-off" },
         { label: "~", value: "Vibrato" },
-        { label: "(h) (p) (~)", value: "Bracketed form used in text/Word exports" },
+        { label: "S /", value: "Slide (line rises for a higher note, falls for a lower one)" },
+        { label: ">", value: "Accent: pluck harder than the notes around it" },
+        { label: "└ 6 ┘", value: "Tuplet: 3, 5, 6 or 7 notes spread evenly over one beat (fast phin runs)" },
+        { label: "(h) (p) (s) (~)", value: "Bracketed form used in text/Word exports" },
       ],
     },
     {

@@ -3,7 +3,9 @@
  * plain text, an A4 print layout (browser "Save as PDF"), and Word .docx.
  */
 import type { MappedNote, Sheet } from "./notemapper/mapper";
-import { sheetToText } from "./notemapper/mapper";
+import { sheetToText, SOLFEGE } from "./notemapper/mapper";
+import { buildThaiRooms, thaiGridHtml, thaiOctaveText } from "./v13/thai-grid";
+import type { CompositionItem } from "./v13/types";
 import { midiToName } from "./notemapper/pitch";
 import { octaveDots, renderSheet, type PosMode } from "./sheetview";
 import { renderTabHeader, renderTabSheet } from "./tabsheet";
@@ -21,7 +23,7 @@ export interface ExportDoc {
   sheet: Sheet;
 }
 
-export const LEGEND = "จุดบน = สูงขึ้นหนึ่งอ็อกเทฟ · จุดล่าง = ต่ำลงหนึ่งอ็อกเทฟ · - = ลากเสียง · (h) ตีขึ้น · (p) ดึงลง · (~) สั่นสาย";
+export const LEGEND = "จุดบน = สูงขึ้นหนึ่งอ็อกเทฟ · จุดล่าง = ต่ำลงหนึ่งอ็อกเทฟ · - = ลากเสียง · (h) ตีขึ้น · (p) ดึงลง · (s) สไลด์ · (~) สั่นสาย · > เน้นเสียง";
 
 export function doName(sheet: Sheet) {
   return midiToName(sheet.doMidi).replace(/-?\d+$/, "");
@@ -114,24 +116,63 @@ export function renderDoc(root: HTMLElement, d: ExportDoc, opts: { print?: boole
   const legend = document.createElement("p");
   legend.className = "plegend";
   legend.textContent =
-    "จุดบน/ล่าง = สูง/ต่ำหนึ่งอ็อกเทฟ · - = ลากเสียง · H ตีขึ้น · P ดึงลง · ~ สั่นสาย" +
+    "จุดบน/ล่าง = สูง/ต่ำหนึ่งอ็อกเทฟ · - = ลากเสียง · H ตีขึ้น · P ดึงลง · S สไลด์ · ~ สั่นสาย · > เน้นเสียง · เลขใต้คานโน้ต (3, 6 …) = จำนวนโน้ตในจังหวะเดียว" +
     (d.pos !== "none" ? " · ตัวเลขบนเส้น = ช่องที่กด (เส้นบนสุด = สาย 1 เสียงสูงสุด, 0 = สายเปล่า)" : "");
   root.append(renderTabHeader(d.title, docHeadLines(d)), body, legend);
 }
 
+/**
+ * What goes on the A4 page:
+ * - "tab": international TAB only (no Thai syllables)
+ * - "tab-thai": Thai syllables over the TAB staff (default)
+ * - "thai-grid": the Thai 8-room table (ด ร ม ฟ ซ ล ท), like a printed ลายพิณ / กลอนลำ sheet
+ */
+export type PrintLayout = "tab" | "tab-thai" | "thai-grid";
+export const PRINT_LAYOUTS: readonly PrintLayout[] = ["tab", "tab-thai", "thai-grid"];
+
 export interface PrintOptions {
   theme: "light" | "dark";
-  thaiNotes: boolean; // show the Thai solfege row
+  thaiNotes: boolean; // show the Thai solfege row ("tab-thai" only)
   barsPerRow?: number; // default 4
+  layout: PrintLayout;
+  /** Composition items, for the Thai table of an unbarred (manual) score. */
+  items?: readonly CompositionItem[];
 }
 
-/** Fill the print-only container (classes print-light/print-dark, no-thai; see print.css). The caller then runs window.print(). */
+export const THAI_GRID_LEGEND =
+  "1 ห้อง = 1 จังหวะ (4 ช่องย่อย) · . = เว้น/ลากเสียง · ํ บน = สูงขึ้นหนึ่งอ็อกเทฟ · ฺ ล่าง = ต่ำลงหนึ่งอ็อกเทฟ · # = ชาร์ป · ( … ) ซ้ำ = ท่อนซ้ำแถวก่อนหน้า · ตัวเลขมุมห้อง = จำนวนโน้ตในจังหวะเดียว";
+
+/** Fill the print-only container (classes print-light/print-dark, no-thai, layout-*; see print.css). The caller then runs window.print(). */
 export function renderPrint(root: HTMLElement, d: ExportDoc, opts: Partial<PrintOptions> = {}) {
-  const o: PrintOptions = { theme: "light", thaiNotes: true, barsPerRow: 4, ...opts };
-  root.classList.remove("print-light", "print-dark", "no-thai");
-  root.classList.add(o.theme === "dark" ? "print-dark" : "print-light");
-  if (!o.thaiNotes) root.classList.add("no-thai");
-  renderDoc(root, d, { print: true, barsPerRow: o.barsPerRow });
+  const o: PrintOptions = { theme: "light", thaiNotes: true, barsPerRow: 4, layout: "tab-thai", ...opts };
+  root.classList.remove("print-light", "print-dark", "no-thai", ...PRINT_LAYOUTS.map((l) => `layout-${l}`));
+  root.classList.add(o.theme === "dark" ? "print-dark" : "print-light", `layout-${o.layout}`);
+  if (o.layout === "tab-thai" && !o.thaiNotes) root.classList.add("no-thai");
+  if (o.layout === "thai-grid") {
+    renderThaiGridDoc(root, d, o.items ?? []);
+    return;
+  }
+  renderDoc(root, d, { print: true, barsPerRow: o.barsPerRow, tabOnly: o.layout === "tab" });
+}
+
+/** Title block + the Thai 8-room table + its legend (print layout "thai-grid"). */
+export function renderThaiGridDoc(root: HTMLElement, d: ExportDoc, items: readonly CompositionItem[]) {
+  root.replaceChildren();
+  root.classList.add("tabdoc");
+  const grid = document.createElement("div");
+  grid.className = "thai-grid-wrap print-thai-grid";
+  grid.innerHTML = thaiGridHtml(buildThaiRooms(items, d.sheet, (midi) => thaiFromSheet(d.sheet, midi)), { interactive: false });
+  const legend = document.createElement("p");
+  legend.className = "plegend";
+  legend.textContent = THAI_GRID_LEGEND;
+  root.append(renderTabHeader(d.title, docHeadLines(d)), grid, legend);
+}
+
+/** Thai syllable (relative to the sheet's ด) with its octave mark, for notes that come without a sheet note. */
+export function thaiFromSheet(sheet: Sheet, midi: number): string {
+  const rel = Math.round(midi) - sheet.doMidi;
+  const octave = Math.floor(rel / 12);
+  return thaiOctaveText(SOLFEGE[((rel % 12) + 12) % 12], octave);
 }
 
 /** The previous table-style print layout (kept for reference and tests). */
@@ -227,7 +268,7 @@ export async function buildDocx(d: ExportDoc, font = DOCX_FONT) {
       children: [new TextRun({ text, size: pt(size), bold: opts.bold, color: opts.color, font: fonts, language: thai })],
     });
 
-  const hasTags = d.sheet.notes.some((n) => n.tag);
+  const hasTags = d.sheet.notes.some((n) => n.tag || n.accent);
   const lines = docLines(d.sheet);
 
   const table = (slots: Slot[]) => {
@@ -271,7 +312,7 @@ export async function buildDocx(d: ExportDoc, font = DOCX_FONT) {
       ),
     );
     rows.push(mkRow(withLabel(slots.map((s, k) => cell(k, para(s.note ? octaveDots(s.note.octave)[1] : "", 9, { bold: true, exact: 150 }))))));
-    if (hasTags) rows.push(mkRow(withLabel(slots.map((s, k) => cell(k, para(s.note?.tag ? `(${s.note.tag})` : "", 10))))));
+    if (hasTags) rows.push(mkRow(withLabel(slots.map((s, k) => cell(k, para(s.note ? `${s.note.accent ? ">" : ""}${s.note.tag ? `(${s.note.tag})` : ""}` : "", 10))))));
     if (d.pos === "text") {
       rows.push(mkRow(slots.map((s, k) => cell(k, para(s.note ? (s.note.string ? `${s.note.string}/${s.note.fret}` : "×") : "", 10, { color: "404040" })))));
     }

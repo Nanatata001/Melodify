@@ -42,7 +42,6 @@ test.beforeEach(async ({ page }) => {
 
 test("requires audio consent before queuing server transcription", async ({ page }) => {
   await page.locator("#btnUploadTop").click();
-  await page.locator('.modal-tab-btn[data-uptab="audio"]').click();
   await page.locator("#uploadAudioInput").setInputFiles({ name: "fixture.wav", mimeType: "audio/wav", buffer: wav() });
   await page.locator('input[name="uploadDest"][value="score"]').check();
   await expect(page.locator("#consentAudio")).not.toBeChecked();
@@ -94,9 +93,10 @@ test("exports MusicXML and MIDI files from Publish view", async ({ page }) => {
 
 test("renders Studio multitrack layers, add layer, and more tools popover", async ({ page }) => {
   await page.locator('.nav-tab[data-tab="studio"]').click();
-  await expect(page.locator("#studioTracksList .track-row")).toHaveCount(2);
+  // a new browser starts with one empty project (one lead layer)
+  await expect(page.locator("#studioTracksList .track-row")).toHaveCount(1);
   await page.locator("#btnAddLayer").click();
-  await expect(page.locator("#studioTracksList .track-row")).toHaveCount(3);
+  await expect(page.locator("#studioTracksList .track-row")).toHaveCount(2);
   await page.locator("#btnMoreStudioTools").click();
   await expect(page.locator("#moreToolsPopover")).toBeVisible();
 });
@@ -134,4 +134,25 @@ test("mounts share view when #share token is present", async ({ page }) => {
   const sharePage = page.locator("#sharePage");
   await expect(sharePage).toBeVisible();
   await expect(sharePage).toContainText("แชร์ทดสอบ");
+});
+
+test("Thai 8-room table: clicking a note selects it and opens the inspector with slide and accent", async ({ page }) => {
+  await page.locator('.nav-tab[data-tab="score"]').click();
+  await page.locator("#phinFretboardGrid .fret-btn").first().click();
+  await page.locator("#phinFretboardGrid .fret-btn").nth(2).click();
+  const cell = page.locator("#thaiBarsGrid .thai-cell[role='button']").first();
+  await expect(cell).toBeVisible();
+  await cell.click();
+  await expect(page.locator("#dock")).toBeVisible();
+  await expect(page.locator("#thaiBarsGrid .thai-cell.sel")).toHaveCount(1);
+  await expect(page.locator("#inspector")).toContainText("สไลด์");
+  // accent toggles on and renders the ">" chevron on the TAB
+  await page.locator("#inspector button", { hasText: "เน้น" }).click();
+  await expect(page.locator("#tabSheetContainer path.accent")).toHaveCount(1);
+});
+
+test("Publish offers the three A4 print layouts", async ({ page }) => {
+  await page.locator('.nav-tab[data-tab="publish"]').click();
+  const sel = page.locator("#pdfLayoutSelect");
+  await expect(sel.locator("option")).toHaveText(["แท็บสากล + โน้ตไทย", "แท็บสากลล้วน", "ตารางโน้ตไทย 8 ห้อง"]);
 });

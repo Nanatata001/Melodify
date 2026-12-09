@@ -12,6 +12,8 @@ export interface InspectorActions {
   position(stringNo: number, midi: number): void;
   string(stringNo: number | null): void;
   tag(tag: LegatoMarker): void;
+  /** Toggle the accent mark (>). If absent the button is hidden. */
+  accent?: (on: boolean) => void;
   nudge(ms: number): void;
   remove(): void;
   play(): void;
@@ -38,6 +40,7 @@ const TAGS: [LegatoMarker, string, string][] = [
   [null, "ไม่มี", ""],
   ["h", "h ตีขึ้น", "H"],
   ["p", "p ดึงลง", "P"],
+  ["s", "s สไลด์", ""],
 ];
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""): HTMLElementTagNameMap[K] {
@@ -164,7 +167,11 @@ export function renderInspector(root: HTMLElement, c: InspectorContext | null) {
   tags.setAttribute("role", "group");
   tags.setAttribute("aria-label", "เทคนิค");
   for (const [t, label, key] of TAGS) {
-    tags.appendChild(btn(label, () => act.tag(t), { active: n.tag === t, cls: "seg", title: key ? `ปุ่ม ${key}` : "ไม่มีเทคนิค" }));
+    tags.appendChild(btn(label, () => act.tag(t), { active: n.tag === t, cls: "seg", title: key ? `ปุ่ม ${key}` : t ? label : "ไม่มีเทคนิค" }));
+  }
+  if (act.accent) {
+    const on = !!n.accent;
+    tags.appendChild(btn("> เน้น", () => act.accent!(!on), { active: on, cls: "seg", title: "เน้นเสียง (Accent)" }));
   }
   const techSec = section("เทคนิค", tags);
   if (isLegatoUnsure(n)) {

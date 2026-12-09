@@ -1,5 +1,7 @@
 /* Print / PDF export themes. Import once (main.ts). Root element: #printArea.tabdoc with
-   .print-light or .print-dark (+ .no-thai), set by renderPrint(). */
+   .print-light or .print-dark (+ .no-thai) and .layout-tab / .layout-tab-thai / .layout-thai-grid,
+   set by renderPrint(). Page number "1/N" sits bottom-right through @page margin boxes
+   (Chrome/Edge 131+; browsers without margin-box support print without it). */
 @page {
   size: A4 portrait;
   margin: 14mm 12mm;
@@ -15,6 +17,16 @@
   #printArea.tabdoc { font-family: "Noto Sans Thai", "Leelawadee UI", Tahoma, sans-serif; }
   #printArea .tabrows > svg.tabrow, #printArea .tabrows > * { break-inside: avoid; page-break-inside: avoid; }
   #printArea.no-thai .syl, #printArea.no-thai .dot { display: none; }
+
+  /* layout "thai-grid": the 8-room Thai table fills the page width; a row never splits across pages */
+  #printArea .print-thai-grid { overflow: visible; margin: 3mm 0; }
+  #printArea .thai-std-table { min-width: 0; width: 100%; border-radius: 0; border-color: var(--ink, #000); background: var(--paper, #fff); color: var(--ink, #000); }
+  #printArea .thai-std-row { break-inside: avoid; page-break-inside: avoid; border-bottom-color: var(--staff, #777); }
+  #printArea .thai-std-cell { padding: 2.2mm 1.6mm; min-height: 0; font-size: 12.5pt; border-right-color: var(--staff, #777); }
+  #printArea .thai-std-cell.is-dense { font-size: 10.5pt; }
+  #printArea .thai-sub.is-dot { color: var(--staff, #777); }
+  #printArea .thai-std-row.is-repeat { background: transparent; }
+  #printArea .thai-rep, #printArea .thai-rep-badge { color: var(--ink, #000); border-color: var(--staff, #777); }
 
   #printArea.print-light {
     color-scheme: light;

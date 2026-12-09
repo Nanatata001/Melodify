@@ -1,0 +1,94 @@
+/* Score view layout: single toolbar, More popover, tabbed input tools. */
+#view-score { --stb-h: 38px; }
+
+/* ---- Toolbar ---- */
+#scoreToolbar {
+  position: relative;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start;
+  gap: 8px 12px; padding: 8px 12px; margin-bottom: 10px;
+}
+#scoreToolbar .btn, #scoreToolbar .mode-switch-btn { min-height: var(--stb-h); font-size: 13px; }
+#scoreToolbar .btn-icon { min-width: var(--stb-h); padding-left: 0; padding-right: 0; justify-content: center; }
+.stb-group { display: flex; align-items: center; gap: 6px; }
+.stb-history { padding-left: 4px; border-left: 1px solid var(--border); padding-left: 12px; }
+.stb-actions { margin-left: auto; flex-wrap: wrap; }
+.stb-inspector {
+  flex: 1 1 160px; min-width: 0; display: flex; align-items: center; gap: 8px;
+  font-size: 12px; color: var(--text-3, var(--text-2)); overflow: hidden; white-space: nowrap;
+}
+.stb-inspector-hint { overflow: hidden; text-overflow: ellipsis; opacity: .75; }
+.stb-inspector .inspector-live { font-size: 12px; flex: none; }
+#view-score.audio-on #btnPlayScore, #view-score.audio-on #btnStopScore { display: none; }
+
+/* ---- More popover ---- */
+.stb-more { position: relative; }
+.stb-menu {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 60;
+  width: min(320px, calc(100vw - 24px)); box-sizing: border-box;
+  display: flex; flex-direction: column; gap: 10px; padding: 14px;
+  background: #161820;
+  -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  box-shadow: 0 18px 48px rgba(0,0,0,.55);
+}
+.stb-menu[hidden] { display: none; }
+.stb-field { display: grid; grid-template-columns: 92px 1fr; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); }
+.stb-field .select { width: 100%; min-height: 36px; }
+.stb-menu-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+.stb-menu-actions .btn { flex: 1 1 auto; }
+.stb-menu-danger { padding-top: 10px; border-top: 1px solid var(--border); }
+.stb-menu-danger .btn { width: 100%; }
+#btnScoreMore[aria-expanded="true"] { border-color: var(--accent-border, var(--accent)); color: var(--accent); }
+
+/* ---- Audio bar sits right under toolbar ---- */
+#scoreAudioBar { margin-bottom: 10px; }
+
+/* ---- Section headings ---- */
+.sheet-section-title { margin: 0 0 8px; }
+.score-sheet-shell > div + div { margin-top: 18px; }
+
+/* ---- Input tools ---- */
+.sit { margin-top: 12px; display: flex; flex-direction: column; gap: 0;
+  background: var(--glass-1); border: 1px solid var(--border); border-radius: var(--radius-lg, 16px); padding: 10px 14px; }
+.sit-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.sit-title { font-size: 14px; margin-right: auto; }
+.sit-tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255,255,255,.05); border: 1px solid var(--border); }
+.sit-tab {
+  border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 13px; font-weight: 600;
+  padding: 6px 14px; border-radius: 999px; cursor: pointer; min-height: 32px;
+}
+.sit-tab:hover { color: var(--text-1, #fff); }
+.sit-tab.active { background: var(--accent); color: #1a1405; }
+.sit-toggle { min-height: 34px; }
+.sit-chev { transition: transform 140ms ease; }
+.sit[data-collapsed="true"] .sit-chev { transform: rotate(-90deg); }
+.sit-body { margin-top: 12px; }
+.sit[data-collapsed="true"] .sit-body { display: none; }
+.sit-pane[hidden] { display: none; }
+.sit-pane-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
+.sit-pane-sub { font-size: 12.5px; color: var(--text-2); margin-bottom: 8px; }
+.sit-pane-head .sit-pane-sub { margin-bottom: 0; }
+.sit-lbl { font-size: 12.5px; color: var(--text-2); }
+#fretboardCard.hidden { display: none; }
+
+/* ---- Mobile ---- */
+@media (max-width: 720px) {
+  #scoreToolbar { padding: 8px; gap: 8px; }
+  #scoreToolbar .mode-switch { width: 100%; }
+  #scoreToolbar .mode-switch-btn { flex: 1; justify-content: center; }
+  .stb-history { border-left: 0; padding-left: 0; }
+  .stb-inspector { order: 3; flex-basis: 100%; }
+  .stb-inspector-hint { display: none; }
+  .stb-actions { margin-left: auto; }
+  #scoreToolbar .stb-actions .btn:not(.btn-icon) span { display: none; }
+  #scoreToolbar .stb-actions .btn:not(.btn-icon) { min-width: var(--stb-h); padding-left: 0; padding-right: 0; justify-content: center; }
+  .stb-more { position: static; }
+  .stb-menu { left: 0; right: 0; width: auto; top: calc(100% + 6px); }
+  .sit { padding: 10px; }
+  .sit-title { flex-basis: 100%; }
+  .sit-tabs { flex: 1; }
+  .sit-tab { flex: 1; padding: 6px 6px; font-size: 12px; }
+}
+
+/* the More popover must sit above the audio bar (backdrop-filter makes each bar its own stacking context) */
+#scoreToolbar { position: relative; z-index: 40; }

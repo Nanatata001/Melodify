@@ -2,7 +2,7 @@
  * Phin/guitar note model, ported from docs/ux-redesign/prototype/app.js (ลายใหญ่: ด = C4).
  * Beats are the time unit inside a section; seconds = beat * 60 / bpm.
  */
-export type Tag = 'h' | 'p' | null;
+export type Tag = 'h' | 'p' | 's' | null;
 
 export type Note = {
   id: number;
@@ -48,6 +48,8 @@ export type Note = {
   legatoGroupId?: number;
   /** true when this legato group is a rapid 2–4 note cluster anchored to one quarter-beat slot */
   legatoCluster?: boolean;
+  /** accent mark (>) set by the player */
+  accent?: boolean;
 };
 
 export type Instrument = 'phin' | 'guitar';
@@ -64,7 +66,7 @@ export const OPEN_BY: Record<'phin' | 'guitar', Record<number, number>> = {
 export const MAX_FRET_BY: Record<Instrument, number> = { phin: 17, guitar: 19 };
 /** Default/phin limit, kept for older callers; the score context decides the real one. */
 export const MAX_FRET = MAX_FRET_BY.phin;
-export const TAG_TH = { h: 'ตีขึ้น', p: 'ดึงลง' } as const;
+export const TAG_TH = { h: 'ตีขึ้น', p: 'ดึงลง', s: 'สไลด์' } as const;
 
 /**
  * Open-string MIDI per tuning (string 1 = highest), mirroring profiles/*.json.

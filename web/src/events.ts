@@ -1,6 +1,7 @@
 /** Mirror of worker/melodify/events.py. Keep both in sync. */
 
-export type LegatoMarker = "h" | "p" | "~" | null;
+/** h = hammer-on, p = pull-off, ~ = vibrato, s = slide (into this note from the previous one on the same string). */
+export type LegatoMarker = "h" | "p" | "~" | "s" | null;
 
 export interface PitchContourEvent {
   start_ms: number;

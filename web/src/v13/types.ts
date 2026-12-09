@@ -30,7 +30,9 @@ export type CompositionItem =
       dur: number;
       stringIdx?: number;
       fret?: number;
-      tag?: "h" | "p" | "~" | null;
+      tag?: "h" | "p" | "~" | "s" | null;
+      /** Accent (>) on this pluck. */
+      accent?: boolean;
       startMs?: number;
       endMs?: number;
     }

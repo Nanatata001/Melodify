@@ -102,7 +102,7 @@ export function convertResult(res: TranscriptionResult, instrument: Instrument, 
     const beat = q(e.start_ms);
     const dur = Math.max(0.25, q(e.end_ms) - beat);
     const m = e.legato_marker;
-    const tag = m === 'h' || m === 'p' ? m : null;
+    const tag = m === 'h' || m === 'p' || m === 's' ? m : null;
     const vib = m === '~';
     const byUser = e.legato_source === 'user';
     const guess = Boolean(m && !byUser && typeof e.legato_confidence === 'number' && e.legato_confidence < LEGATO_UNSURE);

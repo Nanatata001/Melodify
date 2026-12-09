@@ -11,7 +11,7 @@ import { checkHealth, checkLogin, deleteAccount, DEV_LOGIN_TOKEN, forgetNativeSe
 import { forgetAudio, keepAudio, restoreAudio } from '@/lib/audio-store';
 import { INSTR, reserveNoteIds, setScoreContext, type Instrument, type Note } from '@/lib/music';
 import type { ThemeMode } from '@/theme/tokens';
-import { seedState } from './mock';
+import { dropUntouchedSamples, seedState } from './mock';
 import { readSavedState, writeSavedState } from './persistence';
 
 export type { ThemeMode };
@@ -190,6 +190,7 @@ function switchWorkspace(user: User, server: string) {
 /** Restore saved work before the navigation tree becomes interactive. */
 export async function hydrateState(): Promise<void> {
   if (hydrated) return;
+  let needsResave = false;
   const raw = await readSavedState();
   if (raw) {
     const saved = JSON.parse(raw) as Partial<AppState>;
@@ -204,6 +205,17 @@ export async function hydrateState(): Promise<void> {
         draft: { ...seedState().draft, ...saved.draft, audio: null, consent: false },
       },
     };
+    // One-time cleanup: older installs were seeded with sample projects; drop the untouched ones.
+    if ((saved as { seedCleaned?: boolean }).seedCleaned !== true) {
+      for (const [id, workspace] of Object.entries(workspaces)) {
+        const cleaned = dropUntouchedSamples(workspace);
+        if (cleaned === workspace) continue;
+        const empty = !Object.keys(cleaned.projects).length && !Object.keys(cleaned.sections).length;
+        if (id === 'legacy' && empty && !cleaned.draft?.audioHint) delete workspaces[id];
+        else workspaces[id] = cleaned;
+      }
+      needsResave = true;
+    }
     state = {
       ...state,
       ...saved,
@@ -231,6 +243,7 @@ export async function hydrateState(): Promise<void> {
   }
   switchWorkspace(state.user, state.serverBase);
   hydrated = true;
+  if (needsResave) setState({});
 }
 
 /** Bring back every kept audio file after a reload (web: IndexedDB → fresh blob URL). */
@@ -282,6 +295,7 @@ export function setState(update: Partial<AppState> | ((s: AppState) => Partial<A
       showVib,
       themeMode: normalizeThemeMode(themeMode),
       workspaces,
+      seedCleaned: true,
     });
     saveChain = saveChain.catch(() => undefined).then(() => writeSavedState(data)).catch((error) => {
       console.error('Melodify: saving local work failed', error);

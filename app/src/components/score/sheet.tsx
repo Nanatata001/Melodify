@@ -7,6 +7,8 @@
  *   apex. Sure or confirmed by the player: solid (H primary, P blue). AI guess: dashed amber "H?".
  *   Across bars/rows: half an arc out of the first note and half an arc into the second.
  *   The arcs are an SVG overlay with no touch handling; the target note's label reads them out.
+ * - S slide: a straight line from the previous note on the same string to the tagged note, "S" above.
+ * - > accent: small chevron above the note. Tuplet: bracket with the count under a beat of 3/5/6/7 notes.
  * - ~ vibrato (experimental, can be turned off in the account tab): light grey wave above the note.
  * Bars and notes are memoised; during playback only the notes whose "playing" flag flips
  * re-render (they subscribe to the playhead store themselves).
@@ -26,7 +28,7 @@ import { MIN_NOTE_W } from '@/theme/layout';
 import { F, LIGHT_C, R, S, TOUCH } from '@/theme/tokens';
 import { useTheme, useThemedStyles, type Colors } from '@/theme/use-theme';
 
-import { barMinWidthFromBeats, barsPerRow, CLUSTER_FOLLOWER_WEIGHT } from './sheet-layout';
+import { barMinWidthFromBeats, barsPerRow, CLUSTER_FOLLOWER_WEIGHT, slidePath, tupletBracketPath, tupletSpans, type TupletSpan } from './sheet-layout';
 
 export type SheetMode = 'view' | 'practice' | 'edit';
 
@@ -87,6 +89,16 @@ export type ArcPiece = {
   label: boolean;
   /** optional legato group identifier for compact label merging */
   legatoGroupId?: number;
+};
+
+/** One slide line drawn in a bar. x values are fractions of the bar width; x1 null = short lead-in. */
+export type SlidePiece = {
+  key: string;
+  x1: number | null;
+  x2: number;
+  s: number;
+  up: boolean;
+  guess: boolean;
 };
 
 /** Note → the note played just before it (for H/P arcs and labels). */
@@ -227,7 +239,7 @@ function buildLegato(notes: Note[]): Legato {
 function buildArcs(notes: Note[], legato: Legato, at: Map<number, Place>, bars: number, strings: number): ArcPiece[][] {
   const per: ArcPiece[][] = Array.from({ length: bars }, () => []);
   for (const n of notes) {
-    if (!n.tag) continue;
+    if (!n.tag || n.tag === 's') continue;
     const to = at.get(n.id);
     if (!to) continue;
     const prev = legato.get(n.id) ?? null;
@@ -239,6 +251,23 @@ function buildArcs(notes: Note[], legato: Legato, at: Map<number, Place>, bars: 
       if (from) per[from.bar].push({ key: `${n.id}o`, kind: 'out', x1: from.x, x2: 1, label: false, ...base });
       per[to.bar].push({ key: `${n.id}i`, kind: 'in', x1: 0, x2: to.x, label: true, ...base });
     }
+  }
+  return per;
+}
+
+/** Slide (tag 's'): a straight line from the previous note on the same string; lead-in when there is none in this bar. */
+function buildSlides(notes: Note[], legato: Legato, at: Map<number, Place>, bars: number, strings: number): SlidePiece[][] {
+  const per: SlidePiece[][] = Array.from({ length: bars }, () => []);
+  for (const n of notes) {
+    if (n.tag !== 's') continue;
+    const to = at.get(n.id);
+    if (!to) continue;
+    const prev = legato.get(n.id) ?? null;
+    const from = prev && prev.s === n.s ? at.get(prev.id) : undefined;
+    per[to.bar].push({
+      key: `${n.id}s`, x1: from && from.bar === to.bar ? from.x : null, x2: to.x,
+      s: Math.max(1, Math.min(n.s, strings)), up: prev ? n.midi >= prev.midi : true, guess: isGuess(n),
+    });
   }
   return per;
 }
@@ -257,13 +286,16 @@ export function ScoreSheet({ notes, bars, strings = DEFAULT_STRINGS, tabOnly = f
   const legato = useMemo(() => buildLegato(notes), [notes]);
   const arcsByBar = useMemo(() => buildArcs(notes, legato, placeNotes(cellsByBar, tabOnly), bars, strings), [notes, legato, cellsByBar, bars, strings, tabOnly]);
 
+  const slidesByBar = useMemo(() => buildSlides(notes, legato, placeNotes(cellsByBar, tabOnly), bars, strings), [notes, legato, cellsByBar, bars, strings, tabOnly]);
+
   const beatsMinWidths = useMemo(() => cellsByBar.map((cells) => {
     const beatWeights = cells.map((c) => computeBeatLayout(c, tabOnly).totalWeight);
     return barMinWidthFromBeats(beatWeights, MIN_NOTE_W, 0);
   }), [cellsByBar, tabOnly]);
 
   const minBarWidths = useMemo(
-    () => (gutter > 0 ? beatsMinWidths.map((w) => w + gutter) : beatsMinWidths),
+    // Each bar also consumes 4px horizontal padding and a 2px left border.
+    () => beatsMinWidths.map((w) => w + gutter + 6),
     [beatsMinWidths, gutter],
   );
 
@@ -285,7 +317,7 @@ export function ScoreSheet({ notes, bars, strings = DEFAULT_STRINGS, tabOnly = f
           const inLoop = loop.on && b * 4 >= loop.a - 1e-6 && (b + 1) * 4 <= loop.b + 1e-6;
           const sel = selId != null && cells.some((c) => c.notes.some((n) => n.id === selId)) ? selId : null;
           return (
-            <BarView key={b} index={b} cells={cells} arcs={arcsByBar[b]} legato={legato} showVib={showVib} widthPct={100 / perRow}
+            <BarView key={b} index={b} cells={cells} arcs={arcsByBar[b]} slides={slidesByBar[b]} legato={legato} showVib={showVib} widthPct={100 / perRow}
               beatsMin={beatsMinWidths[b]} inLoop={inLoop} selId={sel} mode={mode}
               head={head} onNotePress={onNotePress} onAddAt={onAddAt} onBarLoop={onBarLoop} onBarLayout={onBarLayout} />
           );
@@ -299,6 +331,7 @@ type BarProps = {
   index: number;
   cells: Cell[];
   arcs: ArcPiece[];
+  slides: SlidePiece[];
   legato: Legato;
   showVib: boolean;
   widthPct: number;
@@ -313,7 +346,7 @@ type BarProps = {
   onBarLayout?: (bar: number, y: number, h: number) => void;
 };
 
-const BarView = memo(function BarView({ index, cells, arcs, legato, showVib, widthPct, inLoop, selId, mode, head, onNotePress, onAddAt, onBarLoop, onBarLayout }: BarProps) {
+const BarView = memo(function BarView({ index, cells, arcs, slides, legato, showVib, widthPct, inLoop, selId, mode, head, onNotePress, onAddAt, onBarLoop, onBarLayout }: BarProps) {
   const [w, setW] = useState(0);
   const { strings, tabOnly, fontScale, isCompact, sylH, strH, C, styles } = useContext(MetricsContext);
   const topOff = topOffsetFor(tabOnly, sylH, fontScale);
@@ -321,6 +354,9 @@ const BarView = memo(function BarView({ index, cells, arcs, legato, showVib, wid
 
   const beatLayouts = useMemo(() => cells.map((c) => computeBeatLayout(c, tabOnly)), [cells, tabOnly]);
   const totalSlots = useMemo(() => beatLayouts.reduce((sum, l) => sum + l.totalWeight, 0) || 4, [beatLayouts]);
+  const tuplets = useMemo(() => tupletSpans(beatLayouts.map((l) => ({
+    hold: l.hold, weights: l.weights, plain: !l.columns.some((col) => col.some((n) => n.legatoCluster === true)),
+  }))), [beatLayouts]);
   const slotW = w > 0 ? w / totalSlots : MIN_NOTE_W;
   const noteScale = w > 0 ? Math.min(1, Math.max(0.56, slotW / MIN_NOTE_W)) : 1;
 
@@ -365,7 +401,7 @@ const BarView = memo(function BarView({ index, cells, arcs, legato, showVib, wid
           </View>
         );
       })}
-      {w > 0 && arcs.length ? <ArcLayer arcs={arcs} width={w} /> : null}
+      {w > 0 && (arcs.length || slides.length || tuplets.length) ? <ArcLayer arcs={arcs} slides={slides} tuplets={tuplets} width={w} /> : null}
     </View>
   );
 
@@ -415,7 +451,7 @@ type PreparedArc = {
   text: string;
 };
 
-function ArcLayer({ arcs, width }: { arcs: ArcPiece[]; width: number }) {
+function ArcLayer({ arcs, slides, tuplets, width }: { arcs: ArcPiece[]; slides: SlidePiece[]; tuplets: TupletSpan[]; width: number }) {
   const { strings, tabOnly, fontScale, sylH, strH, C } = useContext(MetricsContext);
   const topOff = topOffsetFor(tabOnly, sylH, fontScale);
 
@@ -501,9 +537,35 @@ function ArcLayer({ arcs, width }: { arcs: ArcPiece[]; width: number }) {
     return { key: `${first.arc.key}t`, x, y: labelY, text, fontSize, color };
   });
 
+  const svgH = cellHeightFor(strings, sylH, strH) - sylH + topOff;
+  const slideLines = slides.map((sl) => {
+    const cy = fretTopFor(sl.s, tabOnly, sylH, strH, fontScale) + strH / 2 - 1;
+    const x2 = sl.x2 * width;
+    return {
+      key: sl.key, color: sl.guess ? C.amberInk : C.ink, dash: sl.guess ? '4 3' : undefined,
+      d: slidePath(sl.x1 === null ? null : sl.x1 * width, x2, cy, sl.up),
+      lx: x2 - 12, ly: Math.max(10, cy - strH / 2 - 2), text: sl.guess ? 'S?' : 'S',
+    };
+  });
+
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill} aria-hidden importantForAccessibility="no-hide-descendants">
-      <Svg width={width} height={cellHeightFor(strings, sylH, strH) - sylH + topOff} pointerEvents="none">
+      <Svg width={width} height={svgH} pointerEvents="none">
+        {slideLines.map((sl) => (
+          <Path key={sl.key} d={sl.d} stroke={sl.color} strokeWidth={2} strokeDasharray={sl.dash} fill="none" strokeLinecap="round" />
+        ))}
+        {slideLines.map((sl) => (
+          <SvgText key={`${sl.key}t`} x={sl.lx} y={sl.ly} fill={sl.color} fontSize={10} fontWeight="700" textAnchor="middle">{sl.text}</SvgText>
+        ))}
+        {tuplets.map((t) => {
+          const d = tupletBracketPath(t.x1 * width + 2, t.x2 * width - 2, svgH - 5);
+          return d ? (
+            <Path key={`tb${t.beat}`} d={d} stroke={C.muted} strokeWidth={1.2} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+          ) : null;
+        })}
+        {tuplets.map((t) => (
+          <SvgText key={`tn${t.beat}`} x={((t.x1 + t.x2) / 2) * width} y={svgH - 2} fill={C.muted} fontSize={9} fontWeight="700" textAnchor="middle">{t.count}</SvgText>
+        ))}
         {prepared.map((p) => (
           <Path key={p.arc.key} d={p.d} stroke={p.color} strokeWidth={2} strokeDasharray={p.dash} fill="none" strokeLinecap="round" />
         ))}
@@ -584,6 +646,19 @@ function TremoloMark({ unsure, playing, scale, top }: { unsure?: boolean; playin
   );
 }
 
+/** Small ">" accent above the note, kept to the left so it never sits on the vibrato/tremolo mark. */
+function AccentMark({ playing, scale, top, left }: { playing: boolean; scale: number; top?: number; left?: number }) {
+  const { C, styles } = useContext(MetricsContext);
+  const w = Math.max(7, Math.round(10 * scale));
+  return (
+    <View pointerEvents="none" style={[styles.accent, top !== undefined && { top }, left !== undefined && { left }]} aria-hidden>
+      <Svg width={w} height={w} viewBox="0 0 10 10">
+        <Path d="M2 1.5 L8 5 L2 8.5" stroke={playing ? C.playInk : C.ink} strokeWidth={1.6} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+      </Svg>
+    </View>
+  );
+}
+
 type NoteCellProps = {
   note: Note;
   stacked?: boolean;
@@ -607,6 +682,7 @@ function marksLabel(n: Note, from: Note | null, showVib: boolean, tabOnly: boole
   if (n.tag) out.push(`${TAG_TH[n.tag]}${from ? `จาก ${tabOnly ? `สาย ${from.s} ช่อง ${fretLabel(from.midi, from.s)}` : sylOf(from.midi)}` : ''}${isGuess(n) ? ' AI เดา' : ''}`);
   if (n.vib && showVib) out.push(`สั่นสาย${isVibGuess(n) ? ' AI เดา' : ''}`);
   if (n.tremolo) out.push(`กรอปิ๊ก${isTremoloGuess(n) ? ' AI เดา' : ''}`);
+  if (n.accent) out.push('เน้น');
   return out.join(' ');
 }
 
@@ -658,6 +734,7 @@ const NoteCell = memo(function NoteCell({ note: n, stacked, from, showVib, bar, 
         <T style={[styles.fretTxt, { fontSize: fretSize, lineHeight: Math.round(fretSize * 1.2), color: fretInk }, playing && styles.fretTxtPlaying]}>{fretText}{n.unsure ? '?' : ''}</T>
         {hasVib ? <VibWave guess={isVibGuess(n)} top={-8} /> : null}
         {n.tremolo ? <TremoloMark unsure={tremUnsure} playing={playing} scale={cellScale} top={hasVib ? -17 : -10} /> : null}
+        {n.accent ? <AccentMark playing={playing} scale={cellScale} top={-9} left={0} /> : null}
       </Pressable>
     );
   }
@@ -675,6 +752,7 @@ const NoteCell = memo(function NoteCell({ note: n, stacked, from, showVib, bar, 
       ]}>
       {hasVib ? <VibWave guess={isVibGuess(n)} top={tabOnly ? tabTopOff + (clampedS - 1) * strH - 9 : undefined} /> : null}
       {n.tremolo ? <TremoloMark unsure={tremUnsure} playing={playing} scale={cellScale} top={tremTop} /> : null}
+      {n.accent ? <AccentMark playing={playing} scale={cellScale} top={tabOnly ? Math.max(2, tabTopOff + (clampedS - 1) * strH - 10) : 1} /> : null}
       {n.unsure ? (
         <View style={[styles.flag, { width: flagBox, height: flagBox, borderRadius: flagBox / 2, backgroundColor: C.amberSoft }]}><T style={[styles.flagTxt, { fontSize: flagSize, lineHeight: flagSize + 1, color: C.amberInk }]}>?</T></View>
       ) : out ? (
@@ -731,6 +809,7 @@ function makeStyles(C: Colors) {
     fretTxtPlaying: { fontFamily: F.numBold },
     vib: { position: 'absolute' as const, top: 1, alignSelf: 'center' as const, zIndex: 1 },
     tremolo: { position: 'absolute' as const, top: 1, alignSelf: 'center' as const, zIndex: 1 },
+    accent: { position: 'absolute' as const, top: 1, left: 2, zIndex: 1 },
     flag: { position: 'absolute' as const, top: 2, right: 0, zIndex: 1, width: 18, height: 18, borderRadius: 5, alignItems: 'center' as const, justifyContent: 'center' as const },
     flagTxt: { fontFamily: F.numBold, fontSize: 12, lineHeight: 15 },
   };

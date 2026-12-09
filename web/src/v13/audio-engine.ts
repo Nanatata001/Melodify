@@ -625,6 +625,7 @@ export function playScoreSequence(
   instrument?: StudioInstrument,
   onStep?: (idx: number, item: CompositionItem) => void,
   onComplete?: () => void,
+  startIndex = 0,
 ): void {
   stopScorePlayback();
   if (!items || !items.length) {
@@ -638,7 +639,9 @@ export function playScoreSequence(
   const beatMs = (60 / Math.max(40, Math.min(220, bpm || 105))) * 1000;
   let cursorMs = 0;
 
+  const first = Math.max(0, Math.min(items.length - 1, Math.floor(startIndex) || 0));
   items.forEach((item, idx) => {
+    if (idx < first) return;
     const durBeats = Number(item.dur) || 1;
     const durSec = ((durBeats * beatMs) / 1000) / rate;
     const tid = setTimeout(() => {

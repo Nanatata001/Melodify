@@ -237,6 +237,7 @@ export function compositionItemsToSheet(items: CompositionItem[], opts: Composit
       fret,
       thai,
       unsure: false,
+      ...(it.accent ? { accent: true } : {}),
     };
   });
 
@@ -290,6 +291,7 @@ export function sheetToCompositionItems(sheet: Sheet): CompositionItem[] {
         stringIdx: typeof n.string === "number" ? n.string - 1 : undefined,
         fret: n.fret ?? undefined,
         tag: n.tag ?? null,
+        ...(n.accent ? { accent: true } : {}),
         startMs: n.start_ms,
         endMs: n.end_ms,
       },

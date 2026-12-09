@@ -179,11 +179,11 @@ export function tabRows(sheet: Sheet, layout: TabLayout = {}): Row[] {
   return rows;
 }
 
-const TAG_LABEL: Record<string, string> = { h: "H", p: "P", "~": "~" };
+const TAG_LABEL: Record<string, string> = { h: "H", p: "P", "~": "~", s: "S" };
 
 /** Spoken name of a technique on the destination note ("ตีขึ้นจาก ล"), AI guesses get "AI เดา". */
 export function techniqueLabel(tag: string | null, from: string | null, aiGuess: boolean): string {
-  const base = tag === "h" ? "ตีขึ้น" : tag === "p" ? "ดึงลง" : tag === "~" ? "สั่นสาย" : "";
+  const base = tag === "h" ? "ตีขึ้น" : tag === "p" ? "ดึงลง" : tag === "~" ? "สั่นสาย" : tag === "s" ? "สไลด์" : "";
   if (!base) return "";
   return `${base}${from && tag !== "~" ? `จาก ${from}` : ""}${aiGuess ? " AI เดา" : ""}`;
 }
@@ -214,6 +214,30 @@ const arcLift = (dx: number) => Math.min(18, 7 + Math.abs(dx) * 0.08);
 export function arcPath(x1: number, x2: number, y: number): { d: string; apexX: number; apexY: number } {
   const lift = arcLift(x2 - x1);
   return { d: `M${x1} ${y} Q${(x1 + x2) / 2} ${y - lift} ${x2} ${y}`, apexX: (x1 + x2) / 2, apexY: y - lift / 2 };
+}
+
+/**
+ * Slide line between two fret numbers on one string: rising when the pitch goes up, falling when it goes down.
+ * When the previous note is on another row (or there is none) a short lead-in line ends at the fret.
+ */
+export function slidePath(fromX: number | null, toX: number, y: number, up: boolean, fretHalfW = 7): string {
+  const x2 = toX - fretHalfW;
+  const x1 = fromX !== null && fromX + fretHalfW < x2 - 4 ? fromX + fretHalfW : x2 - 12;
+  const dy = up ? 3.5 : -3.5;
+  return `M${x1.toFixed(1)} ${(y + dy).toFixed(1)} L${x2.toFixed(1)} ${(y - dy).toFixed(1)}`;
+}
+
+/** A beat split into this many notes needs a tuplet number (3, 5, 6, 7...); 2, 4 and 8 are plain beams. */
+export function tupletCount(of: number): number | null {
+  return of >= 3 && of !== 4 && of !== 8 ? of : null;
+}
+
+/** Tuplet bracket under the beams, "└─ 6 ─┘": two hooks and a gap for the number. */
+export function tupletBracketPath(x1: number, x2: number, y: number, gapHalf = 6): string {
+  const mid = (x1 + x2) / 2;
+  const hook = 3;
+  if (x2 - x1 < gapHalf * 2 + 4) return "";
+  return `M${x1} ${y - hook} L${x1} ${y} L${mid - gapHalf} ${y} M${mid + gapHalf} ${y} L${x2} ${y} L${x2} ${y - hook}`;
 }
 
 /** Small wavy line (vibrato) centred on x. */
@@ -263,13 +287,14 @@ export function renderTabSheet(sheet: Sheet, o: TabSheetOptions): SVGSVGElement[
   const yStaffEnd = staff ? yStaff + staffH : yDown;
   const yStem0 = yStaffEnd + 7;
   const yStem1 = yStaffEnd + 30;
-  const height = (timed ? yStem1 : yStaffEnd) + 8;
+  const yTuplet = yStem1 + 6; // tuplet bracket line, number centred on it
+  const height = (timed ? yTuplet + 6 : yStaffEnd) + 8;
 
   const vw = o.viewWidth && o.viewWidth > 100 ? o.viewWidth : VIEW_W;
   const X_END = vw - 4;
   const showVib = o.vibrato ?? vibratoEnabled();
   const yArc = yStaff - 3;
-  let lastAny: { row: number; x: number; syl: string } | null = null;
+  let lastAny: { row: number; x: number; syl: string; midi: number; string: number | null } | null = null;
   const built: { svg: SVGSVGElement; rowEnd: number }[] = [];
   const rows = tabRows(sheet, { barsPerRow: o.barsPerRow, notesPerRow: o.notesPerRow });
   const perRow = o.barsPerRow && o.barsPerRow > 0 ? Math.floor(o.barsPerRow) : 4;
@@ -377,7 +402,7 @@ export function renderTabSheet(sheet: Sheet, o: TabSheetOptions): SVGSVGElement[
         g.setAttribute("aria-pressed", o.selected === nt.index ? "true" : "false");
         g.setAttribute(
           "aria-label",
-          `${o.tabOnly ? "โน้ต" : `โน้ต ${nt.text}`}${nt.string ? ` สาย ${nt.string} ช่อง ${nt.fret}` : ""} เวลา ${(nt.start_ms / 1000).toFixed(2)} วินาที${nt.tag ? ` เทคนิค ${nt.tag}${spoken ? ` (${spoken})` : ""}` : ""}${legatoUnsure ? " AI ไม่แน่ใจควรตรวจ" : ""}${isUnsure(nt) ? " ไม่แน่ใจ" : ""}${!o.tabOnly && !nt.inScale ? " นอกบันไดเสียง" : ""}`,
+          `${o.tabOnly ? "โน้ต" : `โน้ต ${nt.text}`}${nt.string ? ` สาย ${nt.string} ช่อง ${nt.fret}` : ""} เวลา ${(nt.start_ms / 1000).toFixed(2)} วินาที${nt.tag ? ` เทคนิค ${nt.tag}${spoken ? ` (${spoken})` : ""}` : ""}${nt.accent ? " เน้นเสียง" : ""}${legatoUnsure ? " AI ไม่แน่ใจควรตรวจ" : ""}${isUnsure(nt) ? " ไม่แน่ใจ" : ""}${!o.tabOnly && !nt.inScale ? " นอกบันไดเสียง" : ""}`,
         );
       }
       g.appendChild(el("rect", { x: x - slotW / 2, y: 2, width: slotW, height: height - 4, rx: 4, class: "hl" }));
@@ -420,12 +445,29 @@ export function renderTabSheet(sheet: Sheet, o: TabSheetOptions): SVGSVGElement[
           }
         }
         g.appendChild(el("text", { x: lx, y: ly, class: tagCls }, tagLabel));
+      } else if (nt.tag === "s") {
+        g.appendChild(el("text", { x: x - Math.min(slotW * 0.35, 10), y: staff ? yArc - 4 : yTag, class: "tag tag-s" }, TAG_LABEL.s));
+      }
+      if (nt.accent) {
+        // accent ">" above the staff (or above the syllable row when there is no staff)
+        const ay = staff ? yStaff - 10 : yTag;
+        const ax = nt.tag === "s" || hp ? x + 7 : x;
+        const acc = el("path", { d: `M${ax - 4} ${ay - 3} L${ax + 4} ${ay} L${ax - 4} ${ay + 3}`, class: "accent" });
+        acc.setAttribute("aria-hidden", "true");
+        g.appendChild(acc);
       }
       if (staff) {
         if (nt.string) {
           const y = yStaff + (nt.string - 1) * GAP;
           const label = String(nt.fret);
           const w = 7 * label.length + 4;
+          if (nt.tag === "s") {
+            const sameString = prev && prev.row === rowNo && prev.string === nt.string;
+            const up = prev ? nt.midi >= prev.midi : true;
+            const sl = el("path", { d: slidePath(sameString ? prev!.x : null, x, y, up, w / 2), class: "slide" });
+            sl.setAttribute("aria-hidden", "true");
+            g.appendChild(sl);
+          }
           g.appendChild(el("rect", { x: x - w / 2, y: y - GAP / 2, width: w, height: GAP, class: "fretbg" }));
           g.appendChild(el("text", { x, y: y + 4.5, class: "fret" }, label));
         } else {
@@ -434,19 +476,27 @@ export function renderTabSheet(sheet: Sheet, o: TabSheetOptions): SVGSVGElement[
       }
       if (timed && s.stack === 0) g.appendChild(el("line", { x1: x, x2: x, y1: yStem0, y2: yStem1, class: "stem" }));
       svg.appendChild(g);
-      const here = { row: rowNo, x, syl: nt.syllable };
+      const here = { row: rowNo, x, syl: nt.syllable, midi: nt.midi, string: nt.string };
       lastAny = here;
     });
 
-    // beams: notes sharing a beat are beamed (2 = eighths, 3 = triplet, 4+ = sixteenths)
+    // beams: notes sharing a beat are beamed (2-3 = eighths, 4-7 = sixteenths, 8+ = thirty-seconds);
+    // odd groups (3, 5, 6, 7...) get a tuplet bracket "└─ 6 ─┘" under the beams
     if (timed) {
       for (const s of row.slots) {
         if (s.kind !== "note" || s.stack !== 0 || s.k !== 0 || s.of < 2) continue;
         const x1 = xOf(s.col);
         const x2 = xOf(s.col + s.of - 1);
-        svg.appendChild(el("rect", { x: x1 - 0.7, y: yStem1 - 3, width: x2 - x1 + 1.4, height: 3, class: "beam" }));
-        if (s.of >= 4) svg.appendChild(el("rect", { x: x1 - 0.7, y: yStem1 - 9, width: x2 - x1 + 1.4, height: 3, class: "beam" }));
-        if (s.of === 3) svg.appendChild(el("text", { x: (x1 + x2) / 2, y: yStem1 + 8, class: "tuplet" }, "3"));
+        const beams = s.of >= 8 ? 3 : s.of >= 4 ? 2 : 1;
+        for (let b = 0; b < beams; b++) {
+          svg.appendChild(el("rect", { x: x1 - 0.7, y: yStem1 - 3 - b * 6, width: x2 - x1 + 1.4, height: 3, class: "beam" }));
+        }
+        const tup = tupletCount(s.of);
+        if (tup) {
+          const d = tupletBracketPath(x1, x2, yTuplet);
+          if (d) svg.appendChild(el("path", { d, class: "tuplet-bracket" }));
+          svg.appendChild(el("text", { x: (x1 + x2) / 2, y: yTuplet + 3.5, class: "tuplet" }, String(tup)));
+        }
       }
     }
     // playhead line (screen only): hidden until setScorePlayhead moves it

@@ -9,7 +9,7 @@ test.beforeEach(async ({ page }) => {
 test('home, community and sample practice work in a phone viewport', async ({ page }) => {
   await page.goto('/');
 
-  await expect(page.getByText('ถอดลายจากเสียง ฝึกช้าทีละท่อน แล้วแก้โน้ตให้ตรงกับที่เราเล่น')).toBeVisible();
+  await expect(page.getByText('เริ่มเพลงแรกของคุณ')).toBeVisible();
   await expect(page.getByRole('button', { name: 'ถอดลายใหม่' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'เขียนโน้ตเอง' })).toBeVisible();
   await expect(page.getByText('ชุมชน')).toBeVisible();

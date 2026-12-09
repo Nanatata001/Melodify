@@ -261,6 +261,24 @@ export async function initBackend(
   return { runtime, auth, health };
 }
 
+/**
+ * Without a token, ask the server again whether dev-login is enabled (local worker only) and sign in
+ * with it. Covers a page opened before the worker was started. Never overrides a real sign-in.
+ */
+export async function ensureDevLogin(): Promise<boolean> {
+  if (hasIdToken()) return true;
+  try {
+    const health = await checkHealth();
+    if (health?.dev_login === true) {
+      setIdToken("dev-login");
+      return true;
+    }
+  } catch {
+    /* server still unreachable: the normal sign-in error follows */
+  }
+  return false;
+}
+
 /** Clear the bearer token, revoke the cookie session and Google auto-select. */
 export function signOutBackend(): BackendAuthState {
   setIdToken(null);
@@ -328,6 +346,9 @@ export async function submitTranscriptionJob(opts: TranscriptionJobOptions): Pro
 
   const clip = selectedSegmentWav(opts.buffer, opts.start, opts.end, opts.filename);
   const consentAt = new Date().toISOString();
+
+  // The page may have loaded before the local worker started: retry the dev-login check now.
+  await ensureDevLogin();
 
   try {
     const response = await transcribe(

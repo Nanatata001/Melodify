@@ -63,6 +63,22 @@ export default function Projects() {
 
   const hasFilters = q.trim() !== '' || filter !== 'all';
 
+  if (all.length === 0) {
+    return (
+      <Screen hasNav widthPreset="read">
+        {/* keep the page title so the tab reads the same with or without projects */}
+        <T v="h1" accessibilityRole="header">โปรเจกต์ของฉัน</T>
+        <RestoreProjectsControl />
+        <View style={{ alignItems: 'center', gap: S.md, paddingVertical: S.xl }}>
+          <Mascot size={96} mood="happy" />
+          <T v="h2" center>ยังไม่มีโปรเจกต์</T>
+          <T v="small" muted center>เริ่มจากถอดลายเพลงแรก แล้วโปรเจกต์จะมาอยู่ที่นี่</T>
+          <Button big icon="music" label="ถอดลายใหม่" onPress={() => router.push('/new')} />
+        </View>
+      </Screen>
+    );
+  }
+
   return (
     <Screen hasNav widthPreset={cols > 1 ? 'list' : 'read'}>
       {isCompact ? (

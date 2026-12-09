@@ -4,7 +4,7 @@ import { docHeadLines, type ExportDoc } from "./export";
 import { mapSheet } from "./notemapper/mapper";
 import { noteNameToMidi } from "./notemapper/pitch";
 import { PROFILES } from "./notemapper/profile";
-import { renderTabSheet, tabRows } from "./tabsheet";
+import { renderTabSheet, slidePath, tabRows, tupletBracketPath, tupletCount } from "./tabsheet";
 
 const ev = (name: string, start: number): PitchContourEvent => ({
   start_ms: start,
@@ -357,5 +357,60 @@ describe("simultaneous notes", () => {
     const [svg] = renderTabSheet(pair, { strings: 3, staff: true }) as unknown as MockSvgNode[];
     expect(new Set(frets(svg).map((t) => t.attrs.x)).size).toBe(3);
     vi.unstubAllGlobals();
+  });
+});
+
+describe("tuplets, slide and accent", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const stub = () => vi.stubGlobal("document", { createElementNS: (_n: string, t: string) => makeMockSvgNode(t) });
+  const all = (svg: MockSvgNode) => {
+    const out: MockSvgNode[] = [];
+    const walk = (n: MockSvgNode) => n.children.forEach((c) => (out.push(c), walk(c)));
+    walk(svg);
+    return out;
+  };
+
+  it("numbers odd groups and leaves 2, 4 and 8 plain", () => {
+    expect([2, 3, 4, 5, 6, 7, 8].map(tupletCount)).toEqual([null, 3, null, 5, 6, 7, null]);
+  });
+
+  it("brackets with a gap for the number, and skips a bracket too narrow to read", () => {
+    expect(tupletBracketPath(100, 200, 50)).toBe("M100 47 L100 50 L144 50 M156 50 L200 50 L200 47");
+    expect(tupletBracketPath(100, 110, 50)).toBe("");
+  });
+
+  it("slants the slide line up for a rising slide and down for a falling one", () => {
+    expect(slidePath(100, 200, 50, true)).toBe("M107.0 53.5 L193.0 46.5");
+    expect(slidePath(100, 200, 50, false)).toBe("M107.0 46.5 L193.0 53.5");
+    // no previous note on this row/string: a short lead-in into the fret
+    expect(slidePath(null, 200, 50, true)).toBe("M181.0 53.5 L193.0 46.5");
+  });
+
+  it("draws a 6 bracket under a sextuplet beat", () => {
+    stub();
+    // 120 BPM: six notes inside the first beat (0-500 ms)
+    const six = ["A3", "C4", "D4", "E4", "G4", "A4"].map((n, i) => ev(n, i * 80));
+    const s = mapSheet(six, { profile: PROFILES.phin, lai: "yai", bpm: 120 });
+    const [svg] = renderTabSheet(s, { strings: 3, staff: true }) as unknown as MockSvgNode[];
+    const nodes = all(svg);
+    expect(nodes.filter((n) => n.attrs.class === "tuplet").map((n) => n.textContent)).toEqual(["6"]);
+    expect(nodes.filter((n) => n.attrs.class === "tuplet-bracket")).toHaveLength(1);
+    expect(nodes.filter((n) => n.attrs.class === "beam")).toHaveLength(2); // sixteenths
+  });
+
+  it("draws the slide line and S, and the accent chevron", () => {
+    stub();
+    const evs: PitchContourEvent[] = [
+      { start_ms: 0, end_ms: 200, midi_pitch: noteNameToMidi("A3"), confidence: 0.9, legato_marker: null, string_hint: 1 },
+      { start_ms: 300, end_ms: 500, midi_pitch: noteNameToMidi("C4"), confidence: 0.9, legato_marker: "s", legato_source: "user", string_hint: 1 },
+    ];
+    const s = mapSheet(evs, { profile: PROFILES.phin, lai: "yai", bpm: null });
+    s.notes[1].accent = true;
+    const [svg] = renderTabSheet(s, { strings: 3, staff: true }) as unknown as MockSvgNode[];
+    const nodes = all(svg);
+    expect(nodes.filter((n) => n.attrs.class === "slide")).toHaveLength(1);
+    expect(nodes.filter((n) => n.attrs.class === "tag tag-s").map((n) => n.textContent)).toEqual(["S"]);
+    expect(nodes.filter((n) => n.attrs.class === "accent")).toHaveLength(1);
+    expect(techniqueLabel("s", "ล", false)).toBe("สไลด์จาก ล");
   });
 });

@@ -12,6 +12,7 @@ import Svg, { Path } from 'react-native-svg';
 import { NoteEditor, type ReviewStatus } from '@/components/score/note-editor';
 import { ScoreSheet, type SheetMode } from '@/components/score/sheet';
 import { ShortcutsModal } from '@/components/score/shortcuts-modal';
+import { ThaiGrid } from '@/components/score/thai-grid';
 import { Transport, type Listen } from '@/components/score/transport';
 import { Button, IconButton } from '@/components/ui/button';
 import { showAlert } from '@/components/ui/dialog';
@@ -27,6 +28,7 @@ import { useLatencyMs } from '@/lib/latency';
 import { INSTR, fretLabel, fretOf, needsCheck, sylOf, type Note } from '@/lib/music';
 import { confirmOk, setGuitarPosition, setString, shiftBeats, shiftMs, shiftSemitones, stringCount, toggleTag, toggleTremolo } from '@/lib/note-edit';
 import { useSectionPlayer, type Loop } from '@/lib/player';
+import { PRINT_LAYOUTS, printScore, type PrintLayout } from '@/lib/print-a4';
 import { beatToMs, buildTimeMap, msPerBeat, noteStartMs } from '@/lib/time-map';
 import { samples } from '@/state/mock';
 import { getCachedCommunityProject } from '@/state/community-cache';
@@ -125,6 +127,10 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
   const [expandedSelId, setExpandedSelId] = useState<number | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [kbHeight, setKbHeight] = useState(0);
+  const [scoreView, setScoreView] = useState<'tab' | 'thai'>('tab');
+  const [printOpen, setPrintOpen] = useState(false);
+  const [printLayout, setPrintLayout] = useState<PrintLayout>('tab');
+  const [printing, setPrinting] = useState(false);
 
   const composed = !!section.composed;
   const untranscribed = section.state === 'none' && !composed;
@@ -349,6 +355,10 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
   const onBarLayout = useCallback((bar: number, y: number, h: number) => {
     geo.current.bars.set(bar, { y, h });
   }, []);
+  // TAB sheet and Thai table lay bars out differently: drop the old positions when the view changes
+  useEffect(() => {
+    geo.current.bars.clear();
+  }, [scoreView]);
   const scrollToBeat = useCallback((beat: number, force = false) => {
     const g = geo.current;
     if (!force && Date.now() < g.userPauseUntil) return;
@@ -469,7 +479,8 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
     }
     if (mode === 'edit' && !guest) {
       setSelId((cur) => (cur === n.id ? null : n.id));
-      if (!player.playing) seekMs(noteStartMs(n, bpm));
+      // tapping a note always moves the playhead there; playback keeps going if it was playing
+      seekMs(noteStartMs(n, bpm));
       return;
     }
     seekMs(noteStartMs(n, bpm));
@@ -729,6 +740,25 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
   ];
   const overline = `${project.name} · ท่อน ${idx + 1}/${project.sectionIds.length}`;
   const title = composed && !notes.length ? `${section.name} (เขียนเอง)` : section.name;
+  const doPrint = async () => {
+    setPrinting(true);
+    try {
+      await printScore({
+        title: `${project.name} · ${section.name}`,
+        bpm,
+        instrumentName: INSTR[project.instrument].name,
+        tuning: project.instrument === 'guitar' && section.capo ? `คาโป้ช่อง ${section.capo}` : undefined,
+        notes,
+        strings: INSTR[project.instrument].strings,
+        totalBeats,
+        layout: printLayout,
+      });
+    } catch {
+      showAlert({ title: 'พิมพ์ไม่สำเร็จ', message: 'เปิดหน้าพิมพ์ไม่ได้ ลองอีกครั้ง' });
+    } finally {
+      setPrinting(false);
+    }
+  };
 
   const transport = (
     <Transport
@@ -790,6 +820,7 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
                 <IconButton icon="redo" label="ทำซ้ำ" disabled={!hist.canRedo} onPress={hist.redo} />
               </>
             ) : null}
+            {notes.length ? <IconButton icon="file" label="พิมพ์ / PDF" onPress={() => setPrintOpen((v) => !v)} /> : null}
             {composed ? null : (
               <>
                 <IconButton icon="left" label="ท่อนก่อนหน้า" disabled={!prevId} onPress={() => prevId && goSection(prevId)} />
@@ -837,6 +868,18 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
               <Badge label={`♩ ${bpm}`} />
               <Badge label={`${notes.length} โน้ต`} />
             </Row>
+            <Segmented label="มุมมองโน้ต" value={scoreView} onChange={setScoreView}
+              options={[{ key: 'tab' as const, label: 'แท็บ' }, { key: 'thai' as const, label: 'ตารางโน้ตไทย' }]} />
+            {printOpen ? (
+              <Card style={styles.summary}>
+                <Stack gap={S.sm}>
+                  <Segmented label="รูปแบบการพิมพ์" value={printLayout} onChange={setPrintLayout}
+                    options={PRINT_LAYOUTS.map((l) => ({ key: l.key, label: l.label }))} />
+                  <Button label="พิมพ์ / บันทึกเป็น PDF" icon="file" busy={printing} onPress={doPrint}
+                    accessibilityLabel="พิมพ์หรือบันทึกโน้ตเป็น PDF ขนาด A4" style={{ alignSelf: 'flex-start' }} />
+                </Stack>
+              </Card>
+            ) : null}
 
             {section.state === 'exp' ? (
               <Notice tone="warn">เสียงต้นฉบับของท่อนนี้หมดอายุแล้ว ดูและแก้โน้ตได้ตามปกติ ปุ่มเล่นจะใช้เสียงจากโน้ตแทน</Notice>
@@ -877,10 +920,12 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
               <View onLayout={(e) => {
                 geo.current.sheetY = e.nativeEvent.layout.y;
               }}>
-                <ScoreSheet
+                {scoreView === 'thai' ? (
+                  <ThaiGrid notes={notes} totalBeats={totalBeats} head={head} selId={selId} onNotePress={onNotePress} onBarLayout={onBarLayout} />
+                ) : <ScoreSheet
                   notes={notes} bars={bars} strings={INSTR[project.instrument].strings} tabOnly={project.instrument === 'guitar'} head={head} mode={guest && mode === 'edit' ? 'view' : mode} selId={selId} loop={loop}
                   onNotePress={onNotePress} onAddAt={addAt} onBarLoop={barLoop} onBarLayout={onBarLayout}
-                />
+                />}
               </View>
               {composed && mode === 'edit' ? (
                 <Button kind="soft" icon="plus" label="เพิ่มห้อง" style={{ alignSelf: 'flex-start' }}

@@ -1,0 +1,68 @@
+/* Thai 8-room table tokens: plain inline text (both modes), keep .playing / .sel */
+#thaiBarsGrid .thai-std-cell .thai-sub.thai-cell,
+.score-sheet-shell.paper-mode #thaiBarsGrid .thai-std-cell .thai-sub.thai-cell {
+  display: inline-block; place-items: initial; min-height: 0; min-width: 0.65em;
+  border: 0; border-radius: 4px; background: transparent; color: inherit;
+  font-size: inherit; font-weight: inherit; padding: 0 1px;
+}
+#thaiBarsGrid .thai-std-cell .thai-sub.thai-cell[role="button"]:hover { background: rgba(212, 168, 87, 0.28); }
+#thaiBarsGrid .thai-std-cell .thai-sub.thai-cell.sel { background: rgba(212, 168, 87, 0.18); box-shadow: inset 0 -2px 0 #c89a47; }
+#thaiBarsGrid .thai-std-cell .thai-sub.thai-cell.playing { background: #d4a857; color: #161922; }
+
+/* ===== Paper mode = view-only A4 preview (body.score-paper set by score-editor.ts) ===== */
+body.score-paper .score-toolbar:not(#scoreToolbar),
+body.score-paper #scoreToolbar > :not(.mode-switch):not(#btnPlayScore):not(#btnStopScore):not(#btnPrintA4):not(.studio-bar-group):not(.stb-actions),
+body.score-paper #scoreToolbar .stb-actions > :not(#btnPlayScore):not(#btnStopScore):not(#btnPrintA4),
+body.score-paper #scoreToolbar .studio-bar-group > :not(#btnPlayScore):not(#btnStopScore):not(#btnPrintA4),
+body.score-paper .score-header-bar .btn-undo-action,
+body.score-paper .score-header-bar .btn-redo-action,
+body.score-paper .score-header-bar #btnOpenTabGuide,
+body.score-paper #btnScoreMore,
+body.score-paper #scoreMoreMenu,
+body.score-paper #scoreInputTools,
+body.score-paper .score-editors-dock,
+body.score-paper .inspector-bar,
+body.score-paper #noteInspectorLive,
+body.score-paper #dock,
+body.score-paper #reviewSummary,
+body.score-paper #scoreSectionStamps,
+body.score-paper .tab-style-switch,
+body.score-paper #scoreSheetShell .sheet-section-title,
+body.score-paper #scoreSheetShell .scroll-x-shell[hidden],
+body.score-paper #scoreSheetShell .paper-empty { display: none !important; }
+
+body.score-paper .score-sheet-shell.paper-mode {
+  width: min(210mm, 100%); max-width: 210mm; box-sizing: border-box; margin: 8px auto 28px;
+  padding: 16mm 14mm; gap: 14px; border-radius: 3px;
+}
+body.score-paper .score-sheet-shell .sheet-meta-row { display: block; text-align: center; }
+body.score-paper .score-sheet-shell .sheet-title-input,
+body.score-paper .score-sheet-shell .sheet-composer-input,
+body.score-paper .score-sheet-shell .sheet-lyrics-area {
+  border: 0 !important; background: transparent !important; box-shadow: none !important;
+  padding: 0 !important; min-height: 0; resize: none; color: #161922; pointer-events: none;
+  text-align: center; width: 100%; outline: none;
+}
+body.score-paper .score-sheet-shell .sheet-title-input { font-size: 26px; font-weight: 700; }
+body.score-paper .score-sheet-shell .sheet-composer-input { font-size: 14px; color: #5b6374; margin-top: 2px; }
+body.score-paper .score-sheet-shell .sheet-lyrics-area { text-align: left; font-size: 14px; line-height: 1.7; }
+/* wide rows scroll horizontally on small screens */
+body.score-paper #scoreSectionTab,
+body.score-paper #scoreSectionThai,
+body.score-paper #scoreSectionStaff { overflow-x: auto; max-width: 100%; }
+body.score-paper #scoreSectionThai #thaiBarsGrid { min-width: 560px; }
+body.score-paper .score-sheet-shell.paper-mode .staff-canvas-wrap { overflow-x: auto; }
+body.score-paper .score-sheet-shell.paper-mode #unifiedStaffSvg { min-width: 640px; }
+@media (max-width: 640px) {
+  body.score-paper .score-sheet-shell.paper-mode { padding: 18px 12px; }
+  body.score-paper .score-sheet-shell .sheet-title-input { font-size: 20px; }
+}
+
+/* paper = reading view: one title (the page title), no edit selection, a minimal player */
+body.score-paper #tabSheetContainer .tabhead h1 { display: none; }
+body.score-paper #tabSheetContainer .n.sel .hl { fill: transparent; stroke: none; }
+body.score-paper #thaiBarsGrid .thai-std-cell .thai-sub.thai-cell.sel { background: transparent; box-shadow: none; }
+body.score-paper #scoreAudioBar .score-ab,
+body.score-paper #scoreAudioBar .score-offset,
+body.score-paper #scoreAudioBar #scoreAudioSpeed { display: none !important; }
+body.score-paper #scoreToolbar .stb-actions { margin-left: auto; }

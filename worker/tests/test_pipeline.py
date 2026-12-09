@@ -247,6 +247,16 @@ def test_transcription_result_from_json_backward_and_new():
         PitchContourEvent(0, 100, 60, legato_source="manual")  # type: ignore[arg-type]
 
 
+def test_slide_marker_from_the_editor_is_accepted():
+    # the web editor can tag a slide ("s"); corrections sent back must not be rejected
+    from melodify.events import PitchContourEvent
+
+    ev =PitchContourEvent(0, 100, 60, legato_marker="s", legato_source="user")
+    assert ev.legato_marker == "s"
+    with pytest.raises(ValueError):
+        PitchContourEvent(0, 100, 60, legato_marker="x")  # type: ignore[arg-type]
+
+
 def test_new_noise_and_pair_flags_default_to_unchanged_output(tmp_path):
     wav, _ = clip(tmp_path, "flags", drone=[52, 64])
     base = transcribe(wav, "phin", "yai", cfg=PipelineConfig(legato_envelope=False))

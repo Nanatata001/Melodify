@@ -2,7 +2,7 @@ import { Packer } from "docx";
 import { inflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import type { PitchContourEvent } from "./events";
-import { barRows, buildDocx, docHeadLines, docLines, metaLine, renderPrint, safeFilename, toText, type ExportDoc } from "./export";
+import { barRows, buildDocx, docHeadLines, docLines, metaLine, renderPrint, safeFilename, thaiFromSheet, toText, type ExportDoc } from "./export";
 import { mapSheet } from "./notemapper/mapper";
 import { noteNameToMidi } from "./notemapper/pitch";
 import { PROFILES } from "./notemapper/profile";
@@ -135,5 +135,41 @@ describe("renderPrint", () => {
     expect(cls.has("print-dark")).toBe(true);
     expect(cls.has("no-thai")).toBe(true);
     expect(cls.has("print-light")).toBe(false);
+  });
+});
+
+describe("renderPrint layouts", () => {
+  const fakeRoot = () => {
+    const cls = new Set<string>();
+    const el = {
+      classList: { add: (...c: string[]) => c.forEach((x) => cls.add(x)), remove: (...c: string[]) => c.forEach((x) => cls.delete(x)) },
+      replaceChildren() {},
+    } as unknown as HTMLElement;
+    return { el, cls };
+  };
+  const run = (opts: Parameters<typeof renderPrint>[2]) => {
+    const { el, cls } = fakeRoot();
+    try {
+      renderPrint(el, doc("tab"), opts);
+    } catch {
+      /* no DOM here: the classes are set before rendering */
+    }
+    return cls;
+  };
+
+  it("tags the page with its layout and drops no-thai outside tab-thai", () => {
+    expect(run({ layout: "tab" }).has("layout-tab")).toBe(true);
+    expect(run({ layout: "thai-grid", thaiNotes: false }).has("no-thai")).toBe(false);
+    const both = run({ layout: "tab-thai", thaiNotes: false });
+    expect(both.has("layout-tab-thai")).toBe(true);
+    expect(both.has("no-thai")).toBe(true);
+    expect(run({}).has("layout-tab-thai")).toBe(true);
+  });
+
+  it("names a note relative to the sheet's ด with octave marks", () => {
+    const d = doc("tab");
+    expect(thaiFromSheet(d.sheet, d.sheet.doMidi)).toBe("ด");
+    expect(thaiFromSheet(d.sheet, d.sheet.doMidi + 12)).toBe("ดํ");
+    expect(thaiFromSheet(d.sheet, d.sheet.doMidi - 11)).toBe("ดฺ#");
   });
 });

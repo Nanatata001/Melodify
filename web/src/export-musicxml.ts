@@ -154,6 +154,10 @@ function notationsXml(note: MappedNote, indent: string, next?: MappedNote): stri
       `${pad}<ornaments><wavy-line type="start" number="1"/><wavy-line type="stop" number="1"/></ornaments>`,
     );
   }
+  // Slide: stop on the note that carries the tag, start on the note before it.
+  if (note.tag === "s") body.push(`${pad}<slide type="stop" number="1"/>`);
+  if (next?.tag === "s") body.push(`${pad}<slide type="start" line-type="solid" number="1"/>`);
+  if (note.accent) body.push(`${pad}<articulations><accent/></articulations>`);
   const tech: string[] = [];
   if (note.string && note.fret != null) {
     tech.push(`${pad}  <string>${note.string}</string>`);

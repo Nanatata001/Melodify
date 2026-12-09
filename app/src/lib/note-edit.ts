@@ -1,5 +1,5 @@
 /** Pure helpers that compute the next Note for the note editor panel. */
-import { INSTR, doMidi, maxFret, noteName, oct, openStrings, outOfScale, pc, validString, type Instrument, type Note, type Tag } from './music';
+import { INSTR, TAG_TH, doMidi, maxFret, noteName, oct, openStrings, outOfScale, pc, validString, type Instrument, type Note, type Tag } from './music';
 import { buildTimeMap, msPerBeat, noteEndMs, noteStartMs, quarterBeatAt } from './time-map';
 
 export type Edit = { note: Note; label: string };
@@ -68,8 +68,17 @@ export function toggleTag(n: Note, t: Exclude<Tag, null>): Edit {
   const tremoloOff = tag && n.tremolo ? TREMOLO_OFF : {};
   return {
     note: { ...n, ...tremoloOff, tag, tagUnsure: false, tagBy: 'user' },
-    label: tag ? `ใส่${t === 'h' ? 'ตีขึ้น' : 'ดึงลง'}` : 'เอาเทคนิคออก',
+    label: tag ? `ใส่${TAG_TH[t]}` : 'เอาเทคนิคออก',
   };
+}
+
+/** Accent (>) on/off. Stored as `accent: true`, absent when off so old data stays identical. */
+export function toggleAccent(n: Note): Edit {
+  if (n.accent) {
+    const { accent: _off, ...rest } = n;
+    return { note: rest, label: 'เอาเน้นออก' };
+  }
+  return { note: { ...n, accent: true }, label: 'ใส่เน้น' };
 }
 
 /** Vibrato (~) on/off. Set by the player, so it is no longer a guess. */

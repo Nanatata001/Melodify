@@ -150,6 +150,8 @@ test('legacy work is only restored after an explicit choice and preserves collid
   expect(store.recoverLegacyWorkspace()).toBe(false);
   mockVerify.mockResolvedValue({ email: 'a@example.org', session_id: 'a' });
   await store.signInWithGoogle('credential', true, new AbortController().signal);
+  const mine = { ...old, name: 'new work', id: 'p1' };
+  store.setState((s) => ({ projects: { ...s.projects, p1: mine as never } }));
   const existing = store.getState().projects.p1;
   expect(store.recoverLegacyWorkspace()).toBe(true);
   expect(store.getState().projects.p1).toEqual(existing);
@@ -220,11 +222,19 @@ test('delayed audio attachment cannot write into a different account with the sa
   await store.hydrateState();
   mockVerify.mockResolvedValueOnce({ email: 'a@example.org', session_id: 'a' });
   await store.signInWithGoogle('first', true, new AbortController().signal);
-  const id = Object.keys(store.getState().sections)[0];
+  const sample = (account: string) => ({
+    id: 'shared-id', projectId: 'pa', name: account, a: 0, b: 0, state: 'none', stored: false, bpm: 72, bars: 4,
+    notes: [], origNotes: [], practice: { speed: 1, loop: { on: false, a: 0, b: 4 } }, audioUri: null, audioStart: 0,
+  });
+  const project = { id: 'pa', name: 'p', instrument: 'phin', songLen: 0, sectionIds: ['shared-id'], updatedAt: 1,
+    share: { vis: 'private', token: null, revokedTokens: [] }, cover: ['#000', '#fff'] };
+  store.setState({ projects: { pa: project as never }, sections: { 'shared-id': sample('a') as never } });
+  const id = 'shared-id';
   const pending = store.attachAudio(id, 'blob:private', 'private.wav');
   await store.signOut();
   mockVerify.mockResolvedValueOnce({ email: 'b@example.org', session_id: 'b' });
   await store.signInWithGoogle('second', true, new AbortController().signal);
+  store.setState({ projects: { pa: project as never }, sections: { 'shared-id': sample('b') as never } });
   expect(store.getState().sections[id]).toBeDefined();
   complete({ key: 'private-key', uri: 'blob:private' });
   await pending;

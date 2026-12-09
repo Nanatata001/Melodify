@@ -109,6 +109,10 @@ function SharedSectionCard({
 export default function GuestShare() {
   const { token: rawToken } = useLocalSearchParams<{ token: string }>();
   const token = String(rawToken ?? '').trim();
+  return <GuestShareContent key={token} token={token} />;
+}
+
+function GuestShareContent({ token }: { token: string }) {
   const { C } = useTheme();
   const styles = useThemedStyles((colors) => ({
     root: { flex: 1, backgroundColor: colors.bg },
@@ -125,25 +129,16 @@ export default function GuestShare() {
   );
 
   const [remoteDoc, setRemoteDoc] = useState<SharedLinkRecord | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [errorStatus, setErrorStatus] = useState<number | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [loading, setLoading] = useState(!!token);
+  const [errorStatus, setErrorStatus] = useState<number | null>(token ? null : 404);
+  const [errorMsg, setErrorMsg] = useState<string | null>(token ? null : 'ไม่พบรหัสลิงก์แชร์');
   const [retryKey, setRetryKey] = useState(0);
   const [needLogin, setNeedLogin] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    if (!token) {
-      setRemoteDoc(null);
-      setErrorStatus(404);
-      setErrorMsg('ไม่พบรหัสลิงก์แชร์');
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setErrorStatus(null);
-    setErrorMsg(null);
+    if (!token) return;
     getSharedLink(token)
       .then((doc) => {
         if (!active) return;
@@ -239,7 +234,12 @@ export default function GuestShare() {
             <T muted center>{hint}</T>
             <Row wrap>
               {!isRevoked && !isNotFound ? (
-                <Button label="ลองใหม่" icon="music" kind="soft" onPress={() => setRetryKey((k) => k + 1)} />
+                <Button label="ลองใหม่" icon="music" kind="soft" onPress={() => {
+                  setLoading(true);
+                  setErrorStatus(null);
+                  setErrorMsg(null);
+                  setRetryKey((k) => k + 1);
+                }} />
               ) : null}
               <Button label="ไปหน้าหลัก" onPress={() => router.replace('/')} />
             </Row>

@@ -75,6 +75,54 @@ export function barsPerRow(
   return 1;
 }
 
+/** A beat split into this many notes needs a tuplet number (3, 5, 6, 7...); 2, 4 and 8 are plain. */
+export function tupletCount(of: number): number | null {
+  return Number.isFinite(of) && of >= 3 && of !== 4 && of !== 8 ? of : null;
+}
+
+/** Tuplet bracket "└─ 6 ─┘": two hooks (pointing up) and a gap for the number. Empty when too narrow. */
+export function tupletBracketPath(x1: number, x2: number, y: number, gapHalf = 6): string {
+  const mid = (x1 + x2) / 2;
+  const hook = 3;
+  if (x2 - x1 < gapHalf * 2 + 4) return '';
+  return `M${x1} ${y - hook} L${x1} ${y} L${mid - gapHalf} ${y} M${mid + gapHalf} ${y} L${x2} ${y} L${x2} ${y - hook}`;
+}
+
+/**
+ * Slide line between two fret numbers on one string: rising when the pitch goes up, falling when
+ * it goes down. With no usable previous note a short lead-in line ends at the fret.
+ */
+export function slidePath(fromX: number | null, toX: number, y: number, up: boolean, fretHalfW = 7): string {
+  const x2 = toX - fretHalfW;
+  const x1 = fromX !== null && fromX + fretHalfW < x2 - 4 ? fromX + fretHalfW : x2 - 12;
+  const dy = up ? 3.5 : -3.5;
+  return `M${x1.toFixed(1)} ${(y + dy).toFixed(1)} L${x2.toFixed(1)} ${(y - dy).toFixed(1)}`;
+}
+
+export type BeatSpan = { hold: number; weights: readonly number[]; plain: boolean };
+export type TupletSpan = { beat: number; count: number; x1: number; x2: number };
+
+/**
+ * Where each tuplet bracket sits, as fractions (0..1) of the bar's beat area. A beat holds
+ * `weights.length` note columns; `plain` is false for beats packed as a legato cluster (no bracket).
+ */
+export function tupletSpans(beats: readonly BeatSpan[]): TupletSpan[] {
+  const totals = beats.map((b) => Math.max(1, b.hold + b.weights.reduce((s, w) => s + w, 0)));
+  const all = totals.reduce((s, t) => s + t, 0) || 1;
+  const out: TupletSpan[] = [];
+  let offset = 0;
+  beats.forEach((b, beat) => {
+    const count = b.plain ? tupletCount(b.weights.length) : null;
+    if (count !== null) {
+      const inner = b.hold + b.weights.reduce((s, w) => s + w, 0);
+      const scale = inner > 0 ? totals[beat] / inner : 1;
+      out.push({ beat, count, x1: (offset + b.hold * scale) / all, x2: (offset + inner * scale) / all });
+    }
+    offset += totals[beat];
+  });
+  return out;
+}
+
 /** True when a single bar's minimum width exceeds the available width and needs horizontal scroll. */
 export function needsHScroll(sheetWidth: number, barMin: number): boolean {
   return Number.isFinite(sheetWidth) && Number.isFinite(barMin) && sheetWidth > 0 && barMin > sheetWidth;

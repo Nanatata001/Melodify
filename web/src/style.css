@@ -267,7 +267,11 @@ table.keys td:first-child { white-space: nowrap; padding-right: 12px; }
 .tabdoc .fret.nopos { fill: var(--offscale); }
 .tabdoc .stem { stroke: var(--ink); stroke-width: 1; }
 .tabdoc .beam { fill: var(--ink); }
-.tabdoc .tuplet { font-size: 10px; text-anchor: middle; fill: var(--ink); }
+.tabdoc .tuplet { font-size: 10px; font-style: italic; font-weight: 600; text-anchor: middle; fill: var(--ink); }
+.tabdoc .tuplet-bracket { fill: none; stroke: var(--ink); stroke-width: 0.9; }
+.tabdoc .slide { fill: none; stroke: var(--ink); stroke-width: 1.2; stroke-linecap: round; }
+.tabdoc .accent { fill: none; stroke: var(--ink); stroke-width: 1.3; stroke-linejoin: miter; }
+.tabdoc .tag-s { font-size: 10px; }
 .tabdoc .hl { fill: transparent; }
 .tabdoc .n { cursor: pointer; }
 .tabdoc .n:hover .hl { fill: color-mix(in srgb, var(--accent) 8%, transparent); }
