@@ -9,6 +9,7 @@ from pathlib import Path
 from .tools import find_ffmpeg
 
 SAMPLE_RATE = 22050
+FFMPEG_TIMEOUT_S = 300
 
 
 def sha256_file(path: Path) -> str:
@@ -40,6 +41,9 @@ def to_wav(src: Path, cache_dir: Path, start_s: float | None = None, end_s: floa
         cmd += ["-to", str(end_s)]
     cmd += ["-i", str(src), "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-c:a", "pcm_s16le"]
     tmp = dst.with_suffix(".tmp.wav")
-    subprocess.run([*cmd, str(tmp)], check=True, capture_output=True)
-    tmp.replace(dst)
+    try:
+        subprocess.run([*cmd, str(tmp)], check=True, capture_output=True, timeout=FFMPEG_TIMEOUT_S)
+        tmp.replace(dst)
+    finally:
+        tmp.unlink(missing_ok=True)
     return dst

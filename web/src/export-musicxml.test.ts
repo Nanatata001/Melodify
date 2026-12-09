@@ -31,6 +31,13 @@ function doc(events: PitchContourEvent[], overrides: Partial<ExportDoc> = {}): E
 }
 
 describe("toMusicXml", () => {
+  it("writes tempo changes from variable beat anchors", () => {
+    const events = [ev("A3", 0), ev("C4", 600), ev("D4", 1200), ev("E4", 1600)];
+    const sheet = mapSheet(events, { profile: PROFILES.phin, lai: "yai", bpm: 120, beatTimesMs: [0, 600, 1200, 1600, 2000] });
+    const xml = toMusicXml(doc(events, { sheet }));
+    expect(xml).toContain('<sound tempo="100"/>');
+    expect(xml).toContain('<sound tempo="150"/>');
+  });
   it("writes a MusicXML 4.0 header and escapes title characters", () => {
     const xml = toMusicXml(doc([ev("A3", 0)], { title: `A & B <C> "D" 'E'` }));
     expect(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(true);

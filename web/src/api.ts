@@ -1,5 +1,6 @@
 import type { PitchContourEvent, TranscriptionResult } from "./events";
 import type { EditOp } from "./editor";
+import { abortableDelay } from "./abortable-delay";
 
 export interface TranscribeResponse {
   job_id: number;
@@ -184,7 +185,8 @@ export async function transcribe(form: {
   consentStoreAudio: boolean;
   consentVersion: string;
   consentAt: string;
-}, onProgress: (status: QueueStatus) => void = () => {}): Promise<TranscribeResponse> {
+}, onProgress: (status: QueueStatus) => void = () => {}, signal?: AbortSignal): Promise<TranscribeResponse> {
+  signal?.throwIfAborted();
   if (!hasIdToken()) throw new Error("กรุณาเข้าสู่ระบบด้วย Google ก่อนส่งเสียง");
   if (!form.consentAudio) throw new Error("กรุณายินยอมให้ส่งเสียงไปถอดก่อน");
   const fd = new FormData();
@@ -202,7 +204,7 @@ export async function transcribe(form: {
   fd.append("lai", form.lai);
   fd.append("tuning", form.tuning);
   fd.append("separation", form.separation ?? "none");
-  const submitted = await authorizedFetch("/api/queue/jobs", { method: "POST", body: fd }).then(json<{
+  const submitted = await authorizedFetch("/api/queue/jobs", { method: "POST", body: fd, signal }).then(json<{
     queue_id: string;
     status: QueueStatus["status"];
     step: string;
@@ -212,14 +214,15 @@ export async function transcribe(form: {
   }>);
   let last: QueueStatus = submitted;
   while (true) {
+    signal?.throwIfAborted();
     onProgress(last);
     if (last.status === "done") {
       if (!last.result) throw new Error("งานเสร็จแล้วแต่ไม่มีผลถอดกลับมา");
       return last.result;
     }
     if (last.status === "error") throw new Error(last.error || "งานถอดเสียงไม่สำเร็จ");
-    await new Promise((resolve) => window.setTimeout(resolve, 1200));
-    last = await authorizedFetch(`/api/queue/jobs/${encodeURIComponent(submitted.queue_id)}`).then(json<QueueStatus>);
+    await abortableDelay(1200, signal);
+    last = await authorizedFetch(`/api/queue/jobs/${encodeURIComponent(submitted.queue_id)}`, { signal }).then(json<QueueStatus>);
   }
 }
 

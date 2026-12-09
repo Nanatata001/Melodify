@@ -40,6 +40,8 @@ export type TranscriptionResult = {
   events: PitchContourEvent[];
   instrument: string;
   estimated_bpm: number | null;
+  beat_times_ms?: number[];
+  timing_warnings?: string[];
   detected_root_midi: number | null;
   timings_ms: Record<string, number>;
 };

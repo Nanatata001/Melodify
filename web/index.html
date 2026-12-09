@@ -497,9 +497,9 @@
               </label>
               <div class="stb-field"><span>ซูม</span>
                 <div class="studio-bar-group">
-                  <button type="button" id="btnScoreZoomOut" class="btn btn-icon" aria-label="Zoom out">−</button>
+                  <button type="button" id="btnScoreZoomOut" class="btn btn-icon" data-i18n-aria="scoreZoomOut" title="Zoom out" data-i18n-title="scoreZoomOut" aria-label="Zoom out">−</button>
                   <span id="scoreZoomVal" class="mono" style="min-width:44px;text-align:center">100%</span>
-                  <button type="button" id="btnScoreZoomIn" class="btn btn-icon" aria-label="Zoom in">+</button>
+                  <button type="button" id="btnScoreZoomIn" class="btn btn-icon" data-i18n-aria="scoreZoomIn" title="Zoom in" data-i18n-title="scoreZoomIn" aria-label="Zoom in">+</button>
                 </div>
               </div>
               <div class="stb-menu-actions">
@@ -530,9 +530,9 @@
           <option value="1.25">1.25×</option>
         </select>
         <div class="score-ab" role="group" aria-label="A–B loop">
-          <button type="button" id="btnScoreLoopA" class="btn btn-sm" title="ตั้งจุดเริ่มลูป (A) ที่ตำแหน่งเล่นตอนนี้">A</button>
-          <button type="button" id="btnScoreLoopB" class="btn btn-sm" title="ตั้งจุดจบลูป (B) แล้ววนท่อนนี้">B</button>
-          <button type="button" id="btnScoreLoopClear" class="btn btn-sm" title="ล้างลูป A–B" aria-label="ล้างลูป A–B">×</button>
+          <button type="button" id="btnScoreLoopA" class="btn btn-sm" data-i18n-title="scoreLoopA" data-i18n-aria="scoreLoopA" title="ตั้งจุดเริ่มลูป (A) ที่ตำแหน่งเล่นตอนนี้" aria-label="ตั้งจุดเริ่มลูป A">A</button>
+          <button type="button" id="btnScoreLoopB" class="btn btn-sm" data-i18n-title="scoreLoopB" data-i18n-aria="scoreLoopB" title="ตั้งจุดจบลูป (B) แล้ววนท่อนนี้" aria-label="ตั้งจุดจบลูป B">B</button>
+          <button type="button" id="btnScoreLoopClear" class="btn btn-sm" data-i18n-title="scoreLoopClear" data-i18n-aria="scoreLoopClear" title="ล้างลูป A–B" aria-label="ล้างลูป A–B">×</button>
           <span id="scoreLoopBadge" class="mono score-loop-badge" aria-live="polite">ไม่วนลูป</span>
         </div>
         <label class="score-offset" title="เลื่อนเส้นตำแหน่งเล่นให้ตรงจังหวะดีด: บวก = เสียงมีช่วงนำ (intro) ก่อนโน้ตตัวแรก">
@@ -557,9 +557,9 @@
         <div id="scoreSectionTab">
           <div class="sheet-section-head">
             <h3 class="sheet-section-title" data-i18n="secTab">แท็บสากล &amp; แท็บพิณ (Standard TAB)</h3>
-            <div class="tab-style-switch" role="group" aria-label="TAB display style">
-              <button type="button" id="btnTabStyleStd" class="tab-style-btn active" aria-pressed="true">แท็บสากลล้วน (Guitar Pro)</button>
-              <button type="button" id="btnTabStyleFull" class="tab-style-btn" aria-pressed="false">แท็บ + โน้ตไทย</button>
+            <div class="tab-style-switch" role="group" data-i18n-aria="tabStyleLabel" aria-label="TAB display style">
+              <button type="button" id="btnTabStyleStd" class="tab-style-btn active" aria-pressed="true" data-i18n="tabStyleStd">แท็บสากลล้วน (Guitar Pro)</button>
+              <button type="button" id="btnTabStyleFull" class="tab-style-btn" aria-pressed="false" data-i18n="tabStyleFull">แท็บ + โน้ตไทย</button>
             </div>
           </div>
           <div id="reviewSummary" class="review"></div>
@@ -595,11 +595,11 @@
 
       <div id="scoreInputTools" class="score-editors-dock sit" data-collapsed="false">
         <div class="sit-head">
-          <strong class="sit-title">เครื่องมือป้อนโน้ต</strong>
-          <div class="sit-tabs" role="tablist" aria-label="เครื่องมือป้อนโน้ต">
-            <button type="button" class="sit-tab active" role="tab" data-sit-tab="fret" aria-selected="true">คอพิณ</button>
-            <button type="button" class="sit-tab" role="tab" data-sit-tab="piano" aria-selected="false">เปียโน</button>
-            <button type="button" class="sit-tab" role="tab" data-sit-tab="pads" aria-selected="false">แป้นโน้ตไทย &amp; คอร์ด</button>
+          <strong class="sit-title" data-i18n="noteTools">เครื่องมือป้อนโน้ต</strong>
+          <div class="sit-tabs" role="tablist" data-i18n-aria="noteTools" aria-label="เครื่องมือป้อนโน้ต">
+            <button type="button" class="sit-tab active" role="tab" data-sit-tab="fret" aria-selected="true" data-i18n="noteToolFret">คอพิณ</button>
+            <button type="button" class="sit-tab" role="tab" data-sit-tab="piano" aria-selected="false" data-i18n="noteToolPiano">เปียโน</button>
+            <button type="button" class="sit-tab" role="tab" data-sit-tab="pads" aria-selected="false" data-i18n="noteToolPads">แป้นโน้ตไทย &amp; คอร์ด</button>
           </div>
           <button type="button" id="btnInputToolsToggle" class="btn btn-sm sit-toggle" aria-expanded="true" aria-controls="scoreInputToolsBody">
             <svg class="ico ico-sm sit-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
@@ -798,7 +798,7 @@
     <div class="modal-card">
       <div class="modal-head">
         <div><h2 id="authModalTitle" data-i18n="authTitle">เข้าสู่ระบบ / บัญชีผู้ใช้</h2><p data-i18n="authSub">เชื่อมต่อผ่าน Gmail หรือบัญชีอื่นได้ทันที</p></div>
-        <button type="button" class="icon-btn" data-close-modal="authModal" aria-label="Close account modal">✕</button>
+        <button type="button" class="icon-btn" data-close-modal="authModal" data-i18n-aria="btnClose" aria-label="ปิด">✕</button>
       </div>
       <div id="authSignedView" class="hidden" style="display:flex;flex-direction:column;gap:12px">
         <div class="card" style="background:rgba(10,12,18,0.55)">
@@ -827,7 +827,7 @@
     <div class="modal-card modal-lg">
       <div class="modal-head">
         <div><h2 id="uploadModalTitle" data-i18n="uploadTitle">อัปโหลดสื่อ &amp; วางลิงก์ภายนอก</h2><p data-i18n="uploadSub">นำเข้าไฟล์เสียง วิดีโอ หรือลิงก์ YouTube / TikTok / SoundCloud</p></div>
-        <button type="button" class="icon-btn" data-close-modal="uploadModal" aria-label="Close upload modal">✕</button>
+        <button type="button" class="icon-btn" data-close-modal="uploadModal" data-i18n-aria="btnClose" aria-label="ปิด">✕</button>
       </div>
       <!-- One place for every source: a file (audio or video, detected automatically) or a link. -->
       <div id="uploadPane-audio">
@@ -891,10 +891,11 @@
         <div style="font-size:11.5px;color:var(--text-3);margin-left:26px" data-i18n="consentStoreHint">หากต้องการโหลดเสียงที่แยกแล้ว (Demucs stems) เข้า Studio จำเป็นต้องเลือกเก็บไฟล์เสียงไว้</div>
         <label style="display:inline-flex;align-items:flex-start;gap:8px;font-size:13px"><input id="upTranscribeLocalChk" type="checkbox" style="accent-color:var(--accent);margin-top:3px" /><span data-i18n="upTranscribeLocalLbl">ถอดโน้ตบนเครื่อง (ไม่ส่งเสียงออก)</span></label>
       </div>
-      <div style="display:flex;flex-wrap:wrap;gap:14px;padding:8px 10px;border-radius:10px;background:rgba(10,12,18,0.52);border:1px solid var(--border)">
+      <fieldset style="display:flex;flex-wrap:wrap;gap:14px;padding:8px 10px;border-radius:10px;background:rgba(10,12,18,0.52);border:1px solid var(--border)">
+        <legend data-i18n="uploadDestination">ปลายทางการนำเข้า</legend>
         <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:13px"><input type="radio" name="uploadDest" value="studio" checked style="accent-color:var(--accent)" /><span data-i18n="upDestStudio">เพิ่มเป็น Layer ใน Studio</span></label>
         <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:13px"><input type="radio" name="uploadDest" value="score" style="accent-color:var(--accent)" /><span data-i18n="upDestScore">AI ถอดโน้ต 5 เส้น + แท็บพิณ</span></label>
-      </div>
+      </fieldset>
       <div class="modal-foot">
         <button type="button" class="btn" data-close-modal="uploadModal" data-i18n="btnCancel">ยกเลิก</button>
         <button type="button" id="btnConfirmUpload" class="btn btn-primary" data-i18n="upConfirmBtn">ยืนยันนำเข้าสื่อ</button>
@@ -907,7 +908,7 @@
     <div class="modal-card">
       <div class="modal-head">
         <div><h2 id="settingsModalTitle" data-i18n="settingsTitle">ตั้งค่าระบบ (Settings)</h2><p data-i18n="settingsSub">ปรับแต่งโหมดมือใหม่ พิกัดเมาส์ เสียง และการสำรองข้อมูล</p></div>
-        <button type="button" class="icon-btn" data-close-modal="settingsModal" aria-label="Close settings modal">✕</button>
+        <button type="button" class="icon-btn" data-close-modal="settingsModal" data-i18n-aria="btnClose" aria-label="ปิด">✕</button>
       </div>
       <div>
         <div class="pref-row"><div class="pref-copy"><h4 data-i18n="prefBeginnerTitle">โหมดมือใหม่</h4><p data-i18n="prefBeginnerDesc">แสดงเฉพาะเครื่องมือหลักที่จำเป็น</p></div><label class="switch"><input id="prefBeginnerChk" type="checkbox" /><span class="switch-track"></span></label></div>
@@ -995,7 +996,7 @@
           <h2 id="trackSetTitle" data-i18n="trackSetTitle">ตั้งค่าแทร็ก &amp; ย้ายข้ามเลเยอร์</h2>
           <p data-i18n="trackSetSub">ปรับชื่อ ป้ายแท็ก เวลา ความดัง และย้ายแทร็กนี้ไปยังเลเยอร์อื่นได้ทันที (ย้อนกลับได้)</p>
         </div>
-        <button type="button" class="icon-btn" data-close-modal="trackSettingsModal" aria-label="Close track settings modal">✕</button>
+        <button type="button" class="icon-btn" data-close-modal="trackSettingsModal" data-i18n-aria="btnClose" aria-label="ปิด">✕</button>
       </div>
 
       <div style="display:grid;grid-template-columns:1.3fr 1fr;gap:10px">
@@ -1104,7 +1105,7 @@
     <div class="modal-card modal-lg">
       <div class="modal-head">
         <div><h2 id="tabGuideTitle" data-i18n="tabGuideTitle">วิธีอ่านแท็บ &amp; สัญลักษณ์</h2><p data-i18n="tabGuideSub">ทำความเข้าใจแท็บพิณ 3 สาย โน้ตไทย และสัญลักษณ์เทคนิคการดีด</p></div>
-        <button type="button" class="icon-btn" data-close-modal="tabGuideModal" aria-label="ปิด">✕</button>
+        <button type="button" class="icon-btn" data-close-modal="tabGuideModal" data-i18n-aria="btnClose" aria-label="ปิด">✕</button>
       </div>
       <div id="tabGuideBody"></div>
     </div>

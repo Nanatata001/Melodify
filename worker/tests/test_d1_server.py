@@ -1,7 +1,6 @@
 import asyncio
 import sqlite3
 import threading
-import time
 from pathlib import Path
 
 import httpx
@@ -92,19 +91,23 @@ def test_slow_registry_lookup_does_not_block_health_request(tmp_path, monkeypatc
     assert login.status_code == 200
     original = db.batch
     started = threading.Event()
+    release = threading.Event()
     def slow(statements):
         started.set()
-        time.sleep(.35)
+        if not release.wait(10):
+            raise TimeoutError('test did not release D1 batch')
         return original(statements)
     db.batch = slow
 
     async def run():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='https://api.example.test') as browser:
             pending = asyncio.create_task(browser.get('/api/auth/me', headers={'Cookie': f'melodify_session={cookie}'}))
-            await asyncio.to_thread(started.wait, 1)
-            before = time.monotonic()
-            response = await browser.get('/api/health')
-            elapsed = time.monotonic() - before
-            assert response.status_code == 200 and elapsed < .25
+            try:
+                assert await asyncio.to_thread(started.wait, 5)
+                response = await asyncio.wait_for(browser.get('/api/health'), timeout=5)
+                assert response.status_code == 200
+                assert not pending.done()
+            finally:
+                release.set()
             assert (await pending).status_code == 200
     asyncio.run(run())

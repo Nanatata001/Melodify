@@ -236,13 +236,18 @@ function measureXml(
   doc: ExportDoc,
   beatMs: number,
   nextOf: Map<MappedNote, MappedNote>,
+  beatDurations: Map<Cell, number> | null,
 ): string[] {
   const lines = [`    <measure number="${measure.number}"${measure.implicit ? ' implicit="yes"' : ""}>`];
   if (first) {
     lines.push(attributesXml(doc, "      "));
-    if ((doc.sheet.bpm ?? 0) > 0) lines.push(directionXml(doc.sheet.bpm as number, "      "));
+    if (!beatDurations && (doc.sheet.bpm ?? 0) > 0) lines.push(directionXml(doc.sheet.bpm as number, "      "));
   }
-  for (const cell of measure.cells) lines.push(...cellXml(cell, beatMs, "      ", nextOf));
+  for (const cell of measure.cells) {
+    const duration = beatDurations?.get(cell) ?? beatMs;
+    if (beatDurations) lines.push(directionXml(Math.round(600000 / duration) / 10, "      "));
+    lines.push(...cellXml(cell, duration, "      ", nextOf));
+  }
   lines.push("    </measure>");
   return lines;
 }
@@ -253,6 +258,13 @@ export function toMusicXml(doc: ExportDoc): string {
   const beatMs = bpm > 0 ? 60000 / bpm : 500;
   const partName = doc.lai ? `${doc.instrument} · ${doc.lai}` : doc.instrument;
   const measures = measuresOf(doc.sheet);
+  const allCells = measures.flatMap((measure) => measure.cells);
+  const beatDurations = doc.sheet.beatTimesMs?.length && doc.sheet.bars
+    ? new Map(allCells.map((cell, i) => {
+      const next = allCells[i + 1], prev = allCells[i - 1];
+      const step = next ? next.startMs - cell.startMs : prev ? cell.startMs - prev.startMs : beatMs;
+      return [cell, Number.isFinite(step) && step > 0 ? step : beatMs] as const;
+    })) : null;
   // Pair every spanner with the note that follows it in performance order.
   const ordered: MappedNote[] = [];
   for (const measure of measures) for (const cell of measure.cells) ordered.push(...cell.notes);
@@ -278,7 +290,7 @@ export function toMusicXml(doc: ExportDoc): string {
     "    </score-part>",
     "  </part-list>",
     '  <part id="P1">',
-    ...measures.flatMap((m, i) => measureXml(m, i === 0, doc, beatMs, nextOf)),
+    ...measures.flatMap((m, i) => measureXml(m, i === 0, doc, beatMs, nextOf, beatDurations)),
     "  </part>",
     "</score-partwise>",
   ];

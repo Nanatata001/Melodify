@@ -139,6 +139,7 @@ export async function saveMediaBlob(id: string, blob: Blob, meta?: MediaMeta): P
       tx.objectStore(MEDIA_STORE).put(record);
       tx.oncomplete = () => resolve({ ok: true, id });
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error("Media storage transaction aborted"));
     });
   } catch (err) {
     return { ok: false, quotaExceeded: isQuotaError(err), error: err };

@@ -49,6 +49,19 @@ test("requires audio consent before queuing server transcription", async ({ page
   expect(queueJobHits.length).toBe(0);
 });
 
+test("external audio pause updates score playback controls", async ({ page }) => {
+  await page.locator("#btnUploadTop").click();
+  await page.locator("#uploadAudioInput").setInputFiles({ name: "fixture.wav", mimeType: "audio/wav", buffer: wav() });
+  await page.locator("#btnConfirmUpload").click();
+  await expect(page.locator("#uploadModal")).toBeHidden();
+  await page.locator('.nav-tab[data-tab="score"]').click();
+  await page.locator("#btnScoreAudioToggle").click();
+  const audio = page.locator("#scoreRealAudioEl");
+  await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.paused)).toBe(false);
+  await audio.evaluate((el: HTMLAudioElement) => el.pause());
+  await expect(page.locator("#btnScoreAudioToggle")).not.toContainText("หยุดชั่วคราว");
+});
+
 test("composes via fretboard, syncs to SVG Tab Book, opens inspector, and persists across reload", async ({ page }) => {
   await page.locator('.nav-tab[data-tab="score"]').click();
   await expect(page.locator("#phinFretboardGrid")).toBeVisible();

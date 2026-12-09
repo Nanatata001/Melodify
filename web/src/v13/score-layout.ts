@@ -1,4 +1,5 @@
 /** Score view layout behaviour: More popover, single transport, tabbed collapsible input tools. */
+import { t } from "./i18n";
 
 const LS_COLLAPSED = "melodify.scoreInputTools.collapsed";
 const LS_SEEN = "melodify.scoreInputTools.seen";
@@ -56,7 +57,7 @@ function initInputTools(): void {
   const setCollapsed = (collapsed: boolean, persist: boolean) => {
     root.dataset.collapsed = String(collapsed);
     toggle.setAttribute("aria-expanded", String(!collapsed));
-    if (label) label.textContent = collapsed ? "แสดง" : "ซ่อน";
+    if (label) label.textContent = collapsed ? t("noteToolsShow", "แสดง") : t("noteToolsHide", "ซ่อน");
     if (persist) {
       try { localStorage.setItem(LS_COLLAPSED, collapsed ? "1" : "0"); } catch { /* ignore */ }
     }
@@ -80,6 +81,7 @@ function initInputTools(): void {
   try { stored = localStorage.getItem(LS_COLLAPSED); storedTab = localStorage.getItem(LS_TAB); } catch { /* ignore */ }
 
   toggle.addEventListener("click", () => setCollapsed(root.dataset.collapsed !== "true", true));
+  window.addEventListener("melody:langchange", () => setCollapsed(root.dataset.collapsed === "true", false));
   root.querySelectorAll<HTMLElement>(".sit-tab").forEach((tab) =>
     tab.addEventListener("click", () => {
       setTab(tab.dataset.sitTab ?? "fret", true);

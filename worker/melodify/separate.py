@@ -38,8 +38,11 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import os
 import subprocess
+import sys
+import tempfile
 import threading
 from functools import lru_cache
 from pathlib import Path
@@ -84,7 +87,7 @@ def _decode_stereo(src: Path, start_s: float | None, end_s: float | None) -> np.
     if end_s is not None:
         cmd += ["-to", str(end_s)]
     cmd += ["-i", str(src), "-vn", "-ac", "2", "-ar", str(DEMUCS_SR), "-f", "f32le", "-"]
-    raw = subprocess.run(cmd, check=True, capture_output=True).stdout
+    raw = subprocess.run(cmd, check=True, capture_output=True, timeout=300).stdout
     return np.frombuffer(raw, dtype=np.float32).reshape(-1, 2).T.copy()
 
 
@@ -323,3 +326,33 @@ def isolate(src: Path, cache_dir: Path, method: str = "none", start_s: float | N
     sf.write(tmp, (out / max(peak, 1.0)).astype(np.float32), SAMPLE_RATE, subtype="PCM_16")
     tmp.replace(dst)
     return dst
+
+
+def isolate_with_timeout(src: Path, cache_dir: Path, method: str, start_s: float | None,
+                         end_s: float | None, device: str, timeout_s: float) -> tuple[Path, dict | None]:
+    """Run inference in a killable child, publishing cache files only after success."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    seg = f"_{start_s or 0:.2f}_{end_s:.2f}" if end_s is not None else ""
+    tag = hashlib.sha1(method.encode()).hexdigest()[:8]
+    cached = cache_dir / f"{sha256_file(src)}{seg}_sep{tag}.wav"
+    if cached.is_file():
+        return cached, None
+    with tempfile.TemporaryDirectory(prefix="separation-", dir=cache_dir) as directory:
+        work = Path(directory)
+        result_file = work / "result.json"
+        args = [sys.executable, "-m", "melodify.separate_worker", str(src.resolve()), str(work.resolve()),
+                method, str(start_s) if start_s is not None else "", str(end_s) if end_s is not None else "",
+                device, str(result_file.resolve())]
+        try:
+            subprocess.run(args, check=True, capture_output=True, timeout=timeout_s if timeout_s > 0 else 1800)
+        except subprocess.TimeoutExpired as exc:
+            raise TimeoutError("การแยกเสียงใช้เวลานานเกินกำหนด") from exc
+        except subprocess.CalledProcessError as exc:
+            raise RuntimeError("การแยกเสียงไม่สำเร็จ") from exc
+        data = json.loads(result_file.read_text(encoding="utf-8"))
+        result = work / Path(data["output"]).name
+        if not result.is_file() or result.name != cached.name:
+            raise RuntimeError("การแยกเสียงไม่ส่งไฟล์ผลลัพธ์")
+        # Move the completed WAV only; intermediate files stay private to this invocation.
+        result.replace(cached)
+        return cached, data.get("info")

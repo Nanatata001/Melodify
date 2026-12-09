@@ -7,7 +7,7 @@
  * `sheetToCompositionItems` turns an edited sheet back into composition items.
  * `syncProjectSheet` is the cheap "is the cached sheet still valid?" entry point.
  */
-import { SOLFEGE, assignStrings, type MappedNote, type Sheet, type SheetBar } from "../notemapper/mapper";
+import { SOLFEGE, assignStrings, layoutBars, type MappedNote, type Sheet, type SheetBar } from "../notemapper/mapper";
 import { PROFILES, type InstrumentProfile } from "../notemapper/profile";
 import { mod12 } from "../notemapper/pitch";
 import type { CompositionItem, StudioProject } from "./types";
@@ -28,6 +28,7 @@ export interface CompositionItemsToSheetOptions {
   strings?: number;
   /** Studio key (`C_major`, `D_minor`, …) so Thai solfège follows the key. */
   musicalKey?: string;
+  beatTimesMs?: number[];
 }
 
 /** Semitone offset of ด relative to C4 (MIDI 60) for each studio key. */
@@ -254,15 +255,29 @@ export function compositionItemsToSheet(items: CompositionItem[], opts: Composit
     };
   }
 
+  const beatGrid = opts.beatTimesMs;
+  const bars = beatGrid?.length ? layoutBars(notes, bpm, { profile, lai: profile.default_lai, bpm, beatTimesMs: beatGrid }) : buildBars(notes, bpm, maxEndMs / beatMs);
+  if (beatGrid && beatGrid.length >= 2) {
+    const step = beatGrid[beatGrid.length - 1] - beatGrid[beatGrid.length - 2];
+    if (Number.isFinite(step) && step > 0) {
+      let last = bars[bars.length - 1].cells.at(-1)!.startMs;
+      while (last + step < maxEndMs && bars.length < 10000) {
+        const cells = Array.from({ length: 4 }, (_, i) => ({ notes: [] as number[], startMs: last + step * (i + 1) }));
+        bars.push({ startMs: cells[0].startMs, cells });
+        last = cells[3].startMs;
+      }
+    }
+  }
   return {
     doPc,
     doMidi,
     tuning: tuningId,
     scale,
     notes,
-    bars: buildBars(notes, bpm, maxEndMs / beatMs),
+    bars,
     lines: null,
     bpm,
+    ...(beatGrid?.length ? { beatTimesMs: beatGrid } : {}),
   };
 }
 
@@ -354,6 +369,8 @@ export function syncProjectSheet(project: StudioProject): Sheet {
     instrument: project.instrument,
     tuning: project.tuning ?? project.lai,
     strings: project.strings,
+    // A user changing the global BPM deliberately replaces the inferred tempo map.
+    beatTimesMs: cached?.bpm === project.bpm ? cached.beatTimesMs : undefined,
   });
 }
 

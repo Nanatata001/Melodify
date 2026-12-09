@@ -1963,7 +1963,10 @@ body.beginner-mode .adv-only { display: none !important; }
   /* Mobile Timeline: Compact 148px Track Sidebar leaving >215px visible clip lane (Fixes Flaw #13) */
   .timeline-ruler-row, .track-row { grid-template-columns: 148px 1fr; }
   .timeline-grid { min-width: 720px; }
-  .track-header { padding: 6px 7px; }
+  /* Keep track controls visible while the longer timeline is scrolled horizontally. */
+  .timeline-corner, .track-header { position: sticky; left: 0; z-index: 15; }
+  .timeline-corner { background: var(--glass-modal); }
+  .track-header { padding: 6px 7px; background: var(--glass-modal); }
   .track-meta-tag { display: none; }
   .studio-dropzone { white-space: normal; text-align: left; line-height: 1.35; } /* Fixes Flaw #14 */
 

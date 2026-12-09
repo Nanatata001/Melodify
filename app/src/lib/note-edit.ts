@@ -1,6 +1,6 @@
 /** Pure helpers that compute the next Note for the note editor panel. */
 import { INSTR, TAG_TH, doMidi, maxFret, noteName, oct, openStrings, outOfScale, pc, validString, type Instrument, type Note, type Tag } from './music';
-import { buildTimeMap, msPerBeat, noteEndMs, noteStartMs, quarterBeatAt } from './time-map';
+import { beatToMs, buildTimeMap, msPerBeat, noteEndMs, noteStartMs, quarterBeatAt } from './time-map';
 
 export type Edit = { note: Note; label: string };
 export type EditResult = Edit;
@@ -139,9 +139,11 @@ export function setDuration(n: Note, dur: number, bpm: number): Edit {
  * Move a note by `beats` on the sheet (SYNC-HP-PLAN: ½-beat buttons). Its real times move by the
  * same amount of time, beats × 60000 / bpm.
  */
-export function shiftBeats(n: Note, beats: number, bpm: number, totalBeats: number): Note {
+export function shiftBeats(n: Note, beats: number, bpm: number, totalBeats: number, beatTimesMs?: readonly number[]): Note {
   const beat = Math.max(0, Math.min(totalBeats - n.dur, n.beat + beats));
-  const d = (beat - n.beat) * msPerBeat(bpm);
+  // with a detected beat grid (tempo drifts) a beat is not a fixed number of ms: measure on the grid
+  const grid = beatTimesMs ? buildTimeMap([], bpm, totalBeats, beatTimesMs) : null;
+  const d = grid?.usesBeatGrid ? beatToMs(grid, beat) - beatToMs(grid, n.beat) : (beat - n.beat) * msPerBeat(bpm);
   const s0 = noteStartMs(n, bpm);
   const e0 = noteEndMs(n, bpm);
   return { ...n, beat, startMs: Math.max(0, s0 + d), endMs: Math.max(1, e0 + d) };
@@ -151,12 +153,12 @@ export function shiftBeats(n: Note, beats: number, bpm: number, totalBeats: numb
  * Fine nudge by `ms` (±20 ms buttons): only startMs/endMs move; `beat` is recomputed from the new
  * time through the other notes' time map, rounded to a quarter beat.
  */
-export function shiftMs(n: Note, ms: number, all: Note[], bpm: number, totalBeats: number): Note {
+export function shiftMs(n: Note, ms: number, all: Note[], bpm: number, totalBeats: number, beatTimesMs?: readonly number[]): Note {
   const s0 = noteStartMs(n, bpm);
   const d = Math.max(-s0, ms);
   const startMs = s0 + d;
   const endMs = noteEndMs(n, bpm) + d;
-  const map = buildTimeMap(all.filter((x) => x.id !== n.id), bpm, totalBeats);
+  const map = buildTimeMap(all.filter((x) => x.id !== n.id), bpm, totalBeats, beatTimesMs);
   const beat = Math.min(totalBeats - Math.min(n.dur, totalBeats), quarterBeatAt(map, startMs));
   return { ...n, startMs, endMs, beat };
 }

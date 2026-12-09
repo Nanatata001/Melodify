@@ -35,6 +35,8 @@ export type Section = {
   /** original audio is still stored (owner consented and it has not expired) */
   stored: boolean;
   bpm: number;
+  /** Inferred beat anchor times relative to this section; meter and downbeat are not inferred. */
+  beatTimesMs?: number[];
   bars: number;
   notes: Note[];
   /** the transcription as it came back, before edits (the "recording" stays as heard) */

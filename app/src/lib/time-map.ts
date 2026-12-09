@@ -36,15 +36,28 @@ export type TimeMap = {
   ms: number[];
   /** notes sorted by startMs */
   spans: Span[];
+  usesBeatGrid?: boolean;
 };
 
-export function buildTimeMap(notes: Note[], bpm: number, totalBeats: number): TimeMap {
-  const durationMs = sectionDurationMs(notes, bpm, totalBeats);
+/** Validate and extend a detected grid to include the beginning of the recording. */
+export function normalizeBeatTimes(beats?: readonly number[]): number[] | undefined {
+  if (!beats || beats.length < 2 || beats.length > 10000 || beats.some((t, i) => !Number.isFinite(t) || (i > 0 && t <= beats[i - 1]))) return undefined;
+  if (beats[0] <= 0) return [...beats];
+  const step = beats[1] - beats[0], count = Math.ceil(beats[0] / step);
+  if (count > 512) return undefined;
+  return [...Array.from({ length: count }, (_, i) => beats[0] - (count - i) * step), ...beats];
+}
+
+export function buildTimeMap(notes: Note[], bpm: number, totalBeats: number, beatTimesMs?: readonly number[]): TimeMap {
+  const grid = normalizeBeatTimes(beatTimesMs);
+  const durationMs = grid
+    ? Math.max(0, ...notes.map(n => noteEndMs(n, bpm)), grid[Math.min(totalBeats, grid.length - 1)] + Math.max(0, totalBeats - grid.length + 1) * (grid[grid.length - 1] - grid[grid.length - 2]))
+    : sectionDurationMs(notes, bpm, totalBeats);
   const spans: Span[] = notes
     .map((n) => ({ id: n.id, beat: n.beat, startMs: noteStartMs(n, bpm), endMs: noteEndMs(n, bpm) }))
     .sort((a, b) => a.startMs - b.startMs || a.beat - b.beat);
-  const beats = [0];
-  const ms = [0];
+  const beats = grid ? grid.map((_, i) => i) : [0];
+  const ms = grid ? [...grid] : [0];
   const byBeat = [...spans].sort((a, b) => a.beat - b.beat || a.startMs - b.startMs);
   const push = (b: number, m: number) => {
     // strictly forward in both axes; points that go back are skipped
@@ -55,10 +68,12 @@ export function buildTimeMap(notes: Note[], bpm: number, totalBeats: number): Ti
   };
   // A note on beat 0 that sounds a little after 0 ms anchors beat 0 at its real time, so the sheet
   // line meets it exactly; time before it maps to beat 0.
-  if (byBeat.length && byBeat[0].beat <= 1e-9 && byBeat[0].startMs > 0) ms[0] = byBeat[0].startMs;
-  for (const s of byBeat) push(s.beat, s.startMs);
-  push(totalBeats, durationMs);
-  return { bpm, totalBeats, durationMs, beats, ms, spans };
+  if (!grid) {
+    if (byBeat.length && byBeat[0].beat <= 1e-9 && byBeat[0].startMs > 0) ms[0] = byBeat[0].startMs;
+    for (const s of byBeat) push(s.beat, s.startMs);
+    push(totalBeats, durationMs);
+  }
+  return { bpm, totalBeats, durationMs, beats, ms, spans, usesBeatGrid: !!grid };
 }
 
 /** Linear interpolation over monotonic xs → ys; outside the range, extend with `slope` (y per x). */
@@ -77,8 +92,8 @@ function interp(xs: number[], ys: number[], x: number, slope: number): number {
   return ys[lo] + f * (ys[hi] - ys[lo]);
 }
 
-export const beatToMs = (m: TimeMap, beat: number) => interp(m.beats, m.ms, beat, msPerBeat(m.bpm));
-export const msToBeat = (m: TimeMap, ms: number) => Math.max(0, interp(m.ms, m.beats, ms, 1 / msPerBeat(m.bpm)));
+export const beatToMs = (m: TimeMap, beat: number) => interp(m.beats, m.ms, beat, m.usesBeatGrid && m.beats.length > 1 ? (m.ms[m.ms.length - 1] - m.ms[m.ms.length - 2]) / (m.beats[m.beats.length - 1] - m.beats[m.beats.length - 2]) : msPerBeat(m.bpm));
+export const msToBeat = (m: TimeMap, ms: number) => Math.max(0, interp(m.ms, m.beats, ms, m.usesBeatGrid && m.beats.length > 1 ? (m.beats[m.beats.length - 1] - m.beats[m.beats.length - 2]) / (m.ms[m.ms.length - 1] - m.ms[m.ms.length - 2]) : 1 / msPerBeat(m.bpm)));
 
 /** index of the last span with startMs <= t, -1 if none */
 function lastStarted(m: TimeMap, t: number): number {

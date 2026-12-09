@@ -32,6 +32,17 @@ const projectWith = (compositionItems: CompositionItem[], bpm = 120): StudioProj
   }) as StudioProject;
 
 describe("compositionItemsToSheet", () => {
+  it("keeps a variable beat grid after editing and rebuilding a project sheet", () => {
+    const grid = [0, 600, 1200, 1600, 2000];
+    const items = grid.map((t, i) => note(String(i), 60 + i, { startMs: t, endMs: t + 200 }));
+    const cached = compositionItemsToSheet(items, { bpm: 120, beatTimesMs: grid });
+    const project = projectWith(items);
+    project.sheet = cached;
+    project.compositionItems = [...items, note("new", 65, { startMs: 2400, endMs: 2600 })];
+    const rebuilt = syncProjectSheet(project);
+    expect(rebuilt.beatTimesMs).toEqual(grid);
+    expect(rebuilt.bars?.flatMap(b => b.cells).slice(0, 6).map(c => c.notes)).toEqual([[0], [1], [2], [3], [4], [5]]);
+  });
   it("builds a renderable timed sheet with 1-based strings, frets, Thai syllables and bars", () => {
     const items: CompositionItem[] = [
       note("a", 60, { stringIdx: 0, fret: 0, tag: null }),

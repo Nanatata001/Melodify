@@ -131,6 +131,12 @@ def _run_job(tmp_path, monkeypatch, separation, verdict, config_cls):
     monkeypatch.setattr(separate, "available", lambda: True)
     monkeypatch.setattr(separate, "isolate", lambda src, cache, method, **kw: _write_deterministic_wav(cache / "x.wav")
                         if (cache.mkdir(parents=True, exist_ok=True) or True) else None)
+    def fake_isolate_with_timeout(src, cache, method, start, end, device, timeout):
+        out = cache / "separated.wav"
+        _write_deterministic_wav(out)
+        return out, {"device": device}
+
+    monkeypatch.setattr(separate, "isolate_with_timeout", fake_isolate_with_timeout)
     import melodify.mixcheck as mixcheck
     monkeypatch.setattr(mixcheck, "check_mix", lambda *a, **k: SimpleNamespace(
         verdict=verdict, confidence=0.9, reasons=[], ms=1.0))

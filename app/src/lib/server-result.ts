@@ -5,6 +5,7 @@
 import type { PitchContourEvent, TranscriptionResult } from './api';
 import { nextNoteId, setScoreContext, type Instrument, type Note } from './music';
 import { assignStrings } from './strings';
+import { normalizeBeatTimes } from './time-map';
 
 /** web/src/sheetview.ts thresholds */
 const UNSURE = 0.35;
@@ -81,7 +82,30 @@ export type Converted = {
   doMidi: number;
   tuningKey: string;
   scale: number[];
+  beatTimesMs?: number[];
 };
+
+/** Map real time onto a beat grid, interpolating across tempo changes. */
+function mappedBeat(ms: number, beats: readonly number[] | undefined, fallbackBeatMs: number): number {
+  if (!beats || beats.length < 2) return ms / fallbackBeatMs;
+  const source = beats;
+  if (source.some((t, i) => !Number.isFinite(t) || (i > 0 && t <= source[i - 1]))) return ms / fallbackBeatMs;
+  // Extend the first interval backwards so notes before the first detected anchor do not collapse together.
+  if (beats[0] > 0) {
+    const step = beats[1] - beats[0];
+    const count = Math.ceil(beats[0] / step);
+    if (count > 512) return ms / fallbackBeatMs;
+    beats = [...Array.from({ length: count }, (_, i) => beats![0] - (count - i) * step), ...beats];
+  }
+  let lo = 0, hi = beats.length - 1;
+  while (lo + 1 < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (beats[mid] <= ms) lo = mid; else hi = mid;
+  }
+  if (ms < beats[0]) lo = 0;
+  else if (ms >= beats[beats.length - 1]) lo = beats.length - 2;
+  return Math.max(0, lo + (ms - beats[lo]) / (beats[lo + 1] - beats[lo]));
+}
 
 export function convertResult(res: TranscriptionResult, instrument: Instrument, lai: string, tuning?: string, capo = 0): Converted {
   const events = [...res.events].sort((a, b) => a.start_ms - b.start_ms || a.midi_pitch - b.midi_pitch);
@@ -97,7 +121,7 @@ export function convertResult(res: TranscriptionResult, instrument: Instrument, 
   const beatMs = 60000 / bpm;
   // Beats only place notes on the sheet (quarter beats, at least a quarter long). Playback and the
   // highlight use the real start_ms/end_ms kept on each note (SYNC-HP-PLAN Q1).
-  const q = (ms: number) => Math.round((ms / beatMs) * 4) / 4;
+  const q = (ms: number) => Math.round(mappedBeat(ms, res.beat_times_ms, beatMs) * 4) / 4;
   const notes: Note[] = events.map((e) => {
     const beat = q(e.start_ms);
     const dur = Math.max(0.25, q(e.end_ms) - beat);
@@ -190,5 +214,5 @@ export function convertResult(res: TranscriptionResult, instrument: Instrument, 
     n.s = strings[i];
   });
   const lastBeat = notes.reduce((m, n) => Math.max(m, n.beat + n.dur), 0);
-  return { notes, bpm, bars: Math.max(1, Math.ceil(lastBeat / 4)), doMidi, tuningKey, scale };
+  return { notes, bpm, bars: Math.max(1, Math.ceil(lastBeat / 4)), doMidi, tuningKey, scale, beatTimesMs: normalizeBeatTimes(res.beat_times_ms) };
 }

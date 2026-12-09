@@ -38,8 +38,8 @@ function SharedSectionCard({
   const latencyMs = useLatencyMs();
   const totalBeats = Math.max(1, section.bars) * 4;
   const timeMap = useMemo(
-    () => buildTimeMap(section.notes, section.bpm, totalBeats),
-    [section.notes, section.bpm, totalBeats],
+    () => buildTimeMap(section.notes, section.bpm, totalBeats, section.beatTimesMs),
+    [section.notes, section.bpm, totalBeats, section.beatTimesMs],
   );
   const resolveSource = useCallback(
     () => notesRender(section.id, section.notes, section.bpm, totalBeats),

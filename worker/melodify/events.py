@@ -108,10 +108,16 @@ class TranscriptionResult:
     capo: int = 0
     detected_phin_lai: PhinLai | None = None
     alternate_phin_result: TranscriptionResult | None = None
+    timing_warnings: list[str] = field(default_factory=list)
+    beat_times_ms: list[int] = field(default_factory=list)
 
     def to_json(self) -> dict:
         result = asdict(self)
         result["events"] = [e.to_json() for e in self.events]
+        if not self.timing_warnings:
+            result.pop("timing_warnings")
+        if not self.beat_times_ms:
+            result.pop("beat_times_ms")
         if not self.capo:
             result.pop("capo")
         if self.alternate_phin_result is None:

@@ -371,7 +371,7 @@ def test_corrections_hmac_anonymization_and_deletion(tmp_path, monkeypatch):
     assert [row["job_id"] for row in final_rows] == [bob_job]
 
 
-def test_dev_login_only_from_private_network(tmp_path, monkeypatch):
+def test_dev_login_only_from_loopback_without_proxy(tmp_path, monkeypatch):
     monkeypatch.delenv("MELODIFY_GOOGLE_CLIENT_ID", raising=False)
     monkeypatch.setenv("MELODIFY_DEV_LOGIN_EMAIL", "Kan@msu.ac.th")
     client = TestClient(create_app(data_dir=tmp_path / "data", web_dist=tmp_path / "nodist"))
@@ -382,6 +382,8 @@ def test_dev_login_only_from_private_network(tmp_path, monkeypatch):
     assert client.get("/api/jobs", headers=dev).status_code == 403
     monkeypatch.setattr(server, "_is_private_client", lambda _host: True)
     assert client.get("/api/jobs", headers=dev).status_code == 200
+    for header in ("forwarded", "x-forwarded-for", "x-real-ip", "cf-connecting-ip"):
+        assert client.get("/api/jobs", headers={**dev, header: "203.0.113.1"}).status_code == 403
     # Any other token still needs Google, which is not configured here.
     assert client.get("/api/jobs", headers={"Authorization": "Bearer other"}).status_code == 503
 
@@ -397,7 +399,7 @@ def test_dev_login_off_by_default(tmp_path, monkeypatch):
 
 def test_private_client_check():
     assert server._is_private_client("127.0.0.1")
-    assert server._is_private_client("192.168.1.20")
+    assert not server._is_private_client("192.168.1.20")
     assert server._is_private_client("::1")
     assert not server._is_private_client("8.8.8.8")
     assert not server._is_private_client("testclient")

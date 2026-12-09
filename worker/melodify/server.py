@@ -76,14 +76,14 @@ def result_for_lai(result: dict, lai: str | None) -> dict:
 
 
 def _is_private_client(host: str) -> bool:
-    """Loopback or private-network address (home Wi-Fi). Anything else, or unparsable, is refused."""
+    """Only the local machine may use the development credential."""
     import ipaddress
 
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
         return False
-    return ip.is_loopback or ip.is_private
+    return ip.is_loopback
 _ID = re.compile(r"^[0-9a-f]{64}$")
 _GOOGLE_TOKEN_CACHE: OrderedDict[str, tuple[float, dict]] = OrderedDict()
 _GOOGLE_TOKEN_LOCK = threading.Lock()
@@ -445,6 +445,37 @@ def _ext(filename: str) -> str:
     return ext if re.fullmatch(r"\.[a-z0-9]{1,5}", ext) else ".bin"
 
 
+_UPLOAD_EXTENSIONS = {".wav", ".wave", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus",
+                      ".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".aif", ".aiff"}
+
+
+def _check_upload_type(path: Path, ext: str) -> None:
+    """Reject unsupported extensions and obvious content mismatches before invoking FFmpeg.
+
+    Container signatures are a preliminary filter, not proof that a file is valid or safe.
+    FFmpeg still validates and decodes the file, under its execution timeout.
+    """
+    if ext not in _UPLOAD_EXTENSIONS:
+        raise HTTPException(415, "ชนิดไฟล์ไม่รองรับ กรุณาเลือกไฟล์เสียงหรือวิดีโอที่รองรับ")
+    with path.open("rb") as f:
+        h = f.read(16)
+    riff = len(h) >= 12 and h[:4] in (b"RIFF", b"RF64")
+    iso = len(h) >= 12 and h[4:8] == b"ftyp"
+    mp3 = h.startswith(b"ID3") or (len(h) >= 2 and h[0] == 0xff and h[1] & 0xe0 == 0xe0)
+    signatures = {
+        ".wav": riff and h[8:12] == b"WAVE", ".wave": riff and h[8:12] == b"WAVE",
+        ".avi": riff and h[8:12] == b"AVI ",
+        ".mp3": mp3, ".aac": len(h) >= 2 and h[0] == 0xff and h[1] & 0xf6 == 0xf0,
+        ".flac": h.startswith(b"fLaC"), ".ogg": h.startswith(b"OggS"), ".opus": h.startswith(b"OggS"),
+        ".m4a": iso, ".mp4": iso, ".m4v": iso, ".mov": iso or (len(h) >= 8 and h[4:8] in (b"moov", b"mdat", b"wide", b"free")),
+        ".webm": h.startswith(b"\x1a\x45\xdf\xa3"), ".mkv": h.startswith(b"\x1a\x45\xdf\xa3"),
+        ".aif": h.startswith(b"FORM") and h[8:12] in (b"AIFF", b"AIFC"),
+        ".aiff": h.startswith(b"FORM") and h[8:12] in (b"AIFF", b"AIFC"),
+    }
+    if not signatures[ext]:
+        raise HTTPException(415, "เนื้อหาไฟล์ไม่ตรงกับชนิดไฟล์หรือไฟล์ไม่รองรับ")
+
+
 def _email_from_google_claims(claims: dict, allowed_domain: str) -> str:
     email = str(claims.get("email", "")).strip().lower()
     hosted_domain = str(claims.get("hd", "")).strip().lower()
@@ -622,7 +653,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         return owner, email, profile
 
     if cfg.dev_login_email and not durable_sessions:
-        log.warning("MELODIFY_DEV_LOGIN_EMAIL is set: 'Bearer dev-login' signs in as %s from private-network "
+        log.warning("MELODIFY_DEV_LOGIN_EMAIL is set: 'Bearer dev-login' signs in as %s from loopback "
                     "clients. Development only; unset it before exposing this server.", cfg.dev_login_email)
 
     @app.middleware("http")
@@ -642,8 +673,9 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             scheme, _, token = authorization.partition(" ")
             if not durable_sessions and cfg.dev_login_email and scheme.lower() == "bearer" and token.strip() == DEV_LOGIN_TOKEN:
                 client = request.client.host if request.client else ""
-                if not _is_private_client(client):
-                    return auth_error(request, "dev-login ใช้ได้เฉพาะเครือข่ายในบ้านหรือเครื่องนี้", 403)
+                forwarded = any(h in request.headers for h in ("forwarded", "x-forwarded-for", "x-real-ip", "cf-connecting-ip"))
+                if not _is_private_client(client) or forwarded:
+                    return auth_error(request, "dev-login ใช้ได้เฉพาะเครื่องนี้โดยไม่ผ่าน proxy", 403)
                 request.state.user_email = cfg.dev_login_email
                 return await call_next(request)
             if not cfg.google_client_id or not cfg.allowed_domain:
@@ -841,10 +873,14 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                 raise RuntimeError("ยังไม่ได้ลง demucs (pip install -e \".[sep]\")")
             set_step("separate" if method != "none" else "transcribe")
             t0 = time.perf_counter()
-            wav = separate.isolate(src, store.data / "wav", method, start_s=p["start"] or None,
-                                   end_s=p["end"], device=resolve_device(cfg.device) if method != "none" else "cpu")
+            if method == "none":
+                wav = separate.isolate(src, store.data / "wav", method, start_s=p["start"] or None,
+                                       end_s=p["end"], device="cpu")
+                info = None
+            else:
+                wav, info = separate.isolate_with_timeout(src, store.data / "wav", method, p["start"] or None,
+                                                          p["end"], resolve_device(cfg.device), app.state.queue._job_timeout(job))
             if method != "none":
-                info = separate.last_run_info()
                 job.timings["separation_device"] = info["device"] if info else "cached"
             job.timings["separation_ms"] = round((time.perf_counter() - t0) * 1000, 1)
             set_step("transcribe")
@@ -929,6 +965,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         if file is not None:
             name = file.filename or filename
             ext = _ext(name)
+            if ext not in _UPLOAD_EXTENSIONS:
+                raise HTTPException(415, "ชนิดไฟล์ไม่รองรับ กรุณาเลือกไฟล์เสียงหรือวิดีโอที่รองรับ")
             tmp = store.data / "uploads" / f"incoming-{uuid.uuid4().hex}{ext}"
             size = 0
             h = hashlib.sha256()
@@ -940,6 +978,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                             raise HTTPException(413, f"ไฟล์ใหญ่เกิน {cfg.max_upload_mb} MB")
                         h.update(chunk)
                         f.write(chunk)
+                _check_upload_type(tmp, ext)
                 sha = h.hexdigest()
                 dst = store.upload_path(sha, ext)
                 if dst.exists():
@@ -970,7 +1009,12 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             else:
                 def work() -> dict:
                     t0 = time.perf_counter()
-                    wav = separate.isolate(dst, store.data / "wav", separation, start_s=start or None, end_s=end)
+                    if separation == "none":
+                        wav = separate.isolate(dst, store.data / "wav", separation, start_s=start or None, end_s=end)
+                    else:
+                        budget = cfg.job_timeout_s * max(1.0, ((end - start) / 30.0) if end is not None else 1.0)
+                        wav, _ = separate.isolate_with_timeout(dst, store.data / "wav", separation, start or None,
+                                                               end, resolve_device(cfg.device), budget)
                     sep_ms = round((time.perf_counter() - t0) * 1000, 1)
                     r = transcribe(wav, instrument, lai, tuning, PipelineConfig())
                     out = r.to_json()
@@ -1023,6 +1067,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             upload_name = file.filename or filename
             name = display_filename or filename or upload_name
             ext = _ext(upload_name)
+            if ext not in _UPLOAD_EXTENSIONS:
+                raise HTTPException(415, "ชนิดไฟล์ไม่รองรับ กรุณาเลือกไฟล์เสียงหรือวิดีโอที่รองรับ")
             tmp = store.data / "uploads" / f"incoming-{uuid.uuid4().hex}{ext}"
             size, h = 0, hashlib.sha256()
             try:
@@ -1033,6 +1079,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                             raise HTTPException(413, f"ไฟล์ใหญ่เกิน {cfg.max_upload_mb} MB")
                         h.update(chunk)
                         out.write(chunk)
+                _check_upload_type(tmp, ext)
                 sha = h.hexdigest()
                 dst = store.upload_path(sha, ext)
                 if dst.exists():
@@ -1289,7 +1336,12 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             cmd += ["-ss", str(j["start_s"])]
         if j["end_s"] is not None:
             cmd += ["-to", str(j["end_s"])]
-        subprocess.run([*cmd, "-i", str(src), "-vn", "-ac", "1", "-ar", "22050", str(dst)], check=True, capture_output=True)
+        tmp_clip = clips / f".{clip_id}.{uuid.uuid4().hex}.tmp.wav"
+        try:
+            subprocess.run([*cmd, "-i", str(src), "-vn", "-ac", "1", "-ar", "22050", str(tmp_clip)], check=True, capture_output=True, timeout=300)
+            tmp_clip.replace(dst)
+        finally:
+            tmp_clip.unlink(missing_ok=True)
         # Events are relative to the segment start already.
         tonic = body.tonic_midi
         data = {

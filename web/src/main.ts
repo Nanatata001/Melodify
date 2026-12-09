@@ -97,6 +97,22 @@ if (isShareMode && shareToken) {
 
 const MAX_HISTORY = 35;
 const undoStack: string[] = [];
+// Keep URLs alive while a project or an undo/redo snapshot still references them.
+const videoObjectUrls = new Set<string>();
+function createVideoObjectUrl(blob: Blob): string {
+  const url = URL.createObjectURL(blob);
+  videoObjectUrls.add(url);
+  return url;
+}
+function collectVideoObjectUrls(): void {
+  const live = JSON.stringify(state.projects) + undoStack.join('') + redoStack.join('');
+  for (const url of videoObjectUrls) {
+    if (!live.includes(url)) {
+      URL.revokeObjectURL(url);
+      videoObjectUrls.delete(url);
+    }
+  }
+}
 const redoStack: string[] = [];
 
 /** A blank phin project: one empty lead layer, no notes. */
@@ -241,6 +257,7 @@ function pushUndoSnapshot(raw?: unknown): void {
   undoStack.push(snap);
   if (undoStack.length > MAX_HISTORY) undoStack.shift();
   redoStack.length = 0;
+  collectVideoObjectUrls();
   updateUndoButtons();
 }
 
@@ -282,6 +299,7 @@ function updateUndoButtons(): void {
 }
 
 function persistState(force = false): void {
+  collectVideoObjectUrls();
   const pill = $("saveStatusPill");
   if (!state.prefs.autoSave && !force) {
     if (pill) pill.textContent = t("footerUnsaved", "ยังไม่บันทึก");
@@ -333,19 +351,32 @@ function showToast(
   window.setTimeout(() => el.remove(), 3400);
 }
 
+const modalFocusStack: { id: string; trigger: HTMLElement | null }[] = [];
+const MODAL_FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function modalFocusable(el: HTMLElement): HTMLElement[] {
+  return [...el.querySelectorAll<HTMLElement>(MODAL_FOCUSABLE)].filter((node) => node.getClientRects().length > 0 && !node.closest('[inert], [aria-hidden="true"]'));
+}
+
 function openModal(id: string): void {
   const el = $(id);
   if (!el) return;
-  ui.lastFocusedElement = document.activeElement as HTMLElement | null;
+  if (!modalFocusStack.some((entry) => entry.id === id)) {
+    modalFocusStack.push({ id, trigger: document.activeElement instanceof HTMLElement ? document.activeElement : null });
+  }
   el.classList.remove("hidden");
-  el.querySelector<HTMLElement>("button, input, select, textarea")?.focus();
+  el.tabIndex = -1;
+  (modalFocusable(el)[0] ?? el).focus();
 }
 
 function closeModal(id: string): void {
   const el = $(id);
   if (!el) return;
   el.classList.add("hidden");
-  ui.lastFocusedElement?.focus();
+  if (id === "uploadModal") { cancelUploadPolling(); clearUploadPreview(); }
+  const index = modalFocusStack.findIndex((entry) => entry.id === id);
+  const entry = index >= 0 ? modalFocusStack.splice(index, 1)[0] : null;
+  if (entry?.trigger?.isConnected) entry.trigger.focus();
 }
 
 function closePopovers(): void {
@@ -358,8 +389,13 @@ function closePopovers(): void {
 }
 
 function closeAllModals(): void {
+  const trigger = modalFocusStack[0]?.trigger;
+  modalFocusStack.length = 0;
   document.querySelectorAll<HTMLElement>(".modal-backdrop").forEach((m) => m.classList.add("hidden"));
+  cancelUploadPolling();
+  clearUploadPreview();
   closePopovers();
+  if (trigger?.isConnected) trigger.focus();
 }
 
 function openConfirmModal(title: string, body: string, onConfirm: () => void): void {
@@ -476,9 +512,13 @@ async function rehydrateIndexedDbMedia(): Promise<void> {
       }
       // Restore a local reference video's object URL after a reload.
       const rv = proj.refVideo;
-      if (rv?.type === "local" && rv.mediaId && !rv.objectUrl && ids.has(rv.mediaId)) {
-        const record = await storage.getMediaBlob(rv.mediaId);
-        if (record?.blob) rv.objectUrl = URL.createObjectURL(record.blob);
+      if (rv?.type === "local") {
+        // Blob URLs saved by a previous page session are no longer valid after reload.
+        delete rv.objectUrl;
+        if (rv.mediaId && ids.has(rv.mediaId)) {
+          const record = await storage.getMediaBlob(rv.mediaId);
+          if (record?.blob) rv.objectUrl = createVideoObjectUrl(record.blob);
+        }
       }
     }
   } catch {
@@ -1498,7 +1538,8 @@ async function addAudioLayerToProject(
   opts: { instrument?: StudioInstrument; color?: string } = {},
 ): Promise<void> {
   const mediaId = defaultMakeId("med");
-  await storage.saveMediaBlob(mediaId, blob, { name, mimeType: blob.type || "audio/wav", kind: "audio" });
+  const saved = await storage.saveMediaBlob(mediaId, blob, { name, mimeType: blob.type || "audio/wav", kind: "audio" });
+  if (!saved.ok) throw new Error(saved.quotaExceeded ? "พื้นที่เก็บไฟล์เต็ม กรุณาเพิ่มพื้นที่แล้วลองใหม่" : "บันทึกไฟล์เสียงไม่สำเร็จ กรุณาลองใหม่");
   const decoded = await audioEngine.registerDecodedAudioBlob(mediaId, blob);
   const duration = decoded ? Math.max(1.5, Math.min(60, decoded.duration)) : 8;
   const peaks = decoded ? decoded.peaks : makeWavePeaks(name.length * 17, 48);
@@ -1546,11 +1587,15 @@ function applyTranscriptionToProject(
 ): void {
   const profileId = instrument === "guitar" ? "guitar" : "phin";
   const profile = PROFILES[profileId] ?? PROFILES.phin;
+  const detectedBpm = res.result.estimated_bpm;
+  const validBpm = typeof detectedBpm === "number" && Number.isFinite(detectedBpm) && detectedBpm >= 30 && detectedBpm <= 300;
+  const currentBpm = Number.isFinite(project.bpm) && project.bpm >= 30 && project.bpm <= 300 ? project.bpm : 108;
   const sheet = mapSheet(res.result.events, {
     profile,
     lai: lai || profile.default_lai,
     tuning: tuning || undefined,
-    bpm: res.result.estimated_bpm || project.bpm || 108,
+    bpm: validBpm ? detectedBpm : currentBpm,
+    beatTimesMs: res.result.beat_times_ms,
   });
   const cleanedTitle = (sourceName || "").replace(/\.[a-z0-9]{2,5}$/i, "").trim();
   if (cleanedTitle) {
@@ -1560,7 +1605,7 @@ function applyTranscriptionToProject(
   project.lai = lai || profile.default_lai;
   project.tuning = tuning || profile.lai[project.lai]?.tuning;
   project.strings = openStrings(profile, project.tuning || "yai").length;
-  if (res.result.estimated_bpm) project.bpm = Math.round(res.result.estimated_bpm);
+  project.bpm = Math.round(validBpm ? detectedBpm : currentBpm);
   project.sheet = sheet;
   project.compositionItems = sheetToCompositionItems(sheet);
   if (res.jobId) project.lastJobId = res.jobId;
@@ -1570,7 +1615,45 @@ function applyTranscriptionToProject(
   selectedTabNoteIdx = null;
 }
 
+function transcriptionNotice(res: backend.TranscriptionJobResult | backend.YoutubeImportResult, project: StudioProject): string {
+  if ("offline" in res && res.offline) return "ออฟไลน์: บันทึกลงคิวรอส่งแล้ว";
+  const bpm = res.result.estimated_bpm;
+  if (typeof bpm !== "number" || !Number.isFinite(bpm) || bpm < 30 || bpm > 300) {
+    return `ถอดโน้ตแล้ว แต่ตรวจ BPM ไม่ได้ จึงใช้ ${project.bpm} BPM ปัจจุบัน โปรดตรวจจังหวะ; ห้องโน้ตสมมติ 4/4`;
+  }
+  return "ถอดโน้ตเรียบร้อย ห้องโน้ตสมมติ 4/4 โปรดตรวจจังหวะ";
+}
+
+let uploadConfirmRunning = false;
+let uploadPollController: AbortController | null = null;
+let uploadWatchingServer = false;
+/** Stop watching the queued job when its dialog closes; the server job is not cancelled. */
+function cancelUploadPolling(): void {
+  if (uploadPollController && !uploadPollController.signal.aborted) {
+    uploadPollController.abort();
+    if (uploadWatchingServer) showToast("หยุดรอผลแล้ว งานที่ส่งไปอาจยังทำงานบนเซิร์ฟเวอร์ ตรวจได้จากประวัติงาน", { variant: "warn" });
+  }
+}
 async function runUploadConfirm(): Promise<void> {
+  if (uploadConfirmRunning) return;
+  uploadConfirmRunning = true;
+  const controller = new AbortController();
+  uploadPollController = controller;
+  const button = $<HTMLButtonElement>("btnConfirmUpload");
+  if (button) button.disabled = true;
+  try {
+    await runUploadConfirmOnce(controller.signal);
+  } catch (error) {
+    if (!controller.signal.aborted) showToast(error instanceof Error ? error.message : "นำเข้าไฟล์ไม่สำเร็จ กรุณาลองใหม่", { variant: "danger" });
+  } finally {
+    uploadWatchingServer = false;
+    if (uploadPollController === controller) uploadPollController = null;
+    uploadConfirmRunning = false;
+    if (button) button.disabled = false;
+  }
+}
+
+async function runUploadConfirmOnce(signal: AbortSignal): Promise<void> {
   const pending = ui.pendingUpload;
   if (!pending) {
     showToast(t("upNoFileSelected", "กรุณาเลือกไฟล์หรือตรวจสอบลิงก์ก่อน"), { variant: "warn" });
@@ -1598,6 +1681,8 @@ async function runUploadConfirm(): Promise<void> {
     const start = Math.max(0, Number($<HTMLInputElement>("upRangeStart")?.value) || 0);
     const end = Math.max(start + 2, Number($<HTMLInputElement>("upRangeEnd")?.value) || 30);
     const yt = parseYouTubeLink(pending.url);
+    const previousVideo = project.refVideo;
+    const previousVideoHidden = project.videoHidden;
     project.refVideo = {
       type: "link",
       platform: pending.platform || "YouTube",
@@ -1612,7 +1697,9 @@ async function runUploadConfirm(): Promise<void> {
     if (dest === "score") {
       try {
         showToast("กำลังนำเข้าและถอดโน้ตจาก YouTube...");
+        uploadWatchingServer = true;
         const res = await backend.submitYoutubeImport(pending.url, {
+          signal,
           start,
           end,
           instrument,
@@ -1626,20 +1713,23 @@ async function runUploadConfirm(): Promise<void> {
             if ($("footerStatusText")) $("footerStatusText")!.textContent = st.step_th || st.status;
           },
         });
-        applyTranscriptionToProject(project, res, instrument, lai, tuning, pending.name);
-        scoreAudioSourceChoice = null;
+        uploadWatchingServer = false;
         if (res.separatedAudio) {
           await addAudioLayerToProject(project, "แยกเสียงพิณ (Demucs)", res.separatedAudio, {
             instrument,
             color: "#6bc28c",
           });
         }
+        applyTranscriptionToProject(project, res, instrument, lai, tuning, pending.name);
+        scoreAudioSourceChoice = null;
         closeModal("uploadModal");
         persistState();
         switchTab("score");
-        showToast(t("scoreAiComplete", "ถอดโน้ตเรียบร้อย"), { undoable: true });
+        showToast(transcriptionNotice(res, project), { undoable: true });
       } catch (err) {
-        showToast((err as Error).message, { variant: "danger" });
+        project.refVideo = previousVideo;
+        project.videoHidden = previousVideoHidden;
+        if (!signal.aborted) showToast((err as Error).message, { variant: "danger" });
       }
       return;
     }
@@ -1684,14 +1774,25 @@ async function runUploadConfirm(): Promise<void> {
   if (pending.blob) {
     if (pending.blob instanceof File) lastUploadedFile = pending.blob;
     const mediaId = defaultMakeId("med");
-    await storage.saveMediaBlob(mediaId, pending.blob, {
+    const saved = await storage.saveMediaBlob(mediaId, pending.blob, {
       name: pending.name,
       mimeType: pending.mimeType,
       kind: pending.kind === "video" ? "video" : "audio",
     });
+    if (!saved.ok) throw new Error(saved.quotaExceeded ? "พื้นที่เก็บไฟล์เต็ม กรุณาเพิ่มพื้นที่แล้วลองใหม่" : "บันทึกไฟล์ไม่สำเร็จ กรุณาลองใหม่");
     const decoded = await audioEngine.decodeMediaBlob(mediaId, pending.blob);
+    if (signal.aborted) {
+      await storage.deleteMediaBlob(mediaId);
+      signal.throwIfAborted();
+    }
+    if (!decoded?.buffer && (dest === "score" || pending.kind === "audio")) {
+      await storage.deleteMediaBlob(mediaId);
+      throw new Error("อ่านไฟล์เสียงนี้ไม่ได้ กรุณาลองไฟล์ .WAV หรือ .MP3");
+    }
+    const previousVideo = project.refVideo;
+    const previousVideoHidden = project.videoHidden;
     if (pending.kind === "video") {
-      project.refVideo = { type: "local", mediaId, title: pending.name, objectUrl: pending.objectUrl };
+      project.refVideo = { type: "local", mediaId, title: pending.name, objectUrl: createVideoObjectUrl(pending.blob) };
       project.videoHidden = false;
     }
 
@@ -1730,13 +1831,12 @@ async function runUploadConfirm(): Promise<void> {
     ui.selectedClipId = addedLayer.clips[0].id;
 
     if (dest === "score") {
-      if (!decoded?.buffer) {
-        showToast("อ่านไฟล์เสียงนี้ไม่ได้ กรุณาลองไฟล์ .WAV หรือ .MP3", { variant: "danger" });
-        return;
-      }
+      if (!decoded?.buffer) return; // checked before mutating the project
       try {
         showToast(useLocalOnnx ? "กำลังถอดโน้ตบนเครื่อง (ONNX)..." : "กำลังส่งคิวถอดโน้ต...");
+        uploadWatchingServer = !useLocalOnnx;
         const res = await backend.submitTranscriptionJob({
+          signal,
           buffer: decoded.buffer,
           filename: pending.name,
           start: 0,
@@ -1755,28 +1855,36 @@ async function runUploadConfirm(): Promise<void> {
             if ($("footerStatusText")) $("footerStatusText")!.textContent = lbl;
           },
         });
-        applyTranscriptionToProject(project, res, instrument, lai, tuning, pending.name);
-        scoreAudioPreferredMediaId = mediaId;
-        scoreAudioSourceChoice = mediaId;
+        uploadWatchingServer = false;
         if (res.separatedAudio) {
           await addAudioLayerToProject(project, "แยกเสียงพิณ (Demucs)", res.separatedAudio, {
             instrument,
             color: "#6bc28c",
           });
         }
+        applyTranscriptionToProject(project, res, instrument, lai, tuning, pending.name);
+        scoreAudioPreferredMediaId = mediaId;
+        scoreAudioSourceChoice = mediaId;
         closeModal("uploadModal");
         persistState();
         switchTab("score");
-        showToast(res.offline ? "ออฟไลน์: บันทึกลงคิวรอส่งแล้ว" : t("scoreAiComplete", "ถอดโน้ตเรียบร้อย"), {
+        showToast(transcriptionNotice(res, project), {
           undoable: true,
         });
         return;
       } catch (err) {
         // Roll back the newly added Studio layer on failed transcription so no orphan layer is left behind.
         project.layers = project.layers.filter((l) => l.id !== addedLayer.id);
+        if (pending.kind === "video") {
+          project.refVideo = previousVideo;
+          project.videoHidden = previousVideoHidden;
+        }
+        await storage.deleteMediaBlob(mediaId);
+        collectVideoObjectUrls();
         ui.selectedLayerId = project.layers[0]?.id ?? null;
         ui.selectedClipId = project.layers[0]?.clips[0]?.id ?? null;
         const msg = (err as Error).message || "ถอดโน้ตไม่สำเร็จ";
+        if (signal.aborted) return;
         if (useLocalOnnx && /onnx|model|fetch|404|proto/i.test(msg)) {
           showToast("ไม่พบโมเดล ONNX บนเครื่องใน build นี้ — กรุณาปิดโหมดออฟไลน์และเข้าสู่ระบบเพื่อถอดผ่านเซิร์ฟเวอร์", {
             variant: "danger",
@@ -1874,7 +1982,7 @@ async function transcribeSelectedClipFromStudio(consentConfirmed?: boolean): Pro
     }
     persistState();
     switchTab("score");
-    showToast(res.offline ? "ออฟไลน์: บันทึกลงคิวรอส่งแล้ว" : t("scoreAiComplete", "ถอดโน้ตจากคลิปเรียบร้อย"), {
+    showToast(transcriptionNotice(res, project), {
       undoable: true,
     });
   } catch (err) {
@@ -1902,7 +2010,7 @@ async function executeExport(): Promise<void> {
   if (fmt === "wav") {
     await audioEngine.exportRealWav(project.layers, project.compositionItems, project.bpm, safeName, loud);
   } else if (fmt === "mid") {
-    audioEngine.exportRealMidi(project.compositionItems, project.bpm, safeName);
+    audioEngine.exportRealMidi(project.compositionItems, project.bpm, safeName, project.sheet?.beatTimesMs);
   } else if (fmt === "musicxml") {
     const xml = toMusicXml(doc);
     download(new Blob([xml], { type: "application/vnd.recordare.musicxml+xml;charset=utf-8" }), `${safeName}.musicxml`);
@@ -2042,14 +2150,21 @@ async function detectMediaKind(file: File): Promise<"audio" | "video"> {
       const v = document.createElement("video");
       v.preload = "metadata";
       v.muted = true;
+      let settled = false;
+      let timer = 0;
       const done = (k: "audio" | "video") => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        v.onloadedmetadata = null;
+        v.onerror = null;
         v.removeAttribute("src");
         v.load();
         resolve(k);
       };
       v.onloadedmetadata = () => done(v.videoWidth > 0 ? "video" : "audio");
       v.onerror = () => done("video"); // can't decode the picture here: trust the file type
-      window.setTimeout(() => done("video"), 4000);
+      timer = window.setTimeout(() => done("video"), 4000);
       v.src = url;
     });
   } finally {
@@ -2058,9 +2173,20 @@ async function detectMediaKind(file: File): Promise<"audio" | "video"> {
 }
 
 let uploadPreviewUrl: string | null = null;
+let uploadPreviewGeneration = 0;
+function clearUploadPreview(): void {
+  uploadPreviewGeneration++;
+  if (uploadPreviewUrl) URL.revokeObjectURL(uploadPreviewUrl);
+  uploadPreviewUrl = null;
+  ui.pendingUpload = null;
+  const box = $("uploadPreviewBox");
+  if (box) { box.classList.add("hidden"); box.replaceChildren(); }
+}
 
 async function syncUploadFilePreview(file: File, hint?: "audio" | "video"): Promise<void> {
+  const generation = ++uploadPreviewGeneration;
   const kind = hint === "video" ? "video" : await detectMediaKind(file);
+  if (generation !== uploadPreviewGeneration) return;
   if (uploadPreviewUrl) URL.revokeObjectURL(uploadPreviewUrl);
   uploadPreviewUrl = URL.createObjectURL(file);
   ui.pendingUpload = {
@@ -2068,7 +2194,6 @@ async function syncUploadFilePreview(file: File, hint?: "audio" | "video"): Prom
     name: file.name,
     mimeType: file.type,
     blob: file,
-    objectUrl: kind === "video" ? URL.createObjectURL(file) : undefined,
   };
   const box = $("uploadPreviewBox");
   if (box) {
@@ -2084,6 +2209,12 @@ async function syncUploadFilePreview(file: File, hint?: "audio" | "video"): Prom
 }
 
 function bindEvents(): void {
+  document.addEventListener("focusin", (event) => {
+    const active = modalFocusStack.length ? $(modalFocusStack[modalFocusStack.length - 1].id) : null;
+    if (active && event.target instanceof Node && !active.contains(event.target)) {
+      (modalFocusable(active)[0] ?? active).focus();
+    }
+  });
   // Navigation tabs
   document.querySelectorAll<HTMLButtonElement>(".nav-tab, [data-jump-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -2106,7 +2237,7 @@ function bindEvents(): void {
   });
   $("btnRefreshJobs")?.addEventListener("click", () => void renderJobHistory());
   $("footerShortcutsBtn")?.addEventListener("click", () => openModal("shortcutsModal"));
-  $("btnOpenTabGuide")?.addEventListener("click", () => openTabGuideModal());
+  $("btnOpenTabGuide")?.addEventListener("click", () => { openTabGuideModal(); openModal("tabGuideModal"); });
 
   // Language switcher
   $("langMenuBtn")?.addEventListener("click", (e) => {
@@ -2202,8 +2333,9 @@ function bindEvents(): void {
       showToast(parsed.message, { variant: "warn" });
       return;
     }
+    clearUploadPreview();
     const canonicalUrl = `https://www.youtube.com/watch?v=${parsed.value.videoId}`;
-    ui.pendingUpload = {
+    const pending = ui.pendingUpload = {
       kind: "link",
       name: `YouTube (${parsed.value.videoId})`,
       platform: "YouTube",
@@ -2212,13 +2344,15 @@ function bindEvents(): void {
     };
     try {
       const meta = await backend.previewYoutube(canonicalUrl);
-      if (meta.title) ui.pendingUpload.name = meta.title;
+      if (ui.pendingUpload !== pending) return;
+      if (meta.title) pending.name = meta.title;
     } catch {
       /* optional preview */
     }
+    if (ui.pendingUpload !== pending) return;
     if (box) {
       box.classList.remove("hidden");
-      box.innerHTML = `<strong>${escapeHtml(ui.pendingUpload.name)}</strong>
+      box.innerHTML = `<strong>${escapeHtml(pending.name)}</strong>
         <div style="display:flex;gap:8px;margin-top:8px">
           <label>เริ่ม (วิ) <input id="upRangeStart" class="input mono" type="number" min="0" value="0" style="width:90px" /></label>
           <label>จบ (วิ) <input id="upRangeEnd" class="input mono" type="number" min="3" value="30" style="width:90px" /></label>
@@ -2240,14 +2374,20 @@ function bindEvents(): void {
     dropzone.classList.remove("dragover");
     const file = ev.dataTransfer?.files?.[0];
     if (!file) return;
+    try {
     const isVideo = file.type.startsWith("video/") || /\.(mp4|webm|mov|mkv)$/i.test(file.name);
     const project = getActiveProject();
     pushUndoSnapshot();
     const mediaId = defaultMakeId("med");
-    await storage.saveMediaBlob(mediaId, file, { name: file.name, mimeType: file.type, kind: isVideo ? "video" : "audio" });
+    const saved = await storage.saveMediaBlob(mediaId, file, { name: file.name, mimeType: file.type, kind: isVideo ? "video" : "audio" });
+    if (!saved.ok) throw new Error(saved.quotaExceeded ? "พื้นที่เก็บไฟล์เต็ม กรุณาเพิ่มพื้นที่แล้วลองใหม่" : "บันทึกไฟล์ไม่สำเร็จ กรุณาลองใหม่");
     const decoded = await audioEngine.decodeMediaBlob(mediaId, file);
+    if (!decoded && !isVideo) {
+      await storage.deleteMediaBlob(mediaId);
+      throw new Error("อ่านไฟล์เสียงนี้ไม่ได้ กรุณาลองไฟล์ .WAV หรือ .MP3");
+    }
     if (isVideo) {
-      project.refVideo = { type: "local", mediaId, title: file.name, objectUrl: URL.createObjectURL(file) };
+      project.refVideo = { type: "local", mediaId, title: file.name, objectUrl: createVideoObjectUrl(file) };
       project.videoHidden = false;
     }
     const dur = decoded ? Math.max(1.5, Math.min(60, decoded.duration)) : 8;
@@ -2285,6 +2425,9 @@ function bindEvents(): void {
     persistState();
     studioCtrl.renderStudio();
     showToast(t("toastImportOk", "นำเข้าไฟล์ลง Studio แล้ว"), { undoable: true });
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "นำเข้าไฟล์ไม่สำเร็จ กรุณาลองใหม่", { variant: "danger" });
+    }
   });
 
   cassetteCtrl.init3DCassetteGestures();
@@ -2900,6 +3043,11 @@ function bindEvents(): void {
   $<HTMLAudioElement>("scoreRealAudioEl")?.addEventListener("ended", () => {
     stopScorePlaybackAll();
   });
+  $<HTMLAudioElement>("scoreRealAudioEl")?.addEventListener("pause", (event) => {
+    const audio = event.currentTarget as HTMLAudioElement;
+    // A queued pause from an earlier playback must not stop a newly resumed clip or synth.
+    if (scorePlaying && audio.paused && activeScoreClip()?.audioEl === audio) stopScorePlaybackAll();
+  });
   $("btnPrintA4")?.addEventListener("click", () => {
     const printArea = $("printArea");
     if (printArea) {
@@ -3317,6 +3465,17 @@ function bindEvents(): void {
 
   // Global Keyboard Shortcuts
   window.addEventListener("keydown", (ev) => {
+    const activeModal = modalFocusStack.length ? $(modalFocusStack[modalFocusStack.length - 1].id) : null;
+    if (activeModal && ev.key === "Tab") {
+      const items = modalFocusable(activeModal);
+      if (!items.length) { ev.preventDefault(); activeModal.focus(); return; }
+      const index = items.indexOf(document.activeElement as HTMLElement);
+      if (index < 0 || (ev.shiftKey && index === 0) || (!ev.shiftKey && index === items.length - 1)) {
+        ev.preventDefault();
+        items[ev.shiftKey ? items.length - 1 : 0].focus();
+      }
+      return;
+    }
     const tag = (ev.target as HTMLElement)?.tagName;
     const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
     if (ev.key === "Escape") {

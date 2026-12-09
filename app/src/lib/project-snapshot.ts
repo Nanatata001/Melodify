@@ -29,7 +29,7 @@ export function snapshotProject(project: Project, allSections: Record<string, Se
     seen.add(id);
     return {
       id: s.id, projectId: s.projectId, name: s.name, a: s.a, b: s.b, state: s.state,
-      bpm: s.bpm, bars: s.bars, notes: s.notes.map(copyNote), origNotes: s.origNotes.map(copyNote),
+      bpm: s.bpm, beatTimesMs: s.beatTimesMs ? [...s.beatTimesMs] : undefined, bars: s.bars, notes: s.notes.map(copyNote), origNotes: s.origNotes.map(copyNote),
       practice: { speed: s.practice.speed, loop: { on: s.practice.loop.on, a: s.practice.loop.a, b: s.practice.loop.b } },
       audioStart: s.audioStart, demo: s.demo, composed: s.composed, doMidi: s.doMidi,
       tuningKey: s.tuningKey, capo: s.capo, scale: s.scale ? [...s.scale] : s.scale,
@@ -76,10 +76,10 @@ export function mergeCloudProject(local: ProjectWorkspace, result: RemoteResult)
         ![s.a, s.b, s.bpm, s.bars, s.audioStart, s.practice.speed, s.practice.loop.a, s.practice.loop.b].every(Number.isFinite) ||
         s.a < 0 || s.b < s.a || !['ok', 'edit', 'exp', 'none'].includes(s.state) ||
         typeof s.practice.loop.on !== 'boolean' || !s.notes.every(validNote) || !s.origNotes.every(validNote) ||
-        typeof s.name !== 'string') throw new Error('Invalid snapshot section');
+        typeof s.name !== 'string' || (s.beatTimesMs !== undefined && (!Array.isArray(s.beatTimesMs) || s.beatTimesMs.length > 10000 || s.beatTimesMs.length < 2 || !s.beatTimesMs.every((t, i) => Number.isFinite(t) && (i === 0 || t > s.beatTimesMs![i - 1]))))) throw new Error('Invalid snapshot section');
       unique.add(s.id);
       restored[s.id] = { id: s.id, projectId: s.projectId, name: s.name, a: s.a, b: s.b, state: s.state,
-        bpm: s.bpm, bars: s.bars, notes: s.notes.map(copyNote), origNotes: s.origNotes.map(copyNote),
+        bpm: s.bpm, beatTimesMs: s.beatTimesMs ? [...s.beatTimesMs] : undefined, bars: s.bars, notes: s.notes.map(copyNote), origNotes: s.origNotes.map(copyNote),
         practice: { speed: s.practice.speed, loop: { on: s.practice.loop.on, a: s.practice.loop.a, b: s.practice.loop.b } },
         audioStart: s.audioStart, demo: s.demo, composed: s.composed, doMidi: s.doMidi, tuningKey: s.tuningKey,
         capo: s.capo, scale: s.scale ? [...s.scale] : s.scale, audioUri: null, audioKey: null, stored: false,

@@ -64,7 +64,7 @@ class Settings:
     job_timeout_s: float = 180.0  # max runtime per 30 s of audio in a queued job, in seconds (0 = unlimited)
     hmac_secret: str = ""  # optional HMAC key for corrections.jsonl; blank persists a random key in <data>/.hmac_key
     youtube_import_enabled: bool = False  # experimental YouTube import (requires yt-dlp; may hit bot checks)
-    # Development only: accept "Bearer dev-login" as this email, but only from loopback/private-network
+    # Development only: accept "Bearer dev-login" as this email, but only from loopback
     # clients. Lets the app be tested at home before a Google OAuth client exists. Leave empty in production.
     dev_login_email: str = ""
 

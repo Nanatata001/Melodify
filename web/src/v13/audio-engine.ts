@@ -640,10 +640,19 @@ export function playScoreSequence(
   let cursorMs = 0;
 
   const first = Math.max(0, Math.min(items.length - 1, Math.floor(startIndex) || 0));
+  const time = (item: CompositionItem) => item as CompositionItem & { startMs?: number; endMs?: number };
+  const timed = items.slice(first).every((item, i, arr) => {
+    const { startMs, endMs } = time(item);
+    return typeof startMs === "number" && Number.isFinite(startMs) &&
+      typeof endMs === "number" && Number.isFinite(endMs) && endMs > startMs &&
+      (i === 0 || startMs >= (time(arr[i - 1]).startMs as number));
+  });
+  const originMs = timed ? time(items[first]).startMs as number : 0;
   items.forEach((item, idx) => {
     if (idx < first) return;
     const durBeats = Number(item.dur) || 1;
-    const durSec = ((durBeats * beatMs) / 1000) / rate;
+    const durSec = (timed ? (time(item).endMs as number) - (time(item).startMs as number) : durBeats * beatMs) / 1000 / rate;
+    const atMs = timed ? ((time(item).startMs as number) - originMs) / rate : cursorMs;
     const tid = setTimeout(() => {
       onStep?.(idx, item);
       if (item.type === "note" && typeof item.midi === "number") {
@@ -651,9 +660,10 @@ export function playScoreSequence(
       } else if (item.type === "chord" && item.chord) {
         playChord(item.chord, durSec * 1.15, instrument || "phin");
       }
-    }, cursorMs);
+    }, atMs);
     scoreTimers.push(tid);
-    cursorMs += (item.type === "chord" ? beatMs * 0.65 : durBeats * beatMs) / rate;
+    if (timed) cursorMs = Math.max(cursorMs, atMs + durSec * 1000);
+    else cursorMs += (item.type === "chord" ? beatMs * 0.65 : durBeats * beatMs) / rate;
   });
 
   scoreTimers.push(
@@ -1313,6 +1323,7 @@ export function exportRealMidi(
   compositionItems: CompositionItem[] | null | undefined,
   bpm: number,
   filename?: string,
+  beatTimesMs?: number[],
 ): Blob {
   const ppq = 480;
   const tempoUs = Math.round(60000000 / Math.max(40, Math.min(220, bpm || 105)));
@@ -1330,6 +1341,45 @@ export function exportRealMidi(
   ];
 
   const notes = (compositionItems ?? []).filter((i) => i.type === "note" || i.type === "rest");
+  const sourceGrid = beatTimesMs && beatTimesMs.length >= 2 && beatTimesMs.every((t, i) =>
+    Number.isFinite(t) && (i === 0 || t > beatTimesMs[i - 1])) ? beatTimesMs : null;
+  const grid = sourceGrid ? [...sourceGrid] : null;
+  if (grid && grid[0] > 0) {
+    const step = grid[1] - grid[0], count = Math.ceil(grid[0] / step);
+    if (count <= 512) grid.unshift(...Array.from({ length: count }, (_, i) => grid[0] - (count - i) * step));
+    else grid.length = 0;
+  }
+  const timedNotes = notes.filter((item) => item.type === "note");
+  const canUseGrid = grid && grid.length >= 2 && timedNotes.length > 0 && timedNotes.every((item) =>
+    "startMs" in item && "endMs" in item && typeof item.startMs === "number" && Number.isFinite(item.startMs) &&
+    typeof item.endMs === "number" && Number.isFinite(item.endMs) && item.endMs > item.startMs);
+  if (canUseGrid && grid) {
+    const toTick = (ms: number): number => {
+      let lo = 0, hi = grid.length - 1;
+      while (lo + 1 < hi) { const mid = Math.floor((lo + hi) / 2); if (grid[mid] <= ms) lo = mid; else hi = mid; }
+      if (ms >= grid[grid.length - 1]) lo = grid.length - 2;
+      return Math.max(0, Math.round((lo + (ms - grid[lo]) / (grid[lo + 1] - grid[lo])) * ppq));
+    };
+    const events: { tick: number; order: number; bytes: number[] }[] = [];
+    grid.forEach((time, i) => {
+      if (i + 1 >= grid.length) return;
+      const us = Math.max(1, Math.min(0xffffff, Math.round((grid[i + 1] - time) * 1000)));
+      events.push({ tick: i * ppq, order: 0, bytes: [0xff, 0x51, 0x03, (us >> 16) & 255, (us >> 8) & 255, us & 255] });
+    });
+    timedNotes.forEach((item) => {
+      if (item.type !== "note") return;
+      const midi = Math.max(24, Math.min(108, Number(item.midi) || 69));
+      const start = toTick(item.startMs!), end = Math.max(start + 1, toTick(item.endMs!));
+      events.push({ tick: start, order: 2, bytes: [0x90, midi, 96] }, { tick: end, order: 1, bytes: [0x80, midi, 0] });
+    });
+    // Replace the global tempo with the first beat's tempo, and interleave note/tempo events.
+    track.splice(0, track.length, 0x00, 0xc0, 24);
+    let previousTick = 0;
+    events.sort((a, b) => a.tick - b.tick || a.order - b.order).forEach((event) => {
+      track.push(...writeVarLen(event.tick - previousTick), ...event.bytes);
+      previousTick = event.tick;
+    });
+  } else {
   let pendingRestTicks = 0;
 
   notes.forEach((item) => {
@@ -1343,6 +1393,7 @@ export function exportRealMidi(
     track.push(...writeVarLen(ticks), 0x80, midi, 0);
     pendingRestTicks = 0;
   });
+  }
 
   track.push(0x00, 0xff, 0x2f, 0x00);
 

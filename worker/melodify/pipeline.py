@@ -794,13 +794,13 @@ def detect_do_pc(notes: list[Note]) -> int:
     return int(np.argmax(scores))
 
 
-def estimate_bpm(y: np.ndarray, sr: int) -> float | None:
-    """Tremolo-safe tempo estimate: smooth >6 Hz pick ripple from onset envelope before beat_track."""
+def estimate_timing(y: np.ndarray, sr: int) -> tuple[float | None, list[int]]:
+    """Estimate an indicative tempo and time-varying beat anchors, not a downbeat or meter."""
     import librosa
     from scipy.signal import butter, sosfiltfilt
 
     if len(y) < sr * 3:
-        return None
+        return None, []
     oenv = librosa.onset.onset_strength(y=y, sr=sr, hop_length=256)
     fps = sr / 256.0
     if len(oenv) >= 16 and fps > 12.0:
@@ -808,7 +808,24 @@ def estimate_bpm(y: np.ndarray, sr: int) -> float | None:
         oenv = np.maximum(0.0, sosfiltfilt(sos, oenv))
     tempo, _ = librosa.beat.beat_track(onset_envelope=oenv, sr=sr, hop_length=256)
     t = float(np.atleast_1d(tempo)[0])
-    return round(t, 1) if t > 0 else None
+    if not np.isfinite(t) or t <= 0:
+        return None, []
+    # Local tempo permits gradual acceleration; beat tracking remains a hypothesis, not a downbeat detector.
+    local_tempo = librosa.feature.tempo(onset_envelope=oenv, sr=sr, hop_length=256, aggregate=None)
+    if not np.isfinite(local_tempo).all() or np.any(local_tempo <= 0):
+        return round(t, 1), []
+    _, frames = librosa.beat.beat_track(onset_envelope=oenv, sr=sr, hop_length=256, bpm=local_tempo, trim=False)
+    beat_ms = np.rint(librosa.frames_to_time(frames, sr=sr, hop_length=256) * 1000).astype(int)
+    # Require several plausible, strictly increasing anchors before clients use the map.
+    intervals = np.diff(beat_ms)
+    if len(beat_ms) < 4 or np.any(intervals < 200) or np.any(intervals > 2000):
+        return round(t, 1), []
+    return round(t, 1), beat_ms.tolist()
+
+
+def estimate_bpm(y: np.ndarray, sr: int) -> float | None:
+    """Tremolo-safe global tempo estimate for existing callers."""
+    return estimate_timing(y, sr)[0]
 
 
 def detect_phin_lai(notes: list[Note]) -> PhinLai | None:
@@ -958,7 +975,7 @@ def transcribe(wav: Path, instrument: str = "phin", lai: str | None = None, tuni
     legato_classifier = _load_legato_classifier(cfg)
     attacks = attack_times(env, peaks, sr, cfg.onset_refine_lag_ms / 1000) if cfg.onset_refine and env is not None else None
     lap("onset_analysis")
-    bpm = estimate_bpm(y, sr)
+    bpm, beat_times = estimate_timing(y, sr)
     beat_ms = 60000.0 / bpm if bpm and bpm > 0 else 500.0
     lap("bpm")
 
@@ -1023,6 +1040,8 @@ def transcribe(wav: Path, instrument: str = "phin", lai: str | None = None, tuni
         return TranscriptionResult(
             events=events, instrument=instrument, estimated_bpm=bpm,
             detected_root_midi=60 + do_pc, capo=cfg.capo if instrument == "guitar" else 0,
+            timing_warnings=(["bpm_unavailable"] if bpm is None else []) + ["meter_unverified"],
+            beat_times_ms=beat_times,
         )
 
     # A deliberate tuning override needs user input. Only offer to switch a matched pair.

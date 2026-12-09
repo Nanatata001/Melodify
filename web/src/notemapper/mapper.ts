@@ -46,6 +46,7 @@ export interface MapOptions {
   doPc?: number | null; // override pitch class of ด (e.g. worker's detected key)
   offset?: number; // ± semitones added to ด
   bpm?: number | null; // null or 0 => Free-Time
+  beatTimesMs?: number[]; // detected beat anchors; meter/downbeat still require user verification
   downbeatMs?: number; // time of the first beat; default = first note
   beatsPerBar?: number; // default 4
   freeTimeGapMs?: number; // Free-Time line break on silences longer than this
@@ -89,6 +90,7 @@ export interface Sheet {
   bars: SheetBar[] | null; // null in Free-Time
   lines: number[][] | null; // Free-Time phrases (note indexes)
   bpm: number | null;
+  beatTimesMs?: number[];
 }
 
 const MAJOR = [0, 2, 4, 5, 7, 9, 11];
@@ -364,14 +366,34 @@ export function mapSheet(events: PitchContourEvent[], opts: MapOptions): Sheet {
   if (!bpm) {
     return { doPc, doMidi, tuning, scale: scalePcs, notes, bars: null, lines: freeTimeLines(notes, opts.freeTimeGapMs ?? 1200), bpm: null };
   }
-  return { doPc, doMidi, tuning, scale: scalePcs, notes, bars: layoutBars(notes, bpm, opts), lines: null, bpm };
+  return { doPc, doMidi, tuning, scale: scalePcs, notes, bars: layoutBars(notes, bpm, opts), lines: null, bpm,
+    ...(opts.beatTimesMs?.length ? { beatTimesMs: opts.beatTimesMs } : {}) };
 }
 
-function layoutBars(notes: MappedNote[], bpm: number, opts: MapOptions): SheetBar[] {
+export function layoutBars(notes: MappedNote[], bpm: number, opts: MapOptions): SheetBar[] {
   const beatMs = 60000 / bpm;
   const perBar = opts.beatsPerBar ?? 4;
   const t0 = opts.downbeatMs ?? (notes.length ? notes[0].start_ms : 0);
-  const beatOf = (ms: number) => Math.floor(Math.round(((ms - t0) / beatMs) * 4) / 4);
+  const input = opts.beatTimesMs;
+  let grid = input && input.length >= 2 && input.every((t, i) => Number.isFinite(t) && (i === 0 || t > input[i - 1])) ? input : null;
+  if (grid && grid[0] > 0) {
+    const first = grid[0], step = grid[1] - first;
+    const count = Math.ceil(first / step);
+    grid = count <= 512 ? [...Array.from({ length: count }, (_, i) => first - (count - i) * step), ...grid] : null;
+  }
+  const timeToBeat = (ms: number): number => {
+    if (!grid) return (ms - t0) / beatMs;
+    let lo = 0, hi = grid.length - 1;
+    while (lo + 1 < hi) { const mid = Math.floor((lo + hi) / 2); if (grid[mid] <= ms) lo = mid; else hi = mid; }
+    if (ms >= grid[grid.length - 1]) lo = grid.length - 2;
+    return lo + (ms - grid[lo]) / (grid[lo + 1] - grid[lo]);
+  };
+  const beatToTime = (beat: number): number => {
+    if (!grid) return t0 + beat * beatMs;
+    const i = Math.max(0, Math.min(grid.length - 2, Math.floor(beat)));
+    return grid[i] + (beat - i) * (grid[i + 1] - grid[i]);
+  };
+  const beatOf = (ms: number) => Math.floor(Math.round(timeToBeat(ms) * 4) / 4);
   const beats = notes.map((n) => beatOf(n.start_ms));
   const firstBeat = Math.min(0, ...beats);
   const totalBeats = Math.max(1, Math.max(0, ...beats) + 1 - firstBeat);
@@ -380,7 +402,7 @@ function layoutBars(notes: MappedNote[], bpm: number, opts: MapOptions): SheetBa
   for (let b = 0; b < nBars; b++) {
     const cells: SheetCell[] = [];
     for (let c = 0; c < perBar; c++) {
-      cells.push({ notes: [], startMs: t0 + (firstBeat + b * perBar + c) * beatMs });
+      cells.push({ notes: [], startMs: beatToTime(firstBeat + b * perBar + c) });
     }
     bars.push({ startMs: cells[0].startMs, cells });
   }

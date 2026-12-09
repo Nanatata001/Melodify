@@ -33,6 +33,7 @@ import { createProjectsApi, type Project, type ProjectShare } from "../projects-
 import { transcribeOnDevice } from "../ondevice/client";
 import { selectedSegmentWav } from "../segmentwav";
 import type { StudioProject } from "./types";
+import { abortableDelay } from "../abortable-delay";
 
 /** Must change whenever the consent copy or policy meaning changes. */
 export const CONSENT_VERSION = "melodify-pilot-2026-11-26-v1";
@@ -55,6 +56,7 @@ export interface BackendInitResult {
 }
 
 export interface TranscriptionJobOptions {
+  signal?: AbortSignal;
   buffer: AudioBuffer;
   filename: string;
   start: number;
@@ -91,6 +93,7 @@ export interface YoutubePreview {
 }
 
 export interface YoutubeImportOptions {
+  signal?: AbortSignal;
   start: number;
   end?: number;
   instrument?: string;
@@ -148,10 +151,6 @@ const projectsApi = createProjectsApi(authorizedFetch);
 const POLL_INTERVAL_MS = 1200;
 const POLL_LIMIT = 60 * 60; // ~1 hour at the default interval
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => globalThis.setTimeout(resolve, ms));
-}
-
 async function readJson<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let message = `${response.status}`;
@@ -168,11 +167,12 @@ async function readJson<T>(response: Response): Promise<T> {
   return (await response.json()) as T;
 }
 
-function postJson<T>(path: string, body: unknown): Promise<T> {
+function postJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
   return authorizedFetch(path, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
+    signal,
   }).then(readJson<T>);
 }
 
@@ -289,30 +289,33 @@ export function signOutBackend(): BackendAuthState {
 
 /* ------------------------------------------------------------------ queue */
 
-async function waitForQueue(queueId: string, onStatus?: (status: QueueStatus) => void): Promise<TranscribeResponse> {
+async function waitForQueue(queueId: string, onStatus?: (status: QueueStatus) => void, signal?: AbortSignal): Promise<TranscribeResponse> {
   for (let attempt = 0; attempt < POLL_LIMIT; attempt++) {
-    const status = await authorizedFetch(`/api/queue/jobs/${encodeURIComponent(queueId)}`).then(readJson<QueueStatus>);
+    signal?.throwIfAborted();
+    const status = await authorizedFetch(`/api/queue/jobs/${encodeURIComponent(queueId)}`, { signal }).then(readJson<QueueStatus>);
+    signal?.throwIfAborted();
     onStatus?.(status);
     if (status.status === "done") {
       if (!status.result) throw new Error("งานเสร็จแล้วแต่ไม่มีผลถอดกลับมา");
       return status.result;
     }
     if (status.status === "error") throw new Error(status.error || "งานถอดเสียงไม่สำเร็จ");
-    await sleep(POLL_INTERVAL_MS);
+    await abortableDelay(POLL_INTERVAL_MS, signal);
   }
   throw new Error("รอผลถอดนานเกินไป กรุณาตรวจสอบหน้าประวัติงาน");
 }
 
-async function fetchSeparatedAudio(jobId: number): Promise<Blob | null> {
+async function fetchSeparatedAudio(jobId: number, signal?: AbortSignal): Promise<Blob | null> {
   try {
-    const job = await authorizedFetch(`/api/jobs/${jobId}`).then(
+    const job = await authorizedFetch(`/api/jobs/${jobId}`, { signal }).then(
       readJson<{ separated_audio_available?: boolean }>,
     );
     if (!job.separated_audio_available) return null;
-    const response = await authorizedFetch(`/api/jobs/${jobId}/separated-audio`);
+    const response = await authorizedFetch(`/api/jobs/${jobId}/separated-audio`, { signal });
     if (!response.ok) return null;
     return await response.blob();
   } catch {
+    signal?.throwIfAborted();
     return null;
   }
 }
@@ -326,6 +329,7 @@ async function fetchSeparatedAudio(jobId: number): Promise<Blob | null> {
  *   persistent offline queue when the server is unreachable.
  */
 export async function submitTranscriptionJob(opts: TranscriptionJobOptions): Promise<TranscriptionJobResult> {
+  opts.signal?.throwIfAborted();
   if (!Number.isFinite(opts.start) || !Number.isFinite(opts.end) || opts.end <= opts.start) {
     throw new Error("ช่วงเสียงที่เลือกไม่ถูกต้อง");
   }
@@ -339,6 +343,7 @@ export async function submitTranscriptionJob(opts: TranscriptionJobOptions): Pro
       { instrument: opts.instrument, lai: opts.lai ?? null, tuning: opts.tuning ?? null },
       (label) => opts.onLocalStep?.(label),
     );
+    opts.signal?.throwIfAborted();
     return { result, jobId: null, onDevice: true, separatedAudio: null };
   }
 
@@ -349,6 +354,7 @@ export async function submitTranscriptionJob(opts: TranscriptionJobOptions): Pro
 
   // The page may have loaded before the local worker started: retry the dev-login check now.
   await ensureDevLogin();
+  opts.signal?.throwIfAborted();
 
   try {
     const response = await transcribe(
@@ -367,9 +373,11 @@ export async function submitTranscriptionJob(opts: TranscriptionJobOptions): Pro
         consentAt,
       },
       (status) => opts.onStatus?.(status),
+      opts.signal,
     );
 
-    const separatedAudio = response.job_id ? await fetchSeparatedAudio(response.job_id) : null;
+    const separatedAudio = response.job_id ? await fetchSeparatedAudio(response.job_id, opts.signal) : null;
+    opts.signal?.throwIfAborted();
     return {
       result: response.result,
       jobId: response.job_id ?? null,
@@ -377,6 +385,7 @@ export async function submitTranscriptionJob(opts: TranscriptionJobOptions): Pro
       separatedAudio,
     };
   } catch (error) {
+    opts.signal?.throwIfAborted();
     if (!isServerUnavailableError(error)) throw error;
     const pending = await offlineQueue.enqueue({
       filename: clip.name,
@@ -391,6 +400,10 @@ export async function submitTranscriptionJob(opts: TranscriptionJobOptions): Pro
       consentVersion: CONSENT_VERSION,
       consentAt,
     });
+    if (opts.signal?.aborted) {
+      await offlineQueue.remove(pending.id);
+      opts.signal.throwIfAborted();
+    }
     return {
       // An empty sheet is the honest answer: nothing was transcribed yet.
       result: { events: [], instrument: opts.instrument, estimated_bpm: null, detected_root_midi: null, timings_ms: {} },
@@ -402,14 +415,15 @@ export async function submitTranscriptionJob(opts: TranscriptionJobOptions): Pro
 }
 
 /** Preview a YouTube URL without downloading audio. */
-export function previewYoutube(url: string): Promise<YoutubePreview> {
-  return postJson<YoutubePreview>("/api/youtube/preview", { url });
+export function previewYoutube(url: string, signal?: AbortSignal): Promise<YoutubePreview> {
+  return postJson<YoutubePreview>("/api/youtube/preview", { url }, signal);
 }
 
 /** Send a YouTube range to the authenticated queue and wait for the result. */
 export async function submitYoutubeImport(url: string, opts: YoutubeImportOptions): Promise<YoutubeImportResult> {
+  opts.signal?.throwIfAborted();
   if (!opts.consentAudio) throw new Error("กรุณายินยอมให้ส่งเสียงไปประมวลผลก่อน");
-  const preview = await previewYoutube(url);
+  const preview = await previewYoutube(url, opts.signal);
 
   const submitted = await postJson<QueueStatus>("/api/youtube/import", {
     url,
@@ -425,7 +439,9 @@ export async function submitYoutubeImport(url: string, opts: YoutubeImportOption
     consent_store_audio: opts.consentStoreAudio,
     consent_version: CONSENT_VERSION,
     consent_at: new Date().toISOString(),
-  });
+  }, opts.signal);
+
+  opts.signal?.throwIfAborted();
 
   opts.onStatus?.(submitted);
   if (submitted.status === "error") throw new Error(submitted.error || "นำเข้าจาก YouTube ไม่สำเร็จ");
@@ -434,11 +450,12 @@ export async function submitYoutubeImport(url: string, opts: YoutubeImportOption
   const response = submitted.status === "done" && submitted.result
     ? submitted.result
     : queueId
-      ? await waitForQueue(queueId, opts.onStatus)
+      ? await waitForQueue(queueId, opts.onStatus, opts.signal)
       : submitted.result;
 
   if (!response) throw new Error("นำเข้าจาก YouTube ไม่สำเร็จ");
-  const separatedAudio = response.job_id ? await fetchSeparatedAudio(response.job_id) : null;
+  const separatedAudio = response.job_id ? await fetchSeparatedAudio(response.job_id, opts.signal) : null;
+  opts.signal?.throwIfAborted();
   return {
     result: response.result,
     jobId: response.job_id ?? null,

@@ -191,7 +191,8 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
 
   const loop = practice.loop;
   // real time ↔ sheet beats; old notes without startMs fall back to the tempo
-  const timeMap = useMemo(() => buildTimeMap(notes, bpm, totalBeats), [notes, bpm, totalBeats]);
+  const beatTimesMs = section.beatTimesMs;
+  const timeMap = useMemo(() => buildTimeMap(notes, bpm, totalBeats, beatTimesMs), [notes, bpm, totalBeats, beatTimesMs]);
   const noteWaveform = useMemo(() => {
     const bins = new Array<number>(WAVEFORM_BINS).fill(0.06);
     const span = Math.max(1, totalBeats);
@@ -647,7 +648,7 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
         e.preventDefault();
         const beats = code === 'BracketLeft' || key === '[' ? -0.5 : 0.5;
         hist.apply(
-          (ns) => ns.map((n) => (n.id === selected.id ? shiftBeats(n, beats, bpm, totalBeats) : n)),
+          (ns) => ns.map((n) => (n.id === selected.id ? shiftBeats(n, beats, bpm, totalBeats, beatTimesMs) : n)),
           beats < 0 ? 'เลื่อนไปก่อน' : 'เลื่อนไปหลัง',
         );
         return;
@@ -661,7 +662,7 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [bpm, guest, hist, mode, nextFlag, player, previewMidi, project.instrument, selected, shortcutsOpen, totalBeats]);
+  }, [beatTimesMs, bpm, guest, hist, mode, nextFlag, player, previewMidi, project.instrument, selected, shortcutsOpen, totalBeats]);
 
   const copyToMine = () => showAlert({
     title: 'ต้องเข้าสู่ระบบก่อน',
@@ -713,11 +714,11 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
       onSelectNote={setSelId}
       onChange={(next, label) => hist.apply((ns) => ns.map((n) => (n.id === next.id ? next : n)), label)}
       onNudge={(beats) => hist.apply(
-        (ns) => ns.map((n) => (n.id === selected.id ? shiftBeats(n, beats, bpm, totalBeats) : n)),
+        (ns) => ns.map((n) => (n.id === selected.id ? shiftBeats(n, beats, bpm, totalBeats, beatTimesMs) : n)),
         beats < 0 ? 'เลื่อนไปก่อน' : 'เลื่อนไปหลัง',
       )}
       onNudgeMs={(ms) => hist.apply(
-        (ns) => ns.map((n) => (n.id === selected.id ? shiftMs(n, ms, ns, bpm, totalBeats) : n)),
+        (ns) => ns.map((n) => (n.id === selected.id ? shiftMs(n, ms, ns, bpm, totalBeats, beatTimesMs) : n)),
         ms < 0 ? `ขยับเร็วขึ้น ${-ms} มิลลิวินาที` : `ขยับช้าลง ${ms} มิลลิวินาที`,
       )}
       onDelete={() => {

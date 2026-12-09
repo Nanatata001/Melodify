@@ -46,6 +46,7 @@ export default function Processing() {
   const [prog, setProg] = useState<Progress | null>(null);
   const [errMsg, setErrMsg] = useState('');
   const [suggestion, setSuggestion] = useState<PhinLaiSuggestion>();
+  const [bpmEstimated, setBpmEstimated] = useState(true);
   const [changingLai, setChangingLai] = useState(false);
   const [laiError, setLaiError] = useState(false);
   const laiRequest = useRef<AbortController | null>(null);
@@ -92,8 +93,9 @@ export default function Processing() {
         .then((res) => {
           if (ctrl.signal.aborted || !getState().sections[id]) return;
           const c = convertResult(res.result, resumable.instrument, resumable.lai, resumable.tuning, resumable.capo ?? 0);
+          setBpmEstimated(typeof res.result.estimated_bpm === 'number' && res.result.estimated_bpm > 30 && res.result.estimated_bpm < 300);
           updateSection(id, {
-            notes: c.notes, origNotes: c.notes.map((n) => ({ ...n })), bpm: c.bpm, bars: c.bars, state: 'ok',
+            notes: c.notes, origNotes: c.notes.map((n) => ({ ...n })), bpm: c.bpm, beatTimesMs: c.beatTimesMs, bars: c.bars, state: 'ok',
             doMidi: c.doMidi, tuningKey: c.tuningKey, capo: resumable.capo ?? 0, scale: c.scale, serverJobId: res.job_id, sha: res.sha,
             audioStart: resumable.audioStart,
           });
@@ -150,6 +152,7 @@ export default function Processing() {
           clearActiveJob?.();
           setStatus('done');
           setSuggestion(r.phinLai);
+          setBpmEstimated(r.bpmEstimated !== false);
           if (!r.phinLai) AccessibilityInfo.announceForAccessibility(`ถอดเสร็จแล้ว ได้ ${r.noteCount} โน้ต มี ${r.flagged} จุดที่ควรตรวจ`);
         })
         .catch(handleErr);
@@ -287,6 +290,10 @@ export default function Processing() {
             <T v="small" muted center>ให้หน้านี้เปิดไว้จนเสร็จ และต่ออินเทอร์เน็ตไว้ตลอด</T>
             <Button kind="ghost" label="ยกเลิก" onPress={cancel} />
           </>
+        ) : null}
+
+        {status === 'done' ? (
+          <Notice tone="warn">{bpmEstimated ? 'แผ่นโน้ตจัดห้องโดยสมมติจังหวะ 4/4 กรุณาตรวจจังหวะ' : 'ตรวจจับ BPM ไม่สำเร็จ ใช้ 72 BPM และสมมติจังหวะ 4/4 กรุณาตรวจและปรับจังหวะ'}</Notice>
         ) : null}
 
         {status === 'done' ? (

@@ -10,7 +10,7 @@
 
 ## Git และ release
 
-ใช้ `main` เป็น branch สำหรับงานที่พร้อมรวม ตรวจงานผ่าน GitHub Actions ก่อน merge เมื่อมี push เข้า `main` ระบบจะเพิ่มเลข patch ของ GitHub Release และติด tag บน commit ที่ push เข้ามา เลขเริ่มต้นอิง `expo.version` ส่วนเวอร์ชันใน APK ตั้งค่าตอน build Android
+ใช้ `main` เป็น branch สำหรับงานที่พร้อมรวม ตรวจงานผ่าน GitHub Actions ก่อน merge เมื่อมี push เข้า `main` และ workflow Checks ผ่านทุก job ระบบจะเพิ่มเลข patch ของ GitHub Release และติด tag บน commit ที่ผ่านการตรวจ เลขเริ่มต้นอิง `expo.version` ส่วนเวอร์ชันใน APK ตั้งค่าตอน build Android
 
 เชื่อม `app/` กับ Cloudflare Pages เพื่อ deploy Expo Web preview อัตโนมัติได้ ส่วน APK Android สร้างผ่าน EAS ตาม [`app/eas.json`](app/eas.json)
 

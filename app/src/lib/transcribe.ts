@@ -39,7 +39,7 @@ export type Progress = {
 };
 
 export type PhinLaiSuggestion = { selected: PhinLai; suggested: PhinLai };
-export type TranscribeResult = { noteCount: number; flagged: number; phinLai?: PhinLaiSuggestion };
+export type TranscribeResult = { noteCount: number; flagged: number; phinLai?: PhinLaiSuggestion; bpmEstimated?: boolean };
 
 export async function applyPhinLai(sectionId: string, lai: PhinLai, signal: AbortSignal): Promise<TranscribeResult> {
   const { sections, projects } = getState();
@@ -138,7 +138,7 @@ async function transcribeOnServer(sectionId: string, onStep: (p: Progress) => vo
     if (signal?.aborted || !getState().sections[sectionId]) throw abortError();
     const c = convertResult(res.result, instrument, pinned.lai, pinned.tuning, pinned.capo ?? 0);
     updateSection(sectionId, {
-      notes: c.notes, origNotes: c.notes.map((n) => ({ ...n })), bpm: c.bpm, bars: c.bars, state: 'ok',
+      notes: c.notes, origNotes: c.notes.map((n) => ({ ...n })), bpm: c.bpm, beatTimesMs: c.beatTimesMs, bars: c.bars, state: 'ok',
       doMidi: c.doMidi, tuningKey: c.tuningKey, capo: pinned.capo ?? 0, scale: c.scale, serverJobId: res.job_id, sha: res.sha,
       // beat 0 of the result is the start of the selected range in the original file
       audioStart: sec.a,
@@ -147,7 +147,8 @@ async function transcribeOnServer(sectionId: string, onStep: (p: Progress) => vo
     const selected = pinned.lai;
     const phinLai: PhinLaiSuggestion | undefined = instrument === 'phin' && (selected === 'yai' || selected === 'noi')
       && (suggested === 'yai' || suggested === 'noi') && selected !== suggested ? { selected, suggested } : undefined;
-    return { noteCount: c.notes.length, flagged: c.notes.filter(needsCheck).length, phinLai };
+    return { noteCount: c.notes.length, flagged: c.notes.filter(needsCheck).length, phinLai,
+      bpmEstimated: typeof res.result.estimated_bpm === 'number' && res.result.estimated_bpm > 30 && res.result.estimated_bpm < 300 };
   } finally {
     if (blobUri) URL.revokeObjectURL(blobUri);
   }
