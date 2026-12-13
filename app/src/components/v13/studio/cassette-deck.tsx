@@ -6,7 +6,8 @@
  * - Disables tape switching when projects.length <= 1 (prevents empty-switch bug)
  * - Controls Studio playback and master volume (allowing mute = 0)
  */
-import { StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 
 import {
   GlassBadge,
@@ -32,6 +33,62 @@ export function CassetteDeck() {
   const project = useV13Store((s) => getActiveV13Project(s));
   const transport = useV13Store((s) => s.transport);
 
+  const [playNotice, setPlayNotice] = useState<{ projectId: string; text: string } | null>(null);
+
+  const webCtxRef = useRef<AudioContext | null>(null);
+  const bufferCacheRef = useRef<Map<string, AudioBuffer>>(new Map());
+  const multiSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const multiMasterGainRef = useRef<GainNode | null>(null);
+  const multiTickRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const stopMultiTrack = useCallback(() => {
+    if (multiTickRef.current) {
+      clearInterval(multiTickRef.current);
+      multiTickRef.current = null;
+    }
+    for (const src of multiSourcesRef.current) {
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {
+        /* already stopped */
+      }
+    }
+    multiSourcesRef.current = [];
+    if (multiMasterGainRef.current) {
+      try {
+        multiMasterGainRef.current.disconnect();
+      } catch {
+        /* ignore */
+      }
+      multiMasterGainRef.current = null;
+    }
+  }, []);
+
+  // Subscribe to v13AudioEngine time ticks so Cassette Deck clock and timeline needle stay live.
+  useEffect(() => {
+    return v13AudioEngine.onTimeUpdate((sec) => {
+      patchV13Transport({ currentTimeSec: sec });
+    });
+  }, []);
+
+  // Keep multi-track master gain synced with transport.masterVol.
+  useEffect(() => {
+    if (multiMasterGainRef.current) {
+      multiMasterGainRef.current.gain.value = transport.masterVol;
+    }
+  }, [transport.masterVol]);
+
+  // Stop multi-track nodes if transport stops externally (e.g. Reset or project switch).
+  useEffect(() => {
+    if (!transport.playing) {
+      stopMultiTrack();
+    }
+  }, [transport.playing, stopMultiTrack]);
+
+  // Clean up audio on unmount.
+  useEffect(() => () => stopMultiTrack(), [stopMultiTrack]);
+
   if (!project) return null;
 
   const currentIdx = projects.findIndex((p) => p.id === project.id);
@@ -39,32 +96,195 @@ export function CassetteDeck() {
 
   const switchTape = (delta: -1 | 1) => {
     if (!canSwitchTape) return;
+    v13AudioEngine.stop();
+    stopMultiTrack();
+    patchV13Transport({ playing: false, currentTimeSec: 0 });
     const nextIdx = (currentIdx + delta + projects.length) % projects.length;
     selectV13Project(projects[nextIdx].id);
+  };
+
+  const startWebMultiTrack = async (
+    clips: {
+      uri: string;
+      startSec: number;
+      duration: number;
+      trimStart: number;
+      gain: number;
+      stretchRate: number;
+    }[],
+    fromSec: number,
+  ) => {
+    const Ctor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return false;
+    if (!webCtxRef.current) webCtxRef.current = new Ctor();
+    const ctx = webCtxRef.current;
+    if (ctx.state === 'suspended') {
+      await ctx.resume().catch(() => {});
+    }
+
+    const decoded = await Promise.all(
+      clips.map(async (item) => {
+        try {
+          let buf = bufferCacheRef.current.get(item.uri);
+          if (!buf) {
+            const res = await fetch(item.uri);
+            if (!res.ok) return null;
+            const ab = await res.arrayBuffer();
+            buf = await ctx.decodeAudioData(ab);
+            bufferCacheRef.current.set(item.uri, buf);
+          }
+          return { ...item, buf };
+        } catch {
+          return null;
+        }
+      }),
+    );
+
+    const ready = decoded.filter((d): d is NonNullable<typeof d> => d !== null);
+    if (!ready.length) return false;
+
+    stopMultiTrack();
+    const masterGain = ctx.createGain();
+    masterGain.gain.value = transport.masterVol;
+    masterGain.connect(ctx.destination);
+    multiMasterGainRef.current = masterGain;
+
+    const speed = transport.speed || 1;
+    const baseCtxTime = ctx.currentTime;
+    let maxEndSec = fromSec;
+
+    for (const item of ready) {
+      const clipEnd = item.startSec + item.duration;
+      if (clipEnd > maxEndSec) maxEndSec = clipEnd;
+      if (clipEnd <= fromSec) continue;
+
+      const offsetInTimeline = Math.max(0, fromSec - item.startSec);
+      const whenOffset = Math.max(0, item.startSec - fromSec) / speed;
+      const stretch = Number.isFinite(item.stretchRate) && item.stretchRate > 0 ? item.stretchRate : 1;
+      const bufferOffset = Math.min(
+        Math.max(0, item.buf.duration - 0.05),
+        (item.trimStart || 0) + offsetInTimeline * stretch,
+      );
+      const bufferDuration = Math.max(
+        0.05,
+        Math.min(item.buf.duration - bufferOffset, (item.duration - offsetInTimeline) * stretch),
+      );
+
+      const src = ctx.createBufferSource();
+      src.buffer = item.buf;
+      src.playbackRate.value = speed * stretch;
+
+      const clipGain = ctx.createGain();
+      clipGain.gain.value = Math.max(0, Math.min(2, item.gain));
+      src.connect(clipGain);
+      clipGain.connect(masterGain);
+
+      src.start(baseCtxTime + whenOffset, bufferOffset, bufferDuration);
+      multiSourcesRef.current.push(src);
+    }
+
+    patchV13Transport({ playing: true, currentTimeSec: fromSec });
+    multiTickRef.current = setInterval(() => {
+      const elapsed = (ctx.currentTime - baseCtxTime) * speed;
+      const sec = Math.max(0, fromSec + elapsed);
+
+      if (transport.loopOn && transport.loopB > transport.loopA && sec >= transport.loopB) {
+        stopMultiTrack();
+        void startWebMultiTrack(clips, transport.loopA);
+        return;
+      }
+      if (sec >= maxEndSec) {
+        stopMultiTrack();
+        patchV13Transport({ playing: false });
+        return;
+      }
+      patchV13Transport({ currentTimeSec: sec });
+    }, 33);
+
+    return true;
   };
 
   const toggleStudioPlay = async () => {
     if (transport.playing) {
       v13AudioEngine.stop();
+      stopMultiTrack();
       patchV13Transport({ playing: false });
       return;
     }
-    const playableUri =
-      project.layers.flatMap((l) => (l.muted ? [] : l.clips)).find((c) => c.uri)?.uri ??
-      project.sourceAudioUri;
 
-    if (!playableUri) return;
-    patchV13Transport({ playing: true });
-    await v13AudioEngine.play({
-      uri: playableUri,
-      startSec: transport.currentTimeSec,
-      speed: transport.speed,
-      masterVol: transport.masterVol,
-      loopOn: transport.loopOn,
-      loopA: transport.loopA,
-      loopB: transport.loopB,
-      onEnded: () => patchV13Transport({ playing: false }),
-    });
+    setPlayNotice(null);
+
+    const anySolo = project.layers.some((l) => l.solo);
+    const audibleLayers = project.layers.filter((l) => (anySolo ? l.solo && !l.muted : !l.muted));
+    const audibleClips = audibleLayers.flatMap((layer) =>
+      layer.clips
+        .filter((c): c is typeof c & { uri: string } => Boolean(c.uri) && !c.silenced)
+        .map((clip) => ({
+          uri: clip.uri,
+          startSec: clip.startSec,
+          duration: clip.duration,
+          trimStart: clip.trimStart,
+          gain: (clip.gain ?? 1) * (layer.volume ?? 1),
+          stretchRate: clip.stretchRate ?? 1,
+        })),
+    );
+
+    const totalClips = project.layers.reduce((n, l) => n + l.clips.length, 0);
+
+    if (audibleClips.length === 0) {
+      if (totalClips === 0 && project.sourceAudioUri) {
+        patchV13Transport({ playing: true });
+        await v13AudioEngine.play({
+          uri: project.sourceAudioUri,
+          startSec: transport.currentTimeSec,
+          speed: transport.speed,
+          masterVol: transport.masterVol,
+          loopOn: transport.loopOn,
+          loopA: transport.loopA,
+          loopB: transport.loopB,
+          onEnded: () => patchV13Transport({ playing: false }),
+        });
+        return;
+      }
+      setPlayNotice({
+        projectId: project.id,
+        text:
+          totalClips > 0
+            ? 'ไม่มีคลิปที่เปิดเสียงอยู่ (ตรวจสอบ Mute / Solo)'
+            : 'ยังไม่มีคลิปเสียงในไทม์ไลน์ กรุณานำเข้าหรือเพิ่มคลิปเสียงก่อนเล่น',
+      });
+      return;
+    }
+
+    const canUseSingleEngine =
+      Platform.OS !== 'web' ||
+      (audibleClips.length === 1 &&
+        audibleClips[0].startSec === 0 &&
+        audibleClips[0].stretchRate === 1 &&
+        audibleClips[0].gain === 1);
+
+    if (canUseSingleEngine) {
+      patchV13Transport({ playing: true });
+      await v13AudioEngine.play({
+        uri: audibleClips[0].uri,
+        startSec: transport.currentTimeSec,
+        speed: transport.speed,
+        masterVol: transport.masterVol,
+        loopOn: transport.loopOn,
+        loopA: transport.loopA,
+        loopB: transport.loopB,
+        onEnded: () => patchV13Transport({ playing: false }),
+      });
+      return;
+    }
+
+    const ok = await startWebMultiTrack(audibleClips, transport.currentTimeSec);
+    if (!ok) {
+      patchV13Transport({ playing: false });
+      setPlayNotice({ projectId: project.id, text: 'ไม่สามารถโหลดไฟล์เสียงสำหรับเล่นได้' });
+    }
   };
 
   const toggleMuteMaster = () => {
@@ -109,7 +329,9 @@ export function CassetteDeck() {
           size="sm"
           label="รีเซ็ต"
           onPress={() => {
+            setPlayNotice(null);
             v13AudioEngine.stop();
+            stopMultiTrack();
             patchV13Transport({ playing: false, currentTimeSec: 0 });
           }}
         />
@@ -125,6 +347,9 @@ export function CassetteDeck() {
           </View>
         ) : null}
       </View>
+      {playNotice && playNotice.projectId === project.id ? (
+        <GlassBadge label={playNotice.text} tone="warn" />
+      ) : null}
     </GlassCard>
   );
 }

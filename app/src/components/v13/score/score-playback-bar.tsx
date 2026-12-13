@@ -8,8 +8,8 @@
  * - A-B Loop toggle & range adjustment
  * - Audio source switch: ต้นฉบับ (original) / เสียงแยก (separated) / สังเคราะห์ (synth)
  */
-import { useEffect } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef } from 'react';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import {
   GlassBadge,
@@ -18,8 +18,10 @@ import {
   GlassPill,
 } from '@/components/v13/glass/primitives';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
+import { compositionItemsToSheet } from '@/lib/v13/score-bridge';
 import {
   getActiveV13Project,
+  getV13State,
   patchV13Transport,
   useV13Store,
 } from '@/state/v13-store';
@@ -28,12 +30,6 @@ import { V13_DARK, V13_LIGHT, V13_SPACE, type V13Colors } from '@/theme/v13-toke
 import type { AudioSourceMode } from '@/types/v13';
 
 const SPEEDS = [0.5, 0.75, 1.0, 1.25] as const;
-
-const SOURCE_LABELS: { id: AudioSourceMode; label: string }[] = [
-  { id: 'original', label: 'เสียงต้นฉบับ' },
-  { id: 'separated', label: 'เสียงแยกพิณ' },
-  { id: 'synth', label: 'เสียงสังเคราะห์' },
-];
 
 function formatClock(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -45,8 +41,23 @@ function formatClock(sec: number): string {
 export function ScorePlaybackBar() {
   const { isDark } = useTheme();
   const T: V13Colors = isDark ? (V13_DARK as unknown as V13Colors) : V13_LIGHT;
+  const { width } = useWindowDimensions();
+  const isCompact = width < 400;
   const transport = useV13Store((s) => s.transport);
   const project = useV13Store((s) => getActiveV13Project(s));
+  const synthTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const sourceLabels: { id: AudioSourceMode; label: string }[] = useMemo(
+    () => [
+      { id: 'original', label: 'เสียงต้นฉบับ' },
+      {
+        id: 'separated',
+        label: project?.instrument === 'guitar' ? 'เสียงแยกกีตาร์' : 'เสียงแยกพิณ',
+      },
+      { id: 'synth', label: 'เสียงสังเคราะห์' },
+    ],
+    [project?.instrument],
+  );
 
   useEffect(() => {
     return v13AudioEngine.onTimeUpdate((sec) => {
@@ -60,6 +71,128 @@ export function ScorePlaybackBar() {
       : transport.audioSource === 'original'
         ? project?.sourceAudioUri ?? project?.layers[0]?.clips[0]?.uri ?? null
         : null;
+
+  // Sequential synth scheduler when no audio URI is available (or 'synth' source selected).
+  useEffect(() => {
+    if (synthTimerRef.current) {
+      clearInterval(synthTimerRef.current);
+      synthTimerRef.current = null;
+    }
+    if (!transport.playing || resolvedUri || !project) return;
+
+    const sheet = compositionItemsToSheet(project.compositionItems, {
+      bpm: project.bpm,
+      instrument: project.instrument,
+      tuning: project.tuning,
+      strings: project.strings,
+      musicalKey: project.musicalKey,
+    });
+    const notes = sheet.notes;
+    if (!notes.length) {
+      patchV13Transport({ playing: false });
+      return;
+    }
+
+    const totalEndSec = Math.max(...notes.map((n) => n.end_ms)) / 1000;
+    const initTransport = getV13State().transport;
+    const initRangeStart = initTransport.loopOn ? Math.max(0, initTransport.loopA) : 0;
+    const initRangeEnd = initTransport.loopOn
+      ? Math.max(initRangeStart + 0.25, Math.min(totalEndSec || initTransport.loopB, initTransport.loopB))
+      : totalEndSec;
+
+    let playheadSec =
+      initTransport.currentTimeSec >= initRangeStart &&
+      initTransport.currentTimeSec < initRangeEnd - 0.05
+        ? initTransport.currentTimeSec
+        : initRangeStart;
+
+    let lastTickAt = Date.now();
+    let lastTriggeredIdx = -1;
+
+    // Trigger any note already at playheadSec
+    for (let i = 0; i < notes.length; i++) {
+      const nStart = notes[i].start_ms / 1000;
+      if (nStart >= playheadSec - 0.01 && nStart <= playheadSec + 0.02) {
+        const durSec = Math.min(
+          0.8,
+          Math.max(0.18, (notes[i].end_ms - notes[i].start_ms) / 1000 / Math.max(0.5, initTransport.speed)),
+        );
+        v13AudioEngine.playNote(notes[i].midi, project.instrument, durSec);
+        lastTriggeredIdx = i;
+      }
+    }
+    patchV13Transport({ currentTimeSec: playheadSec });
+
+    synthTimerRef.current = setInterval(() => {
+      const cur = getV13State().transport;
+      if (!cur.playing) {
+        if (synthTimerRef.current) {
+          clearInterval(synthTimerRef.current);
+          synthTimerRef.current = null;
+        }
+        return;
+      }
+      const now = Date.now();
+      const dtSec = ((now - lastTickAt) / 1000) * Math.max(0.5, cur.speed);
+      lastTickAt = now;
+
+      const prevSec = playheadSec;
+      playheadSec += dtSec;
+
+      const rangeStart = cur.loopOn ? Math.max(0, cur.loopA) : 0;
+      const rangeEnd = cur.loopOn
+        ? Math.max(rangeStart + 0.25, Math.min(totalEndSec || cur.loopB, cur.loopB))
+        : totalEndSec;
+
+      for (let i = 0; i < notes.length; i++) {
+        if (i <= lastTriggeredIdx) continue;
+        const nStart = notes[i].start_ms / 1000;
+        if (nStart >= prevSec && nStart <= playheadSec) {
+          const durSec = Math.min(
+            0.8,
+            Math.max(0.18, (notes[i].end_ms - notes[i].start_ms) / 1000 / Math.max(0.5, cur.speed)),
+          );
+          v13AudioEngine.playNote(notes[i].midi, project.instrument, durSec);
+          lastTriggeredIdx = i;
+        }
+      }
+
+      if (playheadSec >= rangeEnd) {
+        if (cur.loopOn) {
+          playheadSec = rangeStart;
+          lastTriggeredIdx = -1;
+          for (let i = 0; i < notes.length; i++) {
+            const nStart = notes[i].start_ms / 1000;
+            if (nStart >= rangeStart - 0.01 && nStart <= rangeStart + 0.02) {
+              const durSec = Math.min(
+                0.8,
+                Math.max(0.18, (notes[i].end_ms - notes[i].start_ms) / 1000 / Math.max(0.5, cur.speed)),
+              );
+              v13AudioEngine.playNote(notes[i].midi, project.instrument, durSec);
+              lastTriggeredIdx = i;
+            }
+          }
+          patchV13Transport({ currentTimeSec: playheadSec });
+        } else {
+          if (synthTimerRef.current) {
+            clearInterval(synthTimerRef.current);
+            synthTimerRef.current = null;
+          }
+          patchV13Transport({ playing: false, currentTimeSec: 0 });
+        }
+        return;
+      }
+
+      patchV13Transport({ currentTimeSec: playheadSec });
+    }, 35);
+
+    return () => {
+      if (synthTimerRef.current) {
+        clearInterval(synthTimerRef.current);
+        synthTimerRef.current = null;
+      }
+    };
+  }, [transport.playing, resolvedUri, project]);
 
   const togglePlay = async () => {
     if (transport.playing) {
@@ -80,13 +213,8 @@ export function ScorePlaybackBar() {
         loopB: transport.loopB,
         onEnded: () => patchV13Transport({ playing: false }),
       });
-    } else if (project && project.compositionItems.length > 0) {
-      // Audition notes sequentially with built-in Phin/Guitar synth
-      const firstNote = project.compositionItems.find((it) => it.type === 'note');
-      if (firstNote && firstNote.type === 'note') {
-        v13AudioEngine.playNote(firstNote.midi, project.instrument, 0.5);
-      }
-      patchV13Transport({ playing: false });
+    } else if (project && project.compositionItems.some((it) => it.type === 'note')) {
+      patchV13Transport({ playing: true });
     }
   };
 
@@ -119,8 +247,8 @@ export function ScorePlaybackBar() {
         <GlassButton variant="ghost" size="sm" label="รีเซ็ต" onPress={stopPlayback} />
         <GlassBadge label={formatClock(transport.currentTimeSec)} tone="accent" />
 
-        <View style={styles.pillGroup}>
-          {SOURCE_LABELS.map((src) => (
+        <View style={[styles.pillGroup, isCompact && styles.pillGroupCompact]}>
+          {sourceLabels.map((src) => (
             <GlassPill
               key={src.id}
               label={src.label}
@@ -210,6 +338,10 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 6,
     marginLeft: 'auto',
+  },
+  pillGroupCompact: {
+    marginLeft: 0,
+    width: '100%',
   },
   group: {
     flexDirection: 'row',

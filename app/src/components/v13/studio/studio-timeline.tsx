@@ -53,6 +53,9 @@ export function StudioTimeline({ project, onRequestTranscribeClip }: StudioTimel
   );
   const totalSec = Math.max(20, Math.ceil(maxClipEnd + 4));
   const trackWidth = Math.max(520, totalSec * pxPerSec);
+  const barSec = (60 / (project.bpm || 112)) * 4;
+  const tickStepSec = ui.timelineUnit === 'bars' ? barSec : 2;
+  const tickCount = Math.ceil(totalSec / tickStepSec);
 
   const toggleMute = (layerId: string) => {
     updateActiveV13Project((p) => ({
@@ -181,20 +184,21 @@ export function StudioTimeline({ project, onRequestTranscribeClip }: StudioTimel
                 />
               ) : null}
 
-              {/* Clickable 2-second ruler ticks */}
-              {Array.from({ length: Math.ceil(totalSec / 2) }).map((_, i) => {
-                const sec = i * 2;
+              {/* Clickable BPM-synced bar or 2-second ruler ticks */}
+              {Array.from({ length: tickCount }).map((_, i) => {
+                const sec = i * tickStepSec;
+                const roundedSec = Math.round(sec);
                 const label =
                   ui.timelineUnit === 'bars'
-                    ? `B${Math.floor((sec * (project.bpm || 112)) / 240) + 1}`
+                    ? `B${i + 1}`
                     : ui.timelineUnit === 'min'
-                      ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`
-                      : `${sec}s`;
+                      ? `${Math.floor(roundedSec / 60)}:${String(roundedSec % 60).padStart(2, '0')}`
+                      : `${roundedSec}s`;
                 return (
                   <Pressable
-                    key={`tick-${sec}`}
+                    key={`tick-${i}`}
                     onPress={() => scrubTo(sec)}
-                    style={[styles.tickBtn, { left: sec * pxPerSec, width: pxPerSec * 2 }]}
+                    style={[styles.tickBtn, { left: sec * pxPerSec, width: pxPerSec * tickStepSec }]}
                   >
                     <Text style={[styles.tickText, { color: T.text3 }]}>{label}</Text>
                   </Pressable>
@@ -239,6 +243,7 @@ export function StudioTimeline({ project, onRequestTranscribeClip }: StudioTimel
                     {project.layers.length > 1 ? (
                       <Pressable
                         accessibilityLabel={`ลบแทร็ก ${layer.name}`}
+                        hitSlop={8}
                         onPress={() => removeV13Layer(layer.id)}
                         style={styles.deleteLayerBtn}
                       >
@@ -455,6 +460,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   deleteLayerBtn: {
+    minWidth: 28,
+    minHeight: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
     paddingHorizontal: 6,
     paddingVertical: 2,
   },

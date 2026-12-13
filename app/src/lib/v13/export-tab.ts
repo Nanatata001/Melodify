@@ -9,11 +9,19 @@
 import { buildThai8RoomGrid, type BridgeSheet } from '@/lib/v13/score-bridge';
 import type { PdfPrintMode, StudioProject } from '@/types/v13';
 
+export interface TabTextExportOptions {
+  includeThai?: boolean;
+  include8Room?: boolean;
+}
+
 /** Export standard ASCII TAB + Thai 8-room notation as plain text (.txt). */
 export function exportSheetToTabText(
   sheet: BridgeSheet,
   project: Pick<StudioProject, 'title' | 'bpm' | 'instrument' | 'strings'>,
+  opts?: TabTextExportOptions,
 ): string {
+  const includeThai = opts?.includeThai ?? true;
+  const include8Room = opts?.include8Room ?? true;
   const nStrings = Math.max(3, Math.min(6, project.strings ?? (project.instrument === 'guitar' ? 6 : 3)));
   const header = [
     `${project.title || 'Melodify Score'}`,
@@ -26,8 +34,10 @@ export function exportSheetToTabText(
   const tabLines: string[] = ['[GUITAR PRO TAB]'];
   for (let start = 0; start < sheet.notes.length; start += 12) {
     const slice = sheet.notes.slice(start, start + 12);
-    const thaiRow = slice.map((n) => n.thai.padEnd(4, ' ')).join('');
-    tabLines.push(`    ${thaiRow}`);
+    if (includeThai) {
+      const thaiRow = slice.map((n) => n.thai.padEnd(4, ' ')).join('');
+      tabLines.push(`    ${thaiRow}`);
+    }
     for (let s = 1; s <= nStrings; s++) {
       const cells = slice
         .map((n) => {
@@ -41,12 +51,15 @@ export function exportSheetToTabText(
   }
 
   // Standard 8-room Thai table
-  const grid = buildThai8RoomGrid(sheet);
-  const thaiSection: string[] = ['[ตารางโน้ตไทย 8 ห้องมาตรฐาน]'];
-  grid.forEach((row, rIdx) => {
-    const rooms = row.map((rm) => rm.tokens.map((t) => t.text).join('')).join(' | ');
-    thaiSection.push(`${String(rIdx + 1).padStart(2, '0')} | ${rooms} |`);
-  });
+  const thaiSection: string[] = [];
+  if (include8Room) {
+    const grid = buildThai8RoomGrid(sheet);
+    thaiSection.push('[ตารางโน้ตไทย 8 ห้องมาตรฐาน]');
+    grid.forEach((row, rIdx) => {
+      const rooms = row.map((rm) => rm.tokens.map((t) => t.text).join('')).join(' | ');
+      thaiSection.push(`${String(rIdx + 1).padStart(2, '0')} | ${rooms} |`);
+    });
+  }
 
   return [...header, ...tabLines, ...thaiSection, ''].join('\n');
 }
@@ -77,9 +90,14 @@ export function exportPrintableA4Html(
       </tbody>
     </table>`;
 
+  const tabText =
+    mode === 'tab_only'
+      ? exportSheetToTabText(sheet, project, { includeThai: false, include8Room: false })
+      : exportSheetToTabText(sheet, project, { includeThai: true, include8Room: false });
+
   const tabPreHtml = `
     <h2>${mode === 'tab_thai' ? 'แท็บสากล + โน้ตไทย' : 'แท็บสากลล้วน (Guitar Pro)'}</h2>
-    <pre class="tab-pre">${esc(exportSheetToTabText(sheet, project))}</pre>`;
+    <pre class="tab-pre">${esc(tabText)}</pre>`;
 
   const bodyContent =
     mode === 'thai_8room' ? thaiTableHtml : mode === 'tab_thai' ? `${tabPreHtml}${thaiTableHtml}` : tabPreHtml;

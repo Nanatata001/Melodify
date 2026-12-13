@@ -169,7 +169,7 @@ export interface GlassButtonProps {
   testID?: string;
 }
 
-const BTN_HEIGHT: Record<GlassButtonSize, number> = { sm: 36, md: 44, lg: 52 };
+const BTN_HEIGHT: Record<GlassButtonSize, number> = { sm: 40, md: 44, lg: 52 };
 const BTN_FONT: Record<GlassButtonSize, number> = { sm: 13, md: 14, lg: 16 };
 const BTN_PAD: Record<GlassButtonSize, number> = { sm: 12, md: 16, lg: 20 };
 
@@ -208,6 +208,7 @@ export function GlassButton({
       accessibilityState={{ disabled }}
       testID={testID}
       disabled={disabled}
+      hitSlop={size === 'sm' ? 4 : undefined}
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
@@ -307,6 +308,7 @@ export function GlassPill({
       accessibilityState={{ selected: active, disabled }}
       testID={testID}
       disabled={disabled}
+      hitSlop={4}
       onPress={onPress}
       style={({ pressed }) => [
         styles.pill,
@@ -494,7 +496,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 34,
+    minHeight: 40,
     paddingHorizontal: 14,
     borderRadius: V13_RADIUS.pill,
     borderWidth: StyleSheet.hairlineWidth,
@@ -536,8 +538,8 @@ const styles = StyleSheet.create({
     lineHeight: 19,
   },
   closeBtn: {
-    width: 30,
-    height: 30,
+    minWidth: 44,
+    minHeight: 44,
     borderRadius: V13_RADIUS.pill,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',

@@ -56,6 +56,7 @@ export default function Home() {
 
   const [pendingDelete, setPendingDelete] = useState<StudioProject | null>(null);
   const [langModalOpen, setLangModalOpen] = useState(false);
+  const [blankInstrument, setBlankInstrument] = useState<'phin' | 'guitar'>('phin');
 
   const sortedProjects = useMemo(
     () => [...v13Projects].sort((a, b) => b.updatedAt - a.updatedAt),
@@ -67,7 +68,16 @@ export default function Home() {
   };
 
   const createBlankScore = () => {
-    createV13Project({ title: 'ลายพิณใหม่', instrument: 'phin' });
+    const isGuitar = blankInstrument === 'guitar';
+    createV13Project({
+      title: isGuitar ? 'ลายกีตาร์ใหม่' : 'ลายพิณใหม่',
+      instrument: blankInstrument,
+      strings: isGuitar ? 6 : 3,
+      tuning: isGuitar ? 'standard' : 'yai',
+      lai: isGuitar ? undefined : 'yai',
+      musicalKey: isGuitar ? 'C_major' : 'phin_pentatonic',
+      compositionItems: [],
+    });
     setV13ActiveTab('score');
     router.navigate('/score' as never);
   };
@@ -109,9 +119,23 @@ export default function Home() {
           </View>
         </View>
 
-        <Text style={[styles.sectionKicker, { color: T.text3 }]}>
-          {t('homeQuickStart')}
-        </Text>
+        <View style={styles.quickHeaderRow}>
+          <Text style={[styles.sectionKicker, { color: T.text3 }]}>
+            {t('homeQuickStart')}
+          </Text>
+          <View style={styles.instToggleRow}>
+            <GlassPill
+              label="พิณ 3 สาย"
+              active={blankInstrument === 'phin'}
+              onPress={() => setBlankInstrument('phin')}
+            />
+            <GlassPill
+              label="กีตาร์ 6 สาย"
+              active={blankInstrument === 'guitar'}
+              onPress={() => setBlankInstrument('guitar')}
+            />
+          </View>
+        </View>
         <View style={styles.quickGrid}>
           <View style={styles.quickItem}>
             <GlassButton
@@ -330,6 +354,19 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     letterSpacing: 0.6,
     marginTop: V13_SPACE.xs,
+  },
+  quickHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: V13_SPACE.xs,
+    marginTop: V13_SPACE.xs,
+  },
+  instToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: V13_SPACE.xs,
   },
   quickGrid: {
     flexDirection: 'row',

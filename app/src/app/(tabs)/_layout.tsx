@@ -81,6 +81,17 @@ function Sidebar({ state, emitter, navigateToTab, insets }: SidebarProps) {
   const { C } = useTheme();
   const styles = useThemedStyles(makeStyles);
   const user = useStore((s) => s.user);
+  const serverBase = useStore((s) => s.serverBase);
+
+  const profileSubtitle = user
+    ? !serverBase
+      ? 'โหมดออฟไลน์'
+      : user.email === 'โหมดทดสอบ'
+        ? 'Dev Login'
+        : 'จัดการบัญชี'
+    : !serverBase
+      ? 'โหมดออฟไลน์'
+      : 'Dev Login / เข้าสู่ระบบ';
 
   return (
     <View style={[styles.sidebar, {
@@ -95,7 +106,7 @@ function Sidebar({ state, emitter, navigateToTab, insets }: SidebarProps) {
         <ProfileAvatar user={user} size={36} />
         <View style={styles.profileText}>
           <T v="bodyBold" numberOfLines={1}>{user?.name ?? 'เข้าสู่ระบบ'}</T>
-          <T v="small" muted numberOfLines={1}>{user ? 'จัดการบัญชี' : 'ด้วยบัญชี Google'}</T>
+          <T v="small" muted numberOfLines={1}>{profileSubtitle}</T>
         </View>
         <Icon name="right" size={15} color={C.muted} />
       </Pressable>

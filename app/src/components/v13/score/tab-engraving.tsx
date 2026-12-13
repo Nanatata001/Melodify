@@ -9,7 +9,7 @@
  * - Default mode: 'tab_only' (Guitar Pro), 1-click toggle to 'tab_thai'
  */
 import { useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 
 import type { BridgeSheet } from '@/lib/v13/score-bridge';
@@ -50,7 +50,7 @@ export function TabEngraving({
   );
 
   const playheadMs = Math.max(0, currentTimeSec * 1000 + offsetMs);
-  const topPad = displayMode === 'tab_thai' ? 38 : 24;
+  const topPad = displayMode === 'tab_thai' ? 54 : 30;
   const staffH = (nStrings - 1) * STRING_GAP;
   const stemY1 = topPad + staffH + 8;
   const stemY2 = stemY1 + 18;
@@ -108,9 +108,11 @@ export function TabEngraving({
             const isFirstRow = rowIdx === 0;
             const isLastRow = rowIdx === rows.length - 1;
             const contentRight = PAD_X + CLEF_W + rowBars.length * BAR_W;
+            const rowHitboxes: { index: number; x: number; y: number; label: string }[] = [];
 
             return (
-              <Svg key={`row-${rowIdx}`} width={svgWidth} height={rowH}>
+              <View key={`row-${rowIdx}`} style={{ position: 'relative', width: svgWidth, height: rowH }}>
+                <Svg width={svgWidth} height={rowH}>
                 {/* Crisp white paper background */}
                 <Rect x={0} y={0} width={svgWidth} height={rowH} fill={V13_DARK.paperBg} />
 
@@ -278,14 +280,20 @@ export function TabEngraving({
                         const isActive = playheadMs >= n.start_ms && playheadMs <= n.end_ms;
                         const fretLabel = n.fret !== null ? String(n.fret) : '0';
                         const nextCoord = noteCoords[nIdx + 1];
+                        rowHitboxes.push({
+                          index: n.index,
+                          x,
+                          y,
+                          label: `โน้ต ${n.thai} เฟรต ${fretLabel}`,
+                        });
 
                         return (
-                          <G key={`n-${n.index}`} onPress={() => onSelectNote?.(n.index)}>
-                            {/* Thai solfege above staff when tab_thai mode is active */}
+                          <G key={`n-${n.index}`}>
+                            {/* Thai solfege in dedicated upper lane above all markers */}
                             {displayMode === 'tab_thai' ? (
                               <SvgText
                                 x={x}
-                                y={topPad - 12}
+                                y={26}
                                 fill={V13_DARK.paperInk}
                                 fontSize={11}
                                 fontWeight="700"
@@ -299,7 +307,7 @@ export function TabEngraving({
                             {item?.accent ? (
                               <SvgText
                                 x={x}
-                                y={topPad - 2}
+                                y={topPad - 16}
                                 fill={V13_DARK.paperInk}
                                 fontSize={11}
                                 fontWeight="800"
@@ -421,6 +429,21 @@ export function TabEngraving({
                   );
                 })}
               </Svg>
+              {onSelectNote
+                ? rowHitboxes.map((hb) => (
+                    <Pressable
+                      key={`hb-${hb.index}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={hb.label}
+                      onPress={() => onSelectNote(hb.index)}
+                      style={[
+                        styles.noteHitbox,
+                        { left: hb.x - 14, top: hb.y - 14 },
+                      ]}
+                    />
+                  ))
+                : null}
+              </View>
             );
           })}
         </View>
@@ -458,5 +481,12 @@ const styles = StyleSheet.create({
   },
   rowsContainer: {
     gap: V13_SPACE.sm,
+  },
+  noteHitbox: {
+    position: 'absolute',
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'transparent',
   },
 });

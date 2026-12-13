@@ -33,10 +33,34 @@ export function useV13Shortcuts(enabled = true): void {
       }
       if (ev.code === 'Space' && !mod) {
         ev.preventDefault();
-        const playing = getV13State().transport.playing;
-        if (playing) {
+        const st = getV13State();
+        if (st.transport.playing) {
           v13AudioEngine.stop();
           patchV13Transport({ playing: false });
+        } else {
+          const project =
+            st.projects.find((p) => p.id === st.activeProjectId) ?? st.projects[0];
+          const resolvedUri =
+            st.transport.audioSource === 'separated'
+              ? project?.separatedAudioUri ?? project?.sourceAudioUri ?? null
+              : st.transport.audioSource === 'original'
+                ? project?.sourceAudioUri ?? project?.layers[0]?.clips[0]?.uri ?? null
+                : null;
+          if (resolvedUri) {
+            patchV13Transport({ playing: true });
+            void v13AudioEngine.play({
+              uri: resolvedUri,
+              startSec: st.transport.loopOn ? st.transport.loopA : st.transport.currentTimeSec,
+              speed: st.transport.speed,
+              masterVol: st.transport.masterVol,
+              loopOn: st.transport.loopOn,
+              loopA: st.transport.loopA,
+              loopB: st.transport.loopB,
+              onEnded: () => patchV13Transport({ playing: false }),
+            });
+          } else if (project && project.compositionItems.some((it) => it.type === 'note')) {
+            patchV13Transport({ playing: true });
+          }
         }
       }
     };

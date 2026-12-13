@@ -98,7 +98,11 @@ function SourceTabs({ value, onChange }: { value: Source; onChange: (s: Source) 
 export default function NewTranscription() {
   const { C } = useTheme();
   const styles = useThemedStyles(makeStyles);
-  const { projectId } = useLocalSearchParams<{ projectId?: string }>();
+  const { projectId, source: sourceParam } = useLocalSearchParams<{ projectId?: string; source?: string }>();
+  const validSource: Source | null =
+    sourceParam === 'file' || sourceParam === 'record' || sourceParam === 'youtube'
+      ? sourceParam
+      : null;
   const { isExpanded } = useLayout();
   const draft = useStore((s) => s.draft);
   const project = useStore((s) => s.projects[projectId ?? '']);
@@ -139,7 +143,10 @@ export default function NewTranscription() {
       draftAudioKeyRef.current = null;
       resetDraft(context);
     }
-  }, [projectId]);
+    if (validSource && getState().draft.source !== validSource) {
+      updateDraft({ source: validSource });
+    }
+  }, [projectId, validSource]);
 
   useEffect(() => {
     const context = projectId ?? null;
@@ -163,7 +170,7 @@ export default function NewTranscription() {
         }
         if (!active) return;
         updateDraft({
-          source: saved.source,
+          source: validSource ?? saved.source,
           sectionName: saved.sectionName,
           instrument: saved.instrument,
           lai: saved.lai,

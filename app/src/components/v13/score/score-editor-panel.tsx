@@ -13,7 +13,7 @@ import {
   GlassPill,
 } from '@/components/v13/glass/primitives';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
-import { doMidiForKey, noteToThai } from '@/lib/v13/score-bridge';
+import { doMidiForKey, noteToThai, resolveTuning } from '@/lib/v13/score-bridge';
 import { updateActiveV13Project } from '@/state/v13-store';
 import { useTheme } from '@/theme/use-theme';
 import { V13_DARK, V13_LIGHT, V13_SPACE, type V13Colors } from '@/theme/v13-tokens';
@@ -40,6 +40,46 @@ export function ScoreEditorPanel({
     if (it.type === 'note') noteIndices.push(idx);
   });
 
+  const tuningInfo = resolveTuning(project.instrument, project.tuning);
+
+  const addFirstNote = () => {
+    const starterMidi = tuningInfo.open[1] ?? 64;
+    const beatMs = Math.round(60000 / Math.max(40, project.bpm || 112));
+    const firstNote: NoteItem = {
+      id: `n_${Date.now().toString(36)}`,
+      type: 'note',
+      midi: starterMidi,
+      dur: 1,
+      stringIdx: 0,
+      fret: 0,
+      tag: null,
+      startMs: 0,
+      endMs: beatMs,
+    };
+    updateActiveV13Project((p) => ({
+      ...p,
+      compositionItems: [...p.compositionItems, firstNote],
+    }));
+    onChangeSelected(0);
+    v13AudioEngine.playNote(starterMidi, project.instrument, 0.4);
+  };
+
+  if (noteIndices.length === 0) {
+    return (
+      <GlassCard padding="md" style={styles.emptyCard}>
+        <Text style={[styles.hint, { color: T.text2 }]}>
+          ยังไม่มีโน้ตในเพลงนี้ กดปุ่มด้านล่างเพื่อเริ่มต้นเพิ่มโน้ตแรก
+        </Text>
+        <GlassButton
+          variant="primary"
+          size="md"
+          label="+ เพิ่มโน้ตแรก"
+          onPress={addFirstNote}
+        />
+      </GlassCard>
+    );
+  }
+
   if (selectedNoteIndex === null || selectedNoteIndex < 0 || selectedNoteIndex >= noteIndices.length) {
     return (
       <GlassCard padding="md">
@@ -53,15 +93,34 @@ export function ScoreEditorPanel({
   const rawIdx = noteIndices[selectedNoteIndex];
   const note = project.compositionItems[rawIdx] as NoteItem;
   const doMidi = doMidiForKey(project.musicalKey) ?? 60;
-  const thaiLabel = noteToThai(note.midi, doMidi);
+  const thaiLabel = noteToThai(note.midi, doMidi, 'thai');
   const maxStrings = project.instrument === 'guitar' ? 6 : 3;
+  const activeStringIdx = note.stringIdx ?? 0;
+  const openMidi = tuningInfo.open[activeStringIdx + 1];
+  const currentFret =
+    typeof note.fret === 'number'
+      ? note.fret
+      : typeof openMidi === 'number'
+        ? note.midi - openMidi
+        : 0;
+  const isOutOfRange = currentFret < 0 || currentFret > tuningInfo.maxFret;
 
   const mutateNote = (patch: Partial<NoteItem>) => {
     updateActiveV13Project((p) => {
       const next = [...p.compositionItems];
       const cur = next[rawIdx];
       if (cur && cur.type === 'note') {
-        const updated = { ...cur, ...patch };
+        const updated: NoteItem = { ...cur, ...patch };
+        if ((patch.midi !== undefined || patch.stringIdx !== undefined) && patch.fret === undefined) {
+          const tInfo = resolveTuning(p.instrument, p.tuning);
+          const sIdx = updated.stringIdx ?? 0;
+          const sOpen = tInfo.open[sIdx + 1];
+          if (typeof sOpen === 'number') {
+            updated.fret = updated.midi - sOpen;
+          } else {
+            updated.fret = undefined;
+          }
+        }
         next[rawIdx] = updated;
         if (patch.midi !== undefined) {
           v13AudioEngine.playNote(updated.midi, p.instrument, 0.4);
@@ -103,8 +162,18 @@ export function ScoreEditorPanel({
         <View style={styles.titleGroup}>
           <GlassBadge label={`โน้ต #${selectedNoteIndex + 1}`} tone="accent" />
           <Text style={[styles.noteTitle, { color: T.text }]}>
-            {`${thaiLabel} (MIDI ${note.midi})`}
+            {`${thaiLabel} (MIDI ${note.midi} · เฟรต ${currentFret})`}
           </Text>
+          {isOutOfRange ? (
+            <GlassBadge
+              label={
+                currentFret < 0
+                  ? `ต่ำกว่าสายเปล่า (${currentFret})`
+                  : `เกินเฟรต ${tuningInfo.maxFret} (${currentFret})`
+              }
+              tone="warn"
+            />
+          ) : null}
         </View>
         <View style={styles.actions}>
           <GlassButton
@@ -156,6 +225,10 @@ export function ScoreEditorPanel({
 
 const styles = StyleSheet.create({
   card: {
+    gap: V13_SPACE.sm,
+  },
+  emptyCard: {
+    alignItems: 'center',
     gap: V13_SPACE.sm,
   },
   hint: {

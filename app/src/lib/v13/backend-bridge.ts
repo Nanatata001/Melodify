@@ -10,14 +10,19 @@
  * - FastAPI `CorrectionIn` serverPayload (`raw_events`, `edited_events`, `edit_ops`, `meta`)
  * - Offline queue with `onJobComplete` callback
  */
+import { Platform } from 'react-native';
+
 import {
   checkHealth,
+  CONSENT_VERSION,
   DEV_LOGIN_TOKEN,
   getApiBase,
   hasToken,
   isLocalServerUrl,
+  restoreGoogleSession,
   revokeGoogleSession,
   setToken,
+  setWebSession,
   verifyGoogleSession,
   type Health,
   type PitchContourEvent,
@@ -28,6 +33,7 @@ import type {
   BackendInstrument,
   BackendTuningKey,
   CompositionItem,
+  StudioInstrument,
   StudioLayer,
   StudioProject,
 } from '@/types/v13';
@@ -101,6 +107,20 @@ export function enqueueOfflineJob(req: TranscribeClipRequest): OfflineQueuedJob 
   return entry;
 }
 
+let usingLocalDevToken = false;
+let cachedWebSessionId: string | null = null;
+
+/** Build auth headers for direct fetch calls without hardcoding Bearer dev-login. */
+export function getV13AuthHeaders(): Record<string, string> {
+  if (usingLocalDevToken) {
+    return { Authorization: `Bearer ${DEV_LOGIN_TOKEN}` };
+  }
+  if (cachedWebSessionId) {
+    return { 'X-Melodify-Session': cachedWebSessionId };
+  }
+  return {};
+}
+
 /** Auto-authenticate with local dev-login when talking to a local dev server. */
 export async function ensureLocalDevAuth(): Promise<{ health: Health | null; authed: boolean }> {
   const base = getApiBase();
@@ -109,6 +129,15 @@ export async function ensureLocalDevAuth(): Promise<{ health: Health | null; aut
     const health = await checkHealth(base);
     if (!hasToken() && health.dev_login && isLocalServerUrl(base)) {
       setToken(DEV_LOGIN_TOKEN);
+      usingLocalDevToken = true;
+    } else if (!health.dev_login || !isLocalServerUrl(base)) {
+      usingLocalDevToken = false;
+    }
+    if (hasToken() && !usingLocalDevToken && !cachedWebSessionId && Platform.OS === 'web') {
+      const session = await restoreGoogleSession().catch(() => null);
+      if (session?.session_id) {
+        cachedWebSessionId = session.session_id;
+      }
     }
     return { health, authed: hasToken() };
   } catch {
@@ -121,11 +150,17 @@ export async function signInWithGoogleCredential(
   remember: boolean,
   signal: AbortSignal,
 ) {
-  return verifyGoogleSession(credential, remember, signal);
+  const session = await verifyGoogleSession(credential, remember, signal);
+  usingLocalDevToken = false;
+  cachedWebSessionId = session.session_id;
+  setWebSession(session.session_id);
+  return session;
 }
 
 export async function signOutV13Backend(): Promise<void> {
   await revokeGoogleSession();
+  usingLocalDevToken = false;
+  cachedWebSessionId = null;
   setToken(null);
 }
 
@@ -255,18 +290,21 @@ export async function transcribeClipOnBackend(
   if (req.separation) form.append('separation', req.separation);
   form.append('consent_audio', 'true');
   form.append('consent_store_audio', req.consentStoreAudio ? 'true' : 'false');
-  if (req.startSec !== undefined) form.append('start_s', String(req.startSec));
-  if (req.endSec !== undefined) form.append('end_s', String(req.endSec));
+  form.append('consent_version', CONSENT_VERSION);
+  form.append('consent_at', new Date().toISOString());
+  if (req.startSec !== undefined) form.append('start', String(req.startSec));
+  if (req.endSec !== undefined) form.append('end', String(req.endSec));
 
   const fileRes = await fetch(req.uri);
   const blob = await fileRes.blob();
   form.append('file', blob, req.fileName || 'clip.wav');
 
+  const authHeaders = getV13AuthHeaders();
   const submitRes = await fetch(`${base}/api/queue/jobs`, {
     method: 'POST',
     body: form,
     credentials: 'include',
-    headers: { Authorization: `Bearer ${DEV_LOGIN_TOKEN}` },
+    headers: authHeaders,
     signal,
   });
   if (!submitRes.ok) {
@@ -278,7 +316,7 @@ export async function transcribeClipOnBackend(
     if (signal?.aborted) throw new Error('ยกเลิกการถอดเสียงแล้ว');
     const pollRes = await fetch(`${base}/api/queue/jobs/${queueId}`, {
       credentials: 'include',
-      headers: { Authorization: `Bearer ${DEV_LOGIN_TOKEN}` },
+      headers: getV13AuthHeaders(),
       signal,
     });
     if (!pollRes.ok) throw new Error(`ตรวจสถานะคิวไม่สำเร็จ (${pollRes.status})`);
@@ -289,11 +327,11 @@ export async function transcribeClipOnBackend(
       throw new Error(status.error || 'ถอดโน้ตไม่สำเร็จ');
     }
     if (status.status === 'done' && status.result) {
-      const { job_id: jobId, result } = status.result;
+      const { job_id: jobId, sha, result } = status.result;
       const bpm = Math.round(result.estimated_bpm || 112);
       const items = pitchEventsToCompositionItems(result.events, bpm);
-      const sepUrl = req.consentStoreAudio ? `${base}/api/jobs/${jobId}/audio?stem=separated` : null;
-      const srcUrl = req.consentStoreAudio ? `${base}/api/jobs/${jobId}/audio?stem=source` : null;
+      const sepUrl = req.consentStoreAudio ? `${base}/api/jobs/${jobId}/separated-audio` : null;
+      const srcUrl = req.consentStoreAudio && sha ? `${base}/api/audio/${sha}` : null;
       return { jobId, bpm, items, separatedAudioUrl: sepUrl, sourceAudioUrl: srcUrl };
     }
     await new Promise((r) => setTimeout(r, 900));
@@ -325,12 +363,13 @@ export function buildDemucsStemLayer(
   uri: string,
   durationSec: number,
   colorIndex = 1,
+  instrument: StudioInstrument = 'phin',
 ): StudioLayer {
   return {
     id: `stem_${Date.now().toString(36)}_${colorIndex}`,
     name,
     color: V13_LAYER_COLORS[colorIndex % V13_LAYER_COLORS.length],
-    instrument: 'phin',
+    instrument,
     volume: 1,
     muted: false,
     solo: false,

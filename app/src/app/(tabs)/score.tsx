@@ -24,7 +24,7 @@ import { TabEngraving } from '@/components/v13/score/tab-engraving';
 import { TabGuideModal } from '@/components/v13/score/tab-guide-modal';
 import { Thai8RoomTable } from '@/components/v13/score/thai-8room-table';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
-import { compositionItemsToSheet } from '@/lib/v13/score-bridge';
+import { compositionItemsToSheet, resolveTuning } from '@/lib/v13/score-bridge';
 import {
   getActiveV13Project,
   patchV13Ui,
@@ -80,6 +80,31 @@ export default function ScoreScreen() {
         v13AudioEngine.playNote(target.midi, project.instrument, 0.4);
       }
     }
+  };
+
+  const handleAddFirstNote = () => {
+    const tuningInfo = resolveTuning(project.instrument, project.tuning);
+    const starterMidi = tuningInfo.open[1] ?? 64;
+    const beatMs = Math.round(60000 / Math.max(40, project.bpm || 112));
+    updateActiveV13Project((p) => ({
+      ...p,
+      compositionItems: [
+        ...p.compositionItems,
+        {
+          id: `n_${Date.now().toString(36)}`,
+          type: 'note',
+          midi: starterMidi,
+          dur: 1,
+          stringIdx: 0,
+          fret: 0,
+          tag: null,
+          startMs: 0,
+          endMs: beatMs,
+        },
+      ],
+    }));
+    setSelectedNoteIdx(0);
+    v13AudioEngine.playNote(starterMidi, project.instrument, 0.4);
   };
 
   return (
@@ -166,14 +191,23 @@ export default function ScoreScreen() {
           {`ลำดับโน้ตทั้งหมด (${sheet.notes.length} ตัว)`}
         </Text>
         <ScrollView style={styles.chipScroll} contentContainerStyle={styles.chipWrap}>
-          {sheet.notes.map((n) => (
-            <GlassPill
-              key={`chip-${n.index}`}
-              label={`${n.thai} (${n.fret ?? 0})`}
-              active={selectedNoteIdx === n.index}
-              onPress={() => handleSelectNote(n.index)}
+          {sheet.notes.length === 0 ? (
+            <GlassButton
+              variant="primary"
+              size="sm"
+              label="+ เพิ่มโน้ตแรก"
+              onPress={handleAddFirstNote}
             />
-          ))}
+          ) : (
+            sheet.notes.map((n) => (
+              <GlassPill
+                key={`chip-${n.index}`}
+                label={`${n.thai} (${n.fret ?? 0})`}
+                active={selectedNoteIdx === n.index}
+                onPress={() => handleSelectNote(n.index)}
+              />
+            ))
+          )}
         </ScrollView>
       </GlassCard>
 
@@ -199,6 +233,7 @@ const styles = StyleSheet.create({
   titleInput: {
     flex: 1,
     minWidth: 180,
+    minHeight: 44,
     fontSize: 16,
     fontWeight: '700',
     paddingHorizontal: V13_SPACE.md,

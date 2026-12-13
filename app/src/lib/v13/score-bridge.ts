@@ -117,12 +117,26 @@ const octaveMarks = (octave: number): string =>
   octave > 0 ? "'".repeat(octave) : octave < 0 ? ','.repeat(-octave) : '';
 
 /**
- * Thai solfège of a MIDI pitch relative to ด (`doMidi`), with the octave marks
- * used across the app (`'` = one octave up, `,` = one octave down).
+ * Attach Thai octave marks (นิคหิต `\u0E4D` for high, พินทุ `\u0E3A` for low)
+ * directly to the base consonant, ahead of any `#` accidental (e.g. `ลฺ#`).
  */
-export function noteToThai(midi: number, doMidi = 60): string {
+export function formatThaiOctave(syllable: string, octave: number): string {
+  if (!syllable) return syllable;
+  const mark = octave > 0 ? '\u0E4D' : octave < 0 ? '\u0E3A' : '';
+  if (!mark) return syllable;
+  return `${syllable[0]}${mark}${syllable.slice(1)}`;
+}
+
+/**
+ * Thai solfège of a MIDI pitch relative to ด (`doMidi`).
+ * Defaults to ASCII octave marks (`'` / `,`) for backward compatibility,
+ * or Thai diacritics (`\u0E4D` / `\u0E3A`) when `style === 'thai'`.
+ */
+export function noteToThai(midi: number, doMidi = 60, style: 'ascii' | 'thai' = 'ascii'): string {
   const rel = Math.round(midi) - doMidi;
-  return SOLF[mod12(rel)] + octaveMarks(Math.floor(rel / 12));
+  const syllable = SOLF[mod12(rel)];
+  const oct = Math.floor(rel / 12);
+  return style === 'thai' ? formatThaiOctave(syllable, oct) : syllable + octaveMarks(oct);
 }
 
 /**
@@ -323,7 +337,7 @@ export function compositionItemsToSheet(
     const octave = Math.floor(rel / 12);
     const degree = mod12(rel);
     const syllable = SOLF[degree];
-    const thai = syllable + octaveMarks(octave);
+    const thai = formatThaiOctave(syllable, octave);
     const tag = it.tag ?? null;
     const explicitString = typeof it.stringIdx === 'number' ? it.stringIdx + 1 : null;
     const string = explicitString ?? defaultString(it.midi, tuning.open, tuning.maxFret);
@@ -513,9 +527,7 @@ function emptyRoom(): ThaiRoom {
 
 function cellText(note: BridgeMappedNote): string {
   // Octave marks sit on the base consonant, ahead of any accidental.
-  if (note.octave > 0) return `${note.syllable}\u0E4D`; // นิคหิต
-  if (note.octave < 0) return `${note.syllable}\u0E3A`; // พินทุ
-  return note.syllable;
+  return formatThaiOctave(note.syllable, note.octave);
 }
 
 /**

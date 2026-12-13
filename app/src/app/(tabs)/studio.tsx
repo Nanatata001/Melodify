@@ -10,7 +10,7 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { Screen } from '@/components/ui/primitives';
 import { GlassBadge, GlassButton, GlassCard } from '@/components/v13/glass/primitives';
@@ -36,6 +36,8 @@ import type { StudioClip } from '@/types/v13';
 export default function StudioScreen() {
   const { isDark } = useTheme();
   const T: V13Colors = isDark ? (V13_DARK as unknown as V13Colors) : V13_LIGHT;
+  const { width: windowWidth } = useWindowDimensions();
+  const isNarrow = windowWidth < 640;
 
   const project = useV13Store((s) => getActiveV13Project(s));
   const selectedLayerId = useV13Store((s) => s.ui.selectedLayerId);
@@ -43,8 +45,15 @@ export default function StudioScreen() {
   const canRedo = useV13Store((s) => s.redoStack.length > 0);
 
   const [transcribeClip, setTranscribeClip] = useState<StudioClip | null>(null);
+  const [transcribeModalSeq, setTranscribeModalSeq] = useState(0);
   const [rollbackLayerId, setRollbackLayerId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const openTranscribeModal = (clip: StudioClip | null, layerIdForRollback: string | null) => {
+    setRollbackLayerId(layerIdForRollback);
+    setTranscribeModalSeq((n) => n + 1);
+    setTranscribeClip(clip);
+  };
 
   if (!project) {
     return (
@@ -106,8 +115,7 @@ export default function StudioScreen() {
       );
 
       if (andTranscribe) {
-        setRollbackLayerId(createdLayerId);
-        setTranscribeClip(clip);
+        openTranscribeModal(clip, createdLayerId);
       } else {
         setNotice(`เพิ่มคลิป "${asset.name}" ลงไทม์ไลน์แล้ว`);
       }
@@ -122,7 +130,7 @@ export default function StudioScreen() {
       <GlassCard padding="md" style={styles.topBar}>
         <View style={styles.topRow}>
           <Text style={[styles.heading, { color: T.text }]}>Melody Studio</Text>
-          <View style={styles.topActions}>
+          <View style={[styles.topActions, isNarrow && styles.topActionsNarrow]}>
             <GlassButton
               variant="primary"
               size="sm"
@@ -152,13 +160,13 @@ export default function StudioScreen() {
       <StudioTimeline
         project={project}
         onRequestTranscribeClip={(clip) => {
-          setRollbackLayerId(null);
-          setTranscribeClip(clip);
+          openTranscribeModal(clip, null);
         }}
       />
 
       {/* In-Place Clip Transcription Modal */}
       <TranscribeClipModal
+        key={transcribeModalSeq}
         visible={Boolean(transcribeClip)}
         clip={transcribeClip}
         rollbackLayerId={rollbackLayerId}
@@ -177,13 +185,18 @@ export default function StudioScreen() {
 
 const styles = StyleSheet.create({
   topBar: {
+    width: '100%',
+    maxWidth: '100%',
     gap: V13_SPACE.xs,
   },
   topRow: {
+    width: '100%',
+    maxWidth: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     flexWrap: 'wrap',
+    flexShrink: 1,
     gap: V13_SPACE.xs,
   },
   heading: {
@@ -193,6 +206,12 @@ const styles = StyleSheet.create({
   topActions: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    alignItems: 'center',
+    maxWidth: '100%',
+    flexShrink: 1,
     gap: 6,
+  },
+  topActionsNarrow: {
+    width: '100%',
   },
 });

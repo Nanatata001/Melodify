@@ -205,7 +205,14 @@ export function selectV13Project(projectId: string): void {
 }
 
 export function createV13Project(partial?: Partial<StudioProject>): StudioProject {
-  const proj: StudioProject = { ...createStarterProject(partial?.title), ...partial };
+  const base = createStarterProject(partial?.title);
+  const inst = partial?.instrument ?? base.instrument;
+  const defaultLayers = partial?.layers ?? base.layers.map((l, idx) => (
+    idx === 0 && inst === 'guitar'
+      ? { ...l, name: 'กีตาร์นำ (Lead Guitar)', instrument: 'guitar' as const }
+      : { ...l, instrument: inst }
+  ));
+  const proj: StudioProject = { ...base, ...partial, layers: defaultLayers };
   state = {
     ...state,
     projects: [proj, ...state.projects],
@@ -227,7 +234,20 @@ export function deleteV13Project(projectId: string): void {
   const remaining = state.projects.filter((p) => p.id !== projectId);
   const nextProjects = remaining.length > 0 ? remaining : [createStarterProject()];
   const nextActive = state.activeProjectId === projectId ? nextProjects[0].id : state.activeProjectId;
-  state = { ...state, projects: nextProjects, activeProjectId: nextActive };
+  const activeProj = nextProjects.find((p) => p.id === nextActive) ?? nextProjects[0];
+  state = {
+    ...state,
+    projects: nextProjects,
+    activeProjectId: nextActive,
+    ui: {
+      ...state.ui,
+      selectedLayerId: activeProj?.layers[0]?.id ?? null,
+      selectedClipId: activeProj?.layers[0]?.clips[0]?.id ?? null,
+      selectedItemId: null,
+    },
+    undoStack: [],
+    redoStack: [],
+  };
   emit();
 }
 
