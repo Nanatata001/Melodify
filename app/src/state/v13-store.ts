@@ -1,0 +1,337 @@
+/**
+ * Melody Studio v1.3 — External Store (useSyncExternalStore)
+ * Shared state contract for OpenCode (Home/Score/Publish) and Freebuff CLI (Audio/Studio/Account).
+ */
+import { useSyncExternalStore } from 'react';
+
+import { V13_LAYER_COLORS, V13_MAX_PLAYBACK_RATE, V13_MIN_PLAYBACK_RATE } from '@/theme/v13-tokens';
+import type {
+  CompositionItem,
+  EqSettings,
+  StudioClip,
+  StudioLayer,
+  StudioProject,
+  TransportState,
+  V13Prefs,
+  V13StoreState,
+  V13UiState,
+  WorkspaceTab,
+} from '@/types/v13';
+
+const MAX_UNDO = 40;
+
+function makeId(prefix: string): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function clampPlaybackRate(rate: number): number {
+  const n = Number(rate);
+  if (!Number.isFinite(n)) return 1;
+  return Math.min(V13_MAX_PLAYBACK_RATE, Math.max(V13_MIN_PLAYBACK_RATE, n));
+}
+
+export function clampMasterVolume(vol: number): number {
+  const n = Number(vol);
+  if (!Number.isFinite(n)) return 0.82;
+  return Math.min(1, Math.max(0, n));
+}
+
+export function createStarterProject(title = 'ลายพิณใหม่ (Demo)'): StudioProject {
+  const now = Date.now();
+  const layerId = makeId('layer');
+  return {
+    id: makeId('proj'),
+    title,
+    composer: '',
+    lyrics: '',
+    bpm: 112,
+    musicalKey: 'phin_pentatonic',
+    instrument: 'phin',
+    lai: 'yai',
+    tuning: 'yai',
+    strings: 3,
+    refVideo: null,
+    videoHidden: false,
+    updatedAt: now,
+    layers: [
+      {
+        id: layerId,
+        name: 'พิณนำ (Lead Phin)',
+        color: V13_LAYER_COLORS[0],
+        instrument: 'phin',
+        volume: 1,
+        muted: false,
+        solo: false,
+        channelMode: 'stereo',
+        waveMode: 'wave',
+        missingMedia: false,
+        clips: [],
+      },
+    ],
+    compositionItems: [
+      { id: makeId('n'), type: 'note', midi: 64, dur: 0.5, stringIdx: 0, fret: 0, startMs: 0, endMs: 268 },
+      { id: makeId('n'), type: 'note', midi: 67, dur: 0.5, stringIdx: 0, fret: 3, startMs: 268, endMs: 536 },
+      { id: makeId('n'), type: 'note', midi: 69, dur: 0.5, stringIdx: 0, fret: 5, tag: 'h', startMs: 536, endMs: 804 },
+      { id: makeId('n'), type: 'note', midi: 71, dur: 0.5, stringIdx: 0, fret: 7, startMs: 804, endMs: 1071 },
+      { id: makeId('n'), type: 'note', midi: 72, dur: 1, stringIdx: 0, fret: 8, startMs: 1071, endMs: 1607 },
+      { id: makeId('n'), type: 'note', midi: 69, dur: 1, stringIdx: 0, fret: 5, startMs: 1607, endMs: 2143 },
+    ],
+    cloudProjectId: null,
+    lastJobId: null,
+    sourceAudioUri: null,
+    separatedAudioUri: null,
+  };
+}
+
+const initialProject = createStarterProject();
+
+let state: V13StoreState = {
+  projects: [initialProject],
+  activeProjectId: initialProject.id,
+  prefs: {
+    lang: 'th',
+    beginnerMode: true,
+    soundEnabled: true,
+    autoSave: true,
+    showFretboard: true,
+    sameLayerPushSnap: true,
+  },
+  eq: { low: 0, mid: 0, high: 0, pitch: 0 },
+  transport: {
+    playing: false,
+    currentTimeSec: 0,
+    speed: 1,
+    offsetMs: 0,
+    loopOn: false,
+    loopA: 0,
+    loopB: 8,
+    masterVol: 0.82,
+    audioSource: 'original',
+  },
+  ui: {
+    activeTab: 'home',
+    selectedLayerId: initialProject.layers[0]?.id ?? null,
+    selectedClipId: null,
+    selectedItemId: null,
+    timelineUnit: 'bars',
+    clipEdgeMode: 'trim',
+    zoomPct: 100,
+    showEq: false,
+    scoreMode: 'edit',
+    scoreViewFilter: 'all',
+    tabDisplayMode: 'tab_only',
+    pdfPrintMode: 'tab_only',
+    phinTuning: 'Am',
+    scaleLock: 'am_phin',
+  },
+  undoStack: [],
+  redoStack: [],
+};
+
+const listeners = new Set<() => void>();
+
+function emit() {
+  for (const fn of listeners) fn();
+}
+
+export function getV13State(): V13StoreState {
+  return state;
+}
+
+export function subscribeV13(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function useV13Store<T>(selector: (s: V13StoreState) => T): T {
+  return useSyncExternalStore(
+    subscribeV13,
+    () => selector(state),
+    () => selector(state),
+  );
+}
+
+export function getActiveV13Project(s: V13StoreState = state): StudioProject | null {
+  if (!s.activeProjectId) return s.projects[0] ?? null;
+  return s.projects.find((p) => p.id === s.activeProjectId) ?? s.projects[0] ?? null;
+}
+
+function cloneProject(p: StudioProject): StudioProject {
+  return JSON.parse(JSON.stringify(p)) as StudioProject;
+}
+
+/** Mutate the active project with automatic Undo history snapshot. */
+export function updateActiveV13Project(
+  updater: (proj: StudioProject) => StudioProject,
+  opts: { recordUndo?: boolean } = { recordUndo: true },
+): void {
+  const current = getActiveV13Project();
+  if (!current) return;
+  const nextProj = { ...updater(cloneProject(current)), updatedAt: Date.now() };
+  const undoStack = opts.recordUndo !== false
+    ? [...state.undoStack.slice(-(MAX_UNDO - 1)), cloneProject(current)]
+    : state.undoStack;
+  state = {
+    ...state,
+    projects: state.projects.map((p) => (p.id === current.id ? nextProj : p)),
+    undoStack,
+    redoStack: opts.recordUndo !== false ? [] : state.redoStack,
+  };
+  emit();
+}
+
+export function setV13Projects(projects: StudioProject[], activeProjectId?: string | null): void {
+  const nextActive = activeProjectId ?? state.activeProjectId ?? projects[0]?.id ?? null;
+  state = { ...state, projects, activeProjectId: nextActive };
+  emit();
+}
+
+export function selectV13Project(projectId: string): void {
+  const found = state.projects.find((p) => p.id === projectId);
+  if (!found) return;
+  state = {
+    ...state,
+    activeProjectId: found.id,
+    ui: {
+      ...state.ui,
+      selectedLayerId: found.layers[0]?.id ?? null,
+      selectedClipId: found.layers[0]?.clips[0]?.id ?? null,
+      selectedItemId: null,
+    },
+    undoStack: [],
+    redoStack: [],
+  };
+  emit();
+}
+
+export function createV13Project(partial?: Partial<StudioProject>): StudioProject {
+  const proj: StudioProject = { ...createStarterProject(partial?.title), ...partial };
+  state = {
+    ...state,
+    projects: [proj, ...state.projects],
+    activeProjectId: proj.id,
+    ui: {
+      ...state.ui,
+      selectedLayerId: proj.layers[0]?.id ?? null,
+      selectedClipId: proj.layers[0]?.clips[0]?.id ?? null,
+      selectedItemId: null,
+    },
+    undoStack: [],
+    redoStack: [],
+  };
+  emit();
+  return proj;
+}
+
+export function deleteV13Project(projectId: string): void {
+  const remaining = state.projects.filter((p) => p.id !== projectId);
+  const nextProjects = remaining.length > 0 ? remaining : [createStarterProject()];
+  const nextActive = state.activeProjectId === projectId ? nextProjects[0].id : state.activeProjectId;
+  state = { ...state, projects: nextProjects, activeProjectId: nextActive };
+  emit();
+}
+
+export function addV13Layer(layer?: Partial<StudioLayer>): StudioLayer | null {
+  const current = getActiveV13Project();
+  if (!current) return null;
+  const created: StudioLayer = {
+    id: makeId('layer'),
+    name: layer?.name ?? `แทร็ก ${current.layers.length + 1}`,
+    color: layer?.color ?? V13_LAYER_COLORS[current.layers.length % V13_LAYER_COLORS.length],
+    instrument: layer?.instrument ?? current.instrument,
+    volume: 1,
+    muted: false,
+    solo: false,
+    channelMode: 'stereo',
+    waveMode: 'wave',
+    missingMedia: false,
+    clips: [],
+    ...layer,
+  };
+  updateActiveV13Project((p) => ({ ...p, layers: [...p.layers, created] }));
+  patchV13Ui({ selectedLayerId: created.id });
+  return created;
+}
+
+/** Remove a layer by ID (used by delete button and rollback on failed transcription). */
+export function removeV13Layer(layerId: string, opts: { recordUndo?: boolean } = { recordUndo: true }): void {
+  updateActiveV13Project(
+    (p) => ({ ...p, layers: p.layers.filter((l) => l.id !== layerId) }),
+    opts,
+  );
+  const active = getActiveV13Project();
+  if (state.ui.selectedLayerId === layerId) {
+    patchV13Ui({ selectedLayerId: active?.layers[0]?.id ?? null, selectedClipId: null });
+  }
+}
+
+export function addV13Clip(layerId: string, clip: Omit<StudioClip, 'id'> & { id?: string }): StudioClip {
+  const created: StudioClip = { ...clip, id: clip.id ?? makeId('clip') };
+  updateActiveV13Project((p) => ({
+    ...p,
+    layers: p.layers.map((l) => (l.id === layerId ? { ...l, clips: [...l.clips, created] } : l)),
+  }));
+  patchV13Ui({ selectedLayerId: layerId, selectedClipId: created.id });
+  return created;
+}
+
+export function setV13CompositionItems(items: CompositionItem[]): void {
+  updateActiveV13Project((p) => ({ ...p, compositionItems: items }));
+}
+
+export function undoV13(): boolean {
+  if (state.undoStack.length === 0) return false;
+  const current = getActiveV13Project();
+  if (!current) return false;
+  const previous = state.undoStack[state.undoStack.length - 1];
+  state = {
+    ...state,
+    projects: state.projects.map((p) => (p.id === current.id ? previous : p)),
+    undoStack: state.undoStack.slice(0, -1),
+    redoStack: [...state.redoStack.slice(-(MAX_UNDO - 1)), cloneProject(current)],
+  };
+  emit();
+  return true;
+}
+
+export function redoV13(): boolean {
+  if (state.redoStack.length === 0) return false;
+  const current = getActiveV13Project();
+  if (!current) return false;
+  const next = state.redoStack[state.redoStack.length - 1];
+  state = {
+    ...state,
+    projects: state.projects.map((p) => (p.id === current.id ? next : p)),
+    redoStack: state.redoStack.slice(0, -1),
+    undoStack: [...state.undoStack.slice(-(MAX_UNDO - 1)), cloneProject(current)],
+  };
+  emit();
+  return true;
+}
+
+export function patchV13Transport(patch: Partial<TransportState>): void {
+  const next: TransportState = { ...state.transport, ...patch };
+  if (patch.speed !== undefined) next.speed = clampPlaybackRate(patch.speed);
+  if (patch.masterVol !== undefined) next.masterVol = clampMasterVolume(patch.masterVol);
+  state = { ...state, transport: next };
+  emit();
+}
+
+export function patchV13Ui(patch: Partial<V13UiState>): void {
+  state = { ...state, ui: { ...state.ui, ...patch } };
+  emit();
+}
+
+export function setV13ActiveTab(tab: WorkspaceTab): void {
+  patchV13Ui({ activeTab: tab });
+}
+
+export function patchV13Prefs(patch: Partial<V13Prefs>): void {
+  state = { ...state, prefs: { ...state.prefs, ...patch } };
+  emit();
+}
+
+export function patchV13Eq(patch: Partial<EqSettings>): void {
+  state = { ...state, eq: { ...state.eq, ...patch } };
+  emit();
+}
