@@ -24,7 +24,7 @@ function LocalVideoPlayer({ uri, playing, speed }: { uri: string; playing: boole
   });
 
   useEffect(() => {
-    player.playbackRate = speed;
+    Reflect.set(player, 'playbackRate', speed);
     if (playing) player.play();
     else player.pause();
   }, [player, playing, speed]);

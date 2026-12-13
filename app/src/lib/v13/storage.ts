@@ -6,7 +6,7 @@
  * - Local audio / refVideo media URIs (copied into documentDirectory on native so they survive restarts)
  * - videoHidden flag per project
  */
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 
 import {

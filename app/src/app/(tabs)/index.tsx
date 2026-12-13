@@ -20,7 +20,7 @@ import {
   setV13ActiveTab,
   useV13Store,
 } from '@/state/v13-store';
-import { addProject, addSection, useStore } from '@/state/store';
+import { useStore } from '@/state/store';
 import { listColumns } from '@/theme/layout';
 import { useTheme } from '@/theme/use-theme';
 import { V13_DARK, V13_LIGHT, V13_SPACE, type V13Colors } from '@/theme/v13-tokens';
@@ -69,23 +69,19 @@ export default function Home() {
   const createBlankScore = () => {
     createV13Project({ title: 'ลายพิณใหม่', instrument: 'phin' });
     setV13ActiveTab('score');
-    const legacyProj = addProject('ลายพิณใหม่', 'phin');
-    const sec = addSection(legacyProj.id, { name: 'ท่อนที่ 1', composed: true, bars: 4 });
-    router.push(`/section/${sec.id}?mode=edit`);
+    router.navigate('/score' as never);
   };
 
   const openProjectInStudio = (proj: StudioProject) => {
     selectV13Project(proj.id);
     setV13ActiveTab('studio');
-    router.push('/new');
+    router.navigate('/studio' as never);
   };
 
   const openProjectInScore = (proj: StudioProject) => {
     selectV13Project(proj.id);
     setV13ActiveTab('score');
-    const legacyProj = addProject(proj.title, proj.instrument === 'guitar' ? 'guitar' : 'phin');
-    const sec = addSection(legacyProj.id, { name: proj.title, composed: true, bars: 4 });
-    router.push(`/section/${sec.id}?mode=edit`);
+    router.navigate('/score' as never);
   };
 
   const cardWidth = cols === 1 ? '100%' : cols === 2 ? '48.5%' : '31.8%';

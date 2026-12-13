@@ -12,6 +12,9 @@
 import type { AudioPlayer } from 'expo-audio';
 import { Platform } from 'react-native';
 
+import { clampMasterVolume, clampPlaybackRate } from '@/state/v13-store';
+import type { StudioInstrument } from '@/types/v13';
+
 function loadCreateAudioPlayer(): ((source: { uri: string }) => AudioPlayer) | null {
   try {
     // Lazy-require so web & Jest never execute native ExpoAudio module initialization.
@@ -22,9 +25,6 @@ function loadCreateAudioPlayer(): ((source: { uri: string }) => AudioPlayer) | n
     return null;
   }
 }
-
-import { clampMasterVolume, clampPlaybackRate } from '@/state/v13-store';
-import type { StudioInstrument } from '@/types/v13';
 
 export type TimeUpdateListener = (sec: number) => void;
 

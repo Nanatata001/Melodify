@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { router, Tabs } from 'expo-router';
 import type { ComponentProps } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
@@ -7,6 +8,10 @@ import { ProfileAvatar } from '@/components/account/profile-avatar';
 import { Icon, type IconName } from '@/components/ui/icon';
 import { T } from '@/components/ui/text';
 import { useLayout } from '@/hooks/use-layout';
+import { useV13Shortcuts } from '@/hooks/use-v13-shortcuts';
+import { ensureLocalDevAuth } from '@/lib/v13/backend-bridge';
+import { loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
+import { subscribeV13 } from '@/state/v13-store';
 import { useStore } from '@/state/store';
 import { RAIL_W, SIDEBAR_W } from '@/theme/layout';
 import { F, R, S, TOUCH } from '@/theme/tokens';
@@ -17,9 +22,10 @@ type TabPressState = { pressed: boolean; hovered?: boolean };
 
 const TABS: { name: string; title: string; icon: IconName }[] = [
   { name: 'index', title: 'หน้าหลัก', icon: 'home' },
-  { name: 'projects', title: 'โปรเจกต์', icon: 'folder' },
-  { name: 'explore', title: 'ชุมชน', icon: 'compass' },
-  { name: 'account', title: 'การตั้งค่า', icon: 'settings' },
+  { name: 'studio', title: 'สตูดิโอ', icon: 'headphones' },
+  { name: 'score', title: 'โน้ต', icon: 'music' },
+  { name: 'publish', title: 'ส่งออก', icon: 'share' },
+  { name: 'account', title: 'ตั้งค่า', icon: 'settings' },
 ];
 
 type SidebarProps = Parameters<NonNullable<ComponentProps<typeof Tabs>['tabBar']>>[0];
@@ -123,6 +129,22 @@ export default function TabLayout() {
   const { isCompact, isMedium, fontScale } = useLayout();
   const { bottom } = useSafeAreaInsets();
 
+  useV13Shortcuts(true);
+
+  useEffect(() => {
+    void loadV13Workspace();
+    void ensureLocalDevAuth();
+    let saveTimer: ReturnType<typeof setTimeout> | null = null;
+    const unsub = subscribeV13(() => {
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => void saveV13Workspace(), 600);
+    });
+    return () => {
+      unsub();
+      if (saveTimer) clearTimeout(saveTimer);
+    };
+  }, []);
+
   return (
     <Tabs
       tabBar={isCompact ? undefined : (props) => isMedium ? <IconRail {...props} fontScale={fontScale} /> : <Sidebar {...props} />}
@@ -139,6 +161,8 @@ export default function TabLayout() {
         <Tabs.Screen key={t.name} name={t.name}
           options={{ title: t.title, tabBarIcon: ({ color }) => <Icon name={t.icon} color={String(color)} /> }} />
       ))}
+      <Tabs.Screen name="projects" options={{ href: null }} />
+      <Tabs.Screen name="explore" options={{ href: null }} />
     </Tabs>
   );
 }
