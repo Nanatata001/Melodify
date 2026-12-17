@@ -21,6 +21,14 @@ export function recordScoreEdit(
   };
 }
 
+export function deleteScoreItem(project: ProjectWithCorrectionHistory, id: string) {
+  const index = project.compositionItems.findIndex((item) => item.id === id);
+  if (index < 0) return project;
+  const items = [...project.compositionItems];
+  items.splice(index, 1);
+  return recordScoreEdit(project, items, { op: 'delete', index });
+}
+
 /** Resolve missing timings using the score bridge's beat cursor. */
 export function timeEditorItems(items: readonly CompositionItem[], bpm: number | null) {
   const beatMs = 60000 / (bpm && bpm > 0 ? bpm : 108);

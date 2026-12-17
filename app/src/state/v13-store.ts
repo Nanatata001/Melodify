@@ -133,6 +133,10 @@ function initialV13State(project: StudioProject): V13StoreState {
 
 let state: V13StoreState = initialV13State(initialProject);
 
+export function hasInitialV13Projects(): boolean {
+  return state.projects.length === 1 && state.projects[0] === initialProject;
+}
+
 /**
  * Back to a fresh workspace (one starter project, default prefs, empty history). Used when the user
  * wipes local data or deletes the account, so no v1.3 project outlives the wipe in memory.

@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useI18n, type I18n, type Lang } from '@/lib/v13/i18n';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { AccessibilityInfo, Modal, ScrollView, View } from 'react-native';
+import { AccessibilityInfo, Modal, Platform, ScrollView, View } from 'react-native';
 
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
@@ -9,11 +9,13 @@ import { Mascot } from '@/components/ui/mascot';
 import { Bob, ProgressBar, Pulse, ShimmerBar } from '@/components/ui/motion';
 import { Card, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
+import { TopBar } from '@/components/ui/top-bar';
 import { useLayout } from '@/hooks/use-layout';
 import { needsCheck } from '@/lib/music';
 import { getApiBase, getConfiguredApiBase, hasToken, isDemoMode, isLocalServerUrl, isUnreachable, pollQueueJob, setQueueJobStartedHandler, type PhinLai, type QueueStatus } from '@/lib/api';
 import { convertResult } from '@/lib/server-result';
 import { applyPhinLai, isAbort, stepsFor, transcribeSection, type PhinLaiSuggestion, type Progress, type StepKey } from '@/lib/transcribe';
+import { importTranscribedSection } from '@/lib/v13/transcription-import';
 import { clearActiveJob, getState, resetDraft, setActiveJob, setServer, updateSection, useStore, useSectionContext } from '@/state/store';
 import { R, S, shadowsFor } from '@/theme/tokens';
 import { V13_DARK, V13_RADIUS } from '@/theme/v13-tokens';
@@ -41,8 +43,26 @@ type Status = 'running' | 'done' | 'error';
 const STEP_OF: Record<string, StepKey> = { queued: 'queued', decode: 'check', check: 'check', separate: 'separate', transcribe: 'transcribe', done: 'arrange' };
 
 export default function Processing() {
-  const { lang, t } = useI18n();
+  const { t } = useI18n();
+  const { C } = useTheme();
   const { sectionId } = useLocalSearchParams<{ sectionId?: string }>();
+  const web = Platform.OS === 'web';
+  const close = () => {
+    if (!sectionId || getState()?.activeJob?.sectionId === sectionId) clearActiveJob?.();
+    if (router.canGoBack()) router.back();
+    else router.replace('/');
+  };
+  return (
+    <View role={web ? 'dialog' : undefined} aria-modal accessibilityLabel={t('btnUploadTop')}
+      style={{ flex: 1, width: '100%', alignSelf: 'center', backgroundColor: C.bg, ...(web && { maxWidth: 640, marginTop: S.lg, borderTopLeftRadius: R.lg, borderTopRightRadius: R.lg, overflow: 'hidden' }) }}>
+      <TopBar safeTop title={t('btnUploadTop')} onBack={close} />
+      <ProcessingJob sectionId={sectionId} />
+    </View>
+  );
+}
+
+function ProcessingJob({ sectionId }: { sectionId?: string }) {
+  const { lang, t } = useI18n();
   const { C } = useTheme();
   const styles = useThemedStyles((colors, isDark) => ({
     row: { flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 32 },
@@ -62,6 +82,8 @@ export default function Processing() {
   const separation = useStore((s) => s.sections[id]?.pinned?.separation ?? activeJob?.separation ?? s.draft.separation);
   const [status, setStatus] = useState<Status>('running');
   const [attempt, setAttempt] = useState(0);
+  const [importAttempt, setImportAttempt] = useState(0);
+  const [importError, setImportError] = useState(false);
   const [prog, setProg] = useState<ScreenProgress | null>(null);
   const [errMsg, setErrMsg] = useState('');
   const [suggestion, setSuggestion] = useState<PhinLaiSuggestion>();
@@ -78,6 +100,13 @@ export default function Processing() {
     const curState = getState?.();
     const job = curState?.activeJob;
     const resumable = job && job.sectionId === id && job.apiBase === getApiBase() && hasToken() ? job : null;
+
+    if (!resumable && curState?.sections[id]?.state === 'ok') {
+      queueMicrotask(() => {
+        if (!ctrl.signal.aborted) setStatus('done');
+      });
+      return () => ctrl.abort();
+    }
 
     const handleErr = (e: unknown) => {
       if (ctrl.signal.aborted || isAbort(e)) return;
@@ -184,9 +213,24 @@ export default function Processing() {
     };
   }, [id, exists, attempt]);
 
+  useEffect(() => {
+    if (status !== 'done' || suggestion || !instrument) return;
+    const completed = getState?.().sections[id];
+    if (completed?.state !== 'ok') return;
+    const ctrl = new AbortController();
+    void importTranscribedSection(completed, instrument, ctrl.signal).then(() => {
+      if (ctrl.signal.aborted) return;
+      resetDraft(getState().draft.projectId);
+      router.replace('/score');
+    }).catch(() => {
+      if (!ctrl.signal.aborted) setImportError(true);
+    });
+    return () => ctrl.abort();
+  }, [id, importAttempt, instrument, status, suggestion]);
+
   if (!section) {
     return (
-      <Screen>
+      <Screen edges={['bottom']}>
         <Card>
           <Mascot size={96} mood="oops" />
           <T v="h2">{t('processingTranscriptionJobNotFound')}</T>
@@ -240,7 +284,7 @@ export default function Processing() {
   };
 
   return (
-    <Screen>
+    <Screen edges={['bottom']}>
       <Card style={{ alignItems: 'center', width: '100%', maxWidth: isCompact ? undefined : 560, alignSelf: 'center' }}>
         <Bob active={status === 'running'}><Mascot size={96} mood={mood} /></Bob>
         <T v="h2" center accessibilityRole="header">
@@ -310,11 +354,14 @@ export default function Processing() {
           </>
         ) : null}
 
-        {status === 'done' ? (
-          <Button label={t('processingViewScore')} iconRight="right" big onPress={() => {
-            resetDraft(getState().draft.projectId);
-            router.replace(`/section/${section.id}`);
-          }} />
+        {importError ? (
+          <>
+            <Notice tone="warn">{t('footerSaveFailed')}</Notice>
+            <Button label={t('processingTryAgain')} icon="repeat" onPress={() => {
+              setImportError(false);
+              setImportAttempt((n) => n + 1);
+            }} />
+          </>
         ) : null}
 
         {status === 'error' ? (

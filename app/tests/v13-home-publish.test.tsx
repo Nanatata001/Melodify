@@ -42,6 +42,16 @@ test('Home creates a blank guitar project and confirms deletion from recent proj
   expect(getActiveV13Project()?.id).toBe(project?.id);
   await fireEvent.press(screen.getByRole('button', { name: t('btnDelete') }));
   expect(getV13State().projects.find(({ id }) => id === project?.id)).toBeUndefined();
+
+  await fireEvent.press(screen.getByRole('button', { name: t('homeUndoDelete', 'เลิกทำ') }));
+  expect(getV13State().projects.find(({ id }) => id === project?.id)).toBeDefined();
+});
+
+test('Home coach card shows once and stays dismissed', async () => {
+  await render(<Home />);
+  await fireEvent.press(screen.getByRole('button', { name: t('homeCoachGotIt', 'เข้าใจแล้ว') }));
+  expect(getV13State().prefs.coachDismissed).toBe(true);
+  expect(screen.queryByText(t('homeCoachTitle', 'เริ่มต้นใช้งาน'))).toBeNull();
 });
 
 test('Home opens the practice sample on native', async () => {
@@ -76,7 +86,6 @@ test('Publish exports MusicXML under the chosen filename and exposes the three r
   const deliver = jest.spyOn(projectFiles, 'deliverTextFile').mockResolvedValue(true);
   await render(<Publish />);
 
-  await fireEvent.press(screen.getByRole('button', { name: new RegExp(`^${t('lblFormat')},`) }));
   const choices = screen.getAllByRole('radio').map((choice) => String(choice.props.accessibilityLabel));
   expect(choices.filter((label) => label.includes('A4'))).toHaveLength(3);
   expect(choices.join(' ')).toMatch(/WAV/);

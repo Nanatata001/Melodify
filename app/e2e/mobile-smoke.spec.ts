@@ -15,12 +15,12 @@ test('a signed-out phone user can edit the demo score and reach every workspace'
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const noteChips = page.getByRole('button', { name: /^ลบ .+ \([A-G]#?\d\)$/ });
 
-  await expect(nav.getByRole('tab')).toHaveText(['หน้าหลัก', 'Studio', 'โน้ต & หน้ากระดาษ', 'ส่งออก']);
+  await expect(nav.getByRole('tab')).toHaveText(['หน้าหลัก', 'Studio', 'โน้ต', 'ส่งออก']);
   await expect(tab('หน้าหลัก')).toHaveAttribute('aria-selected', 'true');
   await expect(button('ฟังตัวอย่างลายพิณทันที')).toBeVisible();
 
-  await tab('โน้ต & หน้ากระดาษ').click();
-  await expect(tab('โน้ต & หน้ากระดาษ')).toHaveAttribute('aria-selected', 'true');
+  await tab('โน้ต').click();
+  await expect(tab('โน้ต')).toHaveAttribute('aria-selected', 'true');
   const before = await noteChips.count();
   expect(before).toBeGreaterThan(0);
   await button('ลบตัวท้าย').click();

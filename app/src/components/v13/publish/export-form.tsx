@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 
-import { Icon } from '@/components/ui/icon';
+import { Icon, type IconName } from '@/components/ui/icon';
 import { GlassButton, GlassCard, GlassModal } from '@/components/v13/glass/primitives';
 import type { WavLoudness } from '@/lib/v13/export-wav';
 import { useI18n } from '@/lib/v13/i18n';
@@ -56,6 +56,49 @@ function Select<T extends string>({ label, value, options, onChange, disabled }:
           </View>
         </ScrollView>
       </GlassModal>
+    </View>
+  );
+}
+
+const FORMAT_VISUAL: Record<FormatChoice, { icon: IconName; short: string; descKey: string; desc: string }> = {
+  tab_only: { icon: 'file', short: 'PDF A4 · TAB', descKey: 'pubDescTabOnly', desc: 'ตารางแท็บพิณอย่างเดียว' },
+  tab_thai: { icon: 'file', short: 'PDF A4 · ไทย', descKey: 'pubDescTabThai', desc: 'โน้ตไทยพร้อมแท็บพิณ' },
+  thai_8room: { icon: 'file', short: 'PDF A4 · 8 ห้อง', descKey: 'pubDescThai8', desc: 'ตารางโน้ตไทย 8 ห้อง' },
+  midi: { icon: 'keyboard', short: 'MIDI', descKey: 'pubDescMidi', desc: 'เปิดต่อในโปรแกรมแต่งเพลง' },
+  wav: { icon: 'headphones', short: 'WAV', descKey: 'pubDescWav', desc: 'ไฟล์เสียงคุณภาพสูง' },
+  musicxml: { icon: 'music', short: 'MusicXML', descKey: 'pubDescMusicXml', desc: 'ส่งต่อโปรแกรมโน้ตเพลง' },
+  tab: { icon: 'file', short: 'TXT', descKey: 'pubDescTab', desc: 'แท็บพิณเป็นข้อความ' },
+  backup: { icon: 'folder', short: 'JSON', descKey: 'pubDescBackup', desc: 'สำรองทั้งโปรเจกต์' },
+  correction: { icon: 'flag', short: 'JSON · ทีม', descKey: 'pubDescCorrection', desc: 'ชุดแก้ไขส่งทีม' },
+};
+
+function FormatGrid({ label, value, options, onChange, disabled }: {
+  label: string; value: FormatChoice; options: readonly Option<FormatChoice>[];
+  onChange: (value: FormatChoice) => void; disabled?: boolean;
+}) {
+  const { t } = useI18n();
+  const { width } = useWindowDimensions();
+  const columns = width >= 900 ? 3 : 2;
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.grid}>
+        {options.map((option) => {
+          const visual = FORMAT_VISUAL[option.id];
+          const off = disabled || option.disabled;
+          const checked = value === option.id;
+          return (
+            <Pressable key={option.id} accessibilityRole="radio" accessibilityLabel={option.label}
+              disabled={off} accessibilityState={{ checked, disabled: off }}
+              onPress={() => onChange(option.id)}
+              style={({ pressed }) => [styles.card, { width: `${100 / columns - 2}%` }, checked && styles.selected, off && styles.off, pressed && styles.pressed]}>
+              <Icon name={visual.icon} size={20} color={checked ? T.accent : T.text2} />
+              <Text style={styles.cardTitle}>{visual.short}</Text>
+              <Text style={styles.cardDesc}>{option.disabled ? t(PUBLISH_COPY.wavUnavailable) : t(visual.descKey, visual.desc)}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
     </View>
   );
 }
@@ -126,7 +169,7 @@ export function ExportForm({ defaultName, printMode, onPrintModeChange, onExport
           style={[styles.control, styles.input]}
         />
       </View>
-      <Select label={t('lblFormat')} value={format === 'pdf' ? printMode : format}
+      <FormatGrid label={t('lblFormat')} value={format === 'pdf' ? printMode : format}
         options={formats} onChange={changeFormat} disabled={disabled} />
       {format === 'wav' ? (
         <Select label={t('lblLoudness')} value={loudness} onChange={setLoudness}
@@ -157,6 +200,14 @@ const styles = StyleSheet.create({
   value: { flexShrink: 1, color: T.text, fontFamily: F.regular, fontSize: 14 },
   unavailable: { flexShrink: 1, color: T.text2, fontFamily: F.regular, fontSize: 14 },
   options: { gap: 8 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  card: {
+    minHeight: 88, borderWidth: 1, borderColor: T.border, borderRadius: 12, padding: 12, gap: 4,
+    backgroundColor: 'rgba(10, 12, 18, 0.54)',
+  },
+  cardTitle: { color: T.text, fontFamily: F.semibold, fontSize: 13.5 },
+  cardDesc: { color: T.text2, fontFamily: F.regular, fontSize: 11.5, lineHeight: 16 },
+  off: { opacity: 0.5 },
   selected: { borderColor: T.accentBorder, backgroundColor: T.accentSoft },
   pressed: { opacity: 0.72 },
   exportButton: { borderRadius: 11 },

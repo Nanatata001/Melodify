@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Modal, Platform, Pressable, ScrollView, Switch, View } from 'react-native';
 
-import { useI18n } from '@/lib/v13/i18n';
+import { LANG_LABELS, SUPPORTED_LANGS, useI18n } from '@/lib/v13/i18n';
 import { ServerCard } from '@/components/account/server-card';
 import { SignInReadiness } from '@/components/account/sign-in-readiness';
 import { LatencyControl } from '@/components/score/latency-control';
@@ -73,23 +73,17 @@ function CommunityRankCard() {
 }
 
 export default function Account() {
-  const { t } = useI18n();
+  const { t, lang, setLang } = useI18n();
   const { C } = useTheme();
   const styles = useThemedStyles((colors, isDark) => ({
     page: { maxWidth: 720, paddingTop: S.xxl, gap: S.lg },
-    widePage: { maxWidth: 1064, paddingHorizontal: S.xxl },
-    columns: { flexDirection: 'row', gap: S.xl, alignItems: 'flex-start' },
-    group: { gap: S.lg },
-    column: { flex: 1, minWidth: 0 },
-    advanced: { paddingVertical: S.sm },
     advancedToggle: { flexDirection: 'row', alignItems: 'center', gap: S.sm, minHeight: TOUCH, paddingVertical: S.sm },
     backdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: S.lg, backgroundColor: colors.scrim },
     dialog: { width: '100%', maxWidth: 480, maxHeight: '85%', gap: S.md, padding: S.xl, backgroundColor: V13_DARK.glassModal, borderColor: V13_DARK.borderStrong, borderWidth: 1, borderRadius: V13_RADIUS.lg, ...shadowsFor(isDark).shadow2 },
     closeBtn: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
     privacyScroll: { maxHeight: 360 },
   }));
-  const { contentWidth, isCompact } = useLayout({ hasNav: true });
-  const wide = contentWidth >= 960;
+  const { isCompact } = useLayout({ hasNav: true });
   const user = useStore((s) => s.user);
   const legacyAvailable = useStore((s) => s.legacyAvailable);
   const serverBase = useStore((s) => s.serverBase);
@@ -132,97 +126,99 @@ export default function Account() {
     }, 'danger');
 
   return (
-    <Screen hasNav contentStyle={[styles.page, wide && styles.widePage]}>
+    <Screen hasNav contentStyle={styles.page}>
       <GlassCard elevated style={{ backgroundColor: V13_DARK.glassModal, gap: S.xs }}>
         <T v="h1" accessibilityRole="header">{t('settingsTitle')}</T>
         <T v="small" muted>{t('settingsSub')}</T>
       </GlassCard>
-      {isCompact ? (
-        <Button label={user ? t('accountManageAccount') : t('btnLogin')} icon="user" kind="ghost" onPress={() => router.push('/sign-in')} />
-      ) : null}
-      {!user && serverBase ? <SignInReadiness compact /> : null}
-      {legacyAvailable && (!serverBase || user) ? (
-        <Card>
-          <T v="h3">{t('accountRecoverWorkFromThisDevice')}</T>
-          <T v="small" muted>{t('accountWorkSavedBeforeAccountsWere')}</T>
-          <Button label={t('accountRecoverPreviousWork')} kind="soft" onPress={() =>
-            confirmAction(t('accountImportPreviousWorkIntoThis'), t('accountConfirmThatTheWorkOn'), t('accountImportWork'), () => {
-              if (recoverLegacyWorkspace()) setNote({
-                tone: 'ok',
-                text: getState().legacyAvailable
-                  ? t('accountProjectsImportedClearYourCurrent')
-                  : t('accountPreviousWorkImported'),
-              });
-            })
-          } />
-        </Card>
-      ) : null}
       {note ? <Notice tone={note.tone}>{note.text}</Notice> : null}
-      <CommunityRankCard />
 
-      <View style={wide ? styles.columns : styles.group}>
-        <View style={[styles.group, wide && styles.column]}>
-          <Card>
-            <T v="h3">{t('accountPreferences')}</T>
+      <Card>
+        <T v="h2" accessibilityRole="header">{t('settingsSecAccount', 'บัญชี')}</T>
+        {isCompact ? (
+          <Button label={user ? t('accountManageAccount') : t('btnLogin')} icon="user" kind="ghost" onPress={() => router.push('/sign-in')} />
+        ) : null}
+        {!user && serverBase ? <SignInReadiness compact /> : null}
+        {legacyAvailable && (!serverBase || user) ? (
+          <Stack gap={S.sm}>
             <Divider />
-            <Row style={{ minHeight: TOUCH, justifyContent: 'space-between' }}>
-              <View style={{ flex: 1 }}>
-                <T v="bodyBold">{t('accountTips')}</T>
-                <T v="small" muted>{t('accountShowShortTipsOnFirst')}</T>
-              </View>
-              <Switch value={tips} onValueChange={(v) => setState({ tips: v })} accessibilityLabel={t('accountToggleTips')}
-                trackColor={{ true: C.primaryInk, false: C.lineStrong }} thumbColor={C.surface}
-                {...(Platform.OS === 'web' ? { activeThumbColor: C.surface } : {})} />
-            </Row>
-            <Row style={{ minHeight: TOUCH, justifyContent: 'space-between' }}>
-              <View style={{ flex: 1 }}>
-                <T v="bodyBold">{t('accountShowVibratoExperimental')}</T>
-                <T v="small" muted>{t('accountShowAGreyWavyLine')}</T>
-              </View>
-              <Switch value={showVib} onValueChange={setShowVib} accessibilityLabel={t('accountToggleVibratoDisplay')}
-                trackColor={{ true: C.primaryInk, false: C.lineStrong }} thumbColor={C.surface}
-                {...(Platform.OS === 'web' ? { activeThumbColor: C.surface } : {})} />
-            </Row>
-            <Divider />
-            <T v="bodyBold">{t('accountAudioSync')}</T>
-            <LatencyControl />
-          </Card>
+            <T v="bodyBold">{t('accountRecoverWorkFromThisDevice')}</T>
+            <T v="small" muted>{t('accountWorkSavedBeforeAccountsWere')}</T>
+            <Button label={t('accountRecoverPreviousWork')} kind="soft" onPress={() =>
+              confirmAction(t('accountImportPreviousWorkIntoThis'), t('accountConfirmThatTheWorkOn'), t('accountImportWork'), () => {
+                if (recoverLegacyWorkspace()) setNote({
+                  tone: 'ok',
+                  text: getState().legacyAvailable
+                    ? t('accountProjectsImportedClearYourCurrent')
+                    : t('accountPreviousWorkImported'),
+                });
+              })
+            } />
+          </Stack>
+        ) : null}
+        <CommunityRankCard />
+        <Divider />
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: advanced }} aria-expanded={advanced}
+          onPress={() => setAdvanced((open) => !open)} style={styles.advancedToggle}>
+          <View style={{ flex: 1 }}>
+            <T v="bodyBold">{t('accountAdvancedSettings')}</T>
+            <T v="small" muted>{t('accountTranscriptionServerAndDemoMode')}</T>
+          </View>
+          <Icon name={advanced ? 'up' : 'down'} color={C.muted} size={20} />
+        </Pressable>
+        {advanced ? <ServerCard embedded /> : null}
+      </Card>
 
-        </View>
-        <View style={[styles.group, wide && styles.column]}>
-          <Card style={styles.advanced}>
-            <Pressable accessibilityRole="button" accessibilityState={{ expanded: advanced }} aria-expanded={advanced}
-              onPress={() => setAdvanced((open) => !open)} style={styles.advancedToggle}>
-              <View style={{ flex: 1 }}>
-                <T v="bodyBold">{t('accountAdvancedSettings')}</T>
-                <T v="small" muted>{t('accountTranscriptionServerAndDemoMode')}</T>
-              </View>
-              <Icon name={advanced ? 'up' : 'down'} color={C.muted} size={20} />
-            </Pressable>
-            {advanced ? <ServerCard embedded /> : null}
-          </Card>
+      <Card>
+        <T v="h2" accessibilityRole="header">{t('settingsSecLanguage', 'ภาษา')}</T>
+        <Row style={{ flexWrap: 'wrap', gap: S.sm }}>
+          {SUPPORTED_LANGS.map((code) => (
+            <Button key={code} label={LANG_LABELS[code].label.replace(/ \(.*\)$/, '')} kind={code === lang ? 'soft' : 'ghost'}
+              accessibilityLabel={LANG_LABELS[code].label} onPress={() => setLang(code)} />
+          ))}
+        </Row>
+        <Divider />
+        <T v="bodyBold">{t('accountPreferences')}</T>
+        <Row style={{ minHeight: TOUCH, justifyContent: 'space-between' }}>
+          <View style={{ flex: 1 }}>
+            <T v="bodyBold">{t('accountTips')}</T>
+            <T v="small" muted>{t('accountShowShortTipsOnFirst')}</T>
+          </View>
+          <Switch value={tips} onValueChange={(v) => setState({ tips: v })} accessibilityLabel={t('accountToggleTips')}
+            trackColor={{ true: C.primaryInk, false: C.lineStrong }} thumbColor={C.surface}
+            {...(Platform.OS === 'web' ? { activeThumbColor: C.surface } : {})} />
+        </Row>
+        <Row style={{ minHeight: TOUCH, justifyContent: 'space-between' }}>
+          <View style={{ flex: 1 }}>
+            <T v="bodyBold">{t('accountShowVibratoExperimental')}</T>
+            <T v="small" muted>{t('accountShowAGreyWavyLine')}</T>
+          </View>
+          <Switch value={showVib} onValueChange={setShowVib} accessibilityLabel={t('accountToggleVibratoDisplay')}
+            trackColor={{ true: C.primaryInk, false: C.lineStrong }} thumbColor={C.surface}
+            {...(Platform.OS === 'web' ? { activeThumbColor: C.surface } : {})} />
+        </Row>
+        <Divider />
+        <T v="bodyBold">{t('accountAudioSync')}</T>
+        <LatencyControl />
+      </Card>
 
-          <Card>
-            <T v="h3">{t('accountAbout')}</T>
-            <Row style={{ justifyContent: 'space-between' }}><T>{t('accountVersion')}</T><T v="num" muted>{Constants.expoConfig?.version ?? '-'}</T></Row>
-            <Divider />
-            <Pressable accessibilityRole="button" accessibilityLabel={t('accountOpenPrivacyPolicy')} onPress={() => setPrivacyOpen(true)}
-              style={{ minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <T>{t('accountPrivacyPolicy')}</T>
-              <Icon name="right" color={C.muted} />
-            </Pressable>
-          </Card>
-
-          <Card style={{ borderColor: C.roseSoft }}>
-            <Stack gap={S.sm}>
-              <T v="h3" color={C.roseInk}>{t('accountDataAndAccount')}</T>
-              <T v="small" muted>{t('accountClearDataOnThisDevice')}</T>
-              <Button label={t('accountClearLocalDataDetail')} kind="soft" icon="trash" disabled={deleting} onPress={wipeLocal} />
-              <Button label={t('accountDeleteAccountAndAllData')} kind="danger" icon="trash" busy={deleting} disabled={deleting} onPress={wipeAccount} />
-            </Stack>
-          </Card>
-        </View>
-      </View>
+      <Card style={{ borderColor: C.roseSoft }}>
+        <T v="h2" accessibilityRole="header">{t('settingsSecData', 'ข้อมูลและความเป็นส่วนตัว')}</T>
+        <Pressable accessibilityRole="button" accessibilityLabel={t('accountOpenPrivacyPolicy')} onPress={() => setPrivacyOpen(true)}
+          style={{ minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <T>{t('accountPrivacyPolicy')}</T>
+          <Icon name="right" color={C.muted} />
+        </Pressable>
+        <Divider />
+        <Stack gap={S.sm}>
+          <T v="bodyBold" color={C.roseInk}>{t('accountDataAndAccount')}</T>
+          <T v="small" muted>{t('accountClearDataOnThisDevice')}</T>
+          <Button label={t('accountClearLocalDataDetail')} kind="soft" icon="trash" disabled={deleting} onPress={wipeLocal} />
+          <Button label={t('accountDeleteAccountAndAllData')} kind="danger" icon="trash" busy={deleting} disabled={deleting} onPress={wipeAccount} />
+        </Stack>
+        <Divider />
+        <Row style={{ justifyContent: 'space-between' }}><T>{t('accountVersion')}</T><T v="num" muted>{Constants.expoConfig?.version ?? '-'}</T></Row>
+      </Card>
 
       <Modal visible={privacyOpen} transparent animationType="fade" accessibilityLabel={t('accountPrivacyPolicy')} onRequestClose={() => setPrivacyOpen(false)}>
         <View style={styles.backdrop}>

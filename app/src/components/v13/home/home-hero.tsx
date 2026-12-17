@@ -5,6 +5,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Icon } from '@/components/ui/icon';
 import { GlassButton, GlassCard } from '@/components/v13/glass/primitives';
 import { useI18n } from '@/lib/v13/i18n';
+import { patchV13Prefs, useV13Store } from '@/state/v13-store';
 import { F } from '@/theme/tokens';
 import { V13_DARK as T } from '@/theme/v13-tokens';
 
@@ -16,6 +17,7 @@ export function HomeHero({ compact, onDemo }: {
 }) {
   const { t } = useI18n();
   const [logoFailed, setLogoFailed] = useState(false);
+  const coachDismissed = useV13Store((st) => Boolean(st.prefs.coachDismissed));
   const steps = [t('step1'), t('step2'), t(HOME_COPY.step3)];
 
   return (
@@ -24,14 +26,19 @@ export function HomeHero({ compact, onDemo }: {
         <View style={styles.copy}>
           <Text accessibilityRole="header" style={styles.title}>{t('heroTitle')}</Text>
           <Text style={styles.subtitle}>{t('heroSub')}</Text>
-          <View style={styles.steps}>
-            {steps.map((step, i) => (
-              <View key={step} style={styles.step}>
-                <Text style={styles.stepNumber}>{i + 1}</Text>
-                <Text style={styles.stepLabel}>{step}</Text>
-              </View>
-            ))}
-          </View>
+          {coachDismissed ? <View style={styles.gap} /> : (
+            <View style={styles.coach}>
+              <Text accessibilityRole="header" style={styles.coachTitle}>{t('homeCoachTitle', 'เริ่มต้นใช้งาน')}</Text>
+              {steps.map((step, i) => (
+                <View key={step} style={styles.step}>
+                  <Text style={styles.stepNumber}>{i + 1}</Text>
+                  <Text style={styles.stepLabel}>{step}</Text>
+                </View>
+              ))}
+              <GlassButton label={t('homeCoachGotIt', 'เข้าใจแล้ว')} size="sm" style={[styles.demoButton, compact && styles.touchTarget]}
+                onPress={() => patchV13Prefs({ coachDismissed: true })} />
+            </View>
+          )}
           <View style={styles.actions}>
             <GlassButton label={t('btnTryDemo')} size="sm"
               style={[styles.demoButton, compact && styles.touchTarget]}
@@ -60,11 +67,11 @@ const styles = StyleSheet.create({
   copy: { flex: 1, minWidth: 0, maxWidth: 680 },
   title: { color: T.text, fontFamily: F.bold, fontSize: 24, lineHeight: 35, letterSpacing: -0.48 },
   subtitle: { color: T.text2, fontFamily: F.regular, fontSize: 14.5, lineHeight: 22, marginTop: 6 },
-  steps: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 16, marginBottom: 18 },
+  gap: { height: 16 },
+  coach: { gap: 8, marginTop: 14, marginBottom: 16, padding: 12, borderRadius: 14, borderWidth: 1, borderColor: T.accentBorder, backgroundColor: T.accentSoft, alignItems: 'flex-start' },
+  coachTitle: { color: T.accent, fontFamily: F.bold, fontSize: 13.5 },
   step: {
     flexDirection: 'row', alignItems: 'center', maxWidth: '100%', gap: 7,
-    paddingVertical: 5, paddingHorizontal: 12, borderRadius: 999,
-    borderWidth: 1, borderColor: T.border, backgroundColor: 'rgba(255, 255, 255, 0.05)',
   },
   stepNumber: {
     minWidth: 18, paddingHorizontal: 3, borderRadius: 999, backgroundColor: T.accentSoft,

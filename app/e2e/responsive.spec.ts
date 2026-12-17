@@ -1,13 +1,15 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 const MEDIUM_MIN = 600;
+const PHONE_MAX = 768;
 const TOUCH_TARGET = 44;
 
 // v1.3 "Apple Glass" shell: four workspace tabs in the top bar; settings sits behind the gear.
 const destinations = [
   { tab: 'หน้าหลัก', control: (p: Page) => p.getByRole('button', { name: 'กีตาร์ 6 สาย (เปล่า)', exact: true }) },
   { tab: 'Studio', control: (p: Page) => p.getByRole('button', { name: 'เครื่องมือเพิ่มเติม', exact: true }) },
-  { tab: 'โน้ต & หน้ากระดาษ', control: (p: Page) => p.getByRole('button', { name: 'เรียงนิ้วอัตโนมัติ (Smart Fingering)', exact: true }) },
+  // On phones Smart Fingering lives in the Tools sheet; 'ลบตัวท้าย' is in the toolbar on every size.
+  { tab: 'โน้ต', control: (p: Page) => p.getByRole('button', { name: 'ลบตัวท้าย', exact: true }) },
   { tab: 'ส่งออก', control: (p: Page) => p.getByRole('button', { name: 'ส่งออกและดาวน์โหลด', exact: true }) },
 ];
 
@@ -45,7 +47,10 @@ test('top bar holds four workspace tabs and the account controls', async ({ page
     return (await tab.boundingBox())!;
   }));
   const [first, ...rest] = boxes;
-  expect(first.y, 'navigation sits at the top').toBeLessThan(140);
+  if (width < PHONE_MAX) {
+    expect(first.y, 'phone navigation sits in the bottom bar').toBeGreaterThan(page.viewportSize()!.height / 2);
+    for (const box of boxes) expect(box.height).toBeGreaterThanOrEqual(56);
+  } else expect(first.y, 'navigation sits at the top').toBeLessThan(140);
   for (const [index, box] of rest.entries()) {
     expect(box.y).toBeCloseTo(first.y, 0);
     expect(box.x).toBeGreaterThan(boxes[index].x);

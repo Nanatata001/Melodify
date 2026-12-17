@@ -1,4 +1,5 @@
 import * as DocumentPicker from 'expo-document-picker';
+import { friendlyError } from '@/lib/v13/friendly-error';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
@@ -13,7 +14,7 @@ import {
   canImportStudioFile, decodeStudioAsset, isStudioVideo, keepStudioAsset, studioId, useRestoreStudioMedia,
   type StudioAsset,
 } from '@/components/v13/studio/studio-media';
-import { StudioOverview } from '@/components/v13/studio/studio-overview';
+import { StudioEmptyZone, StudioOverview } from '@/components/v13/studio/studio-overview';
 import { useStudioPlayback } from '@/components/v13/studio/studio-playback';
 import { StudioTimeline } from '@/components/v13/studio/studio-timeline';
 import { studioStyles } from '@/components/v13/studio/studio-ui';
@@ -120,7 +121,7 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
     try {
       await operation();
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : t('importFailed'));
+      setNotice(friendlyError(error, t, t('importFailed')));
     } finally {
       importing.current = false;
       setBusy(false);
@@ -184,6 +185,8 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
     updateActiveV13Project((p) => ({ ...p, videoHidden: !p.videoHidden }), { recordUndo: false });
   };
 
+  const empty = !project.refVideo && !project.sourceAudioUri && project.layers.every((item) => !item.clips.length);
+
   return (
     <>
       <View style={[styles.hero, stacked && styles.stack]}>
@@ -198,10 +201,11 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
           }} onEditLayer={() => setDialog('layer')} onEditClip={() => setDialog('clip')}
           onRecord={() => { playback.stop(false); setDialog('record'); }} onSplit={split} />
       </View>
-      <StudioOverview project={project} compact={compact} busy={busy}
+      <StudioOverview project={project} compact={compact} busy={busy} hideDrop={empty}
         onSeek={playback.seek} onPick={() => void pick('clip')} onDrop={(files) => void drop(files)} />
-      <StudioTimeline project={project} compact={compact} onSeek={playback.seek}
-        onEditLayer={() => setDialog('layer')} onEditClip={() => setDialog('clip')} />
+      {empty ? <StudioEmptyZone compact={compact} busy={busy} onPick={() => void pick('clip')} onDrop={(files) => void drop(files)} />
+        : <StudioTimeline project={project} compact={compact} onSeek={playback.seek}
+        onEditLayer={() => setDialog('layer')} onEditClip={() => setDialog('clip')} />}
       {(notice || playbackNotice) && <Text accessibilityLiveRegion="polite" style={studioStyles.label}>{notice ?? t(playbackNotice ?? '')}</Text>}
       <VideoDock refVideo={project.refVideo} hidden={project.videoHidden}
         videoOnly={!project.sourceAudioUri && project.layers.every((item) => !item.clips.length)} />

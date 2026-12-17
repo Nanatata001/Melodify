@@ -27,6 +27,7 @@ export interface ScoreEditorPanelProps {
   project: StudioProject;
   selectedNoteIndex: number | null;
   onChangeSelected: (id: string | null) => void;
+  onRemove: (id: string) => void;
 }
 
 function newNoteId() {
@@ -37,6 +38,7 @@ export function ScoreEditorPanel({
   project,
   selectedNoteIndex,
   onChangeSelected,
+  onRemove,
 }: ScoreEditorPanelProps) {
   const { t } = useI18n();
   const { isDark } = useTheme();
@@ -149,15 +151,6 @@ export function ScoreEditorPanel({
     });
   };
 
-  const deleteNote = () => {
-    updateActiveV13Project((p) => recordScoreEdit(
-      p,
-      p.compositionItems.filter((_, i) => i !== rawIdx),
-      { op: 'delete', index: selectedNoteIndex },
-    ));
-    onChangeSelected(null);
-  };
-
   const insertAfter = () => {
     const id = newNoteId();
     updateActiveV13Project((p) => recordScoreEdit(
@@ -195,7 +188,7 @@ export function ScoreEditorPanel({
             onPress={() => v13AudioEngine.playNote(note.midi, project.instrument, 0.45)}
           />
           <GlassButton variant="secondary" size="sm" label={t('insertAfter')} onPress={insertAfter} />
-          <GlassButton variant="danger" size="sm" label={t('btnDelete')} onPress={deleteNote} />
+          <GlassButton variant="danger" size="sm" label={t('btnDelete')} onPress={() => onRemove(note.id)} />
         </View>
       </View>
 

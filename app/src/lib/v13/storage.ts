@@ -37,6 +37,7 @@ const localMedia = (uri: string) => /^(blob:|data:)/i.test(uri);
 const liveMedia = new Map<string, string>();
 const restoredUrls = new Set<string>();
 const webMediaKey = (key: string) => /^(med_|v13-)/.test(key) ? key : `v13-${key}`;
+const migratedLegacySections = new Set<string>();
 
 interface PersistedWorkspace {
   projects: StudioProject[];
@@ -46,6 +47,7 @@ interface PersistedWorkspace {
   masterVol: number;
   syncOwners?: Record<string, string>;
   syncDeletes?: V13DeletedProject[];
+  migratedLegacySections?: string[];
 }
 
 type MediaUri = string | null | undefined;
@@ -186,10 +188,22 @@ function nativeMediaDir(): string | null {
 }
 
 export function saveV13Workspace(): Promise<void> {
-  return serializeStorage(writeWorkspace);
+  return serializeStorage(() => writeWorkspace());
 }
 
-async function writeWorkspace(): Promise<void> {
+export function hasMigratedLegacySection(id: string): boolean {
+  return migratedLegacySections.has(id);
+}
+
+export function saveV13LegacyMigration(sectionIds: string[]): Promise<void> {
+  return serializeStorage(async () => {
+    const next = new Set([...migratedLegacySections, ...sectionIds]);
+    await writeWorkspace(next);
+    for (const id of sectionIds) migratedLegacySections.add(id);
+  });
+}
+
+async function writeWorkspace(migrated = migratedLegacySections): Promise<void> {
   const s = getV13State();
   const payload: PersistedWorkspace = {
     projects: s.projects,
@@ -199,6 +213,7 @@ async function writeWorkspace(): Promise<void> {
     masterVol: s.transport.masterVol,
     syncOwners: Object.fromEntries(syncOwners),
     syncDeletes: [...syncDeletes.values()],
+    migratedLegacySections: [...migrated],
   };
 
   if (Platform.OS === 'web') {
@@ -214,11 +229,11 @@ async function writeWorkspace(): Promise<void> {
   await FileSystem.writeAsStringAsync(path, JSON.stringify(payload));
 }
 
-export function loadV13Workspace(): Promise<boolean> {
-  return serializeStorage(readWorkspace).finally(startSync);
+export function loadV13Workspace({ strict = false } = {}): Promise<boolean> {
+  return serializeStorage(() => readWorkspace(strict)).finally(startSync);
 }
 
-async function readWorkspace(): Promise<boolean> {
+async function readWorkspace(strict: boolean): Promise<boolean> {
   try {
     let raw: string | null = null;
     if (Platform.OS === 'web') {
@@ -234,6 +249,8 @@ async function readWorkspace(): Promise<boolean> {
     }
     if (!raw) return false;
     const parsed = JSON.parse(raw) as Partial<PersistedWorkspace>;
+    migratedLegacySections.clear();
+    for (const id of parsed.migratedLegacySections ?? []) migratedLegacySections.add(id);
     syncOwners = new Map(Object.entries(parsed.syncOwners ?? {}));
     syncDeletes = new Map((parsed.syncDeletes ?? []).map((snapshot) => [snapshot.id, snapshot]));
     if (Array.isArray(parsed.projects) && parsed.projects.length > 0) {
@@ -254,7 +271,8 @@ async function readWorkspace(): Promise<boolean> {
       }
     }
     return true;
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return false;
   }
 }
@@ -288,6 +306,7 @@ async function clearWorkspace(): Promise<void> {
   }
   syncOwners.clear();
   syncDeletes.clear();
+  migratedLegacySections.clear();
   invalidateSync();
   projectsSeen = undefined;
   resetV13Store();

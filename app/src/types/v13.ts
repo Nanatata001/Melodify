@@ -156,6 +156,8 @@ export interface V13Prefs {
   autoSave: boolean;
   showFretboard: boolean;
   sameLayerPushSnap: boolean;
+  /** Home "getting started" card was dismissed. */
+  coachDismissed?: boolean;
 }
 
 export interface EqSettings {

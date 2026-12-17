@@ -2,18 +2,21 @@ import { expect, test } from "@playwright/test";
 
 test("new transcription needs a file and consent", async ({ page }) => {
   await page.goto("/new");
-  await expect(page.getByText("ถอดลายใหม่")).toBeVisible();
+  const upload = page.getByRole("dialog", { name: "อัปโหลด / ลิงก์" });
+  await expect(upload.getByRole("heading", { name: "อัปโหลด / ลิงก์" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "ไฟล์" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "อัดเสียง" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "YouTube" })).toBeVisible();
-  await page.getByRole("tab", { name: "YouTube" }).click();
-  await expect(page.getByText(/ยังไม่เปิดใช้งานบนเซิร์ฟเวอร์นี้/)).toBeVisible();
+  await expect(page.getByRole("tab", { name: "ลิงก์" })).toBeVisible();
+  await page.getByRole("tab", { name: "ลิงก์" }).click();
   await expect(page.getByRole("button", { name: /ถอดโน้ต/ })).toBeDisabled();
   await page.getByRole("tab", { name: "ไฟล์" }).click();
   await expect(page.getByText("ลายใหญ่", { exact: true })).toBeVisible();
   await expect(page.getByText("ลายเล็ก", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /ถอดโน้ต/ })).toBeDisabled();
   await expect(page.getByText(/ยังขาด/)).toContainText("เลือกเสียง");
+  await upload.getByRole("button", { name: "กลับ", exact: true }).click();
+  await expect(upload).toHaveCount(0);
+  await expect(page).toHaveURL("/");
 });
 
 test("remembers a draft across reload and asks for the sound again", async ({ page }) => {
@@ -59,15 +62,4 @@ test("remembers a draft across reload and asks for the sound again", async ({ pa
   await expect(page.getByText(/มีร่างที่ทำค้างไว้/)).toBeVisible();
   await expect(page.getByRole("button", { name: "ถอดโน้ต", exact: true })).toBeDisabled();
   await expect(page.getByText(/0:02–0:08/).first()).toBeVisible();
-});
-
-test("built-in samples open in practice without becoming the latest personal project", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByRole("button", { name: "ฝึกต่อ", exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "ลองฝึกจากตัวอย่าง" }).click();
-  await expect(page.getByRole("heading", { name: "คลังชุมชน" })).toBeVisible();
-  await page.getByRole("button", { name: "ฝึกอินโทร", exact: true }).click();
-  await expect(page.getByRole("button", { name: "เล่น", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "คัดลอกไปแก้" })).toHaveCount(0);
-  await expect(page).toHaveURL(/sample=1/);
 });

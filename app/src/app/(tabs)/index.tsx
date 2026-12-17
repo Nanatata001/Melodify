@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { Icon, type IconName } from '@/components/ui/icon';
@@ -15,6 +15,7 @@ import {
   getV13State,
   patchV13Transport,
   selectV13Project,
+  setV13Projects,
   setV13ActiveTab,
   useV13Store,
 } from '@/state/v13-store';
@@ -38,6 +39,23 @@ export default function Home() {
   const projects = useV13Store((s) => s.projects);
   const activeProjectId = useV13Store((s) => getActiveV13Project(s)?.id);
   const [pendingDelete, setPendingDelete] = useState<StudioProject | null>(null);
+  const [undoable, setUndoable] = useState<{ project: StudioProject; index: number } | null>(null);
+  useEffect(() => {
+    if (!undoable) return;
+    const id = setTimeout(() => setUndoable(null), 6000);
+    return () => clearTimeout(id);
+  }, [undoable]);
+  const restoreDeleted = () => {
+    if (!undoable) return;
+    const list = getV13State().projects;
+    if (!list.some((p) => p.id === undoable.project.id)) {
+      // shortcut: if the last project was deleted, the auto-made starter stays beside the restored one.
+      const next = [...list];
+      next.splice(Math.min(undoable.index, next.length), 0, undoable.project);
+      setV13Projects(next);
+    }
+    setUndoable(null);
+  };
   const recentProjects = useMemo(() => [...projects].sort((a, b) => b.updatedAt - a.updatedAt), [projects]);
 
   const createBlankScore = (instrument: 'phin' | 'guitar') => {
@@ -81,6 +99,7 @@ export default function Home() {
   };
 
   return (
+    <View style={styles.scroll}>
     <ScrollView style={styles.scroll}>
       <View style={[styles.content, compact && styles.compactContent]}>
         <HomeHero compact={compact} onDemo={playDemo} />
@@ -156,12 +175,24 @@ export default function Home() {
         <View style={styles.modalActions}>
           <GlassButton label={t('btnCancel')} onPress={() => setPendingDelete(null)} />
           <GlassButton label={t('btnDelete')} variant="danger" onPress={() => {
-            if (pendingDelete) deleteV13Project(pendingDelete.id);
+            if (pendingDelete) {
+              setUndoable({ project: pendingDelete, index: getV13State().projects.findIndex((p) => p.id === pendingDelete.id) });
+              deleteV13Project(pendingDelete.id);
+            }
             setPendingDelete(null);
           }} />
         </View>
       </GlassModal>
     </ScrollView>
+      {undoable && (
+        <View role="status" aria-live="polite" style={styles.toast}>
+          <Text style={styles.toastText}>{t('homeDeletedToast', 'ลบโปรเจกต์แล้ว')}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={t('homeUndoDelete', 'เลิกทำ')} onPress={restoreDeleted} style={styles.toastBtn}>
+            <Text style={styles.toastAction}>{t('homeUndoDelete', 'เลิกทำ')}</Text>
+          </Pressable>
+        </View>
+      )}
+    </View>
   );
 }
 
@@ -202,5 +233,9 @@ const styles = StyleSheet.create({
   touchTarget: { minHeight: 44 },
   deleteButton: { minWidth: 32, minHeight: 32, alignItems: 'center', justifyContent: 'center' },
   deleteTouch: { minWidth: 44, minHeight: 44 },
+  toast: { position: 'absolute', left: 16, right: 16, bottom: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingLeft: 16, borderRadius: 14, borderWidth: 1, borderColor: T.borderStrong, backgroundColor: T.glassModal },
+  toastText: { flex: 1, color: T.text, fontFamily: F.regular, fontSize: 13.5 },
+  toastBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
+  toastAction: { color: T.accent, fontFamily: F.bold, fontSize: 13.5 },
   modalActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
 });

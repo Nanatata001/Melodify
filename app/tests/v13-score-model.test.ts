@@ -1,6 +1,21 @@
+import { deleteScoreItem } from '@/components/v13/score/editor-items';
 import { buildScoreItems, buildTextTab, createScoreDemo, scoreSections, scoreShortcut } from '@/components/v13/score/score-model';
 import { compositionItemsToSheet, resolveTuning } from '@/lib/v13/score-bridge';
-import type { CompositionItem } from '@/types/v13';
+import type { CompositionItem, StudioProject } from '@/types/v13';
+
+test('deleting by id removes only that raw entry and records its original index', () => {
+  const items: CompositionItem[] = [
+    { id: 'chord', type: 'chord', chord: 'Am', dur: 1 },
+    { id: 'late', type: 'note', midi: 64, dur: 1, startMs: 1000 },
+    { id: 'early', type: 'note', midi: 69, dur: 1, startMs: 0 },
+  ];
+  const project = { compositionItems: items } as StudioProject;
+  const edited = deleteScoreItem(project, 'late');
+  expect(edited.compositionItems).toEqual([items[0], items[2]]);
+  expect(edited.editOps).toEqual([{ op: 'delete', index: 1 }]);
+  expect(project.compositionItems).toHaveLength(3);
+  expect(deleteScoreItem(edited, 'late')).toBe(edited);
+});
 
 test('the recommended score keeps the editor and hides duplicate notation until requested', () => {
   expect(scoreSections('all', false, false)).toEqual(['staff', 'stamps', 'engraving', 'thai-table', 'lyrics']);

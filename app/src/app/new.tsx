@@ -89,7 +89,7 @@ function SourceTabs({ value, onChange }: { value: Source; onChange: (s: Source) 
       {TABS.map((tab) => {
         const on = tab.key === value;
         return (
-          <Pressable key={tab.key} accessibilityRole="tab" accessibilityState={{ selected: on }} aria-selected={on} onPress={() => onChange(tab.key)}
+          <Pressable key={tab.key} accessibilityRole="tab" accessibilityLabel={t(tab.label)} accessibilityState={{ selected: on }} aria-selected={on} onPress={() => onChange(tab.key)}
             style={[styles.tab, on && { backgroundColor: V13_DARK.glass3 }]}>
             <Icon name={tab.icon} size={16} color={on ? C.primaryInk : C.muted} />
             <T v="smallBold" color={on ? C.primaryInk : C.ink} center>{t(tab.label)}</T>
@@ -513,8 +513,9 @@ export default function NewTranscription() {
   ) : null;
 
   return (
-    <>
-      <TopBar safeTop maxWidth={isExpanded ? MAX_W_WORK : MAX_W_READ} title={t('uploadNewTranscription')} overline={project ? project.name : undefined} />
+    <View role={Platform.OS === 'web' ? 'dialog' : undefined} aria-modal accessibilityLabel={t('btnUploadTop')}
+      style={[styles.modal, Platform.OS === 'web' && styles.webSheet]}>
+      <TopBar safeTop maxWidth={isExpanded ? MAX_W_WORK : MAX_W_READ} title={t('btnUploadTop')} overline={project ? project.name : undefined} />
       <Screen edges={['bottom']} maxWidth={isExpanded ? MAX_W_WORK : MAX_W_READ} footer={footer}>
         <Stepper current={current} />
         {audio || draft.audioHint ? (
@@ -568,11 +569,13 @@ export default function NewTranscription() {
           </>
         )}
       </Screen>
-    </>
+    </View>
   );
 }
 
 const makeStyles = (C: Colors) => ({
+  modal: { flex: 1, backgroundColor: C.bg },
+  webSheet: { width: '100%' as const, maxWidth: MAX_W_WORK, alignSelf: 'center' as const, marginTop: S.lg, borderTopLeftRadius: R.lg, borderTopRightRadius: R.lg, overflow: 'hidden' as const },
   stepper: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, gap: S.sm },
   step: { flex: 1, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, minWidth: 0 },
   stepN: {

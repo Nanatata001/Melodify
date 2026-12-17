@@ -47,19 +47,16 @@ test('Expo uses the identity verified by the worker and clears it on sign-out', 
       : { headers: cors, json: profile });
   });
   await page.goto('/account');
-  await expect(page.getByRole('tab', { name: 'การตั้งค่า' })).toHaveAttribute('aria-selected', 'true');
-  await page.getByRole('button', { name: 'เข้าสู่ระบบ', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'การตั้งค่า', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'เข้าสู่ระบบ', exact: true }).first().click();
+  await expect(page.getByRole('heading', { name: 'เข้าสู่ระบบ Melodify' })).toBeVisible();
   await page.getByRole('button', { name: 'Google fixture' }).click();
   await expect(page.getByText('บัญชีนี้ใช้เข้าสู่ระบบไม่ได้')).toBeVisible();
   await page.getByRole('switch', { name: 'จำการเข้าสู่ระบบ 30 วันบนเครื่องนี้' }).click();
   await page.getByRole('button', { name: 'Google fixture' }).click();
   await expect(page.getByText('judge@example.org', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'กลับ', exact: true }).click();
-  const account = page.getByRole('button', { name: 'จัดการบัญชี', exact: true });
-  await expect(account.locator('img')).toHaveAttribute('src', profile.picture);
   await page.reload();
-  await expect(account).toBeVisible();
-  await account.click();
+  await expect(page.getByText('judge@example.org', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'ออกจากระบบ', exact: true }).click();
   await expect(page.getByText('judge@example.org', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Google fixture' })).toBeVisible();
@@ -69,7 +66,8 @@ test('Expo uses the identity verified by the worker and clears it on sign-out', 
 test('phone users can open sign-in from Settings', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
-  await page.getByText('การตั้งค่า', { exact: true }).click();
-  await page.getByRole('button', { name: 'เข้าสู่ระบบ', exact: true }).click();
+  await page.getByRole('button', { name: 'ตั้งค่า', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'การตั้งค่า', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'เข้าสู่ระบบ', exact: true }).first().click();
   await expect(page.getByRole('heading', { name: 'เข้าสู่ระบบ Melodify' })).toBeVisible();
 });

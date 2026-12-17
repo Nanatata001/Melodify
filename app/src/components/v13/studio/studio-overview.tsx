@@ -1,6 +1,8 @@
-import { createElement, useState, type DragEvent } from 'react';
+import { createElement, useState, type DragEvent, type ReactElement } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { Icon } from '@/components/ui/icon';
+import { GlassButton } from '@/components/v13/glass/primitives';
 import { useI18n } from '@/lib/v13/i18n';
 import { getV13State, useV13Store } from '@/state/v13-store';
 import { F } from '@/theme/tokens';
@@ -10,8 +12,46 @@ import type { StudioProject } from '@/types/v13';
 import { studioEnd } from './studio-math';
 import { studioPointerX } from './studio-ui';
 
-export function StudioOverview({ project, compact, busy, onSeek, onPick, onDrop }: {
-  project: StudioProject; compact: boolean; busy: boolean;
+function wrapDrop(child: ReactElement, busy: boolean, onDrop: (files: File[]) => void, setDragging: (on: boolean) => void) {
+  if (Platform.OS !== 'web') return child;
+  return createElement('div', {
+    onDragOver: (e: DragEvent<HTMLDivElement>) => {
+      if (!e.dataTransfer.types.includes('Files')) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = busy ? 'none' : 'copy';
+      setDragging(!busy);
+    },
+    onDragLeave: (e: DragEvent<HTMLDivElement>) => {
+      if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget as Node)) return;
+      setDragging(false);
+    },
+    onDrop: (e: DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      setDragging(false);
+      if (!busy) onDrop(Array.from(e.dataTransfer.files));
+    },
+  }, child);
+}
+
+/** Large first-run drop zone shown instead of the timeline while the project has no clips. */
+export function StudioEmptyZone({ compact, busy, onPick, onDrop }: {
+  compact: boolean; busy: boolean; onPick: () => void; onDrop: (files: File[]) => void;
+}) {
+  const { t } = useI18n();
+  const [dragging, setDragging] = useState(false);
+  return wrapDrop(
+    <View style={[styles.empty, compact && styles.emptyCompact, dragging && styles.dragging]}>
+      <Icon name="upload" size={compact ? 32 : 40} color={T.accent} />
+      <Text accessibilityRole="header" style={styles.emptyTitle}>{t('studioEmptyTitle', 'เริ่มจากเสียงของคุณ')}</Text>
+      <Text style={styles.emptySub}>{t('studioEmptySub', 'ลากไฟล์เสียง/วิดีโอมาวาง หรือกดเลือกไฟล์')}</Text>
+      <View style={styles.emptyActions}>
+        <GlassButton label={t('studioEmptyPick', 'เลือกไฟล์')} variant="primary" disabled={busy} onPress={onPick} />
+      </View>
+    </View>, busy, onDrop, setDragging);
+}
+
+export function StudioOverview({ project, compact, busy, hideDrop, onSeek, onPick, onDrop }: {
+  project: StudioProject; compact: boolean; busy: boolean; hideDrop?: boolean;
   onSeek: (sec: number) => void; onPick: () => void; onDrop: (files: File[]) => void;
 }) {
   const { t } = useI18n();
@@ -25,12 +65,6 @@ export function StudioOverview({ project, compact, busy, onSeek, onPick, onDrop 
       <Text style={styles.dropText}>↥  {t('dropzoneText')}</Text>
     </Pressable>
   );
-  const dragOver = (e: DragEvent<HTMLDivElement>) => {
-    if (!e.dataTransfer.types.includes('Files')) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = busy ? 'none' : 'copy';
-    setDragging(!busy);
-  };
   return (
     <View style={[styles.row, compact && styles.column]}>
       <Pressable accessibilityRole="adjustable" accessibilityLabel={t('minimapLabel')}
@@ -52,18 +86,7 @@ export function StudioOverview({ project, compact, busy, onSeek, onPick, onDrop 
           <MiniPlayhead duration={duration} />
         </View>
       </Pressable>
-      {Platform.OS === 'web' ? createElement('div', {
-        onDragOver: dragOver,
-        onDragLeave: (e: DragEvent<HTMLDivElement>) => {
-          if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget as Node)) return;
-          setDragging(false);
-        },
-        onDrop: (e: DragEvent<HTMLDivElement>) => {
-          e.preventDefault();
-          setDragging(false);
-          if (!busy) onDrop(Array.from(e.dataTransfer.files));
-        },
-      }, dropZone) : dropZone}
+      {hideDrop ? null : wrapDrop(dropZone, busy, onDrop, setDragging)}
     </View>
   );
 }
@@ -96,5 +119,13 @@ const styles = StyleSheet.create({
   },
   touch: { minHeight: 44, flexGrow: 0 },
   dragging: { borderColor: T.accent, backgroundColor: T.accentSoft },
+  empty: {
+    minHeight: 260, borderRadius: 16, borderWidth: 1.5, borderStyle: 'dashed', borderColor: T.borderStrong,
+    backgroundColor: T.glass1, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24,
+  },
+  emptyCompact: { minHeight: 220, padding: 16 },
+  emptyTitle: { color: T.text, fontFamily: F.bold, fontSize: 20, textAlign: 'center' },
+  emptySub: { color: T.text2, fontFamily: F.regular, fontSize: 13.5, textAlign: 'center' },
+  emptyActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 6, justifyContent: 'center' },
   dropText: { color: T.text2, fontFamily: F.regular, fontSize: 12 },
 });

@@ -4,7 +4,7 @@
  * Google account too.
  */
 import { useEffect, useState } from 'react';
-import { Platform } from 'react-native';
+import { Platform, Pressable } from 'react-native';
 
 import { useI18n } from '@/lib/v13/i18n';
 import { Notice, Stack } from '@/components/ui/primitives';
@@ -55,6 +55,12 @@ export function SignInReadiness({ compact = false }: { compact?: boolean }) {
         {problems.map((p) => (
           <T key={p} v="small">{`• ${p}`}</T>
         ))}
+        {origin && isLocalServerUrl(base) ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={t('accountCopyOrigin', 'คัดลอก origin')}
+            onPress={() => void navigator.clipboard?.writeText(origin)} style={{ minHeight: 44, justifyContent: 'center' }}>
+            <T v="smallBold">{`${t('accountCopyOrigin', 'คัดลอก origin')}: ${origin}`}</T>
+          </Pressable>
+        ) : null}
       </Stack>
     </Notice>
   );

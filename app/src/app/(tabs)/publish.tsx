@@ -1,4 +1,5 @@
 import * as DocumentPicker from 'expo-document-picker';
+import { friendlyError } from '@/lib/v13/friendly-error';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
@@ -199,7 +200,7 @@ export default function PublishScreen() {
       }
     } catch (error) {
       setStatusMsg(format === 'wav' ? t(PUBLISH_COPY.wavFailed)
-        : error instanceof Error ? error.message : t('exportFailed'));
+        : friendlyError(error, t, t('exportFailed')));
     } finally {
       setFileBusy(false);
     }
@@ -221,7 +222,7 @@ export default function PublishScreen() {
         rows: [...(prev?.projectId === projectId && prev.owner === user ? prev.rows : []).filter((share) => share.id !== created.id), created],
       }));
     } catch (error) {
-      setStatusMsg(error instanceof Error ? error.message : t('createShareFailed'));
+      setStatusMsg(friendlyError(error, t, t('createShareFailed')));
     } finally {
       setShareBusy(false);
     }
@@ -249,7 +250,7 @@ export default function PublishScreen() {
             : prev));
           setStatusMsg(t('sharingLinkRevoked'));
         })
-        .catch(() => setStatusMsg(t('sharingCouldNotRevokeTheLink')));
+        .catch((error) => setStatusMsg(friendlyError(error, t, t('sharingCouldNotRevokeTheLink'))));
     }, 'danger');
   };
 
@@ -267,7 +268,7 @@ export default function PublishScreen() {
       }
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') return;
-      setStatusMsg(error instanceof Error ? error.message : t('shareFailed'));
+      setStatusMsg(friendlyError(error, t, t('shareFailed')));
     }
   };
 

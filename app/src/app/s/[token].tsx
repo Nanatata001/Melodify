@@ -1,6 +1,8 @@
 import { router, useLocalSearchParams } from 'expo-router';
+import { friendlyError } from '@/lib/v13/friendly-error';
+import { GlassErrorCard, GlassSkeleton } from '@/components/v13/glass/feedback';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { View } from 'react-native';
 
 import { useI18n } from '@/lib/v13/i18n';
 import { ScoreSheet } from '@/components/score/sheet';
@@ -205,9 +207,9 @@ export default function GuestShare() {
           }
         }
         if (err instanceof SharedLinkError) {
-          setResult({ key: requestKey, doc: null, status: err.status ?? null, msg: err.message });
+          setResult({ key: requestKey, doc: null, status: err.status ?? null, msg: friendlyError(err, t, t('sharingCouldNotLoadShareLink')) });
         } else {
-          setResult({ key: requestKey, doc: null, status: null, msg: err instanceof Error ? err.message : t('sharingCouldNotLoadShareLink') });
+          setResult({ key: requestKey, doc: null, status: null, msg: friendlyError(err, t, t('sharingCouldNotLoadShareLink')) });
         }
       });
     return () => {
@@ -262,10 +264,11 @@ export default function GuestShare() {
       <View style={styles.root}>
         <TopBar safeTop title={t('sharingSharedLink')} maxWidth={topBarMaxWidth} />
         <Screen edges={[]} maxWidth={topBarMaxWidth}>
-          <Stack style={{ alignItems: 'center', padding: S.xl, paddingTop: S.xxl }} gap={S.md}>
-            <ActivityIndicator size="large" color={C.primary} />
-            <T muted>{t('sharingLoadingSharedProject')}</T>
-          </Stack>
+          <View style={{ padding: S.xl, paddingTop: S.xxl, gap: S.md }} accessibilityRole="progressbar" accessibilityLabel={t('sharingLoadingSharedProject')}>
+            <GlassSkeleton height={28} width="60%" />
+            <GlassSkeleton height={120} />
+            <GlassSkeleton height={16} width="80%" />
+          </View>
         </Screen>
       </View>
     );
@@ -285,11 +288,9 @@ export default function GuestShare() {
   if (!remoteDoc && !usingLocalFallback) {
     const isRevoked = errorStatus === 410;
     const isNotFound = errorStatus === 404;
-    const heading = isRevoked
-      ? t('sharingThisLinkWasRevoked')
-      : isNotFound
-        ? t('sharingThisLinkWasRevokedOr')
-        : t('sharingTheShareLinkCannotBe');
+    const heading = isRevoked || isNotFound
+      ? t('sharingLinkExpiredOrRevoked', 'ลิงก์หมดอายุหรือถูกยกเลิก')
+      : t('sharingTheShareLinkCannotBe');
     const hint = isRevoked
       ? t('sharingTheOwnerRevokedThisLink')
       : isNotFound
@@ -303,11 +304,8 @@ export default function GuestShare() {
           <Stack style={{ alignItems: 'center', padding: S.xl, paddingTop: S.xxl * 2 }} gap={S.lg}>
             <Mascot size={110} mood="oops" />
             <T v="h2" center accessibilityRole="header">{heading}</T>
-            <T muted center>{hint}</T>
+            {isRevoked || isNotFound ? <T muted center>{hint}</T> : <GlassErrorCard message={hint} onRetry={() => setRetryKey((k) => k + 1)} />}
             <Row wrap>
-              {!isRevoked && !isNotFound ? (
-                <Button label={t('sharingRetry')} icon="music" kind="soft" onPress={() => setRetryKey((k) => k + 1)} />
-              ) : null}
               <Button label={t('sharingGoToHome')} onPress={() => router.replace('/')} />
             </Row>
           </Stack>

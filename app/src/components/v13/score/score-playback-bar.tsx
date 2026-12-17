@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { GlassIconButton, GlassSegmented } from '@/components/v13/glass/controls';
 import { GlassButton } from '@/components/v13/glass/primitives';
@@ -118,13 +118,13 @@ export function useScorePlayback(
   return { playing, togglePlayback, canPlay: !!uri || entries.some(({ item }) => item.type !== 'rest') };
 }
 
-export function ScorePlaybackBar({ guitar, playing, canPlay, togglePlayback }: {
+export function ScorePlaybackSettings({ guitar, mobile }: {
   guitar: boolean;
-  playing: boolean;
-  canPlay: boolean;
-  togglePlayback: () => void;
+  mobile: boolean;
 }) {
   const { t } = useI18n();
+  const [advanced, setAdvanced] = useState(false);
+  const advancedLabel = t('scorePlaybackAdvanced', 'ขั้นสูง');
   const transport = useV13Store((s) => s.transport);
   const time = Math.max(0, Math.floor(transport.currentTimeSec));
   const sourceOptions: [AudioSourceMode, string][] = [
@@ -134,57 +134,69 @@ export function ScorePlaybackBar({ guitar, playing, canPlay, togglePlayback }: {
     v13AudioEngine.setLoop(loopOn, loopA, loopB);
     patchV13Transport({ loopOn, loopA, loopB });
   };
+  const setSpeed = (key: string) => {
+    const speed = Number(key);
+    v13AudioEngine.setSpeed(speed);
+    patchV13Transport({ speed });
+  };
 
   return (
-    <View style={[scoreStyles.card, scoreStyles.row, { borderRadius: 14, padding: 10 }]}>
-      <View style={scoreStyles.row}>
-        <GlassButton label={playing ? t('btnPause') : t('btnPlayScore')} variant="primary"
-          disabled={!canPlay && !playing} onPress={togglePlayback} />
-        <GlassButton label={t('btnStop')} variant="ghost" onPress={stopScorePlayback} />
-        <Text style={styles.clock}>{Math.floor(time / 60)}:{String(time % 60).padStart(2, '0')}</Text>
-      </View>
+    <>
+      <Text style={styles.clock}>{Math.floor(time / 60)}:{String(time % 60).padStart(2, '0')}</Text>
       <ScoreSelect label={t(scoreStrings.audioSource)} value={transport.audioSource} options={sourceOptions}
         onChange={(audioSource) => {
           if (audioSource === transport.audioSource) return;
           if (transport.playing) stopScorePlayback();
           patchV13Transport({ audioSource });
         }} />
-      <GlassSegmented label={t('practiceSpeedLbl')} options={speeds} value={String(transport.speed)} style={styles.speed}
-        onChange={(key) => {
-          const speed = Number(key);
-          v13AudioEngine.setSpeed(speed);
-          patchV13Transport({ speed });
-        }} />
-      <View style={scoreStyles.row}>
-        <Text style={scoreStyles.muted}>{t('audioOffset')}</Text>
-        <View style={styles.stepper}>
-          <GlassIconButton icon={<Text style={scoreStyles.title}>−</Text>} label={`${t('audioOffset')} -20 ms`}
-            disabled={transport.offsetMs <= -500}
-            onPress={() => patchV13Transport({ offsetMs: Math.max(-500, transport.offsetMs - 20) })} />
-          <Text style={styles.offset}>{transport.offsetMs >= 0 ? '+' : ''}{transport.offsetMs} ms</Text>
-          <GlassIconButton icon={<Text style={scoreStyles.title}>+</Text>} label={`${t('audioOffset')} 20 ms`}
-            disabled={transport.offsetMs >= 500}
-            onPress={() => patchV13Transport({ offsetMs: Math.min(500, transport.offsetMs + 20) })} />
+      {mobile ? (
+        <ScoreSelect label={t('practiceSpeedLbl')} options={speeds.map(({ key, label }) => [key, label] as const)}
+          value={String(transport.speed)} onChange={setSpeed} />
+      ) : (
+        <GlassSegmented label={t('practiceSpeedLbl')} options={speeds} value={String(transport.speed)} style={styles.speed}
+          onChange={setSpeed} />
+      )}
+      <Pressable accessibilityRole="button" accessibilityLabel={advancedLabel} aria-expanded={advanced}
+        onPress={() => setAdvanced((open) => !open)} style={styles.disclosure}>
+        <Text style={scoreStyles.title}>{advancedLabel} {advanced ? '⌃' : '⌄'}</Text>
+      </Pressable>
+      {advanced && (
+        <View style={[scoreStyles.row, styles.advanced]}>
+          <View style={scoreStyles.row}>
+            <Text style={scoreStyles.muted}>{t('audioOffset')}</Text>
+            <View style={styles.stepper}>
+              <GlassIconButton style={styles.step} icon={<Text style={scoreStyles.title}>−</Text>} label={`${t('audioOffset')} -20 ms`}
+                disabled={transport.offsetMs <= -500}
+                onPress={() => patchV13Transport({ offsetMs: Math.max(-500, transport.offsetMs - 20) })} />
+              <Text style={styles.offset}>{transport.offsetMs >= 0 ? '+' : ''}{transport.offsetMs} ms</Text>
+              <GlassIconButton style={styles.step} icon={<Text style={scoreStyles.title}>+</Text>} label={`${t('audioOffset')} 20 ms`}
+                disabled={transport.offsetMs >= 500}
+                onPress={() => patchV13Transport({ offsetMs: Math.min(500, transport.offsetMs + 20) })} />
+            </View>
+          </View>
+          <View style={scoreStyles.row}>
+            <ScoreButton label={transport.loopOn ? `${t('loopRange')} (${transport.loopA}s–${transport.loopB}s)` : t('loopRange')}
+              selected={transport.loopOn} tone={transport.loopOn ? 'goldSoft' : 'plain'}
+              onPress={() => setLoop(!transport.loopOn, transport.loopA, transport.loopB)} />
+            {transport.loopOn && (
+              <>
+                <GlassButton label={t('setA')} variant="ghost" onPress={() => setLoop(true, time, Math.max(time + 1, transport.loopB))} />
+                <GlassButton label={t('setB')} variant="ghost" onPress={() => setLoop(true, transport.loopA, Math.max(transport.loopA + 1, Math.ceil(transport.currentTimeSec)))} />
+              </>
+            )}
+          </View>
         </View>
-      </View>
-      <View style={scoreStyles.row}>
-        <ScoreButton label={transport.loopOn ? `${t('loopRange')} (${transport.loopA}s–${transport.loopB}s)` : t('loopRange')}
-          selected={transport.loopOn} tone={transport.loopOn ? 'goldSoft' : 'plain'}
-          onPress={() => setLoop(!transport.loopOn, transport.loopA, transport.loopB)} />
-        {transport.loopOn && (
-          <>
-            <GlassButton label={t('setA')} variant="ghost" onPress={() => setLoop(true, time, Math.max(time + 1, transport.loopB))} />
-            <GlassButton label={t('setB')} variant="ghost" onPress={() => setLoop(true, transport.loopA, Math.max(transport.loopA + 1, Math.ceil(transport.currentTimeSec)))} />
-          </>
-        )}
-      </View>
-    </View>
+      )}
+    </>
   );
 }
 
 const styles = StyleSheet.create({
   clock: { ...scoreStyles.mono, color: '#d4a857', paddingHorizontal: 8 },
   speed: { flexWrap: 'wrap', maxWidth: '100%' },
+  disclosure: { minWidth: 44, minHeight: 44, justifyContent: 'center', paddingHorizontal: 10 },
+  advanced: { width: '100%' },
+  step: { width: 44, height: 44 },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   offset: { ...scoreStyles.mono, minWidth: 58, textAlign: 'center' },
 });

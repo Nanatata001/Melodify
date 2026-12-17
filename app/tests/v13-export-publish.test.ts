@@ -20,7 +20,6 @@ test('native Publish disables WAV with a reason and exports real MIDI', async ()
   jest.replaceProperty(Platform, 'OS', 'ios');
   const deliver = jest.spyOn(projectFiles, 'deliverTextFile').mockResolvedValue(true);
   await render(createElement(Publish));
-  await fireEvent.press(screen.getByRole('button', { name: new RegExp('^' + t('lblFormat') + ',') }));
   expect(screen.getByRole('radio', { name: /WAV/, disabled: true }).props.accessibilityLabel)
     .toContain(t('publishWavUnavailable', PUBLISH_COPY.wavUnavailable));
   await fireEvent.press(screen.getByRole('radio', { name: /MIDI/ }));
@@ -38,7 +37,6 @@ test('web Publish passes the selected LUFS setting through to WAV export', async
   const deliver = jest.spyOn(projectFiles, 'deliverTextFile').mockResolvedValue(true);
   try {
     await render(createElement(Publish));
-    await fireEvent.press(screen.getByRole('button', { name: new RegExp('^' + t('lblFormat') + ',') }));
     await fireEvent.press(screen.getByRole('radio', { name: t('pubFmtWav'), disabled: false }));
     await fireEvent.press(screen.getByRole('button', { name: new RegExp('^' + t('lblLoudness') + ',') }));
     await fireEvent.press(screen.getByRole('radio', { name: t('pubLoudStd') }));

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { router, Tabs } from 'expo-router';
+import { router, Tabs, usePathname } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
 import type { ComponentProps } from 'react';
-import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon, type IconName } from '@/components/ui/icon';
@@ -28,6 +28,9 @@ const TABS: { name: string; key: string; icon: IconName }[] = [
 type BarProps = Parameters<NonNullable<ComponentProps<typeof Tabs>['tabBar']>>[0];
 type PressState = { pressed: boolean; hovered?: boolean };
 
+/** Phones (< 768) get the workspace tabs in a bottom bar; wider windows keep them in the top bar. */
+const PHONE_MAX = 768;
+
 const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
 function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
@@ -35,6 +38,7 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
   const { isCompact, width } = useLayout();
   // Tabs share the first row only when everything fits (friend's desktop layout); otherwise they get their own row.
   const inline = width >= 1200;
+  const phone = width < PHONE_MAX;
   const user = useStore((s) => s.user);
   const [langOpen, setLangOpen] = useState(false);
   const save = useSaveState();
@@ -53,7 +57,7 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
               if (!selected && !e.defaultPrevented) navigateToTab(route.key);
             }}>
             {!isCompact && <Icon name={tab.icon} size={15} color={selected ? G.text : G.text2} />}
-            <Text numberOfLines={1} style={[s.tabText, selected && s.tabTextOn]}>{t(tab.key)}</Text>
+            <Text numberOfLines={1} style={[s.tabText, selected && s.tabTextOn]}>{tab.key === 'navScore' ? t('navScoreShort', 'โน้ต') : t(tab.key)}</Text>
           </Pressable>
         );
       })}
@@ -85,10 +89,10 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
           )}
           <IconBtn label={t('btnPanicStop')} onPress={panicStopV13} danger>
             <View style={s.stopGlyph} />
+            {inline && <Text style={s.iconBtnText}>{t('btnPanicShort', 'หยุด')}</Text>}
           </IconBtn>
           <IconBtn label="Language" onPress={() => setLangOpen(true)}>
-            <Icon name="compass" size={15} color={G.text2} />
-            {!isCompact && <Text style={s.iconBtnText}>{LANG_LABELS[lang].short}</Text>}
+            <Text style={s.iconBtnText}>{lang.toUpperCase()}</Text>
           </IconBtn>
           <IconBtn label={user ? user.name : t('btnLogin')} onPress={() => router.push('/sign-in')}>
             <Icon name="user" size={15} color={G.text2} />
@@ -99,7 +103,7 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
           </IconBtn>
         </View>
       </View>
-      {!inline && nav}
+      {!inline && !phone && nav}
 
       <Modal visible={langOpen} transparent animationType="fade" onRequestClose={() => setLangOpen(false)}>
         <Pressable style={s.scrim} onPress={() => setLangOpen(false)} accessibilityLabel="Close">
@@ -115,6 +119,29 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
           </View>
         </Pressable>
       </Modal>
+    </View>
+  );
+}
+
+function BottomTabs() {
+  const { t } = useI18n();
+  const path = usePathname();
+  const { left, right } = useSafeAreaInsets();
+  const current = path === '/' ? 'index' : path.replace(/^\//, '');
+  return (
+    <View role="tablist" style={[s.bottom, { paddingLeft: left, paddingRight: right }]}>
+      {TABS.map((tab) => {
+        const selected = tab.name === current;
+        const color = selected ? G.accent : G.text2;
+        return (
+          <Pressable key={tab.name} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
+            onPress={() => { if (!selected) router.navigate(tab.name === 'index' ? '/' : (`/${tab.name}` as '/studio')); }}
+            style={s.bottomTab}>
+            <Icon name={tab.icon} size={20} color={color} />
+            <Text numberOfLines={1} style={[s.bottomText, { color }]}>{tab.key === 'navScore' ? t('navScoreShort', 'โน้ต') : t(tab.key)}</Text>
+          </Pressable>
+        );
+      })}
     </View>
   );
 }
@@ -201,6 +228,7 @@ export default function TabLayout() {
   const [helpOpen, setHelpOpen] = useState(false);
   const toggleHelp = useCallback(() => setHelpOpen((v) => !v), []);
   useV13Shortcuts(true, toggleHelp);
+  const phone = useWindowDimensions().width < PHONE_MAX;
 
   useEffect(() => {
     // Sessions are restored by the app store (real Google Sign-In only); no dev-login auto sign-in.
@@ -225,6 +253,7 @@ export default function TabLayout() {
         {TABS.map((tab) => <Tabs.Screen key={tab.name} name={tab.name} />)}
         <Tabs.Screen name="account" />
       </Tabs>
+      {phone && <BottomTabs />}
       <StatusBar onShortcuts={toggleHelp} />
       <ShortcutsModal visible={helpOpen} onClose={() => setHelpOpen(false)} />
     </View>
@@ -246,6 +275,9 @@ const s = StyleSheet.create({
   tabHover: { backgroundColor: G.glass2 },
   tabText: { color: G.text2, fontFamily: F.semibold, fontSize: 13 },
   tabTextOn: { color: G.text, fontFamily: F.bold },
+  bottom: { flexDirection: 'row', backgroundColor: G.glassBar, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: G.border },
+  bottomTab: { flex: 1, minHeight: 56, alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 6 },
+  bottomText: { fontFamily: F.semibold, fontSize: 11 },
   right: { flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 'auto' },
   cta: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 36, borderRadius: 999, backgroundColor: G.accent },
   ctaText: { color: G.accentInk, fontFamily: F.bold, fontSize: 13 },

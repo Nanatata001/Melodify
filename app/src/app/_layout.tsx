@@ -18,6 +18,7 @@ import { DialogHost, showAlert } from '@/components/ui/dialog';
 import { Stack as VStack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { warmUpServer } from '@/lib/api';
+import { migrateLegacyProjects } from '@/lib/v13/legacy-migration';
 import { hydrateState } from '@/state/store';
 import { S } from '@/theme/tokens';
 import { GlassCard } from '@/components/v13/glass/primitives';
@@ -25,6 +26,13 @@ import { V13_DARK } from '@/theme/v13-tokens';
 import { useTheme } from '@/theme/use-theme';
 
 SplashScreen.preventAutoHideAsync();
+
+export const unstable_settings = { anchor: '(tabs)' };
+
+const uploadModalOptions = Platform.select({
+  web: { presentation: 'transparentModal', animation: 'none' },
+  default: { presentation: 'modal', animation: 'default' },
+} as const);
 
 // Keyboard users need a visible focus ring; RN-web strips the browser default.
 if (Platform.OS === 'web' && typeof document !== 'undefined') {
@@ -35,6 +43,7 @@ if (Platform.OS === 'web' && typeof document !== 'undefined') {
 
 export default function RootLayout() {
   const { C, isDark, scheme } = useTheme();
+  const uploadOptions = { ...uploadModalOptions, contentStyle: { backgroundColor: Platform.OS === 'web' ? C.scrim : C.bg } };
   const [restored, setRestored] = useState(false);
   const [loaded, error] = useFonts({
     IBMPlexSansThai_400Regular, IBMPlexSansThai_600SemiBold, IBMPlexSansThai_700Bold, JetBrainsMono_600SemiBold, JetBrainsMono_700Bold,
@@ -58,7 +67,7 @@ export default function RootLayout() {
 
   useEffect(() => {
     warmUpServer();
-    hydrateState().catch(() => {
+    hydrateState().then(migrateLegacyProjects).catch(() => {
       const message = 'อ่านงานที่บันทึกไว้ไม่ได้ กรุณาตรวจพื้นที่จัดเก็บก่อนใช้งานต่อ';
       showAlert({ title: 'เปิดงานไม่สำเร็จ', message, tone: 'danger' });
     }).finally(() => setRestored(true));
@@ -96,7 +105,10 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <ThemeProvider value={navTheme}>
         <StatusBar style={isDark ? 'light' : 'dark'} />
-        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg }, animation: 'slide_from_right' }} />
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg }, animation: 'slide_from_right' }}>
+          <Stack.Screen name="new" options={uploadOptions} />
+          <Stack.Screen name="processing" options={{ ...uploadOptions, gestureEnabled: false }} />
+        </Stack>
         <DialogHost />
       </ThemeProvider>
     </SafeAreaProvider>

@@ -7,6 +7,7 @@
  * - Includes required audio consent checkbox + 180-day storage checkbox with Demucs stem hint.
  * - Rolls back any newly added layer if transcription fails and stays in Studio with a clear error.
  */
+import { friendlyError } from '@/lib/v13/friendly-error';
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -79,7 +80,7 @@ export function TranscribeClipModal({
     try {
       await cancelJob();
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : t('transcribeFailed'));
+      setErrorText(friendlyError(err, t, t('transcribeFailed')));
     } finally {
       setCancelling(false);
     }
@@ -159,7 +160,7 @@ export function TranscribeClipModal({
         removeV13Layer(rollbackLayerId, { recordUndo: false });
       }
       if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) onClose();
-      else setErrorText(err instanceof Error ? err.message : t('transcribeFailed'));
+      else setErrorText(friendlyError(err, t, t('transcribeFailed')));
     } finally {
       setBusy(false);
       setProgress(null);
