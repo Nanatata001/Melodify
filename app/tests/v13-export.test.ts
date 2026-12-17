@@ -1,3 +1,4 @@
+import { insertNoteAfter } from '@/components/v13/score/editor-items';
 import { exportSheetToMusicXml } from '@/lib/v13/export-musicxml';
 import { exportPrintableA4Html, exportSheetToTabText } from '@/lib/v13/export-tab';
 import { compositionItemsToSheet } from '@/lib/v13/score-bridge';
@@ -13,6 +14,19 @@ import {
   undoV13,
   updateActiveV13Project,
 } from '@/state/v13-store';
+import { V13_LIGHT } from '@/theme/v13-tokens';
+
+test('light accent meets WCAG AA contrast against the light background', () => {
+  const luminance = (hex: string) => {
+    const rgb = [1, 3, 5].map((start) => {
+      const sRgb = parseInt(hex.slice(start, start + 2), 16) / 255;
+      return sRgb <= 0.04045 ? sRgb / 12.92 : ((sRgb + 0.055) / 1.055) ** 2.4;
+    });
+    return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
+  };
+  const [dark, light] = [luminance(V13_LIGHT.accent), luminance(V13_LIGHT.bg)].sort((a, b) => a - b);
+  expect((light + 0.05) / (dark + 0.05)).toBeGreaterThanOrEqual(4.5);
+});
 
 describe('v13 MusicXML & TAB exporters', () => {
   test('exportSheetToMusicXml emits paired start/stop hammer-on, pull-off, and wavy-line tags', () => {
@@ -26,14 +40,41 @@ describe('v13 MusicXML & TAB exporters', () => {
     );
 
     const xml = exportSheetToMusicXml(sheet, { title: 'ลายทดสอบ', stringsCount: 3 });
-    expect(xml).toContain('<clef><sign>TAB</sign><line>5</line></clef>');
-    expect(xml).toContain('<staff-type>tab</staff-type>');
+    expect(xml).toContain('<clef><sign>TAB</sign><line>2</line></clef>');
+    expect(xml).toContain('<staff-lines>3</staff-lines>');
+    expect(xml).toContain('<staff-tuning line="1"><tuning-step>E</tuning-step><tuning-octave>3</tuning-octave></staff-tuning>');
+    expect(xml.match(/<staff-tuning line=/g)).toHaveLength(3);
     expect(xml).toContain('<hammer-on type="start"');
     expect(xml).toContain('<hammer-on type="stop"');
     expect(xml).toContain('<pull-off type="start"');
     expect(xml).toContain('<pull-off type="stop"');
     expect(xml).toContain('<wavy-line type="start"');
     expect(xml).toContain('<wavy-line type="stop"');
+  });
+
+  test('packs 4/4 measures by duration, preserving rests and tying notes across barlines', () => {
+    const sheet = compositionItemsToSheet([
+      { id: 'rest', type: 'rest', dur: 1 },
+      { id: 'n1', type: 'note', midi: 58, dur: 2.5 },
+      { id: 'n2', type: 'note', midi: 64, dur: 5 },
+    ], { bpm: 120, doMidi: 60, instrument: 'guitar', tuning: 'standard' });
+
+    const xml = exportSheetToMusicXml(sheet);
+    const measures = [...xml.matchAll(/<measure[^>]*>([\s\S]*?)<\/measure>/g)];
+    expect(measures.map(([, body]) => [...body.matchAll(/<duration>(\d+)<\/duration>/g)]
+      .reduce((sum, [, length]) => sum + Number(length), 0))).toEqual([16, 16, 2]);
+    expect(xml).toContain('<rest/><duration>4</duration>');
+    expect(xml).toContain('<tie type="start"/>');
+    expect(xml).toContain('<tie type="stop"/>');
+    expect(xml).toContain('<tied type="start"/>');
+    expect(xml).toContain('<tied type="stop"/>');
+    expect(xml.match(/<lyric /g)).toHaveLength(2);
+    expect(xml).toContain('<text>ลฺ#</text>');
+    expect(exportSheetToTabText(sheet, { title: 'TAB', bpm: 120, instrument: 'guitar' })).toContain('ลฺ#');
+    expect(xml).toContain('<staff-lines>6</staff-lines>');
+    expect(xml).toContain('<clef><sign>TAB</sign><line>3</line></clef>');
+    expect(xml.match(/<staff-tuning line=/g)).toHaveLength(6);
+    expect(xml).toContain('<staff-tuning line="6"><tuning-step>E</tuning-step><tuning-octave>4</tuning-octave></staff-tuning>');
   });
 
   test('exportSheetToTabText and exportPrintableA4Html support all 3 print modes', () => {
@@ -76,6 +117,22 @@ describe('v13 MusicXML & TAB exporters', () => {
 });
 
 describe('v13 store undo/redo and layer rollback', () => {
+  test('inserting a note uses project tempo and shifts later notes and rests', () => {
+    const items = insertNoteAfter([
+      { id: 'selected', type: 'note', midi: 64, dur: 0.5, startMs: 100, endMs: 310, stringIdx: 0, fret: 0, fingerLocked: true },
+      { id: 'rest', type: 'rest', dur: 0.5, startMs: 310, endMs: 560 },
+      { id: 'chord', type: 'chord', chord: 'Am', dur: 1 },
+      { id: 'later', type: 'note', midi: 67, dur: 1 },
+    ], 120, 0, 'inserted');
+    expect(items).toMatchObject([
+      { id: 'selected', startMs: 100, endMs: 310 },
+      { id: 'inserted', startMs: 310, endMs: 560, stringIdx: 0, fret: 0, fingerLocked: true },
+      { id: 'rest', startMs: 560, endMs: 810 },
+      { id: 'chord', type: 'chord' },
+      { id: 'later', startMs: 810, endMs: 1310 },
+    ]);
+  });
+
   test('supports undo/redo and rollback layer removal without leaving orphan layers', () => {
     createV13Project({ title: 'Test Rollback' });
     const beforeCount = getActiveV13Project()!.layers.length;

@@ -1,5 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useI18n, type I18n, type Lang } from '@/lib/v13/i18n';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { AccessibilityInfo, Modal, ScrollView, View } from 'react-native';
 
 import { Button } from '@/components/ui/button';
@@ -9,20 +10,38 @@ import { Bob, ProgressBar, Pulse, ShimmerBar } from '@/components/ui/motion';
 import { Card, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { useLayout } from '@/hooks/use-layout';
-import { INSTR, needsCheck } from '@/lib/music';
+import { needsCheck } from '@/lib/music';
 import { getApiBase, getConfiguredApiBase, hasToken, isDemoMode, isLocalServerUrl, isUnreachable, pollQueueJob, setQueueJobStartedHandler, type PhinLai, type QueueStatus } from '@/lib/api';
 import { convertResult } from '@/lib/server-result';
-import { STEP_LABEL, applyPhinLai, isAbort, stepsFor, transcribeSection, type PhinLaiSuggestion, type Progress, type StepKey } from '@/lib/transcribe';
+import { applyPhinLai, isAbort, stepsFor, transcribeSection, type PhinLaiSuggestion, type Progress, type StepKey } from '@/lib/transcribe';
 import { clearActiveJob, getState, resetDraft, setActiveJob, setServer, updateSection, useStore, useSectionContext } from '@/state/store';
 import { R, S, shadowsFor } from '@/theme/tokens';
+import { V13_DARK, V13_RADIUS } from '@/theme/v13-tokens';
 import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
-const fmtEta = (sec: number): string => (sec < 90 ? `${Math.round(sec / 10) * 10} วินาที` : `${Math.round(sec / 60)} นาที`);
+const fmtEta = (sec: number, t: I18n['t']): string => (sec < 90 ? t('processingSeconds', { v1: Math.round(sec / 10) * 10 }) : t('processingMinutes', { v1: Math.round(sec / 60) }));
+
+const STEP_KEYS: Record<StepKey, string> = {
+  queued: 'processingQueued',
+  check: 'processingCheckAudio',
+  separate: 'processingSeparateAudio',
+  transcribe: 'uploadTranscribeNotes',
+  arrange: 'processingArrangeNotes',
+};
+
+type ScreenProgress = Progress & { localized?: boolean };
+
+function progressText(progress: ScreenProgress, lang: Lang, t: I18n['t']): string {
+  if (lang === 'th' || progress.localized) return progress.message;
+  if (progress.queuePos) return t('processingQueuePosition', { v1: progress.queuePos, v2: '' });
+  return t(STEP_KEYS[progress.step]);
+}
 
 type Status = 'running' | 'done' | 'error';
 const STEP_OF: Record<string, StepKey> = { queued: 'queued', decode: 'check', check: 'check', separate: 'separate', transcribe: 'transcribe', done: 'arrange' };
 
 export default function Processing() {
+  const { lang, t } = useI18n();
   const { sectionId } = useLocalSearchParams<{ sectionId?: string }>();
   const { C } = useTheme();
   const styles = useThemedStyles((colors, isDark) => ({
@@ -31,7 +50,7 @@ export default function Processing() {
     skelCard: { alignSelf: 'stretch', gap: S.sm, padding: S.md, borderRadius: R.md, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.bg },
     dot: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: colors.lineStrong, alignItems: 'center', justifyContent: 'center' },
     backdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: S.lg, backgroundColor: colors.scrim },
-    dialog: { width: '100%', maxWidth: 420, maxHeight: '85%', backgroundColor: colors.surface, borderRadius: R.xl, overflow: 'hidden', ...shadowsFor(isDark).shadow2 },
+    dialog: { width: '100%', maxWidth: 420, maxHeight: '85%', backgroundColor: V13_DARK.glassModal, borderColor: V13_DARK.borderStrong, borderWidth: 1, borderRadius: V13_RADIUS.lg, overflow: 'hidden', ...shadowsFor(isDark).shadow2 },
     dialogContent: { alignItems: 'center', gap: S.md, padding: S.xl },
   }));
   const { isCompact } = useLayout();
@@ -43,13 +62,15 @@ export default function Processing() {
   const separation = useStore((s) => s.sections[id]?.pinned?.separation ?? activeJob?.separation ?? s.draft.separation);
   const [status, setStatus] = useState<Status>('running');
   const [attempt, setAttempt] = useState(0);
-  const [prog, setProg] = useState<Progress | null>(null);
+  const [prog, setProg] = useState<ScreenProgress | null>(null);
   const [errMsg, setErrMsg] = useState('');
   const [suggestion, setSuggestion] = useState<PhinLaiSuggestion>();
   const [changingLai, setChangingLai] = useState(false);
   const [laiError, setLaiError] = useState(false);
   const laiRequest = useRef<AbortController | null>(null);
 
+  const jobText = useEffectEvent((...args: Parameters<I18n['t']>) => t(...args));
+  const jobAnnouncement = useEffectEvent((progress: ScreenProgress) => progressText(progress, lang, t));
   const exists = !!section;
   useEffect(() => {
     if (!exists) return;
@@ -63,8 +84,8 @@ export default function Processing() {
       clearActiveJob?.();
       setErrMsg(isUnreachable(e)
         ? (isLocalServerUrl(getApiBase())
-          ? 'ติดต่อเครื่องประมวลผลไม่ได้ ตรวจว่าเปิดเซิร์ฟเวอร์อยู่ และมือถืออยู่ Wi-Fi เดียวกัน'
-          : 'ติดต่อเซิร์ฟเวอร์ถอดเสียงไม่ได้ อาจกำลังเริ่มทำงานอยู่ กรุณารอสักครู่แล้วกดลองอีกครั้ง')
+          ? jobText('processingCannotReachTheProcessingServer')
+          : jobText('processingCannotReachTheTranscriptionServer'))
         : e instanceof Error ? e.message : '');
       setStatus('error');
     };
@@ -72,20 +93,20 @@ export default function Processing() {
     if (resumable) {
       const steps = stepsFor(resumable.separation);
       queueMicrotask(() => {
-        if (!ctrl.signal.aborted) setProg({ step: 'queued', queuePos: null, fraction: 0, message: 'กำลังเชื่อมต่อสถานะงานเดิม…' });
+        if (!ctrl.signal.aborted) setProg({ step: 'queued', queuePos: null, fraction: 0, localized: true, message: jobText('processingReconnectingToThePreviousJob') });
       });
       pollQueueJob(
         resumable.jobId,
         (st: QueueStatus) => {
           const step = STEP_OF[st.step] ?? 'transcribe';
           const i = Math.max(0, steps.indexOf(step));
-          const wait = st.eta_s != null && st.eta_s >= 2 ? ` · ประมาณ ${fmtEta(st.eta_s)}` : '';
+          const wait = st.eta_s != null && st.eta_s >= 2 ? jobText('processingAbout', { v1: fmtEta(st.eta_s, jobText) }) : '';
           const message = st.status === 'queued'
-            ? (st.position ? `อยู่ในคิวลำดับที่ ${st.position}${wait}` : (st.step_th && st.step_th !== 'รอคิว' ? `กำลัง${st.step_th}` : `รอคิว${wait}`))
-            : `กำลัง${st.step_th}${wait}`;
-          const p: Progress = { step, queuePos: st.status === 'queued' ? st.position : null, fraction: i / steps.length, message };
+            ? (st.position ? jobText('processingQueuePosition', { v1: st.position, v2: wait }) : (step !== 'queued' ? jobText('processingWorking', { v1: jobText(STEP_KEYS[step]) }) : jobText('processingQueuedDetail', { v1: wait })))
+            : jobText('processingWorkingDetail', { v1: jobText(STEP_KEYS[step]), v2: wait });
+          const p: ScreenProgress = { step, localized: true, queuePos: st.status === 'queued' ? st.position : null, fraction: i / steps.length, message };
           setProg(p);
-          AccessibilityInfo.announceForAccessibility(p.message);
+          AccessibilityInfo.announceForAccessibility(jobAnnouncement(p));
         },
         ctrl.signal,
       )
@@ -105,7 +126,7 @@ export default function Processing() {
             && (suggested === 'yai' || suggested === 'noi') && selected !== suggested ? { selected, suggested } : undefined;
           setSuggestion(phinLai);
           const flaggedCount = c.notes.filter(needsCheck).length;
-          if (!phinLai) AccessibilityInfo.announceForAccessibility(`ถอดเสร็จแล้ว ได้ ${c.notes.length} โน้ต มี ${flaggedCount} จุดที่ควรตรวจ`);
+          if (!phinLai) AccessibilityInfo.announceForAccessibility(jobText('processingTranscriptionCompleteNotesToReview', { v1: c.notes.length, v2: flaggedCount }));
         })
         .catch(handleErr);
     } else {
@@ -141,7 +162,7 @@ export default function Processing() {
         id,
         (p) => {
           setProg(p);
-          AccessibilityInfo.announceForAccessibility(p.message);
+          AccessibilityInfo.announceForAccessibility(jobAnnouncement(p));
         },
         ctrl.signal,
       )
@@ -150,7 +171,7 @@ export default function Processing() {
           clearActiveJob?.();
           setStatus('done');
           setSuggestion(r.phinLai);
-          if (!r.phinLai) AccessibilityInfo.announceForAccessibility(`ถอดเสร็จแล้ว ได้ ${r.noteCount} โน้ต มี ${r.flagged} จุดที่ควรตรวจ`);
+          if (!r.phinLai) AccessibilityInfo.announceForAccessibility(jobText('processingTranscriptionCompleteNotesToReview', { v1: r.noteCount, v2: r.flagged }));
         })
         .catch(handleErr);
     }
@@ -168,9 +189,9 @@ export default function Processing() {
       <Screen>
         <Card>
           <Mascot size={96} mood="oops" />
-          <T v="h2">ไม่พบงานถอดนี้</T>
-          <T v="small" muted>งานนี้อาจถูกลบไปแล้ว กลับไปหน้าหลักเพื่อเริ่มใหม่ได้</T>
-          <Button label="กลับหน้าหลัก" onPress={() => router.replace('/')} />
+          <T v="h2">{t('processingTranscriptionJobNotFound')}</T>
+          <T v="small" muted>{t('processingThisJobMayHaveBeen')}</T>
+          <Button label={t('processingBackToHome')} onPress={() => router.replace('/')} />
         </Card>
       </Screen>
     );
@@ -201,7 +222,7 @@ export default function Processing() {
     try {
       const result = await applyPhinLai(id, lai, ctrl.signal);
       setSuggestion(undefined);
-      AccessibilityInfo.announceForAccessibility(`ใช้${INSTR.phin.lai[lai][0]} ได้ ${result.noteCount} โน้ต`);
+      AccessibilityInfo.announceForAccessibility(t('processingUsedTranscribedNotes', { v1: t(lai === 'yai' ? 'processingLaiYai' : 'processingLaiNoi'), v2: result.noteCount }));
     } catch {
       if (!ctrl.signal.aborted) setLaiError(true);
     } finally {
@@ -223,20 +244,20 @@ export default function Processing() {
       <Card style={{ alignItems: 'center', width: '100%', maxWidth: isCompact ? undefined : 560, alignSelf: 'center' }}>
         <Bob active={status === 'running'}><Mascot size={96} mood={mood} /></Bob>
         <T v="h2" center accessibilityRole="header">
-          {status === 'done' ? 'ถอดเสร็จแล้ว' : status === 'error' ? 'ถอดไม่สำเร็จ' : 'น้องดีดกำลังฟังลายของคุณ'}
+          {status === 'done' ? t('processingTranscriptionComplete') : status === 'error' ? t('processingTranscriptionFailed') : t('processingListeningToYourPerformance')}
         </T>
         <T v="body" muted center accessibilityLiveRegion="polite">
           {status === 'done'
-            ? `ถอดเสร็จแล้ว ได้ ${section.notes.length} โน้ต มี ${flagged} จุดที่ควรตรวจ`
+            ? t('processingTranscriptionCompleteNotesToReview', { v1: section.notes.length, v2: flagged })
             : status === 'error'
-              ? `${errMsg ? `${errMsg} · ` : ''}เสียงและการตั้งค่ายังอยู่ ลองอีกครั้งได้เลย`
-              : (prog?.message ?? 'กำลังส่งงานเข้าคิว')}
+              ? t('processingYourAudioAndSettingsAre', { v1: errMsg ? `${errMsg} · ` : '' })
+              : (prog ? progressText(prog, lang, t) : t('processingSubmittingJobToQueue'))}
         </T>
 
         {status !== 'error' ? (
           <View
             accessibilityRole="progressbar"
-            accessibilityLabel="ความคืบหน้า"
+            accessibilityLabel={t('processingProgress')}
             accessibilityValue={{ min: 0, max: 100, now: pct }}
             style={{ alignSelf: 'stretch' }}>
             <View style={styles.progRow}>
@@ -254,12 +275,12 @@ export default function Processing() {
               const done = status === 'done' || i < cur;
               const now = status === 'running' && i === cur;
               return (
-                <View key={k} style={styles.row} accessibilityLabel={`${STEP_LABEL[k]} ${done ? 'เสร็จแล้ว' : now ? 'กำลังทำ' : 'รอ'}`}>
+                <View key={k} style={styles.row} accessibilityLabel={`${t(STEP_KEYS[k])} ${done ? t('processingDone') : now ? t('processingInProgress') : t('processingWaiting')}`}>
                   <View style={[styles.dot, done && { backgroundColor: C.mint, borderColor: C.mint }, now && { borderColor: C.primary, backgroundColor: C.primarySoft }]}>
                     <Pulse active={now} size={24} />
                     {done ? <Icon name="check" size={14} color={C.onPrimary} strokeWidth={2.6} /> : null}
                   </View>
-                  <T v={now ? 'bodyBold' : 'body'} color={done || now ? C.ink : C.muted}>{STEP_LABEL[k]}</T>
+                  <T v={now ? 'bodyBold' : 'body'} color={done || now ? C.ink : C.muted}>{t(STEP_KEYS[k])}</T>
                   {now ? <ShimmerBar height={6} style={{ width: 52, marginLeft: 'auto' }} /> : null}
                 </View>
               );
@@ -284,13 +305,13 @@ export default function Processing() {
 
         {status === 'running' ? (
           <>
-            <T v="small" muted center>ให้หน้านี้เปิดไว้จนเสร็จ และต่ออินเทอร์เน็ตไว้ตลอด</T>
-            <Button kind="ghost" label="ยกเลิก" onPress={cancel} />
+            <T v="small" muted center>{t('processingKeepThisScreenOpenAnd')}</T>
+            <Button kind="ghost" label={t('btnCancel')} onPress={cancel} />
           </>
         ) : null}
 
         {status === 'done' ? (
-          <Button label="ดูโน้ต" iconRight="right" big onPress={() => {
+          <Button label={t('processingViewScore')} iconRight="right" big onPress={() => {
             resetDraft(getState().draft.projectId);
             router.replace(`/section/${section.id}`);
           }} />
@@ -298,22 +319,22 @@ export default function Processing() {
 
         {status === 'error' ? (
           <Stack gap={S.sm} style={{ alignSelf: 'stretch' }}>
-            <Notice tone="warn">งานนี้ยังอยู่ในโปรเจกต์ของคุณ กดลองอีกครั้ง หรือกลับไปดูทีหลังก็ได้</Notice>
+            <Notice tone="warn">{t('processingTheJobIsSavedIn')}</Notice>
             {isDemoMode() && getConfiguredApiBase() ? (
-              <Button label="เชื่อมเซิร์ฟเวอร์ Melodify แล้วลองใหม่" icon="link" block onPress={() => {
+              <Button label={t('processingConnectToMelodifyAndRetry')} icon="link" block onPress={() => {
                 setServer(getConfiguredApiBase());
                 if (!hasToken()) router.push('/sign-in');
                 else retry();
               }} />
             ) : null}
-            <Button label="ลองอีกครั้ง" icon="repeat" kind={isDemoMode() && getConfiguredApiBase() ? 'soft' : 'primary'} block onPress={retry} />
-            <Button kind="ghost" label="ไปหน้าบัญชี" block onPress={() => router.push('/sign-in')} />
-            <Button kind="ghost" label="กลับไปโปรเจกต์" block onPress={cancel} />
+            <Button label={t('processingTryAgain')} icon="repeat" kind={isDemoMode() && getConfiguredApiBase() ? 'soft' : 'primary'} block onPress={retry} />
+            <Button kind="ghost" label={t('processingGoToAccount')} block onPress={() => router.push('/sign-in')} />
+            <Button kind="ghost" label={t('processingBackToProject')} block onPress={cancel} />
           </Stack>
         ) : null}
       </Card>
       {suggestion ? (
-        <Modal visible transparent animationType="fade" accessibilityLabel="เลือกว่าจะเปลี่ยนลายพิณหรือไม่" onRequestClose={keepLai}>
+        <Modal visible transparent animationType="fade" accessibilityLabel={t('processingChooseWhetherToChangeThe')} onRequestClose={keepLai}>
           <View style={styles.backdrop}>
             <View style={styles.dialog} accessibilityViewIsModal>
               <ScrollView
@@ -322,12 +343,12 @@ export default function Processing() {
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled">
                 <Icon name="info" size={28} color={C.primary} />
-                <T v="h2" center accessibilityRole="header">ต้องการเปลี่ยนลายพิณไหม?</T>
-                <T v="body" center>{`คุณเลือก${INSTR.phin.lai[suggestion.selected][0]} แต่โน้ตในช่วงนี้น่าจะเข้ากับ${INSTR.phin.tunings[suggestion.suggested]}มากกว่า`}</T>
-                {laiError ? <T v="small" color={C.roseInk} center accessibilityLiveRegion="assertive">เปลี่ยนลายยังไม่สำเร็จ ลองกดอีกครั้งได้</T> : null}
+                <T v="h2" center accessibilityRole="header">{t('processingChangeThePhinTuning')}</T>
+                <T v="body" center>{t('processingYouSelectedButThisPassage', { v1: t(suggestion.selected === 'yai' ? 'processingLaiYai' : 'processingLaiNoi'), v2: suggestion.suggested === 'yai' ? t('processingLaiYai') + ' (E A E)' : t('processingLaiNoi') + ' (D G D)' })}</T>
+                {laiError ? <T v="small" color={C.roseInk} center accessibilityLiveRegion="assertive">{t('processingCouldNotChangeTuningTry')}</T> : null}
                 <Stack gap={S.sm} style={{ alignSelf: 'stretch' }}>
-                  <Button label={`เปลี่ยนเป็น${INSTR.phin.lai[suggestion.suggested][0]}`} block disabled={changingLai} busy={changingLai} onPress={() => chooseLai(suggestion.suggested)} />
-                  <Button label="ใช้ลายเดิม" kind="soft" block disabled={changingLai} onPress={keepLai} />
+                  <Button label={t('processingChangeTo', { v1: t(suggestion.suggested === 'yai' ? 'processingLaiYai' : 'processingLaiNoi') })} block disabled={changingLai} busy={changingLai} onPress={() => chooseLai(suggestion.suggested)} />
+                  <Button label={t('processingKeepCurrentTuning')} kind="soft" block disabled={changingLai} onPress={keepLai} />
                 </Stack>
               </ScrollView>
             </View>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useI18n } from '@/lib/v13/i18n';
 import { ActivityIndicator, Switch, View } from 'react-native';
 
 import { Button } from '@/components/ui/button';
@@ -26,7 +27,7 @@ function identity(): GoogleIdentity | undefined {
   return (window as Window & { google?: { accounts: { id: GoogleIdentity } } }).google?.accounts.id;
 }
 
-function loadIdentity() {
+function loadIdentity(errorMessage: string) {
   const existing = identity();
   if (existing) return Promise.resolve(existing);
   loading ??= new Promise<GoogleIdentity>((resolve, reject) => {
@@ -34,7 +35,7 @@ function loadIdentity() {
     const fail = () => {
       clearTimeout(timeout);
       script.remove();
-      reject(new Error('โหลด Google Sign-In ไม่ได้'));
+      reject(new Error(errorMessage));
     };
     const timeout = setTimeout(fail, 15000);
     script.async = true;
@@ -55,6 +56,8 @@ function loadIdentity() {
 }
 
 export function GoogleButton() {
+  const { lang, t } = useI18n();
+  const locale = { th: 'th', en: 'en', zh: 'zh_CN', yue: 'zh_HK', nan: 'zh_TW', ja: 'ja' }[lang];
   const { C, isDark } = useTheme();
   const styles = useThemedStyles((colors) => ({
     gsiPill: { borderRadius: R.pill, overflow: 'hidden' },
@@ -83,13 +86,13 @@ export function GoogleButton() {
       setError('');
       setBusy(true);
       signInWithGoogle(credential, rememberChoice.current, controller.signal).catch((e: unknown) => {
-        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'เข้าสู่ระบบไม่สำเร็จ');
+        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : t('accountCouldNotSignIn'));
       }).finally(() => {
         validating = false;
         if (!controller.signal.aborted) setBusy(false);
       });
     };
-    loadIdentity().then((api) => {
+    loadIdentity(t('accountCouldNotLoadGoogleSign')).then((api) => {
       if (controller.signal.aborted) return;
       if (!initialized) {
         api.initialize({ client_id: clientId, callback: ({ credential }) => {
@@ -104,7 +107,7 @@ export function GoogleButton() {
         renderedWidth = width;
         host.replaceChildren();
         api.renderButton(host, {
-          type: 'standard', size: 'large', locale: 'th', width,
+          type: 'standard', size: 'large', locale, width,
           text: 'continue_with', theme: isDark ? 'filled_black' : 'outline', shape: 'pill', logo_alignment: 'center',
         });
         setReady(true);
@@ -115,7 +118,7 @@ export function GoogleButton() {
         observer.observe(host);
       }
     }).catch(() => {
-      if (!controller.signal.aborted) setError('โหลด Google Sign-In ไม่ได้ ลองใหม่อีกครั้ง');
+      if (!controller.signal.aborted) setError(t('accountCouldNotLoadGoogleSignDetail'));
     });
     return () => {
       controller.abort();
@@ -123,9 +126,9 @@ export function GoogleButton() {
       if (receiveCredential === receive) receiveCredential = undefined;
       host.replaceChildren();
     };
-  }, [retry, isDark]);
+  }, [retry, isDark, locale, t]);
 
-  if (!clientId) return <T v="small" muted>ยังไม่ได้ตั้งค่า Google Sign-In สำหรับแอปนี้</T>;
+  if (!clientId) return <T v="small" muted>{t('accountGoogleSignInIsNotDetail')}</T>;
   return <Stack gap={S.md}>
     <View style={ready ? styles.gsiPill : undefined}>
       <div
@@ -140,21 +143,21 @@ export function GoogleButton() {
       />
       {!ready && !error ? <Row style={styles.loading}>
         <ActivityIndicator color={C.primary} />
-        <T v="small" muted accessibilityLiveRegion="polite">กำลังโหลดปุ่ม Google</T>
+        <T v="small" muted accessibilityLiveRegion="polite">{t('accountLoadingGoogleButton')}</T>
       </Row> : null}
     </View>
-    {busy ? <Row><ActivityIndicator color={C.primary} /><T v="small" accessibilityLiveRegion="polite">กำลังตรวจสอบบัญชี Google (หากเซิร์ฟเวอร์เพิ่งตื่นอาจรอสักครู่)</T></Row> : null}
+    {busy ? <Row><ActivityIndicator color={C.primary} /><T v="small" accessibilityLiveRegion="polite">{t('accountVerifyingYourGoogleAccountThe')}</T></Row> : null}
     {error ? <Notice tone="err">{error}</Notice> : null}
-    {!ready && error ? <Button label="ลองโหลดอีกครั้ง" kind="soft" onPress={() => {
+    {!ready && error ? <Button label={t('accountTryLoadingAgain')} kind="soft" onPress={() => {
       setError('');
       setRetry((count) => count + 1);
     }} /> : null}
     <Row style={styles.remember} gap={S.md}>
       <View style={styles.rememberText}>
-        <T v="smallBold">จำการเข้าสู่ระบบ 30 วัน</T>
-        <T v="small" muted>ใช้เฉพาะบนเครื่องส่วนตัว</T>
+        <T v="smallBold">{t('accountStaySignedInForDays')}</T>
+        <T v="small" muted>{t('accountOnlyOnAPersonalDevice')}</T>
       </View>
-      <Switch accessibilityLabel="จำการเข้าสู่ระบบ 30 วันบนเครื่องนี้" value={remember} disabled={busy}
+      <Switch accessibilityLabel={t('accountStaySignedInForDaysDetail')} value={remember} disabled={busy}
         trackColor={{ true: C.primaryInk, false: C.lineStrong }} thumbColor={C.surface}
         {...{ activeThumbColor: C.surface }}
         onValueChange={(value) => { rememberChoice.current = value; setRemember(value); }} />

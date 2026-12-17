@@ -12,13 +12,84 @@ import {
   buildShareSnapshot,
   buildTeamCorrectionPayload,
   compositionItemsToPitchEvents,
+  createV13Share,
+  describeSignInReadiness,
+  getV13AuthHeaders,
+  getV13SharedScore,
+  listV13Shares,
   pitchEventsToCompositionItems,
-  signOutV13Backend,
+  revokeV13Share,
   transcribeClipOnBackend,
   validateTranscribeRequest,
 } from '@/lib/v13/backend-bridge';
-import { clampMasterVolume, clampPlaybackRate, createStarterProject } from '@/state/v13-store';
+import { clampMasterVolume, clampPlaybackRate, createStarterProject, getV13State, setV13Projects } from '@/state/v13-store';
 import type { CompositionItem, StudioLayer } from '@/types/v13';
+
+test('uses the returned queue ID and signed-in session to cancel a running clip', async () => {
+  setApiBase('https://api.example.com');
+  setWebSession('queue-session');
+  const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+    if (String(url).startsWith('blob:')) return new Response(new Blob(['RIFF']));
+    if (init?.method === 'POST') {
+      return Response.json({ queue_id: 'q_42', status: 'queued', step: 'queued', position: 2, eta_s: 10 });
+    }
+    if (init?.method === 'DELETE') return new Response(null, { status: 204 });
+    return Response.json({ status: 'error', step: 'cancelled' });
+  });
+  const progress = jest.fn();
+  let cancelRequest: Promise<void> | undefined;
+  try {
+    await expect(transcribeClipOnBackend({
+      uri: 'blob:clip', fileName: 'clip.wav', instrument: 'phin', consentAudio: true,
+    }, progress, undefined, (cancel) => { cancelRequest = cancel(); })).rejects.toMatchObject({ name: 'AbortError' });
+    await cancelRequest;
+    expect(progress).toHaveBeenCalledWith(expect.objectContaining({ position: 2, eta_s: 10 }));
+    expect(fetch).toHaveBeenCalledWith('https://api.example.com/api/queue/jobs/q_42', expect.objectContaining({
+      method: 'DELETE',
+      headers: { 'X-Melodify-Session': 'queue-session' },
+    }));
+  } finally {
+    fetch.mockRestore();
+    setToken(null);
+  }
+});
+
+test('creates and manages share links with the requested expiry', async () => {
+  setApiBase('https://api.example.com');
+  setWebSession('share-session');
+  const previous = getV13State();
+  const project = { ...createStarterProject(), sourceAudioUri: 'file:///private.wav' };
+  setV13Projects([project]);
+  const link = { id: 's1', token: 'a'.repeat(43), expires_at: null };
+  const score = { title: project.title, compositionItems: project.compositionItems };
+  const fetch = jest.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json({ id: 'server-id', snapshot: project }))
+    .mockResolvedValueOnce(Response.json(link))
+    .mockResolvedValueOnce(Response.json([link]))
+    .mockResolvedValueOnce(Response.json({ version: 'v13', snapshot: score }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }));
+  try {
+    await expect(createV13Share(project.id, null)).resolves.toEqual(link);
+    expect(fetch).toHaveBeenNthCalledWith(1, `https://api.example.com/api/projects/v13/${project.id}`,
+      expect.objectContaining({ method: 'PUT' }));
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).not.toHaveProperty('sourceAudioUri');
+    expect(fetch).toHaveBeenNthCalledWith(2, 'https://api.example.com/api/projects/server-id/shares',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ expires_in_seconds: null }) }));
+    await expect(listV13Shares(project.id)).resolves.toEqual([link]);
+    await expect(getV13SharedScore(link.token)).resolves.toEqual(score);
+    expect(fetch).toHaveBeenLastCalledWith(`https://api.example.com/api/share/${link.token}`,
+      expect.objectContaining({ credentials: 'omit' }));
+    await revokeV13Share('s1');
+    expect(fetch).toHaveBeenLastCalledWith('https://api.example.com/api/shares/s1', expect.objectContaining({ method: 'DELETE' }));
+    await expect(createV13Share(project.id)).rejects.toThrow('503');
+    expect(fetch).toHaveBeenCalledTimes(6);
+  } finally {
+    fetch.mockRestore();
+    setToken(null);
+    setV13Projects(previous.projects, previous.activeProjectId);
+  }
+});
 
 describe('v13 audio-engine invariants', () => {
   test('clamps playback rate to 0.5x..1.25x', () => {
@@ -121,13 +192,14 @@ describe('v13 backend-bridge', () => {
     const origFetch = globalThis.fetch;
     const calls: { url: string; init?: RequestInit }[] = [];
     setApiBase('http://localhost:8000');
-    setToken(null);
+    // A real Google session, also on localhost (no dev-login mock account).
+    setWebSession('sess_local');
 
     globalThis.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       calls.push({ url, init });
       if (url.endsWith('/api/health')) {
-        return new Response(JSON.stringify({ ok: true, dev_login: true }), { status: 200 });
+        return new Response(JSON.stringify({ ok: true, dev_login: false, auth_configured: true }), { status: 200 });
       }
       if (url.startsWith('blob:') || url.startsWith('file:')) {
         return new Response(new Blob(['RIFF'], { type: 'audio/wav' }), { status: 200 });
@@ -179,6 +251,7 @@ describe('v13 backend-bridge', () => {
       const postCall = calls.find((c) => c.url.endsWith('/api/queue/jobs'));
       expect(postCall).toBeDefined();
       expect(postCall?.init?.credentials).toBe('include');
+      expect((postCall?.init?.headers as Record<string, string>)['X-Melodify-Session']).toBe('sess_local');
       const form = postCall?.init?.body as FormData;
       expect(form.get('consent_version')).toBe(CONSENT_VERSION);
       expect(typeof form.get('consent_at')).toBe('string');
@@ -193,7 +266,7 @@ describe('v13 backend-bridge', () => {
       expect(res.sourceAudioUrl).toBe('http://localhost:8000/api/audio/abcdef123456');
     } finally {
       globalThis.fetch = origFetch;
-      await signOutV13Backend();
+      setToken(null);
     }
   });
 
@@ -403,5 +476,48 @@ describe('v13 audio-engine multi-layer & auth fetch', () => {
       globalThis.fetch = origFetch;
       (globalThis as unknown as { window?: unknown }).window = origWin;
     }
+  });
+  test('never signs in as the dev-login mock account on localhost, even when the worker allows it', async () => {
+    const origFetch = globalThis.fetch;
+    const calls: { url: string; init?: RequestInit }[] = [];
+    setApiBase('http://localhost:8000');
+    setToken(null);
+    globalThis.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init });
+      return new Response(JSON.stringify({ ok: true, dev_login: true }), { status: 200 });
+    }) as unknown as typeof fetch;
+    try {
+      await expect(
+        transcribeClipOnBackend({
+          uri: 'blob:http://localhost/clip',
+          fileName: 'riff.wav',
+          instrument: 'phin',
+          consentAudio: true,
+        }),
+      ).rejects.toThrow('Google');
+      // No upload, no /api/auth/me probe and never `Bearer dev-login`.
+      expect(calls.some((c) => c.url.endsWith('/api/queue/jobs'))).toBe(false);
+      expect(calls.some((c) => c.url.endsWith('/api/auth/me'))).toBe(false);
+      calls.forEach((c) => {
+        const headers = (c.init?.headers ?? {}) as Record<string, string>;
+        expect(headers.Authorization).toBeUndefined();
+      });
+      expect(getV13AuthHeaders()).toEqual({});
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  test('describeSignInReadiness explains a missing client ID, worker config and localhost origin', () => {
+    setApiBase('http://localhost:8000');
+    const missing = describeSignInReadiness({ ok: true, auth_configured: false, dev_login: true }, { clientId: '', base: 'http://localhost:8000' });
+    expect(missing.ok).toBe(false);
+    expect(missing.problems.join('\n')).toContain('EXPO_PUBLIC_MELODIFY_GOOGLE_CLIENT_ID');
+    expect(missing.problems.join('\n')).toContain('MELODIFY_GOOGLE_CLIENT_ID');
+    expect(missing.problems.join('\n')).toContain('MELODIFY_DEV_LOGIN_EMAIL');
+    expect(missing.problems.join('\n')).toContain('http://localhost:8081');
+
+    const ready = describeSignInReadiness({ ok: true, auth_configured: true }, { clientId: 'abc.apps.googleusercontent.com', base: 'http://localhost:8000' });
+    expect(ready.ok).toBe(true);
   });
 });

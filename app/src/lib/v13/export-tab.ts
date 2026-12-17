@@ -6,7 +6,7 @@
  * - 'tab_thai'   : แท็บสากล + โน้ตไทย
  * - 'thai_8room' : ตารางโน้ตอักษรไทย 8 ห้องมาตรฐาน พร้อมเลขหน้า 1/N
  */
-import { buildThai8RoomGrid, type BridgeSheet } from '@/lib/v13/score-bridge';
+import { buildThai8RoomGrid, formatThaiOctave, type BridgeSheet } from '@/lib/v13/score-bridge';
 import type { PdfPrintMode, StudioProject } from '@/types/v13';
 
 export interface TabTextExportOptions {
@@ -35,7 +35,7 @@ export function exportSheetToTabText(
   for (let start = 0; start < sheet.notes.length; start += 12) {
     const slice = sheet.notes.slice(start, start + 12);
     if (includeThai) {
-      const thaiRow = slice.map((n) => n.thai.padEnd(4, ' ')).join('');
+      const thaiRow = slice.map((n) => formatThaiOctave(n.syllable, n.octave).padEnd(4, ' ')).join('');
       tabLines.push(`    ${thaiRow}`);
     }
     for (let s = 1; s <= nStrings; s++) {
@@ -109,7 +109,7 @@ export function exportPrintableA4Html(
 <title>${esc(project.title)}</title>
 <style>
   @page { size: A4; margin: 16mm; @bottom-right { content: counter(page) " / " counter(pages); font-size: 10pt; } }
-  body { font-family: 'Noto Sans Thai', 'TH Sarabun New', sans-serif; color: #111; background: #fff; margin: 0; padding: 16px; }
+  body { font-family: 'Noto Sans Thai Looped', 'Noto Sans Thai', 'TH Sarabun New', sans-serif; color: #111; background: #fff; margin: 0; padding: 16px; }
   h1 { font-size: 20px; margin: 0 0 4px; }
   .meta { color: #555; font-size: 12px; margin-bottom: 14px; }
   h2 { font-size: 15px; margin: 14px 0 8px; border-bottom: 1px solid #cbd5e1; padding-bottom: 4px; }

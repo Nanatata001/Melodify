@@ -1,410 +1,171 @@
-/**
- * Melody Studio v1.3 — Frosted Glass Cassette Tape Deck Widget
- *
- * Ported from web/src/v13/cassette-deck.ts:
- * - Displays active tape title, BPM, instrument, and dual cassette reels
- * - Disables tape switching when projects.length <= 1 (prevents empty-switch bug)
- * - Controls Studio playback and master volume (allowing mute = 0)
- */
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo, Animated, Easing, PanResponder, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import {
-  GlassBadge,
-  GlassButton,
-  GlassCard,
-  GlassPill,
-} from '@/components/v13/glass/primitives';
-import { v13AudioEngine } from '@/lib/v13/audio-engine';
-import {
-  getActiveV13Project,
-  patchV13Transport,
-  selectV13Project,
-  useV13Store,
-} from '@/state/v13-store';
-import { useTheme } from '@/theme/use-theme';
-import { V13_DARK, V13_LIGHT, V13_RADIUS, V13_SPACE, type V13Colors } from '@/theme/v13-tokens';
+import { useI18n } from '@/lib/v13/i18n';
+import { getV13State, useV13Store } from '@/state/v13-store';
+import { F } from '@/theme/tokens';
+import { V13_DARK as T } from '@/theme/v13-tokens';
+import type { StudioProject } from '@/types/v13';
 
-export function CassetteDeck() {
-  const { isDark } = useTheme();
-  const T: V13Colors = isDark ? (V13_DARK as unknown as V13Colors) : V13_LIGHT;
+import { timecode } from './studio-math';
+import { studioStyles, StudioButton } from './studio-ui';
 
+export function CassetteDeck({ project, compact, onSwitch }: {
+  project: StudioProject; compact: boolean; onSwitch: (delta: -1 | 1) => void;
+}) {
+  const { t } = useI18n();
   const projects = useV13Store((s) => s.projects);
-  const project = useV13Store((s) => getActiveV13Project(s));
-  const transport = useV13Store((s) => s.transport);
-
-  const [playNotice, setPlayNotice] = useState<{ projectId: string; text: string } | null>(null);
-
-  const webCtxRef = useRef<AudioContext | null>(null);
-  const bufferCacheRef = useRef<Map<string, AudioBuffer>>(new Map());
-  const multiSourcesRef = useRef<AudioBufferSourceNode[]>([]);
-  const multiMasterGainRef = useRef<GainNode | null>(null);
-  const multiTickRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const stopMultiTrack = useCallback(() => {
-    if (multiTickRef.current) {
-      clearInterval(multiTickRef.current);
-      multiTickRef.current = null;
-    }
-    for (const src of multiSourcesRef.current) {
-      try {
-        src.stop();
-        src.disconnect();
-      } catch {
-        /* already stopped */
-      }
-    }
-    multiSourcesRef.current = [];
-    if (multiMasterGainRef.current) {
-      try {
-        multiMasterGainRef.current.disconnect();
-      } catch {
-        /* ignore */
-      }
-      multiMasterGainRef.current = null;
-    }
+  const sec = useV13Store((s) => s.transport.currentTimeSec);
+  const playing = useV13Store((s) => s.transport.playing);
+  const [reduceMotion, setReduceMotion] = useState(true);
+  const [spin] = useState(() => new Animated.Value(0));
+  const [countdown, setCountdown] = useState(0);
+  const holdTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const clearHoldTimer = useCallback(() => {
+    if (holdTimer.current !== null) clearInterval(holdTimer.current);
+    holdTimer.current = null;
   }, []);
+  const cancelHold = useCallback(() => {
+    clearHoldTimer();
+    setCountdown(0);
+  }, [clearHoldTimer]);
+  const beginHold = () => {
+    clearHoldTimer();
+    const start = Date.now();
+    holdTimer.current = setInterval(() => {
+      setCountdown(Math.max(1, Math.ceil((1140 - (Date.now() - start)) / 320)));
+    }, 180);
+  };
+  const swipe = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_, g) =>
+      getV13State().projects.length > 1 && Math.abs(g.dx) > 14 && Math.abs(g.dx) > Math.abs(g.dy),
+    onPanResponderRelease: (_, g) => {
+      if (Math.abs(g.dx) >= 36) onSwitch(g.dx < 0 ? -1 : 1);
+    },
+  }), [onSwitch]);
 
-  // Subscribe to v13AudioEngine time ticks so Cassette Deck clock and timeline needle stay live.
+  useEffect(() => clearHoldTimer, [clearHoldTimer]);
+
   useEffect(() => {
-    return v13AudioEngine.onTimeUpdate((sec) => {
-      patchV13Transport({ currentTimeSec: sec });
+    let awaitingInitialPreference = true;
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', (enabled) => {
+      awaitingInitialPreference = false;
+      setReduceMotion(enabled);
     });
+    AccessibilityInfo.isReduceMotionEnabled().then((enabled) => {
+      if (awaitingInitialPreference) setReduceMotion(enabled);
+    }).catch(() => {});
+    return () => {
+      awaitingInitialPreference = false;
+      subscription?.remove();
+    };
   }, []);
 
-  // Keep multi-track master gain synced with transport.masterVol.
   useEffect(() => {
-    if (multiMasterGainRef.current) {
-      multiMasterGainRef.current.gain.value = transport.masterVol;
-    }
-  }, [transport.masterVol]);
+    if (!playing || reduceMotion) return;
+    spin.setValue(0);
+    const animation = Animated.loop(Animated.timing(spin, {
+      toValue: 1, duration: 1400, easing: Easing.linear, useNativeDriver: Platform.OS !== 'web', isInteraction: false,
+    }));
+    animation.start();
+    return () => animation.stop();
+  }, [playing, reduceMotion, spin]);
 
-  // Stop multi-track nodes if transport stops externally (e.g. Reset or project switch).
-  useEffect(() => {
-    if (!transport.playing) {
-      stopMultiTrack();
-    }
-  }, [transport.playing, stopMultiTrack]);
-
-  // Clean up audio on unmount.
-  useEffect(() => () => stopMultiTrack(), [stopMultiTrack]);
-
-  if (!project) return null;
-
-  const currentIdx = projects.findIndex((p) => p.id === project.id);
-  const canSwitchTape = projects.length > 1;
-
-  const switchTape = (delta: -1 | 1) => {
-    if (!canSwitchTape) return;
-    v13AudioEngine.stop();
-    stopMultiTrack();
-    patchV13Transport({ playing: false, currentTimeSec: 0 });
-    const nextIdx = (currentIdx + delta + projects.length) % projects.length;
-    selectV13Project(projects[nextIdx].id);
-  };
-
-  const startWebMultiTrack = async (
-    clips: {
-      uri: string;
-      startSec: number;
-      duration: number;
-      trimStart: number;
-      gain: number;
-      stretchRate: number;
-    }[],
-    fromSec: number,
-  ) => {
-    const Ctor =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Ctor) return false;
-    if (!webCtxRef.current) webCtxRef.current = new Ctor();
-    const ctx = webCtxRef.current;
-    if (ctx.state === 'suspended') {
-      await ctx.resume().catch(() => {});
-    }
-
-    const decoded = await Promise.all(
-      clips.map(async (item) => {
-        try {
-          let buf = bufferCacheRef.current.get(item.uri);
-          if (!buf) {
-            const res = await fetch(item.uri);
-            if (!res.ok) return null;
-            const ab = await res.arrayBuffer();
-            buf = await ctx.decodeAudioData(ab);
-            bufferCacheRef.current.set(item.uri, buf);
-          }
-          return { ...item, buf };
-        } catch {
-          return null;
-        }
-      }),
-    );
-
-    const ready = decoded.filter((d): d is NonNullable<typeof d> => d !== null);
-    if (!ready.length) return false;
-
-    stopMultiTrack();
-    const masterGain = ctx.createGain();
-    masterGain.gain.value = transport.masterVol;
-    masterGain.connect(ctx.destination);
-    multiMasterGainRef.current = masterGain;
-
-    const speed = transport.speed || 1;
-    const baseCtxTime = ctx.currentTime;
-    let maxEndSec = fromSec;
-
-    for (const item of ready) {
-      const clipEnd = item.startSec + item.duration;
-      if (clipEnd > maxEndSec) maxEndSec = clipEnd;
-      if (clipEnd <= fromSec) continue;
-
-      const offsetInTimeline = Math.max(0, fromSec - item.startSec);
-      const whenOffset = Math.max(0, item.startSec - fromSec) / speed;
-      const stretch = Number.isFinite(item.stretchRate) && item.stretchRate > 0 ? item.stretchRate : 1;
-      const bufferOffset = Math.min(
-        Math.max(0, item.buf.duration - 0.05),
-        (item.trimStart || 0) + offsetInTimeline * stretch,
-      );
-      const bufferDuration = Math.max(
-        0.05,
-        Math.min(item.buf.duration - bufferOffset, (item.duration - offsetInTimeline) * stretch),
-      );
-
-      const src = ctx.createBufferSource();
-      src.buffer = item.buf;
-      src.playbackRate.value = speed * stretch;
-
-      const clipGain = ctx.createGain();
-      clipGain.gain.value = Math.max(0, Math.min(2, item.gain));
-      src.connect(clipGain);
-      clipGain.connect(masterGain);
-
-      src.start(baseCtxTime + whenOffset, bufferOffset, bufferDuration);
-      multiSourcesRef.current.push(src);
-    }
-
-    patchV13Transport({ playing: true, currentTimeSec: fromSec });
-    multiTickRef.current = setInterval(() => {
-      const elapsed = (ctx.currentTime - baseCtxTime) * speed;
-      const sec = Math.max(0, fromSec + elapsed);
-
-      if (transport.loopOn && transport.loopB > transport.loopA && sec >= transport.loopB) {
-        stopMultiTrack();
-        void startWebMultiTrack(clips, transport.loopA);
-        return;
-      }
-      if (sec >= maxEndSec) {
-        stopMultiTrack();
-        patchV13Transport({ playing: false });
-        return;
-      }
-      patchV13Transport({ currentTimeSec: sec });
-    }, 33);
-
-    return true;
-  };
-
-  const toggleStudioPlay = async () => {
-    if (transport.playing) {
-      v13AudioEngine.stop();
-      stopMultiTrack();
-      patchV13Transport({ playing: false });
-      return;
-    }
-
-    setPlayNotice(null);
-
-    const anySolo = project.layers.some((l) => l.solo);
-    const audibleLayers = project.layers.filter((l) => (anySolo ? l.solo && !l.muted : !l.muted));
-    const audibleClips = audibleLayers.flatMap((layer) =>
-      layer.clips
-        .filter((c): c is typeof c & { uri: string } => Boolean(c.uri) && !c.silenced)
-        .map((clip) => ({
-          uri: clip.uri,
-          startSec: clip.startSec,
-          duration: clip.duration,
-          trimStart: clip.trimStart,
-          gain: (clip.gain ?? 1) * (layer.volume ?? 1),
-          stretchRate: clip.stretchRate ?? 1,
-        })),
-    );
-
-    const totalClips = project.layers.reduce((n, l) => n + l.clips.length, 0);
-
-    if (audibleClips.length === 0) {
-      if (totalClips === 0 && project.sourceAudioUri) {
-        patchV13Transport({ playing: true });
-        await v13AudioEngine.play({
-          uri: project.sourceAudioUri,
-          startSec: transport.currentTimeSec,
-          speed: transport.speed,
-          masterVol: transport.masterVol,
-          loopOn: transport.loopOn,
-          loopA: transport.loopA,
-          loopB: transport.loopB,
-          onEnded: () => patchV13Transport({ playing: false }),
-        });
-        return;
-      }
-      setPlayNotice({
-        projectId: project.id,
-        text:
-          totalClips > 0
-            ? 'ไม่มีคลิปที่เปิดเสียงอยู่ (ตรวจสอบ Mute / Solo)'
-            : 'ยังไม่มีคลิปเสียงในไทม์ไลน์ กรุณานำเข้าหรือเพิ่มคลิปเสียงก่อนเล่น',
-      });
-      return;
-    }
-
-    const canUseSingleEngine =
-      Platform.OS !== 'web' ||
-      (audibleClips.length === 1 &&
-        audibleClips[0].startSec === 0 &&
-        audibleClips[0].stretchRate === 1 &&
-        audibleClips[0].gain === 1);
-
-    if (canUseSingleEngine) {
-      patchV13Transport({ playing: true });
-      await v13AudioEngine.play({
-        uri: audibleClips[0].uri,
-        startSec: transport.currentTimeSec,
-        speed: transport.speed,
-        masterVol: transport.masterVol,
-        loopOn: transport.loopOn,
-        loopA: transport.loopA,
-        loopB: transport.loopB,
-        onEnded: () => patchV13Transport({ playing: false }),
-      });
-      return;
-    }
-
-    const ok = await startWebMultiTrack(audibleClips, transport.currentTimeSec);
-    if (!ok) {
-      patchV13Transport({ playing: false });
-      setPlayNotice({ projectId: project.id, text: 'ไม่สามารถโหลดไฟล์เสียงสำหรับเล่นได้' });
-    }
-  };
-
-  const toggleMuteMaster = () => {
-    const nextVol = transport.masterVol > 0 ? 0 : 0.82;
-    v13AudioEngine.setMasterVolume(nextVol);
-    patchV13Transport({ masterVol: nextVol });
-  };
+  const rotation = spin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
+  const reelStyle = [styles.reel, !reduceMotion && { transform: [{ rotate: rotation }] }];
+  const index = projects.findIndex((p) => p.id === project.id);
+  const canSwitch = projects.length > 1;
 
   return (
-    <GlassCard elevated padding="md" style={styles.deck}>
-      <View style={styles.cassetteFace}>
-        <View style={styles.tapeHeader}>
-          <GlassBadge label={`TAPE ${currentIdx + 1}/${projects.length}`} tone="accent" />
-          <Text numberOfLines={1} style={[styles.tapeTitle, { color: T.text }]}>
-            {project.title}
-          </Text>
-          <GlassBadge label={project.bpm > 0 ? `${project.bpm} BPM` : 'Free-Time'} tone="neutral" />
+    <View style={[studioStyles.panel, styles.panel]}>
+      <View style={styles.row}>
+        <StudioButton label={t('cassettePrevSong')} icon="‹" compact={compact} disabled={!canSwitch} onPress={() => onSwitch(-1)} style={styles.arrow} />
+        <View style={styles.stage} {...swipe.panHandlers}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t('cassetteHoldHint')}
+            disabled={!canSwitch} delayLongPress={1140} onPressIn={beginHold} onPressOut={cancelHold}
+            onLongPress={() => { cancelHold(); onSwitch(1); }}
+            accessibilityActions={[{ name: 'activate', label: t('cassetteNextSong') }]}
+            onAccessibilityAction={() => onSwitch(1)} style={styles.shell}>
+            {[styles.tl, styles.tr, styles.bl, styles.br].map((corner, i) => <View key={i} style={[styles.screw, corner]} />)}
+            <View style={styles.plate}>
+              <Text numberOfLines={1} style={styles.title}>{project.title}</Text>
+              <Text style={styles.counter}>{index + 1} / {projects.length}</Text>
+            </View>
+            <View style={styles.window}>
+              <View style={styles.tape} />
+              <View style={styles.spool}><Animated.View style={reelStyle}><View style={styles.hub} /></Animated.View></View>
+              <View style={styles.hud}>
+                <Text style={styles.clock}>{timecode(sec)}</Text>
+                <View style={styles.status}>
+                  <View style={styles.vu}>{[4, 8, 6, 10].map((height) => <View key={height} style={[styles.bar, { height: playing ? height : 3 }]} />)}</View>
+                  <Text style={styles.tag}>{t(playing ? 'cassettePlaying' : 'cassetteIdle')}</Text>
+                </View>
+              </View>
+              <View style={styles.spool}><Animated.View style={reelStyle}><View style={styles.hub} /></Animated.View></View>
+            </View>
+            {countdown > 0 && <View pointerEvents="none" style={styles.countdown} accessibilityLiveRegion="polite">
+              <Text style={styles.count}>{countdown}</Text>
+              <Text style={styles.countLabel}>{t('cassetteHolding')}</Text>
+            </View>}
+          </Pressable>
         </View>
-
-        <View style={[styles.reelWindow, { backgroundColor: T.bgDeep, borderColor: T.border }]}>
-          <View style={[styles.reel, { borderColor: transport.playing ? T.accent : T.borderStrong }]}>
-            <View style={[styles.reelHub, { backgroundColor: T.accent }]} />
-          </View>
-          <Text style={[styles.clockText, { color: T.accent }]}>
-            {`${transport.currentTimeSec.toFixed(1)}s · ${transport.speed.toFixed(2)}×`}
-          </Text>
-          <View style={[styles.reel, { borderColor: transport.playing ? T.accent : T.borderStrong }]}>
-            <View style={[styles.reelHub, { backgroundColor: T.accent }]} />
-          </View>
-        </View>
+        <StudioButton label={t('cassetteNextSong')} icon="›" compact={compact} disabled={!canSwitch} onPress={() => onSwitch(1)} style={styles.arrow} />
       </View>
-
-      <View style={styles.controlsRow}>
-        <GlassButton
-          variant="primary"
-          size="sm"
-          label={transport.playing ? 'หยุด' : 'เล่นสตูดิโอ'}
-          onPress={() => void toggleStudioPlay()}
-        />
-        <GlassButton
-          variant="ghost"
-          size="sm"
-          label="รีเซ็ต"
-          onPress={() => {
-            setPlayNotice(null);
-            v13AudioEngine.stop();
-            stopMultiTrack();
-            patchV13Transport({ playing: false, currentTimeSec: 0 });
-          }}
-        />
-        <GlassPill
-          label={transport.masterVol === 0 ? 'ปิดเสียง (0%)' : `เสียง ${Math.round(transport.masterVol * 100)}%`}
-          active={transport.masterVol === 0}
-          onPress={toggleMuteMaster}
-        />
-        {canSwitchTape ? (
-          <View style={styles.tapeSwitch}>
-            <GlassButton variant="secondary" size="sm" label="◀ เทปก่อน" onPress={() => switchTape(-1)} />
-            <GlassButton variant="secondary" size="sm" label="เทปถัดไป ▶" onPress={() => switchTape(1)} />
-          </View>
-        ) : null}
-      </View>
-      {playNotice && playNotice.projectId === project.id ? (
-        <GlassBadge label={playNotice.text} tone="warn" />
-      ) : null}
-    </GlassCard>
+      <Text numberOfLines={1} style={styles.hint}>{t('cassetteDragTip')}</Text>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  deck: {
-    gap: V13_SPACE.sm,
+  panel: { flexGrow: 1, paddingVertical: 10, paddingHorizontal: 12, gap: 6, justifyContent: 'center' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  arrow: { height: 54, paddingHorizontal: 0 },
+  stage: { flex: 1, minWidth: 0, paddingBottom: 5 },
+  shell: {
+    paddingHorizontal: 10, paddingVertical: 8, gap: 7, borderRadius: 12,
+    borderWidth: 1, borderColor: T.borderStrong, borderTopColor: 'rgba(255,255,255,0.28)',
+    backgroundColor: '#202531', boxShadow: '0 5px 0 #0c0e14, 0 6px 0 #353945, 0 12px 18px #0008',
+    transform: [{ perspective: 900 }, { rotateX: '7deg' }],
   },
-  cassetteFace: {
-    gap: V13_SPACE.xs,
+  screw: { position: 'absolute', width: 4, height: 4, borderRadius: 2, backgroundColor: '#606675' },
+  tl: { top: 4, left: 4 }, tr: { top: 4, right: 4 }, bl: { bottom: 4, left: 4 }, br: { bottom: 4, right: 4 },
+  plate: {
+    paddingHorizontal: 8, paddingVertical: 4, borderWidth: 1, borderColor: T.accentBorder,
+    borderRadius: 7, backgroundColor: T.accentSoft, flexDirection: 'row', alignItems: 'center', gap: 5,
   },
-  tapeHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: V13_SPACE.xs,
+  title: { flex: 1, color: T.text, fontFamily: F.bold, fontSize: 12 },
+  counter: {
+    color: T.accent, backgroundColor: T.bgDeep, fontFamily: F.numBold, fontSize: 10,
+    paddingHorizontal: 6, borderWidth: 1, borderColor: T.accentBorder, borderRadius: 20,
   },
-  tapeTitle: {
-    flex: 1,
-    fontSize: 15,
-    fontWeight: '700',
+  window: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 54, paddingHorizontal: 10,
+    borderWidth: 1, borderColor: T.border, backgroundColor: T.bgDeep, borderRadius: 8,
   },
-  reelWindow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-    paddingVertical: V13_SPACE.sm,
-    borderRadius: V13_RADIUS.md,
-    borderWidth: 1,
+  tape: { position: 'absolute', left: 25, right: 25, top: 24, height: 3, backgroundColor: T.accentBorder },
+  hud: { alignItems: 'center', gap: 3 },
+  clock: { color: T.text, fontFamily: F.numBold, fontSize: 13, backgroundColor: T.bgDeep },
+  status: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: T.bgDeep },
+  tag: { color: T.text3, fontFamily: F.regular, fontSize: 9, borderWidth: 1, borderColor: T.border, paddingHorizontal: 4 },
+  vu: { height: 11, flexDirection: 'row', alignItems: 'flex-end', gap: 2 },
+  bar: { backgroundColor: T.accent, borderRadius: 2, width: 3 },
+  spool: {
+    width: 30, height: 30, borderRadius: 15, borderWidth: 1, borderColor: T.accentBorder,
+    backgroundColor: '#221b12', justifyContent: 'center', alignItems: 'center',
   },
   reel: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
+    width: 18, height: 18, borderRadius: 9, borderWidth: 2, borderStyle: 'dashed',
+    borderColor: T.accentHover, backgroundColor: T.bgDeep, justifyContent: 'center', alignItems: 'center',
   },
-  reelHub: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
+  hub: { width: 4, height: 4, borderRadius: 2, backgroundColor: T.accent },
+  hint: { textAlign: 'center', fontFamily: F.regular, fontSize: 11, color: T.text3 },
+  countdown: {
+    ...StyleSheet.absoluteFill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: 9, borderRadius: 12, borderColor: T.accentBorder, borderWidth: 1, backgroundColor: '#0a0c11ec',
   },
-  clockText: {
-    fontSize: 14,
-    fontWeight: '700',
+  count: {
+    width: 34, height: 34, lineHeight: 32, textAlign: 'center', color: T.accent, fontFamily: F.numBold,
+    borderWidth: 1, borderRadius: 17, borderColor: T.accent,
   },
-  controlsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  tapeSwitch: {
-    flexDirection: 'row',
-    gap: 6,
-    marginLeft: 'auto',
-  },
+  countLabel: { color: T.text2, fontFamily: F.semibold, fontSize: 11 },
 });

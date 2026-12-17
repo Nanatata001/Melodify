@@ -1,217 +1,237 @@
-/**
- * Melody Studio v1.3 — Studio Workspace Tab (app/src/app/(tabs)/studio.tsx)
- *
- * Combines:
- * - Frosted Glass Cassette Tape Deck
- * - Reference Video Dock (expo-video synced to playhead)
- * - Multi-Layer Waveform Timeline (Mute/Solo/Delete layer, move clip, trim/stretch, A-B loop)
- * - Audio / Video Import via expo-document-picker + In-Place Clip Transcription Modal
- */
 import * as DocumentPicker from 'expo-document-picker';
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
-import { Screen } from '@/components/ui/primitives';
-import { GlassBadge, GlassButton, GlassCard } from '@/components/v13/glass/primitives';
+import { RecordPanel } from '@/components/source/record-panel';
+import { GlassModal } from '@/components/v13/glass/primitives';
 import { CassetteDeck } from '@/components/v13/studio/cassette-deck';
+import { StudioControls } from '@/components/v13/studio/studio-controls';
+import { ClipEditor, LayerEditor, StudioTools } from '@/components/v13/studio/studio-editors';
+import { splitStudioClip, studioEnd } from '@/components/v13/studio/studio-math';
+import {
+  canImportStudioFile, decodeStudioAsset, isStudioVideo, keepStudioAsset, studioId, useRestoreStudioMedia,
+  type StudioAsset,
+} from '@/components/v13/studio/studio-media';
+import { StudioOverview } from '@/components/v13/studio/studio-overview';
+import { useStudioPlayback } from '@/components/v13/studio/studio-playback';
 import { StudioTimeline } from '@/components/v13/studio/studio-timeline';
+import { studioStyles } from '@/components/v13/studio/studio-ui';
 import { TranscribeClipModal } from '@/components/v13/studio/transcribe-clip-modal';
 import { VideoDock } from '@/components/v13/studio/video-dock';
-import { v13AudioEngine } from '@/lib/v13/audio-engine';
-import { persistV13Media } from '@/lib/v13/storage';
+import { useI18n } from '@/lib/v13/i18n';
 import {
-  addV13Clip,
-  addV13Layer,
-  getActiveV13Project,
-  redoV13,
-  undoV13,
-  updateActiveV13Project,
-  useV13Store,
+  addV13Layer, getActiveV13Project, getV13State, patchV13Transport, patchV13Ui, selectV13Project,
+  updateActiveV13Project, useV13Store,
 } from '@/state/v13-store';
-import { useTheme } from '@/theme/use-theme';
-import { V13_DARK, V13_LIGHT, V13_SPACE, type V13Colors } from '@/theme/v13-tokens';
-import type { StudioClip } from '@/types/v13';
+import type { StudioClip, StudioProject } from '@/types/v13';
+
+type Dialog = 'tools' | 'layer' | 'clip' | 'record';
+type ImportMode = 'clip' | 'transcribe' | 'video' | 'record';
+
+let rulerInitialized = false;
 
 export default function StudioScreen() {
-  const { isDark } = useTheme();
-  const T: V13Colors = isDark ? (V13_DARK as unknown as V13Colors) : V13_LIGHT;
-  const { width: windowWidth } = useWindowDimensions();
-  const isNarrow = windowWidth < 640;
+  const { t } = useI18n();
+  const project = useV13Store(getActiveV13Project);
+  const { width } = useWindowDimensions();
+  useEffect(() => {
+    if (rulerInitialized) return;
+    rulerInitialized = true;
+    patchV13Ui({ timelineUnit: 'sec' });
+  }, []);
+  return (
+    <ScrollView style={styles.screen} contentContainerStyle={[styles.content, width <= 768 && styles.mobileContent]}
+      keyboardShouldPersistTaps="handled">
+      {project ? <StudioWorkspace key={project.id} project={project} width={width} />
+        : <Text style={studioStyles.label}>{t('selectProject')}</Text>}
+    </ScrollView>
+  );
+}
 
-  const project = useV13Store((s) => getActiveV13Project(s));
-  const selectedLayerId = useV13Store((s) => s.ui.selectedLayerId);
-  const canUndo = useV13Store((s) => s.undoStack.length > 0);
-  const canRedo = useV13Store((s) => s.redoStack.length > 0);
-
-  const [transcribeClip, setTranscribeClip] = useState<StudioClip | null>(null);
-  const [transcribeModalSeq, setTranscribeModalSeq] = useState(0);
-  const [rollbackLayerId, setRollbackLayerId] = useState<string | null>(null);
+function StudioWorkspace({ project, width }: { project: StudioProject; width: number }) {
+  const { t } = useI18n();
+  const { selectedLayerId, selectedClipId } = useV13Store((s) => s.ui);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [transcription, setTranscription] = useState<{ clip: StudioClip; rollbackLayerId: string | null } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [playbackNotice, setPlaybackNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const importing = useRef(false);
 
-  const openTranscribeModal = (clip: StudioClip | null, layerIdForRollback: string | null) => {
-    setRollbackLayerId(layerIdForRollback);
-    setTranscribeModalSeq((n) => n + 1);
-    setTranscribeClip(clip);
+  const compact = width <= 768 || Platform.OS !== 'web';
+  const stacked = width <= 960;
+  const layer = project.layers.find((item) => item.id === selectedLayerId) ?? project.layers[0];
+  const clip = layer?.clips.find((item) => item.id === selectedClipId);
+  const playback = useStudioPlayback(project, setPlaybackNotice);
+  const { stop } = playback;
+  useRestoreStudioMedia(project);
+
+  const switchTape = useCallback((delta: -1 | 1) => {
+    const { projects } = getV13State();
+    if (projects.length < 2) return;
+    const current = projects.findIndex((item) => item.id === project.id);
+    stop();
+    selectV13Project(projects[(current + delta + projects.length) % projects.length].id);
+  }, [project.id, stop]);
+
+  const importAsset = async (asset: StudioAsset, mode: ImportMode, recordedAt?: number) => {
+    const mediaId = studioId('med');
+    const video = isStudioVideo(asset);
+    const uri = await keepStudioAsset(mediaId, asset);
+    const decoded = mode === 'video' ? null : await decodeStudioAsset(asset, uri);
+    const active = getActiveV13Project();
+    if (active?.id !== project.id) return;
+
+    const refVideo = video || mode === 'video'
+      ? { type: 'local' as const, mediaId, title: asset.name, uri: Platform.OS === 'web' ? undefined : uri }
+      : null;
+    if (!decoded) {
+      updateActiveV13Project((p) => ({ ...p, refVideo, videoHidden: false }));
+      return;
+    }
+    const existing = active.layers.find((l) => l.id === getV13State().ui.selectedLayerId) ?? active.layers[0];
+    const created = !existing || mode === 'transcribe' || mode === 'record'
+      ? addV13Layer({ name: asset.name.replace(/\.[^.]+$/, '') }) : null;
+    const target = created ?? existing;
+    if (!target) return;
+    const nextClip: StudioClip = {
+      id: studioId('clip'), name: asset.name, startSec: recordedAt ?? 0,
+      duration: decoded.duration || 20, trimStart: 0, gain: 1, stretchRate: 1,
+      fadeIn: false, fadeOut: false, mediaId, uri, peaks: decoded.peaks, synthNotes: null,
+    };
+    updateActiveV13Project((p) => ({
+      ...p, sourceAudioUri: p.sourceAudioUri ?? uri,
+      refVideo: refVideo ?? p.refVideo, videoHidden: refVideo ? false : p.videoHidden,
+      layers: p.layers.map((l) => l.id === target.id ? { ...l, clips: [...l.clips, nextClip] } : l),
+    }), { recordUndo: !created });
+    patchV13Ui({ selectedLayerId: target.id, selectedClipId: nextClip.id });
+
+    if (mode === 'transcribe') setTranscription({ clip: nextClip, rollbackLayerId: created?.id ?? null });
+    else setNotice(mode === 'record' ? t('toastRecSaved') : t('clipAdded', { name: asset.name }));
   };
 
-  if (!project) {
-    return (
-      <Screen hasNav widthPreset="list">
-        <GlassCard padding="xl">
-          <Text style={{ color: T.text }}>ยังไม่มีโปรเจกต์ที่เลือก กรุณาเลือกจากหน้าหลัก</Text>
-        </GlassCard>
-      </Screen>
-    );
-  }
-
-  const pickAudioIntoStudio = async (andTranscribe: boolean) => {
+  const runImport = async (operation: () => Promise<void>) => {
+    if (importing.current) return;
+    importing.current = true;
+    setBusy(true);
+    setNotice(null);
+    setPlaybackNotice(null);
     try {
-      const result = await DocumentPicker.getDocumentAsync({
-        type: ['audio/*', 'video/*'],
-        copyToCacheDirectory: true,
-      });
-      if (result.canceled || !result.assets?.length) return;
-      const asset = result.assets[0];
-      const mediaId = `med_${Date.now().toString(36)}`;
-      const storedUri = await persistV13Media(mediaId, asset.uri, asset.name);
-      const { peaks, duration } = await v13AudioEngine.decodePeaks(storedUri, 64);
-
-      let targetLayerId = selectedLayerId ?? project.layers[0]?.id ?? null;
-      let createdLayerId: string | null = null;
-      if (!targetLayerId || andTranscribe) {
-        const created = addV13Layer({ name: asset.name.replace(/\.[^.]+$/, '') });
-        if (created) {
-          targetLayerId = created.id;
-          createdLayerId = created.id;
-        }
-      }
-      if (!targetLayerId) return;
-
-      const clip = addV13Clip(targetLayerId, {
-        name: asset.name,
-        startSec: 0,
-        duration: duration > 0 ? duration : 20,
-        trimStart: 0,
-        gain: 1,
-        stretchRate: 1,
-        fadeIn: false,
-        fadeOut: false,
-        mediaId,
-        uri: storedUri,
-        peaks,
-        synthNotes: null,
-      });
-
-      updateActiveV13Project(
-        (p) => ({
-          ...p,
-          sourceAudioUri: p.sourceAudioUri ?? storedUri,
-          refVideo: asset.mimeType?.startsWith('video/')
-            ? { type: 'local', mediaId, title: asset.name, uri: storedUri }
-            : p.refVideo,
-        }),
-        { recordUndo: false },
-      );
-
-      if (andTranscribe) {
-        openTranscribeModal(clip, createdLayerId);
-      } else {
-        setNotice(`เพิ่มคลิป "${asset.name}" ลงไทม์ไลน์แล้ว`);
-      }
-    } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'นำเข้าไฟล์ไม่สำเร็จ');
+      await operation();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : t('importFailed'));
+    } finally {
+      importing.current = false;
+      setBusy(false);
     }
   };
 
+  const pick = (mode: ImportMode) => runImport(async () => {
+    const result = await DocumentPicker.getDocumentAsync({
+      type: mode === 'video' ? 'video/*' : ['audio/*', 'video/*'],
+      copyToCacheDirectory: true,
+      base64: false,
+    });
+    if (!result.canceled && result.assets[0]) await importAsset(result.assets[0], mode);
+  });
+
+  const drop = (files: File[]) => runImport(async () => {
+    const media = files.filter((file) => canImportStudioFile({ name: file.name, mimeType: file.type }));
+    if (!media.length) {
+      if (files.length) setNotice(t('importFailed'));
+      return;
+    }
+    for (const file of media) {
+      if (getActiveV13Project()?.id !== project.id) break;
+      const uri = URL.createObjectURL(file);
+      try {
+        await importAsset({ name: file.name, mimeType: file.type, uri }, 'clip');
+      } catch (error) {
+        URL.revokeObjectURL(uri);
+        throw error;
+      }
+    }
+  });
+
+  const split = () => {
+    const sec = getV13State().transport.currentTimeSec;
+    const candidate = clip ?? layer?.clips.find((c) => c.startSec < sec && c.startSec + c.duration > sec);
+    const splitParts = candidate ? splitStudioClip(candidate, sec, studioId('clip')) : null;
+    if (!layer || !candidate || !splitParts) {
+      setNotice(t('studioSplitErr'));
+      return;
+    }
+    updateActiveV13Project((p) => ({
+      ...p, layers: p.layers.map((l) => l.id === layer.id
+        ? { ...l, clips: l.clips.flatMap((c) => c.id === candidate.id ? splitParts : [c]) } : l),
+    }));
+    patchV13Ui({ selectedLayerId: layer.id, selectedClipId: splitParts[1].id });
+    setNotice(t('studioSplitOk'));
+  };
+
+  const close = () => setDialog(null);
+  const transcribe = () => {
+    if (!clip) return;
+    playback.stop(false);
+    close();
+    setTranscription({ clip, rollbackLayerId: null });
+  };
+  const toggleVideo = () => {
+    if (!project.videoHidden && project.refVideo?.type === 'local' && !studioEnd(project) && !project.sourceAudioUri) {
+      patchV13Transport({ playing: false });
+    }
+    updateActiveV13Project((p) => ({ ...p, videoHidden: !p.videoHidden }), { recordUndo: false });
+  };
+
   return (
-    <Screen hasNav widthPreset="list">
-      {/* Studio Action Bar */}
-      <GlassCard padding="md" style={styles.topBar}>
-        <View style={styles.topRow}>
-          <Text style={[styles.heading, { color: T.text }]}>Melody Studio</Text>
-          <View style={[styles.topActions, isNarrow && styles.topActionsNarrow]}>
-            <GlassButton
-              variant="primary"
-              size="sm"
-              label="+ นำเข้าเสียง & ถอดโน้ต"
-              onPress={() => void pickAudioIntoStudio(true)}
-            />
-            <GlassButton
-              variant="secondary"
-              size="sm"
-              label="+ เพิ่มคลิปเสียง/วิดีโอ"
-              onPress={() => void pickAudioIntoStudio(false)}
-            />
-            <GlassButton variant="ghost" size="sm" label="ย้อนกลับ" disabled={!canUndo} onPress={undoV13} />
-            <GlassButton variant="ghost" size="sm" label="ทำซ้ำ" disabled={!canRedo} onPress={redoV13} />
-          </View>
+    <>
+      <View style={[styles.hero, stacked && styles.stack]}>
+        <View style={!stacked && styles.deckColumn}>
+          <CassetteDeck project={project} compact={compact} onSwitch={switchTape} />
         </View>
-        {notice ? <GlassBadge label={notice} tone="ok" /> : null}
-      </GlassCard>
+        <StudioControls project={project} layer={layer} compact={compact} busy={busy} hasClip={Boolean(clip)}
+          playback={playback} moreOpen={dialog === 'tools'} onMore={() => setDialog('tools')}
+          onAdd={() => {
+            const next = addV13Layer();
+            if (next) patchV13Ui({ selectedLayerId: next.id, selectedClipId: null });
+          }} onEditLayer={() => setDialog('layer')} onEditClip={() => setDialog('clip')}
+          onRecord={() => { playback.stop(false); setDialog('record'); }} onSplit={split} />
+      </View>
+      <StudioOverview project={project} compact={compact} busy={busy}
+        onSeek={playback.seek} onPick={() => void pick('clip')} onDrop={(files) => void drop(files)} />
+      <StudioTimeline project={project} compact={compact} onSeek={playback.seek}
+        onEditLayer={() => setDialog('layer')} onEditClip={() => setDialog('clip')} />
+      {(notice || playbackNotice) && <Text accessibilityLiveRegion="polite" style={studioStyles.label}>{notice ?? t(playbackNotice ?? '')}</Text>}
+      <VideoDock refVideo={project.refVideo} hidden={project.videoHidden}
+        videoOnly={!project.sourceAudioUri && project.layers.every((item) => !item.clips.length)} />
 
-      {/* Cassette Tape Deck */}
-      <CassetteDeck />
-
-      {/* Reference Video Dock */}
-      <VideoDock refVideo={project.refVideo} hidden={project.videoHidden} />
-
-      {/* Multi-Layer Timeline */}
-      <StudioTimeline
-        project={project}
-        onRequestTranscribeClip={(clip) => {
-          openTranscribeModal(clip, null);
-        }}
-      />
-
-      {/* In-Place Clip Transcription Modal */}
-      <TranscribeClipModal
-        key={transcribeModalSeq}
-        visible={Boolean(transcribeClip)}
-        clip={transcribeClip}
-        rollbackLayerId={rollbackLayerId}
-        onClose={() => {
-          setTranscribeClip(null);
-          setRollbackLayerId(null);
-        }}
-        onCompleted={() => {
-          setNotice('ถอดโน้ตสำเร็จ! อัปเดตหน้าโน้ตแล้ว');
-          router.navigate('/score' as never);
-        }}
-      />
-    </Screen>
+      {dialog === 'tools' && <StudioTools onClose={close} busy={busy} hasVideo={Boolean(project.refVideo)} videoHidden={project.videoHidden}
+        onToggleVideo={() => { toggleVideo(); close(); }} onTranscribe={clip ? transcribe : undefined}
+        onImport={() => { close(); void pick('transcribe'); }} onVideo={() => { close(); void pick('video'); }} />}
+      {dialog === 'layer' && layer && <LayerEditor key={layer.id} layer={layer} canDelete={project.layers.length > 1} onClose={close} />}
+      {dialog === 'clip' && clip && layer && <ClipEditor key={clip.id} project={project} layer={layer}
+        clip={clip} onClose={close} onTranscribe={transcribe} />}
+      {dialog === 'record' && <GlassModal visible title={t('btnRec')} onClose={close}>
+        <RecordPanel onDone={(recording) => {
+          const position = getV13State().transport.currentTimeSec;
+          close();
+          void runImport(() => importAsset({ uri: recording.uri, name: recording.name, duration: recording.dur }, 'record', position));
+        }} />
+      </GlassModal>}
+      {transcription && <TranscribeClipModal
+        visible clip={transcription.clip} rollbackLayerId={transcription.rollbackLayerId}
+        onClose={() => setTranscription(null)}
+        onCompleted={() => { playback.stop(); router.navigate('/score'); }} />}
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  topBar: {
-    width: '100%',
-    maxWidth: '100%',
-    gap: V13_SPACE.xs,
-  },
-  topRow: {
-    width: '100%',
-    maxWidth: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    flexShrink: 1,
-    gap: V13_SPACE.xs,
-  },
-  heading: {
-    fontSize: 18,
-    fontWeight: '800',
-  },
-  topActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    maxWidth: '100%',
-    flexShrink: 1,
-    gap: 6,
-  },
-  topActionsNarrow: {
-    width: '100%',
-  },
+  screen: { flex: 1 },
+  content: { gap: 10, paddingHorizontal: 18, paddingTop: 14, paddingBottom: 54 },
+  mobileContent: { paddingHorizontal: 10, paddingTop: 10 },
+  hero: { flexDirection: 'row', alignItems: 'stretch', gap: 12 },
+  stack: { flexDirection: 'column' },
+  deckColumn: { width: 370, justifyContent: 'center' },
 });

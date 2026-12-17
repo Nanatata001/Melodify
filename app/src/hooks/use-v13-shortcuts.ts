@@ -10,7 +10,13 @@ import { Platform } from 'react-native';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
 import { getV13State, patchV13Transport, redoV13, undoV13 } from '@/state/v13-store';
 
-export function useV13Shortcuts(enabled = true): void {
+/** Shift+Esc and the top-bar ■ button: silence everything and mark the transport stopped. */
+export function panicStopV13(): void {
+  v13AudioEngine.stop();
+  patchV13Transport({ playing: false });
+}
+
+export function useV13Shortcuts(enabled = true, onHelp?: () => void): void {
   useEffect(() => {
     if (!enabled || Platform.OS !== 'web' || typeof window === 'undefined') return;
 
@@ -20,6 +26,17 @@ export function useV13Shortcuts(enabled = true): void {
       if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) return;
 
       const mod = ev.ctrlKey || ev.metaKey;
+
+      if (ev.code === 'Escape' && ev.shiftKey) {
+        ev.preventDefault();
+        panicStopV13();
+        return;
+      }
+      if (ev.key === '?' && onHelp) {
+        ev.preventDefault();
+        onHelp();
+        return;
+      }
 
       if (mod && ev.code === 'KeyZ' && !ev.shiftKey) {
         ev.preventDefault();
@@ -67,5 +84,5 @@ export function useV13Shortcuts(enabled = true): void {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [enabled]);
+  }, [enabled, onHelp]);
 }

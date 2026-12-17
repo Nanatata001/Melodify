@@ -1,4 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
+import { useI18n } from '@/lib/v13/i18n';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, TextInput, View } from 'react-native';
 
@@ -18,6 +19,7 @@ import { F, R, S, TOUCH } from '@/theme/tokens';
 import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
 function NameInput({ value, onSave, onCancel, label }: { value: string; onSave: (v: string) => void; onCancel: () => void; label: string }) {
+  const { t } = useI18n();
   const { C } = useTheme();
   const styles = useThemedStyles((colors) => ({
     input: {
@@ -48,19 +50,20 @@ function NameInput({ value, onSave, onCancel, label }: { value: string; onSave: 
         onSubmitEditing={save}
         style={styles.input}
       />
-      <Button label="บันทึก" onPress={save} />
-      <IconButton icon="x" label="ยกเลิก" onPress={onCancel} />
+      <Button label={t('projectSave')} onPress={save} />
+      <IconButton icon="x" label={t('btnCancel')} onPress={onCancel} />
     </Row>
   );
 }
 
 function SectionRow({ sec, index, count }: { sec: Section; index: number; count: number }) {
+  const { t } = useI18n();
   const { C } = useTheme();
   const { isCompact, width } = useLayout();
   const narrow = isCompact && width < 380;
   const [menu, setMenu] = useState(false);
   const [renaming, setRenaming] = useState(false);
-  const range = sec.b > sec.a ? `${fmtTime(sec.a)}–${fmtTime(sec.b)} (${Math.round(sec.b - sec.a)} วิ)` : null;
+  const range = sec.b > sec.a ? t('projectS', { v1: fmtTime(sec.a), v2: fmtTime(sec.b), v3: Math.round(sec.b - sec.a) }) : null;
 
   const badge = (
     <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: C.primarySoft, alignItems: 'center', justifyContent: 'center' }}>
@@ -82,17 +85,17 @@ function SectionRow({ sec, index, count }: { sec: Section; index: number; count:
   const openBtn = (
     <Button
       kind="soft"
-      label={sec.state === 'none' ? 'ถอด' : 'เปิด'}
+      label={sec.state === 'none' ? t('uploadTranscribe') : t('projectOpen')}
       onPress={() => router.push(`/section/${sec.id}`)}
       style={narrow ? { flex: 1, minWidth: TOUCH } : { minWidth: TOUCH }}
     />
   );
-  const moreBtn = <IconButton icon="more" label={`ตัวเลือกของ ${sec.name}`} onPress={() => setMenu((m) => !m)} />;
+  const moreBtn = <IconButton icon="more" label={t('projectOptionsFor', { v1: sec.name })} onPress={() => setMenu((m) => !m)} />;
 
   return (
     <Card style={{ gap: S.sm }}>
       {renaming ? (
-        <NameInput label="ชื่อท่อน" value={sec.name} onCancel={() => setRenaming(false)}
+        <NameInput label={t('projectSectionName')} value={sec.name} onCancel={() => setRenaming(false)}
           onSave={(n) => { updateSection(sec.id, { name: n }); setRenaming(false); setMenu(false); }} />
       ) : narrow ? (
         <Stack gap={S.sm}>
@@ -114,15 +117,15 @@ function SectionRow({ sec, index, count }: { sec: Section; index: number; count:
         </Row>
       )}
       {sec.state === 'exp' && !renaming ? (
-        <Notice tone="warn">เสียงของท่อนนี้ถูกลบแล้ว โน้ตและการแก้ยังอยู่ครบ ฟังได้ด้วยเสียงสังเคราะห์จากโน้ต</Notice>
+        <Notice tone="warn">{t('projectThisSectionSAudioWas')}</Notice>
       ) : null}
       {menu && !renaming ? (
         <Row gap={S.sm} wrap>
-          <Button kind="soft" icon="up" label="เลื่อนขึ้น" disabled={index === 0} onPress={() => moveSection(sec.id, -1)} />
-          <Button kind="soft" icon="down" label="เลื่อนลง" disabled={index === count - 1} onPress={() => moveSection(sec.id, 1)} />
-          <Button kind="soft" icon="pen" label="เปลี่ยนชื่อ" onPress={() => setRenaming(true)} />
-          <Button kind="danger" icon="trash" label="ลบ"
-            onPress={() => confirmAction(`ลบท่อน “${sec.name}”?`, 'โน้ตและการตั้งค่าของท่อนนี้จะหายไป ย้อนกลับไม่ได้', 'ลบท่อน', () => removeSection(sec.id))} />
+          <Button kind="soft" icon="up" label={t('projectMoveUp')} disabled={index === 0} onPress={() => moveSection(sec.id, -1)} />
+          <Button kind="soft" icon="down" label={t('projectMoveDown')} disabled={index === count - 1} onPress={() => moveSection(sec.id, 1)} />
+          <Button kind="soft" icon="pen" label={t('projectRename')} onPress={() => setRenaming(true)} />
+          <Button kind="danger" icon="trash" label={t('projectDelete')}
+            onPress={() => confirmAction(t('projectDeleteSection', { v1: sec.name }), t('projectThisSectionSNotesAnd'), t('projectDeleteSectionDetail'), () => removeSection(sec.id), 'danger')} />
         </Row>
       ) : null}
     </Card>
@@ -130,6 +133,7 @@ function SectionRow({ sec, index, count }: { sec: Section; index: number; count:
 }
 
 export default function ProjectDetail() {
+  const { t } = useI18n();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { C } = useTheme();
   const styles = useThemedStyles((colors) => ({
@@ -152,8 +156,8 @@ export default function ProjectDetail() {
   if (!project) {
     return (
       <Screen>
-        <T v="h2">ไม่พบโปรเจกต์นี้</T>
-        <Button label="กลับหน้าโปรเจกต์" onPress={() => router.replace('/projects')} />
+        <T v="h2">{t('projectProjectNotFound')}</T>
+        <Button label={t('projectBackToProjects')} onPress={() => router.replace('/')} />
       </Screen>
     );
   }
@@ -163,7 +167,7 @@ export default function ProjectDetail() {
   const addSec = () => {
     router.push(`/new?projectId=${project.id}`);
   };
-  const summaryLabel = `${secs.length} ท่อน${project.songLen > 0 ? ` · ถอดแล้ว ${fmtTime(used)} จากเพลงยาว ${fmtTime(project.songLen)}` : ''}`;
+  const summaryLabel = t('projectSections', { v1: secs.length, v2: project.songLen > 0 ? t('projectDurationSummary', { used: fmtTime(used), duration: fmtTime(project.songLen) }) : '' });
 
   const overviewBar = placed.length > 0 ? (
     <View style={styles.overviewTrack}>
@@ -171,7 +175,7 @@ export default function ProjectDetail() {
         <Pressable
           key={s.id}
           accessibilityRole="button"
-          accessibilityLabel={`เปิดท่อน ${s.name} ช่วง ${fmtTime(s.a)} ถึง ${fmtTime(s.b)}`}
+          accessibilityLabel={t('projectOpenSectionTo', { v1: s.name, v2: fmtTime(s.a), v3: fmtTime(s.b) })}
           onPress={() => router.push(`/section/${s.id}`)}
           style={({ pressed }) => ({
             position: 'absolute', top: 0, bottom: 0, left: `${(s.a / songLen) * 100}%`, width: `${((s.b - s.a) / songLen) * 100}%`,
@@ -186,11 +190,11 @@ export default function ProjectDetail() {
   ) : null;
 
   const coachBanner = tips && !coachOff ? (
-    <Coach onDismiss={() => hideTip('project')}>แบ่งเพลงเป็นท่อนยาวเท่าไรก็ได้ ตั้งชื่อให้จำง่าย แล้วฝึกทีละท่อน ความเร็วและช่วงวนจะจำแยกแต่ละท่อน</Coach>
+    <Coach onDismiss={() => hideTip('project')}>{t('projectSplitTheSongIntoSections')}</Coach>
   ) : null;
 
   const sectionsList = secs.length === 0 ? (
-    <T v="small" muted center>ยังไม่มีท่อน กดเพิ่มท่อนเพื่อเริ่มถอดลาย</T>
+    <T v="small" muted center>{t('projectNoSectionsYetAddA')}</T>
   ) : (
     <Stack gap={S.sm}>
       {secs.map((s, i) => <SectionRow key={s.id} sec={s} index={i} count={secs.length} />)}
@@ -198,10 +202,10 @@ export default function ProjectDetail() {
   );
 
   const deleteBtn = (
-    <Button kind="danger" icon="trash" label="ลบโปรเจกต์" block={isExpanded}
-      onPress={() => confirmAction(`ลบโปรเจกต์ “${project.name}”?`, CLOUD_BACKUP_ENABLED
-        ? 'โปรเจกต์และทุกท่อนจะถูกลบออกจากอุปกรณ์นี้ และกู้คืนบนอุปกรณ์นี้ไม่ได้ งานที่เผยแพร่บนเซิร์ฟเวอร์จะไม่ถูกลบ ข้อมูลสำรองบนคลาวด์จะไม่ถูกลบด้วย และจะกลับมาหากกู้คืนจากคลาวด์'
-        : 'โปรเจกต์และทุกท่อนจะถูกลบออกจากอุปกรณ์นี้ และกู้คืนไม่ได้ งานที่เผยแพร่บนเซิร์ฟเวอร์จะไม่ถูกลบ', 'ลบโปรเจกต์', () => { removeProject(project.id); router.replace('/projects'); })} />
+    <Button kind="danger" icon="trash" label={t('projectDeleteProject')} block={isExpanded}
+      onPress={() => confirmAction(t('projectDeleteProjectDetail', { v1: project.name }), CLOUD_BACKUP_ENABLED
+        ? t('projectTheProjectAndItsSections')
+        : t('projectTheProjectAndItsSectionsDetail'), t('projectDeleteProject'), () => { removeProject(project.id); router.replace('/'); }, 'danger')} />
   );
 
   return (
@@ -209,22 +213,22 @@ export default function ProjectDetail() {
       scroll={false}
       widthPreset={isExpanded ? 'work' : 'read'}
       maxWidth={maxWidth}
-      footer={<Button big block icon="plus" label="เพิ่มท่อน" onPress={addSec} />}
+      footer={<Button big block icon="plus" label={t('projectAddSection')} onPress={addSec} />}
       contentStyle={{ padding: 0, gap: 0, flex: 1 }}>
       <TopBar
         title={project.name}
-        overline="โปรเจกต์"
+        overline={t('projectProject')}
         maxWidth={maxWidth}
         right={renaming ? null : (
           <Row gap={S.xs}>
-            <IconButton icon="pen" label="เปลี่ยนชื่อ" onPress={() => setRenaming(true)} />
-            <Button kind="soft" icon="share" label="แชร์" onPress={() => router.push(`/share/${project.id}`)} />
+            <IconButton icon="pen" label={t('projectRename')} onPress={() => setRenaming(true)} />
+            <Button kind="soft" icon="share" label={t('share')} onPress={() => router.push(`/share/${project.id}`)} />
           </Row>
         )}
       />
       <ScrollBody maxWidth={maxWidth}>
         {renaming ? (
-          <NameInput label="ชื่อโปรเจกต์" value={project.name} onCancel={() => setRenaming(false)}
+          <NameInput label={t('projectProjectName')} value={project.name} onCancel={() => setRenaming(false)}
             onSave={(n) => { updateProject(project.id, { name: n }); setRenaming(false); }} />
         ) : null}
 
@@ -237,9 +241,9 @@ export default function ProjectDetail() {
             </View>
             <View style={{ width: SIDE_PANEL_W, gap: S.lg }}>
               <Card>
-                <T v="h3">สรุปโปรเจกต์</T>
+                <T v="h3">{t('projectProjectSummary')}</T>
                 <T v="small" muted>{summaryLabel}</T>
-                <Button kind="soft" icon="share" label="แชร์โปรเจกต์" block onPress={() => router.push(`/share/${project.id}`)} />
+                <Button kind="soft" icon="share" label={t('projectShareProject')} block onPress={() => router.push(`/share/${project.id}`)} />
               </Card>
               <BackupProjectControl id={project.id} />
               {deleteBtn}

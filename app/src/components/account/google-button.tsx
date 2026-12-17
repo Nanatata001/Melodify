@@ -1,5 +1,7 @@
+import { useI18n } from '@/lib/v13/i18n';
 import { T } from '@/components/ui/text';
 
 export function GoogleButton() {
-  return <T v="small" muted>เข้าสู่ระบบด้วย Google ผ่านเว็บ Melodify ได้</T>;
+  const { t } = useI18n();
+  return <T v="small" muted>{t('accountSignInWithGoogleOn')}</T>;
 }

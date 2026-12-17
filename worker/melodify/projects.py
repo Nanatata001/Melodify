@@ -54,6 +54,14 @@ class ProjectStore:
                     UNIQUE(project_id, position)
                 );
                 CREATE INDEX IF NOT EXISTS sections_project_idx ON project_sections(project_id, position);
+                CREATE TABLE IF NOT EXISTS v13_project_snapshots (
+                    owner TEXT NOT NULL,
+                    client_id TEXT NOT NULL,
+                    project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+                    updated_at INTEGER NOT NULL,
+                    snapshot TEXT NOT NULL,
+                    PRIMARY KEY(owner, client_id)
+                );
             """)
 
     def _connect(self) -> sqlite3.Connection:
@@ -134,6 +142,53 @@ class ProjectStore:
             db.execute("INSERT INTO projects(id,owner,name) VALUES(?,?,?)", (project_id, owner, name))
             row = db.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
             return self._project(row, True)
+
+    def list_v13_projects(self, owner: str) -> list[dict]:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT project_id, snapshot FROM v13_project_snapshots WHERE owner=?",
+                (self._owner(owner),),
+            ).fetchall()
+        return [{"id": row["project_id"], "snapshot": json.loads(row["snapshot"])} for row in rows]
+
+    def put_v13_project(self, owner: str, client_id: str, snapshot: dict) -> dict:
+        owner = self._owner(owner)
+        try:
+            encoded = json.dumps(snapshot, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        except (ValueError, RecursionError) as exc:
+            raise ProjectError("Invalid project snapshot") from exc
+        if len(encoded.encode("utf-8")) > 2_000_000:
+            raise ProjectError("Project snapshot exceeds 2 MB")
+        updated_at = snapshot["updatedAt"]
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT project_id, updated_at, snapshot FROM v13_project_snapshots WHERE owner=? AND client_id=?",
+                (owner, client_id),
+            ).fetchone()
+            if row is not None and row["updated_at"] >= updated_at:
+                return {"id": row["project_id"], "snapshot": json.loads(row["snapshot"])}
+            previous_id = row["project_id"] if row else None
+            project_id = None
+            if not snapshot.get("deleted"):
+                name = snapshot["title"].strip()[:120] or "Melodify"
+                project_id = previous_id or str(uuid.uuid4())
+                db.execute("""
+                    INSERT INTO projects(id,owner,name) VALUES(?,?,?)
+                    ON CONFLICT(id) DO UPDATE SET name=excluded.name, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                    """, (project_id, owner, name))
+            db.execute("""
+                INSERT INTO v13_project_snapshots VALUES(?,?,?,?,?)
+                ON CONFLICT(owner, client_id) DO UPDATE SET project_id=excluded.project_id,
+                    updated_at=excluded.updated_at, snapshot=excluded.snapshot
+                """, (owner, client_id, project_id, updated_at, encoded))
+            if project_id is None and previous_id is not None:
+                db.execute("DELETE FROM projects WHERE id=?", (previous_id,))
+        return {"id": project_id, "snapshot": snapshot}
+
+    def delete_v13_tombstones(self, owner: str) -> None:
+        with self._connect() as db:
+            db.execute("DELETE FROM v13_project_snapshots WHERE owner=? AND project_id IS NULL", (self._owner(owner),))
 
     def list_projects(self, owner: str) -> list[dict]:
         owner = self._owner(owner)

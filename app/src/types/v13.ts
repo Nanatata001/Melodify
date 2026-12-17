@@ -3,6 +3,7 @@
  * Ported from web/src/v13/types.ts without DOM dependencies.
  */
 import type { Note } from '@/lib/music';
+import type { FingeringPreference } from '@/lib/v13/fingering';
 
 export type WorkspaceTab = 'home' | 'studio' | 'score' | 'publish';
 export type StudioInstrument = 'phin' | 'piano' | 'khaen' | 'ranat' | 'guitar';
@@ -43,6 +44,11 @@ export type CompositionItem =
       dur: number;
       stringIdx?: number;
       fret?: number;
+      /**
+       * The user set this note's string/fret in the Inspector: Smart Fingering keeps it and fingers
+       * the rest of the phrase around it.
+       */
+      fingerLocked?: boolean;
       tag?: 'h' | 'p' | '~' | null;
       slide?: boolean;
       accent?: boolean;
@@ -189,6 +195,8 @@ export interface V13UiState {
   pdfPrintMode: PdfPrintMode;
   phinTuning: PhinTuningId;
   scaleLock: ScaleLockId;
+  /** Hand-position preference for Smart Fingering (Auto / Open 0-4 / Mid 5-8 / High 9-12). */
+  fingeringPref?: FingeringPreference;
 }
 
 export interface V13StoreState {

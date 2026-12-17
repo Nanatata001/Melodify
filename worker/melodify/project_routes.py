@@ -6,9 +6,9 @@ files or job lifecycles.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Path, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .projects import ProjectError, ProjectStore
@@ -20,6 +20,28 @@ class _Body(BaseModel):
 
 class ProjectIn(_Body):
     name: str
+
+
+class V13LayerIn(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    clips: list[dict[str, Any]]
+
+
+class V13ProjectIn(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    title: str
+    updatedAt: int = Field(strict=True, ge=0, le=9_007_199_254_740_991)
+    layers: list[V13LayerIn]
+    compositionItems: list[dict[str, Any]]
+    deleted: Literal[False] | None = None
+
+
+class V13DeletedProjectIn(_Body):
+    id: str
+    updatedAt: int = Field(strict=True, ge=0, le=9_007_199_254_740_991)
+    deleted: Literal[True]
 
 
 class SectionIn(_Body):
@@ -105,6 +127,21 @@ def create_project_router(projects: ProjectStore, store: Any) -> APIRouter:
     def create_project(body: ProjectIn, request: Request):
         email = owner(request)
         return enrich_project(run(lambda: projects.create_project(email, body.name)), email)
+
+    @router.get("/v13")
+    def list_v13_projects(request: Request):
+        return projects.list_v13_projects(owner(request))
+
+    @router.put("/v13/{client_id}")
+    def put_v13_project(
+        client_id: Annotated[str, Path(pattern=r"^[a-zA-Z0-9_-]{1,80}$")],
+        body: V13DeletedProjectIn | V13ProjectIn,
+        request: Request,
+    ):
+        email = owner(request)
+        if body.id != client_id:
+            raise HTTPException(422, "Project ID mismatch")
+        return run(lambda: projects.put_v13_project(email, client_id, body.model_dump(exclude_unset=True)))
 
     @router.get("/{project_id}")
     def get_project(project_id: str, request: Request):

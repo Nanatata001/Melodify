@@ -32,9 +32,13 @@ export type HandModel = {
   scaledMove: boolean;
   highFretFrom: number;
   highFretCost: number;
+  /** A non-legato same-string move longer than this many frets is a stretch players avoid. */
+  sameStringJump: number;
+  /** Flat cost of that stretch (plus 0.5 per extra fret), so crossing to the next string wins. */
+  sameStringJumpCost: number;
 };
-export const BASE_HAND: HandModel = { legatoPenalty: LEGATO_STRING_PENALTY, maxSpan: Infinity, scaledMove: false, highFretFrom: Infinity, highFretCost: 0 };
-export const PHIN_HAND: HandModel = { legatoPenalty: 1000, maxSpan: 4, scaledMove: true, highFretFrom: 7, highFretCost: 0.3 };
+export const BASE_HAND: HandModel = { legatoPenalty: LEGATO_STRING_PENALTY, maxSpan: Infinity, scaledMove: false, highFretFrom: Infinity, highFretCost: 0, sameStringJump: 4, sameStringJumpCost: 4 };
+export const PHIN_HAND: HandModel = { legatoPenalty: 1000, maxSpan: 4, scaledMove: true, highFretFrom: 7, highFretCost: 0.3, sameStringJump: 4, sameStringJumpCost: 4 };
 
 /** Cost of moving the hand from position a to position b (b carries the legato tag). */
 export function moveCost(a: Pos, b: Pos, tag: Tag, hand: HandModel): number {
@@ -42,6 +46,10 @@ export function moveCost(a: Pos, b: Pos, tag: Tag, hand: HandModel): number {
   if (a.s !== b.s) c += 0.6;
   if (a.fret > 0 && b.fret > 0) c += Math.abs(a.fret - b.fret) * 0.3 * (hand.scaledMove ? 1 / (1 + (a.fret + b.fret) / 24) : 1);
   if ((tag === 'h' || tag === 'p') && a.s !== b.s) c += hand.legatoPenalty;
+  const jump = Math.abs(a.fret - b.fret);
+  if (a.s === b.s && a.fret > 0 && b.fret > 0 && tag !== 'h' && tag !== 'p' && jump > hand.sameStringJump) {
+    c += hand.sameStringJumpCost + (jump - hand.sameStringJump) * 0.5; // index/ring crowding: cross strings instead
+  }
   return c;
 }
 

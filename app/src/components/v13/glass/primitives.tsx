@@ -27,6 +27,8 @@ import {
 } from 'react-native';
 import { GlassView, isGlassEffectAPIAvailable } from 'expo-glass-effect';
 
+import { useI18n } from '@/lib/v13/i18n';
+import { F } from '@/theme/tokens';
 import { useTheme } from '@/theme/use-theme';
 import { V13_DARK, V13_LIGHT, V13_RADIUS, V13_SPACE, type V13Colors } from '@/theme/v13-tokens';
 
@@ -358,6 +360,7 @@ export function GlassModal({
   style,
   testID,
 }: GlassModalProps) {
+  const { t } = useI18n();
   const { T, isDark, shadow2 } = useGlass();
 
   return (
@@ -376,7 +379,7 @@ export function GlassModal({
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Close"
+          accessibilityLabel={t('btnClose')}
           style={StyleSheet.absoluteFill}
           onPress={dismissOnBackdrop ? onClose : undefined}
         />
@@ -409,7 +412,7 @@ export function GlassModal({
               {onClose ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Close"
+                  accessibilityLabel={t('btnClose')}
                   onPress={onClose}
                   hitSlop={8}
                   style={({ pressed }) => [
@@ -465,12 +468,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   buttonLabel: {
-    fontWeight: '600',
+    fontFamily: F.semibold,
     letterSpacing: 0.2,
     textAlign: 'center',
   },
   primaryLabel: {
-    fontWeight: '700',
+    fontFamily: F.bold,
   },
   badge: {
     flexDirection: 'row',
@@ -489,7 +492,7 @@ const styles = StyleSheet.create({
   },
   badgeLabel: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: F.semibold,
     letterSpacing: 0.3,
   },
   pill: {
@@ -504,7 +507,7 @@ const styles = StyleSheet.create({
   },
   pillLabel: {
     fontSize: 13,
-    fontWeight: '600',
+    fontFamily: F.semibold,
   },
   backdrop: {
     flex: 1,
@@ -531,9 +534,10 @@ const styles = StyleSheet.create({
   },
   modalTitle: {
     fontSize: 17,
-    fontWeight: '700',
+    fontFamily: F.bold,
   },
   modalSubtitle: {
+    fontFamily: F.regular,
     fontSize: 13,
     lineHeight: 19,
   },
@@ -548,7 +552,7 @@ const styles = StyleSheet.create({
   closeGlyph: {
     fontSize: 18,
     lineHeight: 20,
-    fontWeight: '600',
+    fontFamily: F.semibold,
   },
   modalBody: {
     gap: V13_SPACE.sm,

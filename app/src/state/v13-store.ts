@@ -85,48 +85,62 @@ export function createStarterProject(title = 'ลายพิณใหม่ (De
 
 const initialProject = createStarterProject();
 
-let state: V13StoreState = {
-  projects: [initialProject],
-  activeProjectId: initialProject.id,
-  prefs: {
-    lang: 'th',
-    beginnerMode: true,
-    soundEnabled: true,
-    autoSave: true,
-    showFretboard: true,
-    sameLayerPushSnap: true,
-  },
-  eq: { low: 0, mid: 0, high: 0, pitch: 0 },
-  transport: {
-    playing: false,
-    currentTimeSec: 0,
-    speed: 1,
-    offsetMs: 0,
-    loopOn: false,
-    loopA: 0,
-    loopB: 8,
-    masterVol: 0.82,
-    audioSource: 'original',
-  },
-  ui: {
-    activeTab: 'home',
-    selectedLayerId: initialProject.layers[0]?.id ?? null,
-    selectedClipId: null,
-    selectedItemId: null,
-    timelineUnit: 'bars',
-    clipEdgeMode: 'trim',
-    zoomPct: 100,
-    showEq: false,
-    scoreMode: 'edit',
-    scoreViewFilter: 'all',
-    tabDisplayMode: 'tab_only',
-    pdfPrintMode: 'tab_only',
-    phinTuning: 'Am',
-    scaleLock: 'am_phin',
-  },
-  undoStack: [],
-  redoStack: [],
-};
+function initialV13State(project: StudioProject): V13StoreState {
+  return {
+    projects: [project],
+    activeProjectId: project.id,
+    prefs: {
+      lang: 'th',
+      beginnerMode: true,
+      soundEnabled: true,
+      autoSave: true,
+      showFretboard: true,
+      sameLayerPushSnap: true,
+    },
+    eq: { low: 0, mid: 0, high: 0, pitch: 0 },
+    transport: {
+      playing: false,
+      currentTimeSec: 0,
+      speed: 1,
+      offsetMs: 0,
+      loopOn: false,
+      loopA: 0,
+      loopB: 8,
+      masterVol: 0.82,
+      audioSource: 'original',
+    },
+    ui: {
+      activeTab: 'home',
+      selectedLayerId: project.layers[0]?.id ?? null,
+      selectedClipId: null,
+      selectedItemId: null,
+      timelineUnit: 'bars',
+      clipEdgeMode: 'trim',
+      zoomPct: 100,
+      showEq: false,
+      scoreMode: 'edit',
+      scoreViewFilter: 'all',
+      tabDisplayMode: 'tab_only',
+      pdfPrintMode: 'tab_only',
+      phinTuning: 'Am',
+      scaleLock: 'am_phin',
+      fingeringPref: 'auto',
+    },
+    undoStack: [],
+    redoStack: [],
+  };
+}
+
+let state: V13StoreState = initialV13State(initialProject);
+
+/**
+ * Back to a fresh workspace (one starter project, default prefs, empty history). Used when the user
+ * wipes local data or deletes the account, so no v1.3 project outlives the wipe in memory.
+ */
+export function resetV13Store(): void {
+  state = initialV13State(createStarterProject());
+  emit();
+}
 
 const listeners = new Set<() => void>();
 

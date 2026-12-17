@@ -16,16 +16,20 @@ import {
   GlassModal,
   GlassPill,
 } from '@/components/v13/glass/primitives';
+import type { ProjectWithCorrectionHistory } from '@/components/v13/score/editor-items';
+import type { PitchContourEvent, QueueStatus } from '@/lib/api';
 import {
   buildDemucsStemLayer,
   transcribeClipOnBackend,
 } from '@/lib/v13/backend-bridge';
 import {
   addV13Layer,
+  getActiveV13Project,
   removeV13Layer,
-  setV13CompositionItems,
   updateActiveV13Project,
 } from '@/state/v13-store';
+import { useI18n } from '@/lib/v13/i18n';
+import { F } from '@/theme/tokens';
 import { useTheme } from '@/theme/use-theme';
 import { V13_DARK, V13_LIGHT, V13_SPACE, type V13Colors } from '@/theme/v13-tokens';
 import type { BackendInstrument, BackendTuningKey, StudioClip } from '@/types/v13';
@@ -40,11 +44,12 @@ export interface TranscribeClipModalProps {
 }
 
 const TUNING_OPTIONS: { key: BackendTuningKey; label: string }[] = [
-  { key: '', label: 'อัตโนมัติ' },
-  { key: 'yai', label: 'พิณลายใหญ่ (Am)' },
-  { key: 'noi', label: 'พิณลายน้อย (Gm)' },
-  { key: 'standard', label: 'กีตาร์มาตรฐาน' },
+  { key: '', label: 'upTuningAuto' },
+  { key: 'yai', label: 'phinYai' },
+  { key: 'noi', label: 'phinNoi' },
+  { key: 'standard', label: 'standardGuitar' },
 ];
+const TRANSCRIPTION_STEPS = ['decode', 'check', 'separate', 'transcribe'];
 
 export function TranscribeClipModal({
   visible,
@@ -53,6 +58,7 @@ export function TranscribeClipModal({
   onClose,
   onCompleted,
 }: TranscribeClipModalProps) {
+  const { lang, t } = useI18n();
   const { isDark } = useTheme();
   const T: V13Colors = isDark ? (V13_DARK as unknown as V13Colors) : V13_LIGHT;
 
@@ -61,23 +67,40 @@ export function TranscribeClipModal({
   const [consentAudio, setConsentAudio] = useState(true);
   const [consentStoreAudio, setConsentStoreAudio] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [statusText, setStatusText] = useState<string | null>(null);
+  const [progress, setProgress] = useState<QueueStatus | null>(null);
+  const [cancelJob, setCancelJob] = useState<(() => Promise<void>) | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+
+  const handleCancel = async () => {
+    if (!cancelJob || cancelling) return;
+    setCancelling(true);
+    setErrorText(null);
+    try {
+      await cancelJob();
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : t('transcribeFailed'));
+    } finally {
+      setCancelling(false);
+    }
+  };
 
   const handleConfirm = async () => {
     if (!clip?.uri) {
-      setErrorText('คลิปนี้ไม่มีไฟล์เสียง กรุณานำเข้าไฟล์เสียงก่อนถอดโน้ต');
+      setErrorText(t('clipNoFile'));
       return;
     }
     if (!consentAudio) {
-      setErrorText('กรุณายืนยันการยินยอมส่งเสียงเพื่อถอดโน้ตก่อนดำเนินการ');
+      setErrorText(t('clipConsentNeeded'));
       return;
     }
 
     setBusy(true);
     setErrorText(null);
-    setStatusText('กำลังส่งเสียงเข้าคิวถอดโน้ต...');
+    const controller = new AbortController();
 
+    const projectId = getActiveV13Project()?.id;
+    let rawEvents: PitchContourEvent[] | undefined;
     try {
       const res = await transcribeClipOnBackend(
         {
@@ -90,11 +113,21 @@ export function TranscribeClipModal({
           consentStoreAudio,
         },
         (st) => {
-          setStatusText(st.step_th || `กำลังประมวลผล (${st.status})...`);
+          if (st.status === 'done') rawEvents = st.result?.result.events;
+          setProgress(st);
         },
+        controller.signal,
+        (cancel) => setCancelJob(() => async () => {
+          await cancel();
+          controller.abort();
+        }),
       );
 
-      updateActiveV13Project((p) => ({
+      if (getActiveV13Project()?.id !== projectId) {
+        onClose();
+        return;
+      }
+      updateActiveV13Project((p): ProjectWithCorrectionHistory => ({
         ...p,
         bpm: res.bpm,
         instrument,
@@ -103,12 +136,14 @@ export function TranscribeClipModal({
         lastJobId: res.jobId,
         sourceAudioUri: res.sourceAudioUrl ?? clip.uri ?? p.sourceAudioUri,
         separatedAudioUri: res.separatedAudioUrl ?? p.separatedAudioUri,
+        compositionItems: res.items,
+        rawEvents,
+        editOps: [],
       }));
-      setV13CompositionItems(res.items);
 
       if (res.separatedAudioUrl) {
         const stemLayer = buildDemucsStemLayer(
-          'เสียงแยกพิณ/กีตาร์ (Demucs)',
+          `${t(instrument === 'guitar' ? 'separatedGuitar' : 'separatedPhin')} (Demucs)`,
           res.separatedAudioUrl,
           clip.duration || 30,
           1,
@@ -116,20 +151,28 @@ export function TranscribeClipModal({
         addV13Layer(stemLayer);
       }
 
-      setBusy(false);
-      setStatusText(null);
       onCompleted?.();
       onClose();
     } catch (err) {
       // Rollback any newly added layer so no orphan layer remains in Studio
-      if (rollbackLayerId) {
+      if (rollbackLayerId && getActiveV13Project()?.id === projectId) {
         removeV13Layer(rollbackLayerId, { recordUndo: false });
       }
+      if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) onClose();
+      else setErrorText(err instanceof Error ? err.message : t('transcribeFailed'));
+    } finally {
       setBusy(false);
-      setStatusText(null);
-      setErrorText(err instanceof Error ? err.message : 'ถอดโน้ตไม่สำเร็จ');
+      setProgress(null);
+      setCancelJob(null);
     }
   };
+
+  const stage = progress?.step ? TRANSCRIPTION_STEPS.indexOf(progress.step) + 1 : 0;
+  const statusText = [
+    lang === 'th' && progress?.step_th ? progress.step_th : t('transcribing'),
+    progress?.position != null ? `#${progress.position}` : stage ? `${stage}/${TRANSCRIPTION_STEPS.length}` : null,
+    progress?.eta_s != null ? new Intl.NumberFormat(lang, { style: 'unit', unit: 'second' }).format(Math.ceil(progress.eta_s)) : null,
+  ].filter(Boolean).join(' · ');
 
   return (
     <GlassModal
@@ -137,25 +180,27 @@ export function TranscribeClipModal({
       onClose={() => {
         if (!busy) onClose();
       }}
-      title="ยืนยันการถอดโน้ตจากคลิปในสตูดิโอ"
+      title={t('btnTranscribeSelection')}
     >
       <View style={styles.body}>
         <Text style={[styles.clipLabel, { color: T.text }]}>
-          {clip ? `คลิป: ${clip.name}` : 'ยังไม่ได้เลือกคลิป'}
+          {clip ? t('selectedClip', { name: clip.name }) : t('toastNoTrackSelected')}
         </Text>
 
         {/* Backend-supported instruments ONLY (phin | guitar) */}
         <View style={styles.section}>
-          <Text style={[styles.label, { color: T.text2 }]}>เครื่องดนตรี</Text>
+          <Text style={[styles.label, { color: T.text2 }]}>{t('upInstrumentLbl')}</Text>
           <View style={styles.pillRow}>
             <GlassPill
-              label="พิณ 3 สาย (Phin)"
+              label={t('phin3')}
               active={instrument === 'phin'}
+              disabled={busy}
               onPress={() => setInstrument('phin')}
             />
             <GlassPill
-              label="กีตาร์ 6 สาย (Guitar)"
+              label={t('guitar6')}
               active={instrument === 'guitar'}
+              disabled={busy}
               onPress={() => setInstrument('guitar')}
             />
           </View>
@@ -163,13 +208,14 @@ export function TranscribeClipModal({
 
         {/* Valid profile tuning keys */}
         <View style={styles.section}>
-          <Text style={[styles.label, { color: T.text2 }]}>การตั้งสาย</Text>
+          <Text style={[styles.label, { color: T.text2 }]}>{t('upTuningLbl')}</Text>
           <View style={styles.pillRow}>
             {TUNING_OPTIONS.map((opt) => (
               <GlassPill
                 key={opt.key || 'auto'}
-                label={opt.label}
+                label={t(opt.label)}
                 active={tuning === opt.key}
+                disabled={busy}
                 onPress={() => setTuning(opt.key)}
               />
             ))}
@@ -179,21 +225,23 @@ export function TranscribeClipModal({
         {/* Consent checkboxes */}
         <View style={styles.section}>
           <GlassPill
-            label={`${consentAudio ? '✓ ' : ''}ยินยอมส่งเสียงไปยังเซิร์ฟเวอร์เพื่อถอดโน้ต`}
+            label={`${consentAudio ? '✓ ' : ''}${t('consentAudioLbl')}`}
             active={consentAudio}
+            disabled={busy}
             onPress={() => setConsentAudio((v) => !v)}
           />
           <GlassPill
-            label={`${consentStoreAudio ? '✓ ' : ''}อนุญาตเก็บเสียงไว้ 180 วัน`}
+            label={`${consentStoreAudio ? '✓ ' : ''}${t('storeAudio180')}`}
             active={consentStoreAudio}
+            disabled={busy}
             onPress={() => setConsentStoreAudio((v) => !v)}
           />
           <Text style={[styles.hint, { color: T.text3 }]}>
-            * ต้องเปิดอนุญาตเก็บเสียงไว้ชั่วคราวจึงจะโหลดแทร็กเสียงแยก (Demucs) กลับมาในสตูดิโอได้
+            {t('demucsStorage')}
           </Text>
         </View>
 
-        {statusText ? <GlassBadge label={statusText} tone="accent" /> : null}
+        {busy ? <View accessibilityLiveRegion="polite"><GlassBadge label={statusText} tone="accent" /></View> : null}
         {errorText ? <GlassBadge label={errorText} tone="danger" /> : null}
 
         <View style={styles.actions}>
@@ -202,9 +250,9 @@ export function TranscribeClipModal({
               variant="ghost"
               size="md"
               fullWidth
-              label="ปิด"
-              disabled={busy}
-              onPress={onClose}
+              label={t(busy ? 'btnCancel' : 'btnClose')}
+              disabled={busy && (!cancelJob || cancelling)}
+              onPress={busy ? () => void handleCancel() : onClose}
             />
           </View>
           <View style={styles.flex}>
@@ -212,7 +260,7 @@ export function TranscribeClipModal({
               variant="primary"
               size="md"
               fullWidth
-              label={busy ? 'กำลังถอดโน้ต...' : 'เริ่มถอดโน้ต'}
+              label={busy ? t('transcribing') : t('btnConfirm')}
               disabled={busy}
               onPress={() => void handleConfirm()}
             />
@@ -229,14 +277,14 @@ const styles = StyleSheet.create({
   },
   clipLabel: {
     fontSize: 14,
-    fontWeight: '700',
+    fontFamily: F.bold,
   },
   section: {
     gap: 6,
   },
   label: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: F.semibold,
   },
   pillRow: {
     flexDirection: 'row',
@@ -244,6 +292,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   hint: {
+    fontFamily: F.regular,
     fontSize: 11,
     lineHeight: 16,
   },

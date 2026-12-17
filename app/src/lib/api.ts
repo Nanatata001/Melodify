@@ -3,8 +3,8 @@
  *
  * Base URL: EXPO_PUBLIC_MELODIFY_API_BASE at build time, or set at runtime in บัญชี → เซิร์ฟเวอร์.
  * Empty base = demo mode (mock transcription, nothing leaves the device).
- * Auth: a Google ID token, or the development token "dev-login" when the server sets
- * MELODIFY_DEV_LOGIN_EMAIL (accepted only from this computer / the home network).
+ * Auth: a real Google Sign-In session only (web cookie session or Android native session), also when
+ * the server runs on localhost. The worker's old MELODIFY_DEV_LOGIN_EMAIL mock account is not used.
  */
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
@@ -141,15 +141,39 @@ export type CommunitySuggestion = {
 
 /** Must match the disclosure shown in the consent card; bump both when the wording changes. */
 export const CONSENT_VERSION = 'melodify-app-2026-11-27-v2';
-export const DEV_LOGIN_TOKEN = 'dev-login';
 
 const googleApiBase = (process.env.EXPO_PUBLIC_MELODIFY_API_BASE ?? '').trim().replace(/\/+$/, '');
 let base = googleApiBase;
 type GoogleSession = { email: string; session_id: string; name?: string; picture?: string };
 type NativeSession = { email: string; token: string; name?: string; picture?: string };
 const NATIVE_SESSION_KEY = 'melodify.native.session';
+/**
+ * Web only: set after a successful Google sign-in, cleared on sign-out or an expired session. The app
+ * probes GET /api/auth/me on start only when it is set, so signed-out visits do not log 401s.
+ */
+const SESSION_HINT_KEY = 'melodify.session.hint';
+
+function webStorage(): Storage | null {
+  try {
+    return Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function hasSessionHint(): boolean {
+  return webStorage()?.getItem(SESSION_HINT_KEY) === '1';
+}
+
+function setSessionHint(on: boolean) {
+  const store = webStorage();
+  if (!store) return;
+  if (on) store.setItem(SESSION_HINT_KEY, '1');
+  else store.removeItem(SESSION_HINT_KEY);
+}
 let token: string | { sessionId: string } | null = null;
 let sessionGeneration = 0;
+const sessionListeners = new Set<() => void>();
 let onSessionExpired: (() => void) | undefined;
 let onQueueJobStarted: ((queueId: string) => void) | undefined;
 
@@ -159,6 +183,16 @@ export function setSessionExpiredHandler(handler: () => void) {
 
 export function setQueueJobStartedHandler(handler: ((queueId: string) => void) | undefined) {
   onQueueJobStarted = handler;
+}
+
+function sessionChanged() {
+  sessionGeneration++;
+  sessionListeners.forEach((listener) => listener());
+}
+
+export function subscribeApiSession(listener: () => void) {
+  sessionListeners.add(listener);
+  return () => { sessionListeners.delete(listener); };
 }
 
 const LOCAL_HOST_RE = /^(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/i;
@@ -238,8 +272,9 @@ async function retryWhileWaking(
 
 export function setApiBase(url: string) {
   const normalized = normalizeBase(url);
-  if (normalized !== base) sessionGeneration++;
+  const changed = normalized !== base;
   base = normalized;
+  if (changed) sessionChanged();
 }
 export const getApiBase = () => base;
 export const getConfiguredApiBase = () => googleApiBase;
@@ -247,13 +282,20 @@ export const isDemoMode = () => !base;
 
 export function setToken(t: string | null) {
   token = t;
-  sessionGeneration++;
+  sessionChanged();
 }
 export function setWebSession(sessionId: string) {
   token = { sessionId };
-  sessionGeneration++;
+  sessionChanged();
 }
 export const hasToken = () => Boolean(token);
+export const hasStorageSession = () => Boolean(base && token && (typeof token === 'object' || token.startsWith('mn_')));
+/** Auth headers for direct fetch calls (queue upload, stem audio): the signed-in session, or none. */
+export function getAuthHeaders(): Record<string, string> {
+  if (!token) return {};
+  if (typeof token === 'object') return { 'X-Melodify-Session': token.sessionId };
+  return { Authorization: `Bearer ${token}` };
+}
 export const getSessionGeneration = () => sessionGeneration;
 export function forgetNativeSession() {
   if (Platform.OS === 'android') return SecureStore.deleteItemAsync(NATIVE_SESSION_KEY);
@@ -285,7 +327,8 @@ function authed(path: string, init: RequestInit = {}) {
   return fetch(`${activeBase}${path}`, { ...init, headers, credentials: cookieSession ? 'include' : 'omit' }).then((res) => {
     if (res.status === 401 && token === activeToken && base === activeBase) {
       token = null;
-      sessionGeneration++;
+      sessionChanged();
+      setSessionHint(false);
       onSessionExpired?.();
       throw new Error('กรุณาเข้าสู่ระบบใหม่ที่หน้าบัญชี');
     }
@@ -304,6 +347,14 @@ export function cloudStorageRequest(path: string, init: RequestInit = {}) {
   return authed(path, { ...init, redirect: 'error' });
 }
 
+export function projectApiRequest(path: string, init: RequestInit = {}) {
+  if (!/^\/api\/(?:projects\/(?:v13(?:\/[A-Za-z0-9_-]{1,80})?|[A-Za-z0-9_-]{1,80}\/shares)|shares\/[A-Za-z0-9_-]{1,80})$/.test(path)) {
+    throw new Error('Invalid project API path');
+  }
+  if (!hasStorageSession()) throw new Error('Project API requires a signed-in session');
+  return authed(path, { ...init, redirect: 'error' });
+}
+
 export async function verifyGoogleSession(credential: string, remember: boolean, signal: AbortSignal) {
   if (!googleApiBase || base !== googleApiBase) {
     throw new Error('กรุณาใช้ที่อยู่เซิร์ฟเวอร์ที่ตั้งไว้สำหรับ Google Sign-In');
@@ -319,15 +370,23 @@ export async function verifyGoogleSession(credential: string, remember: boolean,
     credentials: 'include',
     signal,
     redirect: 'error',
-  }), { signal, maxAttempts: 4 }).then(json<GoogleSession>);
+  }), { signal, maxAttempts: 4 }).then(json<GoogleSession>).then((session) => {
+    setSessionHint(true);
+    return session;
+  });
 }
 
 export async function restoreGoogleSession() {
   if (Platform.OS !== 'web' || !googleApiBase || base !== googleApiBase) return null;
+  if (!hasSessionHint()) return null; // never signed in on this browser: no 401 probe
   const res = await fetch(`${base}/api/auth/me`, {
     credentials: 'include', redirect: 'error', signal: AbortSignal.timeout(15000),
   });
-  return res.ok ? res.json() as Promise<GoogleSession> : null;
+  if (!res.ok) {
+    if (res.status === 401) setSessionHint(false);
+    return null;
+  }
+  return res.json() as Promise<GoogleSession>;
 }
 
 export async function revokeGoogleSession() {
@@ -339,6 +398,7 @@ export async function revokeGoogleSession() {
     await SecureStore.deleteItemAsync(NATIVE_SESSION_KEY);
     return;
   }
+  setSessionHint(false);
   if (token === null || typeof token !== 'object') return;
   const response = await fetch(`${base}/api/auth/session`, {
     method: 'DELETE', credentials: 'include', redirect: 'error', headers: { 'X-Melodify-Session': token.sessionId },
@@ -482,8 +542,15 @@ export type SubmitInput = {
   storeAudio: boolean;
 };
 
-async function filePart(input: SubmitInput): Promise<Blob | { uri: string; name: string; type: string }> {
-  if (Platform.OS === 'web') return fetch(input.uri).then((r) => r.blob());
+export async function filePart(
+  input: Pick<SubmitInput, 'uri' | 'name' | 'mime'>,
+  init?: RequestInit,
+): Promise<Blob | { uri: string; name: string; type: string }> {
+  if (Platform.OS === 'web' || /^(?:blob:|data:|https?:\/\/)/i.test(input.uri)) {
+    const response = await fetch(input.uri, init);
+    if (!response.ok) throw new Error(`Media read failed (${response.status})`);
+    return response.blob();
+  }
   // React Native's FormData streams the file from the URI.
   return { uri: input.uri, name: input.name, type: input.mime };
 }
@@ -614,6 +681,7 @@ function communityFetch(path: string, init: RequestInit = {}): Promise<Response>
   }).then((res) => {
     if (res.status === 401 && activeToken && activeToken === token && activeBase === base) {
       token = null;
+      sessionChanged();
       onSessionExpired?.();
       throw new Error('กรุณาเข้าสู่ระบบใหม่ที่หน้าบัญชี');
     }

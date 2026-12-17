@@ -8,13 +8,19 @@
  * - Synced playhead cursor driven by currentTimeSec + offsetMs
  * - Default mode: 'tab_only' (Guitar Pro), 1-click toggle to 'tab_thai'
  */
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 
-import type { BridgeSheet } from '@/lib/v13/score-bridge';
+import { useReducedMotion } from '@/components/ui/motion';
+import { formatThaiOctave, type BridgeSheet } from '@/lib/v13/score-bridge';
+import { timeEditorItems, type NoteItem } from './editor-items';
+import { useI18n } from '@/lib/v13/i18n';
+import { F } from '@/theme/tokens';
 import { V13_DARK, V13_RADIUS, V13_SPACE } from '@/theme/v13-tokens';
 import type { CompositionItem, TabDisplayMode } from '@/types/v13';
+
+import { scoreStrings } from './strings';
 
 export interface TabEngravingProps {
   sheet: BridgeSheet;
@@ -24,6 +30,7 @@ export interface TabEngravingProps {
   currentTimeSec: number;
   offsetMs: number;
   selectedNoteIndex: number | null;
+  paper?: boolean;
   onSelectNote?: (noteIndex: number) => void;
 }
 
@@ -41,16 +48,27 @@ export function TabEngraving({
   currentTimeSec,
   offsetMs,
   selectedNoteIndex,
+  paper = false,
   onSelectNote,
 }: TabEngravingProps) {
+  const { t } = useI18n();
+  const reduceMotion = useReducedMotion();
+  const [viewportWidth, setViewportWidth] = useState(0);
+  const background = paper ? V13_DARK.paperBg : V13_DARK.bg;
+  const ink = paper ? V13_DARK.paperInk : V13_DARK.text;
+  const line = paper ? V13_DARK.paperLine : '#3a4254';
+  const muted = paper ? V13_DARK.paperMuted : V13_DARK.text2;
   const nStrings = Math.max(3, Math.min(6, stringsCount || 3));
   const noteItems = useMemo(
-    () => items.filter((it): it is Extract<CompositionItem, { type: 'note' }> => it.type === 'note'),
-    [items],
+    () => timeEditorItems(items, sheet.bpm)
+      .filter(({ item }) => item.type === 'note')
+      .sort((a, b) => a.item.startMs - b.item.startMs || a.index - b.index)
+      .map(({ item }) => item as NoteItem),
+    [items, sheet.bpm],
   );
 
-  const playheadMs = Math.max(0, currentTimeSec * 1000 + offsetMs);
-  const topPad = displayMode === 'tab_thai' ? 54 : 30;
+  const playheadMs = currentTimeSec < 0 ? -1 : Math.max(0, currentTimeSec * 1000 + offsetMs);
+  const topPad = displayMode === 'tab_thai' ? 88 : 72;
   const staffH = (nStrings - 1) * STRING_GAP;
   const stemY1 = topPad + staffH + 8;
   const stemY2 = stemY1 + 18;
@@ -90,19 +108,18 @@ export function TabEngraving({
   }, [bars]);
 
   const svgWidth = PAD_X * 2 + CLEF_W + ROW_BARS * BAR_W;
+  const drawWidth = paper && viewportWidth > 0 ? Math.min(svgWidth, viewportWidth) : svgWidth;
 
   return (
-    <View style={styles.paperShell}>
-      <View style={styles.paperHeader}>
-        <Text style={styles.paperTitle}>
-          {displayMode === 'tab_only' ? 'แท็บสากล (Guitar Pro TAB)' : 'แท็บสากล + โน้ตไทย'}
-        </Text>
-        <Text style={styles.paperMeta}>
-          {`${nStrings} สาย · ${sheet.bpm ? `${sheet.bpm} BPM · 4/4` : 'Free-Time'}`}
+    <View style={[styles.paperShell, { backgroundColor: background, borderColor: paper ? V13_DARK.paperGridBorder : V13_DARK.border }]}>
+      <View style={[styles.paperHeader, { borderBottomColor: paper ? '#e2e8f0' : V13_DARK.border }]}>
+        <Text style={[styles.paperMeta, { color: muted }]}>
+          {`${t('stringCount', { count: nStrings })} · ${sheet.bpm ? `${sheet.bpm} BPM · 4/4` : t('freeTime')}`}
         </Text>
       </View>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator>
+      <ScrollView horizontal showsHorizontalScrollIndicator={!paper}
+        onLayout={(event) => setViewportWidth(event.nativeEvent.layout.width)}>
         <View style={styles.rowsContainer}>
           {rows.map((rowBars, rowIdx) => {
             const isFirstRow = rowIdx === 0;
@@ -111,10 +128,11 @@ export function TabEngraving({
             const rowHitboxes: { index: number; x: number; y: number; label: string }[] = [];
 
             return (
-              <View key={`row-${rowIdx}`} style={{ position: 'relative', width: svgWidth, height: rowH }}>
-                <Svg width={svgWidth} height={rowH}>
+              <View key={`row-${rowIdx}`} nativeID={`score-tab-row-${rowIdx}`}
+                style={{ position: 'relative', width: drawWidth, height: rowH * drawWidth / svgWidth }}>
+                <Svg width={drawWidth} height={rowH * drawWidth / svgWidth} viewBox={`0 0 ${svgWidth} ${rowH}`}>
                 {/* Crisp white paper background */}
-                <Rect x={0} y={0} width={svgWidth} height={rowH} fill={V13_DARK.paperBg} />
+                <Rect x={0} y={0} width={svgWidth} height={rowH} fill={background} />
 
                 {/* Left closing barline */}
                 <Line
@@ -122,7 +140,7 @@ export function TabEngraving({
                   y1={topPad}
                   x2={PAD_X}
                   y2={topPad + staffH}
-                  stroke={V13_DARK.paperInk}
+                  stroke={ink}
                   strokeWidth={2}
                 />
 
@@ -136,7 +154,7 @@ export function TabEngraving({
                       y1={y}
                       x2={contentRight}
                       y2={y}
-                      stroke={V13_DARK.paperLine}
+                      stroke={line}
                       strokeWidth={1}
                     />
                   );
@@ -148,9 +166,9 @@ export function TabEngraving({
                     key={ch}
                     x={PAD_X + 14}
                     y={topPad + (staffH / 2) + (idx - 1) * Math.min(15, staffH / 2.6) + 4}
-                    fill={V13_DARK.paperInk}
+                    fill={ink}
                     fontSize={12}
-                    fontWeight="800"
+                    fontFamily={F.bold}
                     textAnchor="middle"
                   >
                     {ch}
@@ -163,9 +181,9 @@ export function TabEngraving({
                     <SvgText
                       x={PAD_X + 38}
                       y={topPad + staffH * 0.35 + 4}
-                      fill={V13_DARK.paperInk}
+                      fill={ink}
                       fontSize={13}
-                      fontWeight="800"
+                      fontFamily={F.bold}
                       textAnchor="middle"
                     >
                       4
@@ -173,9 +191,9 @@ export function TabEngraving({
                     <SvgText
                       x={PAD_X + 38}
                       y={topPad + staffH * 0.78 + 4}
-                      fill={V13_DARK.paperInk}
+                      fill={ink}
                       fontSize={13}
-                      fontWeight="800"
+                      fontFamily={F.bold}
                       textAnchor="middle"
                     >
                       4
@@ -191,7 +209,7 @@ export function TabEngraving({
                   const barSpanMs = Math.max(1, bar.endMs - bar.startMs);
 
                   // Playhead inside this bar
-                  const hasPlayhead = playheadMs >= bar.startMs && playheadMs <= bar.endMs;
+                  const hasPlayhead = !reduceMotion && playheadMs >= bar.startMs && playheadMs <= bar.endMs;
                   const playheadX = hasPlayhead
                     ? barX + 10 + ((playheadMs - bar.startMs) / barSpanMs) * (BAR_W - 20)
                     : null;
@@ -206,7 +224,23 @@ export function TabEngraving({
                     return { n, x, y, item };
                   });
 
-                  const hasSextuplet = noteCoords.length >= 6 && noteCoords.length % 6 === 0;
+                  const beatMs = sheet.bpm ? 60000 / sheet.bpm : 60000 / 108;
+                  const beamable = (coord: (typeof noteCoords)[number]) =>
+                    (coord.item?.dur ?? (coord.n.end_ms - coord.n.start_ms) / beatMs) < 1;
+                  const tuplets: { count: number; firstX: number; lastX: number; length: number }[] = [];
+                  let group: (typeof tuplets)[number] | undefined;
+                  for (const { item, x } of noteCoords) {
+                    const count = item?.tuplet;
+                    if (!count || count < 2) {
+                      group = undefined;
+                    } else if (group?.count === count && group.length < count) {
+                      group.lastX = x;
+                      group.length++;
+                    } else {
+                      group = { count, firstX: x, lastX: x, length: 1 };
+                      tuplets.push(group);
+                    }
+                  }
 
                   return (
                     <G key={`bar-${bar.barIndex}`}>
@@ -214,9 +248,9 @@ export function TabEngraving({
                       <SvgText
                         x={barX + 4}
                         y={13}
-                        fill={V13_DARK.paperMuted}
+                        fill={muted}
                         fontSize={10}
-                        fontWeight="700"
+                        fontFamily={F.bold}
                       >
                         {String(bar.barIndex + 1)}
                       </SvgText>
@@ -233,58 +267,69 @@ export function TabEngraving({
                         />
                       ) : null}
 
-                      {/* Beam connecting notes in bar */}
-                      {noteCoords.length >= 2 ? (
-                        <Line
-                          x1={noteCoords[0].x}
+                      {noteCoords.slice(1).map((current, index) => {
+                        const previous = noteCoords[index];
+                        if (!beamable(previous) || !beamable(current) || current.n.start_ms - previous.n.end_ms > 5) return null;
+                        return <Line
+                          key={current.n.index}
+                          x1={previous.x}
                           y1={stemY2}
-                          x2={noteCoords[noteCoords.length - 1].x}
+                          x2={current.x}
                           y2={stemY2}
-                          stroke={V13_DARK.paperInk}
+                          stroke={ink}
                           strokeWidth={2.5}
-                        />
-                      ) : null}
+                        />;
+                      })}
 
-                      {/* Tuplet bracket (└─ 6 ─┘) for fast 6-note phin runs */}
-                      {hasSextuplet ? (
-                        <G>
+                      {tuplets.map(({ count, firstX, lastX }) => (
+                        <G key={firstX}>
                           <Path
-                            d={`M ${noteCoords[0].x} ${stemY2 + 6} L ${noteCoords[0].x} ${stemY2 + 12} L ${noteCoords[5].x} ${stemY2 + 12} L ${noteCoords[5].x} ${stemY2 + 6}`}
-                            stroke={V13_DARK.paperInk}
+                            d={`M ${firstX - 6} ${stemY2 + 6} v 6 H ${lastX + 6} v -6`}
+                            stroke={ink}
                             strokeWidth={1}
                             fill="none"
                           />
                           <Rect
-                            x={(noteCoords[0].x + noteCoords[5].x) / 2 - 7}
+                            x={(firstX + lastX) / 2 - 5}
                             y={stemY2 + 6}
-                            width={14}
+                            width={10}
                             height={12}
-                            fill={V13_DARK.paperBg}
+                            fill={background}
                           />
                           <SvgText
-                            x={(noteCoords[0].x + noteCoords[5].x) / 2}
+                            x={(firstX + lastX) / 2}
                             y={stemY2 + 16}
-                            fill={V13_DARK.paperInk}
+                            fill={ink}
                             fontSize={10}
-                            fontWeight="700"
+                            fontFamily={F.bold}
                             textAnchor="middle"
                           >
-                            6
+                            {count}
                           </SvgText>
                         </G>
-                      ) : null}
+                      ))}
 
                       {/* Individual Notes */}
                       {noteCoords.map(({ n, x, y, item }, nIdx) => {
                         const isSelected = selectedNoteIndex === n.index;
                         const isActive = playheadMs >= n.start_ms && playheadMs <= n.end_ms;
                         const fretLabel = n.fret !== null ? String(n.fret) : '0';
+                        const finger = !paper && n.finger ? String(n.finger) : null;
                         const nextCoord = noteCoords[nIdx + 1];
+                        const thai = formatThaiOctave(n.syllable, n.octave);
+                        const markers = [
+                          item?.accent && '>',
+                          item?.slide && 'S',
+                          n.tag?.toUpperCase(),
+                          item?.tremolo && t('tremolo'),
+                        ].filter(Boolean);
                         rowHitboxes.push({
                           index: n.index,
                           x,
                           y,
-                          label: `โน้ต ${n.thai} เฟรต ${fretLabel}`,
+                          label: [thai, t('fretNumber', { number: fretLabel }),
+                            finger && t(scoreStrings.scoreTabFingerNumber, { number: finger }),
+                          ].filter(Boolean).join(' · '),
                         });
 
                         return (
@@ -294,64 +339,39 @@ export function TabEngraving({
                               <SvgText
                                 x={x}
                                 y={26}
-                                fill={V13_DARK.paperInk}
+                                fill={ink}
                                 fontSize={11}
-                                fontWeight="700"
+                                fontFamily={F.bold}
                                 textAnchor="middle"
                               >
-                                {n.thai}
+                                {thai}
                               </SvgText>
                             ) : null}
 
-                            {/* Accent (>) or Legato (H/P/~) or Slide (S) marker */}
-                            {item?.accent ? (
+                            {markers.map((marker, index) => (
                               <SvgText
+                                key={index}
                                 x={x}
-                                y={topPad - 16}
-                                fill={V13_DARK.paperInk}
-                                fontSize={11}
-                                fontWeight="800"
-                                textAnchor="middle"
-                              >
-                                &gt;
-                              </SvgText>
-                            ) : null}
-
-                            {n.tag ? (
-                              <SvgText
-                                x={x}
-                                y={y - 8}
-                                fill={V13_DARK.paperInk}
+                                y={topPad - 12 - index * 12}
+                                fill={ink}
                                 fontSize={9}
-                                fontWeight="800"
+                                fontFamily={F.bold}
                                 textAnchor="middle"
                               >
-                                {n.tag.toUpperCase()}
+                                {marker}
                               </SvgText>
-                            ) : null}
+                            ))}
 
                             {/* Slide diagonal line (S + /) to next note */}
-                            {item?.slide && nextCoord ? (
-                              <G>
+                            {item?.slide && nextCoord && nextCoord.x - x > 16 ? (
                                 <Line
                                   x1={x + 8}
                                   y1={y + 4}
                                   x2={nextCoord.x - 8}
                                   y2={nextCoord.y - 4}
-                                  stroke={V13_DARK.paperInk}
+                                  stroke={ink}
                                   strokeWidth={1.4}
                                 />
-                                <SvgText
-                                  x={(x + nextCoord.x) / 2}
-                                  y={Math.min(y, nextCoord.y) - 6}
-                                  fill={V13_DARK.paperInk}
-                                  fontSize={9}
-                                  fontWeight="800"
-                                  textAnchor="middle"
-                                >
-                                  S
-                                </SvgText>
-                              </G>
                             ) : null}
 
                             {/* White knockout pill behind fret number */}
@@ -363,10 +383,10 @@ export function TabEngraving({
                               rx={3}
                               fill={
                                 isSelected
-                                  ? '#fde68a'
+                                  ? paper ? '#fde68a' : V13_DARK.accentBorder
                                   : isActive
                                     ? V13_DARK.paperActiveBg
-                                    : V13_DARK.paperBg
+                                    : background
                               }
                             />
 
@@ -374,13 +394,18 @@ export function TabEngraving({
                             <SvgText
                               x={x}
                               y={y + 4}
-                              fill={V13_DARK.paperInk}
+                              fill={ink}
                               fontSize={12}
-                              fontWeight="800"
+                              fontFamily={F.bold}
                               textAnchor="middle"
                             >
                               {fretLabel}
                             </SvgText>
+                            {finger && (
+                              <SvgText x={x + 9} y={y - 5} fill={V13_DARK.accent} fontSize={8} fontFamily={F.numBold}>
+                                {finger}
+                              </SvgText>
+                            )}
 
                             {/* Rhythmic stem below staff */}
                             <Line
@@ -388,7 +413,7 @@ export function TabEngraving({
                               y1={stemY1}
                               x2={x}
                               y2={stemY2}
-                              stroke={V13_DARK.paperInk}
+                              stroke={ink}
                               strokeWidth={1.3}
                             />
                           </G>
@@ -403,7 +428,7 @@ export function TabEngraving({
                             y1={topPad}
                             x2={barRight - 5}
                             y2={topPad + staffH}
-                            stroke={V13_DARK.paperInk}
+                            stroke={ink}
                             strokeWidth={1.2}
                           />
                           <Line
@@ -411,7 +436,7 @@ export function TabEngraving({
                             y1={topPad}
                             x2={barRight}
                             y2={topPad + staffH}
-                            stroke={V13_DARK.paperInk}
+                            stroke={ink}
                             strokeWidth={3}
                           />
                         </G>
@@ -421,7 +446,7 @@ export function TabEngraving({
                           y1={topPad}
                           x2={barRight}
                           y2={topPad + staffH}
-                          stroke={V13_DARK.paperInk}
+                          stroke={ink}
                           strokeWidth={1.3}
                         />
                       )}
@@ -435,6 +460,7 @@ export function TabEngraving({
                       key={`hb-${hb.index}`}
                       accessibilityRole="button"
                       accessibilityLabel={hb.label}
+                      hitSlop={8}
                       onPress={() => onSelectNote(hb.index)}
                       style={[
                         styles.noteHitbox,
@@ -469,15 +495,10 @@ const styles = StyleSheet.create({
     borderBottomColor: '#e2e8f0',
     paddingBottom: V13_SPACE.xs,
   },
-  paperTitle: {
-    color: V13_DARK.paperInk,
-    fontSize: 14,
-    fontWeight: '800',
-  },
   paperMeta: {
     color: V13_DARK.paperMuted,
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: F.semibold,
   },
   rowsContainer: {
     gap: V13_SPACE.sm,

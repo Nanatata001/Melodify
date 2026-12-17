@@ -15,7 +15,7 @@ jest.mock('@/state/store', () => ({
   getState: () => ({ projects: {}, draft: { projectId: null } }),
 }));
 jest.mock('@/components/source/source-utils', () => ({
-  MAX_FILE_BYTES: 100, MAX_SEL: 600, defaultSel: (d: number) => [0, d],
+  MAX_FILE_BYTES: 100, MAX_SEL: 600, defaultSel: (d: number) => [0, d], estimateSec: (s: number) => s, clampSel: (sel: unknown) => sel, isVideoFile: () => false,
   goHint: () => '', stripExt: (s: string) => s, readDuration: (...args: unknown[]) => mockDuration(...args),
 }));
 jest.mock('@/components/source/consent-card', () => ({ ConsentCard: () => null }));

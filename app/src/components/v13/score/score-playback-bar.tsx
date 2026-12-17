@@ -1,210 +1,106 @@
-/**
- * Melody Studio v1.3 — Default Real Audio Playback Bar for Score View
- *
- * Includes:
- * - Play / Pause + Stop
- * - Speed selector (0.5x .. 1.25x)
- * - Offset (ms) stepper (-200..+200 ms) for intro-silence playhead sync
- * - A-B Loop toggle & range adjustment
- * - Audio source switch: ต้นฉบับ (original) / เสียงแยก (separated) / สังเคราะห์ (synth)
- */
-import { useEffect, useMemo, useRef } from 'react';
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useEffect } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 
-import {
-  GlassBadge,
-  GlassButton,
-  GlassCard,
-  GlassPill,
-} from '@/components/v13/glass/primitives';
+import { GlassIconButton, GlassSegmented } from '@/components/v13/glass/controls';
+import { GlassButton } from '@/components/v13/glass/primitives';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
-import { compositionItemsToSheet } from '@/lib/v13/score-bridge';
-import {
-  getActiveV13Project,
-  getV13State,
-  patchV13Transport,
-  useV13Store,
-} from '@/state/v13-store';
-import { useTheme } from '@/theme/use-theme';
-import { V13_DARK, V13_LIGHT, V13_SPACE, type V13Colors } from '@/theme/v13-tokens';
-import type { AudioSourceMode } from '@/types/v13';
+import { useI18n } from '@/lib/v13/i18n';
+import { getV13State, patchV13Transport, useV13Store } from '@/state/v13-store';
+import type { AudioSourceMode, StudioProject } from '@/types/v13';
 
-const SPEEDS = [0.5, 0.75, 1.0, 1.25] as const;
+import { ScoreButton, ScoreSelect, scoreStyles } from './score-controls';
+import { chordPitches, type ScoreEntry } from './score-model';
+import { scoreStrings } from './strings';
 
-function formatClock(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${m}:${r.toString().padStart(2, '0')}`;
+const speeds = [0.5, 0.75, 1, 1.25].map((speed) => ({ key: String(speed), label: `${speed}×` }));
+
+function audioUri(project: StudioProject, source: AudioSourceMode) {
+  const original = project.sourceAudioUri ?? project.layers[0]?.clips[0]?.uri ?? null;
+  if (source === 'synth') return null;
+  return source === 'separated' ? project.separatedAudioUri ?? original : original;
 }
 
-export function ScorePlaybackBar() {
-  const { isDark } = useTheme();
-  const T: V13Colors = isDark ? (V13_DARK as unknown as V13Colors) : V13_LIGHT;
-  const { width } = useWindowDimensions();
-  const isCompact = width < 400;
-  const transport = useV13Store((s) => s.transport);
-  const project = useV13Store((s) => getActiveV13Project(s));
-  const synthTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+export function stopScorePlayback() {
+  v13AudioEngine.stop();
+  patchV13Transport({ playing: false, currentTimeSec: 0 });
+}
 
-  const sourceLabels: { id: AudioSourceMode; label: string }[] = useMemo(
-    () => [
-      { id: 'original', label: 'เสียงต้นฉบับ' },
-      {
-        id: 'separated',
-        label: project?.instrument === 'guitar' ? 'เสียงแยกกีตาร์' : 'เสียงแยกพิณ',
-      },
-      { id: 'synth', label: 'เสียงสังเคราะห์' },
-    ],
-    [project?.instrument],
-  );
+export function useScorePlayback(
+  project: StudioProject, entries: ScoreEntry[], audition: (pitches: number[], duration: number) => void, onError: () => void,
+) {
+  const playing = useV13Store((s) => s.transport.playing);
+  const source = useV13Store((s) => s.transport.audioSource);
+  const uri = audioUri(project, source);
+
+  useEffect(() => v13AudioEngine.onTimeUpdate((sec) => {
+    if (uri && getV13State().transport.playing) patchV13Transport({ currentTimeSec: sec });
+  }), [uri]);
 
   useEffect(() => {
-    return v13AudioEngine.onTimeUpdate((sec) => {
-      patchV13Transport({ currentTimeSec: sec });
-    });
-  }, []);
+    if (!playing || uri || !entries.length) return;
+    const ordered = [...entries].sort((a, b) => a.startMs - b.startMs);
+    const total = ordered.reduce((end, entry) => Math.max(end, entry.endMs / 1000), 0);
+    const initial = getV13State().transport;
+    let position = initial.loopOn ? Math.min(total, initial.loopA) : initial.currentTimeSec;
+    if (position >= total) position = 0;
+    let previousTime = Date.now();
+    let next = 0;
 
-  const resolvedUri =
-    transport.audioSource === 'separated'
-      ? project?.separatedAudioUri ?? project?.sourceAudioUri ?? null
-      : transport.audioSource === 'original'
-        ? project?.sourceAudioUri ?? project?.layers[0]?.clips[0]?.uri ?? null
-        : null;
-
-  // Sequential synth scheduler when no audio URI is available (or 'synth' source selected).
-  useEffect(() => {
-    if (synthTimerRef.current) {
-      clearInterval(synthTimerRef.current);
-      synthTimerRef.current = null;
-    }
-    if (!transport.playing || resolvedUri || !project) return;
-
-    const sheet = compositionItemsToSheet(project.compositionItems, {
-      bpm: project.bpm,
-      instrument: project.instrument,
-      tuning: project.tuning,
-      strings: project.strings,
-      musicalKey: project.musicalKey,
-    });
-    const notes = sheet.notes;
-    if (!notes.length) {
-      patchV13Transport({ playing: false });
-      return;
-    }
-
-    const totalEndSec = Math.max(...notes.map((n) => n.end_ms)) / 1000;
-    const initTransport = getV13State().transport;
-    const initRangeStart = initTransport.loopOn ? Math.max(0, initTransport.loopA) : 0;
-    const initRangeEnd = initTransport.loopOn
-      ? Math.max(initRangeStart + 0.25, Math.min(totalEndSec || initTransport.loopB, initTransport.loopB))
-      : totalEndSec;
-
-    let playheadSec =
-      initTransport.currentTimeSec >= initRangeStart &&
-      initTransport.currentTimeSec < initRangeEnd - 0.05
-        ? initTransport.currentTimeSec
-        : initRangeStart;
-
-    let lastTickAt = Date.now();
-    let lastTriggeredIdx = -1;
-
-    // Trigger any note already at playheadSec
-    for (let i = 0; i < notes.length; i++) {
-      const nStart = notes[i].start_ms / 1000;
-      if (nStart >= playheadSec - 0.01 && nStart <= playheadSec + 0.02) {
-        const durSec = Math.min(
-          0.8,
-          Math.max(0.18, (notes[i].end_ms - notes[i].start_ms) / 1000 / Math.max(0.5, initTransport.speed)),
-        );
-        v13AudioEngine.playNote(notes[i].midi, project.instrument, durSec);
-        lastTriggeredIdx = i;
-      }
-    }
-    patchV13Transport({ currentTimeSec: playheadSec });
-
-    synthTimerRef.current = setInterval(() => {
-      const cur = getV13State().transport;
-      if (!cur.playing) {
-        if (synthTimerRef.current) {
-          clearInterval(synthTimerRef.current);
-          synthTimerRef.current = null;
-        }
-        return;
-      }
-      const now = Date.now();
-      const dtSec = ((now - lastTickAt) / 1000) * Math.max(0.5, cur.speed);
-      lastTickAt = now;
-
-      const prevSec = playheadSec;
-      playheadSec += dtSec;
-
-      const rangeStart = cur.loopOn ? Math.max(0, cur.loopA) : 0;
-      const rangeEnd = cur.loopOn
-        ? Math.max(rangeStart + 0.25, Math.min(totalEndSec || cur.loopB, cur.loopB))
-        : totalEndSec;
-
-      for (let i = 0; i < notes.length; i++) {
-        if (i <= lastTriggeredIdx) continue;
-        const nStart = notes[i].start_ms / 1000;
-        if (nStart >= prevSec && nStart <= playheadSec) {
-          const durSec = Math.min(
-            0.8,
-            Math.max(0.18, (notes[i].end_ms - notes[i].start_ms) / 1000 / Math.max(0.5, cur.speed)),
-          );
-          v13AudioEngine.playNote(notes[i].midi, project.instrument, durSec);
-          lastTriggeredIdx = i;
-        }
-      }
-
-      if (playheadSec >= rangeEnd) {
-        if (cur.loopOn) {
-          playheadSec = rangeStart;
-          lastTriggeredIdx = -1;
-          for (let i = 0; i < notes.length; i++) {
-            const nStart = notes[i].start_ms / 1000;
-            if (nStart >= rangeStart - 0.01 && nStart <= rangeStart + 0.02) {
-              const durSec = Math.min(
-                0.8,
-                Math.max(0.18, (notes[i].end_ms - notes[i].start_ms) / 1000 / Math.max(0.5, cur.speed)),
-              );
-              v13AudioEngine.playNote(notes[i].midi, project.instrument, durSec);
-              lastTriggeredIdx = i;
-            }
-          }
-          patchV13Transport({ currentTimeSec: playheadSec });
-        } else {
-          if (synthTimerRef.current) {
-            clearInterval(synthTimerRef.current);
-            synthTimerRef.current = null;
-          }
-          patchV13Transport({ playing: false, currentTimeSec: 0 });
-        }
-        return;
-      }
-
-      patchV13Transport({ currentTimeSec: playheadSec });
-    }, 35);
-
-    return () => {
-      if (synthTimerRef.current) {
-        clearInterval(synthTimerRef.current);
-        synthTimerRef.current = null;
+    const seek = (sec: number) => {
+      position = sec;
+      next = ordered.findIndex((entry) => entry.startMs / 1000 >= sec - 0.001);
+      if (next < 0) next = ordered.length;
+    };
+    const trigger = (limit: number, speed: number) => {
+      while (next < ordered.length && ordered[next].startMs / 1000 <= limit) {
+        const { item, startMs, endMs } = ordered[next++];
+        const pitches = item.type === 'note' ? [item.midi] : item.type === 'chord' ? chordPitches(item.chord) : [];
+        const duration = Math.min(1.5, Math.max(0.12, (endMs - startMs) / 1000 / speed));
+        audition(pitches, duration);
       }
     };
-  }, [transport.playing, resolvedUri, project]);
 
-  const togglePlay = async () => {
+    v13AudioEngine.setMasterVolume(initial.masterVol);
+    seek(position);
+    trigger(position, initial.speed);
+    const timer = setInterval(() => {
+      const transport = getV13State().transport;
+      if (!transport.playing) return;
+      const now = Date.now();
+      const nextPosition = position + ((now - previousTime) / 1000) * transport.speed;
+      previousTime = now;
+      const loop = transport.loopOn && transport.loopA < total;
+      const end = loop ? Math.min(total, transport.loopB) : total;
+      trigger(Math.min(nextPosition, end), transport.speed);
+      if (nextPosition >= end) {
+        if (loop) {
+          seek(transport.loopA);
+          trigger(position, transport.speed);
+        } else {
+          clearInterval(timer);
+          patchV13Transport({ playing: false, currentTimeSec: 0 });
+          return;
+        }
+      } else {
+        position = nextPosition;
+      }
+      patchV13Transport({ currentTimeSec: position });
+    }, 35);
+    return () => clearInterval(timer);
+  }, [audition, entries, playing, uri]);
+
+  const togglePlayback = () => {
+    const transport = getV13State().transport;
     if (transport.playing) {
       v13AudioEngine.stop();
       patchV13Transport({ playing: false });
       return;
     }
-
-    if (resolvedUri) {
-      patchV13Transport({ playing: true });
-      await v13AudioEngine.play({
-        uri: resolvedUri,
+    if (!uri && !entries.some(({ item }) => item.type !== 'rest')) return;
+    patchV13Transport({ playing: true });
+    if (uri) {
+      void v13AudioEngine.play({
+        uri,
         startSec: transport.loopOn ? transport.loopA : transport.currentTimeSec,
         speed: transport.speed,
         masterVol: transport.masterVol,
@@ -212,146 +108,83 @@ export function ScorePlaybackBar() {
         loopA: transport.loopA,
         loopB: transport.loopB,
         onEnded: () => patchV13Transport({ playing: false }),
+      }).catch(() => {
+        patchV13Transport({ playing: false });
+        onError();
       });
-    } else if (project && project.compositionItems.some((it) => it.type === 'note')) {
-      patchV13Transport({ playing: true });
     }
   };
 
-  const stopPlayback = () => {
-    v13AudioEngine.stop();
-    patchV13Transport({ playing: false, currentTimeSec: 0 });
-  };
+  return { playing, togglePlayback, canPlay: !!uri || entries.some(({ item }) => item.type !== 'rest') };
+}
 
-  const adjustOffset = (deltaMs: number) => {
-    const next = Math.max(-500, Math.min(500, transport.offsetMs + deltaMs));
-    patchV13Transport({ offsetMs: next });
-  };
-
-  const toggleLoop = () => {
-    const nextOn = !transport.loopOn;
-    v13AudioEngine.setLoop(nextOn, transport.loopA, transport.loopB);
-    patchV13Transport({ loopOn: nextOn });
+export function ScorePlaybackBar({ guitar, playing, canPlay, togglePlayback }: {
+  guitar: boolean;
+  playing: boolean;
+  canPlay: boolean;
+  togglePlayback: () => void;
+}) {
+  const { t } = useI18n();
+  const transport = useV13Store((s) => s.transport);
+  const time = Math.max(0, Math.floor(transport.currentTimeSec));
+  const sourceOptions: [AudioSourceMode, string][] = [
+    ['original', t('originalAudio')], ['separated', t(guitar ? 'separatedGuitar' : 'separatedPhin')], ['synth', t('synthAudio')],
+  ];
+  const setLoop = (loopOn: boolean, loopA: number, loopB: number) => {
+    v13AudioEngine.setLoop(loopOn, loopA, loopB);
+    patchV13Transport({ loopOn, loopA, loopB });
   };
 
   return (
-    <GlassCard padding="md" style={styles.bar}>
-      {/* Row 1: Primary Transport + Clock + Source */}
-      <View style={styles.row}>
-        <GlassButton
-          variant="primary"
-          size="sm"
-          label={transport.playing ? 'หยุดชั่วคราว' : 'เล่นเสียงจริง'}
-          onPress={() => void togglePlay()}
-        />
-        <GlassButton variant="ghost" size="sm" label="รีเซ็ต" onPress={stopPlayback} />
-        <GlassBadge label={formatClock(transport.currentTimeSec)} tone="accent" />
-
-        <View style={[styles.pillGroup, isCompact && styles.pillGroupCompact]}>
-          {sourceLabels.map((src) => (
-            <GlassPill
-              key={src.id}
-              label={src.label}
-              active={transport.audioSource === src.id}
-              onPress={() => patchV13Transport({ audioSource: src.id })}
-            />
-          ))}
+    <View style={[scoreStyles.card, scoreStyles.row, { borderRadius: 14, padding: 10 }]}>
+      <View style={scoreStyles.row}>
+        <GlassButton label={playing ? t('btnPause') : t('btnPlayScore')} variant="primary"
+          disabled={!canPlay && !playing} onPress={togglePlayback} />
+        <GlassButton label={t('btnStop')} variant="ghost" onPress={stopScorePlayback} />
+        <Text style={styles.clock}>{Math.floor(time / 60)}:{String(time % 60).padStart(2, '0')}</Text>
+      </View>
+      <ScoreSelect label={t(scoreStrings.audioSource)} value={transport.audioSource} options={sourceOptions}
+        onChange={(audioSource) => {
+          if (audioSource === transport.audioSource) return;
+          if (transport.playing) stopScorePlayback();
+          patchV13Transport({ audioSource });
+        }} />
+      <GlassSegmented label={t('practiceSpeedLbl')} options={speeds} value={String(transport.speed)} style={styles.speed}
+        onChange={(key) => {
+          const speed = Number(key);
+          v13AudioEngine.setSpeed(speed);
+          patchV13Transport({ speed });
+        }} />
+      <View style={scoreStyles.row}>
+        <Text style={scoreStyles.muted}>{t('audioOffset')}</Text>
+        <View style={styles.stepper}>
+          <GlassIconButton icon={<Text style={scoreStyles.title}>−</Text>} label={`${t('audioOffset')} -20 ms`}
+            disabled={transport.offsetMs <= -500}
+            onPress={() => patchV13Transport({ offsetMs: Math.max(-500, transport.offsetMs - 20) })} />
+          <Text style={styles.offset}>{transport.offsetMs >= 0 ? '+' : ''}{transport.offsetMs} ms</Text>
+          <GlassIconButton icon={<Text style={scoreStyles.title}>+</Text>} label={`${t('audioOffset')} 20 ms`}
+            disabled={transport.offsetMs >= 500}
+            onPress={() => patchV13Transport({ offsetMs: Math.min(500, transport.offsetMs + 20) })} />
         </View>
       </View>
-
-      {/* Row 2: Speed (0.5x..1.25x) + Offset (ms) + A-B Loop */}
-      <View style={styles.row}>
-        <View style={styles.group}>
-          <Text style={[styles.label, { color: T.text2 }]}>ความเร็ว</Text>
-          {SPEEDS.map((sp) => (
-            <GlassPill
-              key={sp}
-              label={`${sp}×`}
-              active={Math.abs(transport.speed - sp) < 0.01}
-              onPress={() => {
-                v13AudioEngine.setSpeed(sp);
-                patchV13Transport({ speed: sp });
-              }}
-            />
-          ))}
-        </View>
-
-        <View style={styles.group}>
-          <Text style={[styles.label, { color: T.text2 }]}>ซิงค์ Offset</Text>
-          <GlassButton variant="ghost" size="sm" label="-20ms" onPress={() => adjustOffset(-20)} />
-          <GlassBadge
-            label={`${transport.offsetMs >= 0 ? '+' : ''}${transport.offsetMs} ms`}
-            tone={transport.offsetMs === 0 ? 'neutral' : 'warn'}
-          />
-          <GlassButton variant="ghost" size="sm" label="+20ms" onPress={() => adjustOffset(20)} />
-        </View>
-
-        <View style={styles.group}>
-          <GlassPill
-            label={transport.loopOn ? `วน A–B (${transport.loopA}s–${transport.loopB}s)` : 'วนท่อน A–B'}
-            active={transport.loopOn}
-            onPress={toggleLoop}
-          />
-          {transport.loopOn ? (
-            <>
-              <GlassButton
-                variant="ghost"
-                size="sm"
-                label="ตั้ง A"
-                onPress={() => {
-                  const a = Math.floor(transport.currentTimeSec);
-                  v13AudioEngine.setLoop(true, a, Math.max(a + 2, transport.loopB));
-                  patchV13Transport({ loopA: a, loopB: Math.max(a + 2, transport.loopB) });
-                }}
-              />
-              <GlassButton
-                variant="ghost"
-                size="sm"
-                label="ตั้ง B"
-                onPress={() => {
-                  const b = Math.max(transport.loopA + 1, Math.ceil(transport.currentTimeSec || transport.loopA + 4));
-                  v13AudioEngine.setLoop(true, transport.loopA, b);
-                  patchV13Transport({ loopB: b });
-                }}
-              />
-            </>
-          ) : null}
-        </View>
+      <View style={scoreStyles.row}>
+        <ScoreButton label={transport.loopOn ? `${t('loopRange')} (${transport.loopA}s–${transport.loopB}s)` : t('loopRange')}
+          selected={transport.loopOn} tone={transport.loopOn ? 'goldSoft' : 'plain'}
+          onPress={() => setLoop(!transport.loopOn, transport.loopA, transport.loopB)} />
+        {transport.loopOn && (
+          <>
+            <GlassButton label={t('setA')} variant="ghost" onPress={() => setLoop(true, time, Math.max(time + 1, transport.loopB))} />
+            <GlassButton label={t('setB')} variant="ghost" onPress={() => setLoop(true, transport.loopA, Math.max(transport.loopA + 1, Math.ceil(transport.currentTimeSec)))} />
+          </>
+        )}
       </View>
-    </GlassCard>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  bar: {
-    gap: V13_SPACE.sm,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: V13_SPACE.xs,
-  },
-  pillGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginLeft: 'auto',
-  },
-  pillGroupCompact: {
-    marginLeft: 0,
-    width: '100%',
-  },
-  group: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginRight: V13_SPACE.sm,
-  },
-  label: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
+  clock: { ...scoreStyles.mono, color: '#d4a857', paddingHorizontal: 8 },
+  speed: { flexWrap: 'wrap', maxWidth: '100%' },
+  stepper: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  offset: { ...scoreStyles.mono, minWidth: 58, textAlign: 'center' },
 });

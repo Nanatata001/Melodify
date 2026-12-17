@@ -2,6 +2,7 @@
  * Score workspace for one section: ดู / ฝึก / แก้ (docs/ux-redesign DESIGN-DIRECTION §6.4–6.6).
  * Params: id (section), mode ('view' | 'practice' | 'edit'), guest ('1' = read-only shared link).
  */
+import { useI18n, type I18n } from '@/lib/v13/i18n';
 import * as DocumentPicker from 'expo-document-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
@@ -33,16 +34,17 @@ import { getCachedCommunityProject } from '@/state/community-cache';
 import { attachAudio, getState, setPractice, setState, updateSection, useStore, type Practice, type Project, type Section, useSectionContext } from '@/state/store';
 import { MAX_W_WORK, SCORE_MIN_HEIGHT_RATIO, SIDE_PANEL_W } from '@/theme/layout';
 import { R, S, shadowsFor, TOUCH } from '@/theme/tokens';
+import { V13_DARK, V13_RADIUS } from '@/theme/v13-tokens';
 import { useTheme, useThemedStyles, type Colors } from '@/theme/use-theme';
 
 type Mode = SheetMode;
 const MODES: Mode[] = ['view', 'practice', 'edit'];
 
 const announce = (msg: string) => AccessibilityInfo.announceForAccessibility(msg);
-const barsText = (l: Loop) => {
+const barsText = (l: Loop, t: I18n['t']) => {
   const a = Math.floor(l.a / 4) + 1;
   const b = Math.max(a, Math.ceil(l.b / 4));
-  return a === b ? `ห้อง ${a}` : `ห้อง ${a} ถึง ${b}`;
+  return a === b ? t('sectionBar', { v1: a }) : t('sectionBarsTo', { v1: a, v2: b });
 };
 
 const WAVEFORM_BINS = 72;
@@ -102,21 +104,23 @@ export default function SectionRoute() {
 }
 
 function NotFound() {
+  const { t } = useI18n();
   const styles = useThemedStyles(makeStyles);
   return (
     <SafeAreaView edges={['top']} style={styles.screen}>
-      <TopBar title="ไม่พบท่อนนี้" />
+      <TopBar title={t('sectionSectionNotFound')} />
       <Stack gap={S.lg} style={styles.center}>
         <Mascot size={96} mood="oops" />
-        <T v="h2" center>ไม่พบท่อนนี้</T>
-        <T muted center>ท่อนนี้อาจถูกลบไปแล้ว หรือลิงก์ไม่ถูกต้อง</T>
-        <Button label="กลับ" icon="left" kind="soft" onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} />
+        <T v="h2" center>{t('sectionSectionNotFound')}</T>
+        <T muted center>{t('sectionThisSectionMayHaveBeen')}</T>
+        <Button label={t('sectionBack')} icon="left" kind="soft" onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} />
       </Stack>
     </SafeAreaView>
   );
 }
 
 function Workspace({ section, project, guest, sample, communityId, initialMode }: { section: Section; project: Project; guest: boolean; sample: boolean; communityId?: string; initialMode: Mode }) {
+  const { t } = useI18n();
   const id = section.id;
   const { C } = useTheme();
   const styles = useThemedStyles(makeStyles);
@@ -146,7 +150,7 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
     const a = res.assets[0];
     await attachAudio(id, a.uri, a.name);
     setListen('orig');
-    announce('ใส่ไฟล์เสียงต้นฉบับแล้ว');
+    announce(t('sectionOriginalAudioAttached'));
   };
   const [practice, setPracticeLocal] = useState<Practice>(section.practice);
 
@@ -259,7 +263,7 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
   }, [guest, id]);
   const setSpeed = (v: number) => {
     savePractice({ speed: v });
-    announce(`ความเร็ว ${v === 1 ? 'ปกติ' : `${v} เท่า`} คีย์เดิม`);
+    announce(t('sectionSpeedOriginalPitch', { v1: v === 1 ? t('sectionNormalSpeed') : t('sectionSpeedMultiplier', { speed: v }) }));
   };
   const setLoop = useCallback((l: Loop, say?: string) => {
     savePractice({ loop: l });
@@ -268,23 +272,23 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
   }, [resetLoops, savePractice]);
   const toggleLoop = () => {
     const next = { ...loop, on: !loop.on };
-    setLoop(next, next.on ? `วน${barsText(next)}` : 'ปิดการวน');
+    setLoop(next, next.on ? t('sectionLoop', { v1: barsText(next, t) }) : t('sectionLoopOff'));
   };
   const changeLoop = useCallback((a: number, b: number) => {
     const next = { on: true, a, b };
-    setLoop(next, `วน${barsText(next)}`);
+    setLoop(next, t('sectionLoop', { v1: barsText(next, t) }));
     if (!player.playing) seek(a);
-  }, [player.playing, seek, setLoop]);
+  }, [player.playing, seek, setLoop, t]);
   const moveRange = (dir: -1 | 1) => {
     const len = Math.max(0.5, loop.b - loop.a);
     let a = loop.a + dir * len;
     if (dir > 0 && a >= totalBeats - 1e-6) {
-      announce('สุดท่อนแล้ว กด ท่อนถัดไป เพื่อฝึกต่อ');
+      announce(t('sectionEndOfSectionTapNext'));
       return;
     }
     a = Math.max(0, a);
     const next = { on: true, a, b: Math.min(totalBeats, a + len) };
-    setLoop(next, `วน${barsText(next)}`);
+    setLoop(next, t('sectionLoop', { v1: barsText(next, t) }));
     seek(a);
   };
   const barLoop = (b: number) => {
@@ -295,7 +299,7 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
     else if (loop.on && a === loop.b) next = { on: true, a: loop.a, b: e };
     else if (loop.on && e === loop.a) next = { on: true, a, b: loop.b };
     else next = { on: true, a, b: e };
-    setLoop(next, next.on ? `วน${barsText(next)}` : 'ปิดการวน');
+    setLoop(next, next.on ? t('sectionLoop', { v1: barsText(next, t) }) : t('sectionLoopOff'));
     if (next.on && !player.playing) seek(next.a);
   };
 
@@ -454,7 +458,7 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
       if (!rangeAnchor) {
         setRangeAnchor(n);
         setSelId(n.id);
-        announce('เลือกโน้ตเริ่มต้นแล้ว แตะโน้ตปลายช่วง');
+        announce(t('sectionStartNoteSelectedTapThe'));
         return;
       }
       let a = Math.min(rangeAnchor.beat, n.beat);
@@ -474,15 +478,15 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
     }
     seekMs(noteStartMs(n, bpm));
     if (!player.playing) previewMidi(n.midi);
-  }, [mode, pickPracticeRange, rangeAnchor, totalBeats, changeLoop, guest, player.playing, seekMs, previewMidi, bpm]);
+  }, [mode, pickPracticeRange, rangeAnchor, totalBeats, changeLoop, guest, player.playing, seekMs, previewMidi, bpm, t]);
 
   /** Add a note at `beat`; `atMs` = its real start (the playhead time), else the time of that beat. */
   const addAt = useCallback((beat: number, atMs?: number) => {
     const before = [...notes].reverse().find((n) => n.beat < beat);
     const note = makeNote(beat, before?.midi ?? 69, 1, { startMs: atMs ?? beatToMs(timeMap, beat), msPerBeat: msPerBeat(bpm) });
-    hist.apply((ns) => [...ns, note], `เพิ่มโน้ต ${project.instrument === 'guitar' ? `สาย ${note.s} ช่อง ${fretLabel(note.midi, note.s)}` : sylOf(note.midi)}`);
+    hist.apply((ns) => [...ns, note], t('sectionAddedNote', { v1: project.instrument === 'guitar' ? t('sectionStringFret', { string: note.s, fret: fretLabel(note.midi, note.s) }) : sylOf(note.midi) }));
     setSelId(note.id);
-  }, [notes, hist, timeMap, bpm, project.instrument]);
+  }, [notes, hist, timeMap, bpm, project.instrument, t]);
 
   const addAtHead = () => {
     const h = head.get();
@@ -637,24 +641,24 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
         const beats = code === 'BracketLeft' || key === '[' ? -0.5 : 0.5;
         hist.apply(
           (ns) => ns.map((n) => (n.id === selected.id ? shiftBeats(n, beats, bpm, totalBeats) : n)),
-          beats < 0 ? 'เลื่อนไปก่อน' : 'เลื่อนไปหลัง',
+          beats < 0 ? t('sectionMovedEarlier') : t('sectionMovedLater'),
         );
         return;
       }
       if (key === 'Delete' || key === 'Backspace') {
         e.preventDefault();
         if (e.repeat) return;
-        hist.apply((ns) => ns.filter((n) => n.id !== selected.id), 'ลบโน้ตแล้ว');
+        hist.apply((ns) => ns.filter((n) => n.id !== selected.id), t('sectionNoteDeleted'));
         setSelId(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [bpm, guest, hist, mode, nextFlag, player, previewMidi, project.instrument, selected, shortcutsOpen, totalBeats]);
+  }, [bpm, guest, hist, mode, nextFlag, player, previewMidi, project.instrument, selected, shortcutsOpen, totalBeats, t]);
 
   const copyToMine = () => showAlert({
-    title: 'ต้องเข้าสู่ระบบก่อน',
-    message: 'เข้าสู่ระบบเพื่อคัดลอกโน้ตนี้ไปเก็บและแก้ในโปรเจกต์ของคุณ',
+    title: t('sectionSignInRequired'),
+    message: t('sectionSignInToCopyThis'),
   });
 
   const chainNotes = useMemo(() => {
@@ -686,7 +690,7 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
         scrollToBeat(next.beat);
       } else {
         setSelId(null);
-        announce('ตรวจครบทุกจุดแล้ว');
+        announce(t('sectionAllFlaggedNotesReviewed'));
       }
     } : undefined,
   } : undefined;
@@ -703,14 +707,14 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
       onChange={(next, label) => hist.apply((ns) => ns.map((n) => (n.id === next.id ? next : n)), label)}
       onNudge={(beats) => hist.apply(
         (ns) => ns.map((n) => (n.id === selected.id ? shiftBeats(n, beats, bpm, totalBeats) : n)),
-        beats < 0 ? 'เลื่อนไปก่อน' : 'เลื่อนไปหลัง',
+        beats < 0 ? t('sectionMovedEarlier') : t('sectionMovedLater'),
       )}
       onNudgeMs={(ms) => hist.apply(
         (ns) => ns.map((n) => (n.id === selected.id ? shiftMs(n, ms, ns, bpm, totalBeats) : n)),
-        ms < 0 ? `ขยับเร็วขึ้น ${-ms} มิลลิวินาที` : `ขยับช้าลง ${ms} มิลลิวินาที`,
+        ms < 0 ? t('sectionShiftedMsEarlier', { v1: -ms }) : t('sectionShiftedMsLater', { v1: ms }),
       )}
       onDelete={() => {
-        hist.apply((ns) => ns.filter((n) => n.id !== selected.id), 'ลบโน้ตแล้ว');
+        hist.apply((ns) => ns.filter((n) => n.id !== selected.id), t('sectionNoteDeleted'));
         setSelId(null);
       }}
       onClose={() => setSelId(null)}
@@ -723,12 +727,12 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
 
   // ---------------------------------------------------------- header
   const modeOptions = [
-    { key: 'view' as const, label: 'ดู', icon: 'eye' as const },
-    { key: 'practice' as const, label: 'ฝึก', icon: 'repeat' as const },
-    ...(guest ? [] : [{ key: 'edit' as const, label: 'แก้', icon: 'pen' as const }]),
+    { key: 'view' as const, label: t('sectionView'), icon: 'eye' as const },
+    { key: 'practice' as const, label: t('sectionPractice'), icon: 'repeat' as const },
+    ...(guest ? [] : [{ key: 'edit' as const, label: t('sectionEdit'), icon: 'pen' as const }]),
   ];
-  const overline = `${project.name} · ท่อน ${idx + 1}/${project.sectionIds.length}`;
-  const title = composed && !notes.length ? `${section.name} (เขียนเอง)` : section.name;
+  const overline = t('sectionSection', { v1: project.name, v2: idx + 1, v3: project.sectionIds.length });
+  const title = composed && !notes.length ? t('sectionWrittenByHand', { v1: section.name }) : section.name;
 
   const transport = (
     <Transport
@@ -744,8 +748,8 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
         scrollToBeat(b, true);
       }}
       bpm={bpm} durationMs={timeMap.durationMs} bars={bars} totalBeats={totalBeats} waveform={audioWaveform ?? noteWaveform} practice={mode === 'practice'}
-      hasOrig={hasOrig} origHint={audioUri ? 'เสียงจากไฟล์ของคุณ' : 'เสียงตัวอย่างจำลองจากโน้ตที่ถอดได้'}
-      listen={listen} onListen={(l) => { setListen(l); announce(l === 'orig' ? 'ฟังเสียงต้นฉบับ' : 'ฟังเสียงโน้ต'); }}
+      hasOrig={hasOrig} origHint={audioUri ? t('sectionAudioFromYourFile') : t('sectionAudioSynthesizedFromTheTranscribed')}
+      listen={listen} onListen={(l) => { setListen(l); announce(l === 'orig' ? t('sectionListeningToOriginalAudio') : t('sectionListeningToSynthesizedNotes')); }}
       speed={practice.speed} onSpeed={setSpeed}
       loop={loop} loopCount={player.loopCount} onLoopToggle={toggleLoop} onLoopChange={changeLoop} onRange={moveRange}
       onOpenPractice={() => setMode('practice')}
@@ -760,9 +764,9 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
         <TopBar overline={overline} title={section.name} />
         <View style={styles.col}>
           <Card>
-            <Notice>ท่อนนี้ยังไม่ได้ถอดเป็นโน้ต เลือกเสียงช่วงนี้แล้วให้ Melodify ถอดให้</Notice>
+            <Notice>{t('sectionThisSectionHasNotBeen')}</Notice>
             {guest ? null : (
-              <Button label="ถอดท่อนนี้" icon="music"
+              <Button label={t('sectionTranscribeThisSection')} icon="music"
                 onPress={() => router.push({ pathname: '/new', params: { projectId: project.id } })} />
             )}
           </Card>
@@ -786,14 +790,14 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
           <Row gap={0}>
             {mode === 'edit' && !guest ? (
               <>
-                <IconButton icon="undo" label="เลิกทำ" disabled={!hist.canUndo} onPress={hist.undo} />
-                <IconButton icon="redo" label="ทำซ้ำ" disabled={!hist.canRedo} onPress={hist.redo} />
+                <IconButton icon="undo" label={t('sectionUndo')} disabled={!hist.canUndo} onPress={hist.undo} />
+                <IconButton icon="redo" label={t('btnRedo')} disabled={!hist.canRedo} onPress={hist.redo} />
               </>
             ) : null}
             {composed ? null : (
               <>
-                <IconButton icon="left" label="ท่อนก่อนหน้า" disabled={!prevId} onPress={() => prevId && goSection(prevId)} />
-                <IconButton icon="right" label="ท่อนถัดไป" disabled={!nextId} onPress={() => nextId && goSection(nextId)} />
+                <IconButton icon="left" label={t('sectionPreviousSection')} disabled={!prevId} onPress={() => prevId && goSection(prevId)} />
+                <IconButton icon="right" label={t('sectionNextSection')} disabled={!nextId} onPress={() => nextId && goSection(nextId)} />
               </>
             )}
           </Row>
@@ -829,23 +833,23 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
               geo.current.colY = e.nativeEvent.layout.y;
             }}>
             <Row gap={S.sm} wrap style={{ justifyContent: 'space-between' }}>
-              <Segmented label="โหมด" value={mode} onChange={setMode} options={modeOptions} />
-              {guest && !sample ? <Button label="คัดลอกไปแก้" icon="copy" onPress={copyToMine} /> : null}
+              <Segmented label={t('sectionMode')} value={mode} onChange={setMode} options={modeOptions} />
+              {guest && !sample ? <Button label={t('sectionCopyToEdit')} icon="copy" onPress={copyToMine} /> : null}
             </Row>
             <Row gap={S.xs} wrap>
-              <Badge label={INSTR[project.instrument].name} />
+              <Badge label={t(project.instrument === 'phin' ? 'phin3' : 'guitar6')} />
               <Badge label={`♩ ${bpm}`} />
-              <Badge label={`${notes.length} โน้ต`} />
+              <Badge label={t('sectionNotes', { v1: notes.length })} />
             </Row>
 
             {section.state === 'exp' ? (
-              <Notice tone="warn">เสียงต้นฉบับของท่อนนี้หมดอายุแล้ว ดูและแก้โน้ตได้ตามปกติ ปุ่มเล่นจะใช้เสียงจากโน้ตแทน</Notice>
+              <Notice tone="warn">{t('sectionOriginalAudioForThisSection')}</Notice>
             ) : null}
             {audioMissing && !guest ? (
               <Notice tone="warn" icon="headphones">
                 <Stack gap={S.sm}>
-                  <T v="small" color={C.amberInk}>ไฟล์เสียงต้นฉบับของท่อนนี้ไม่อยู่ในเครื่องแล้ว ตอนนี้ปุ่มเล่นใช้เสียงจากโน้ตแทน เลือกไฟล์เดิมอีกครั้งเพื่อฟังเสียงจริง</T>
-                  <Button label="เลือกไฟล์เสียงอีกครั้ง" kind="soft" icon="upload" onPress={reattachAudio} style={{ alignSelf: 'flex-start' }} />
+                  <T v="small" color={C.amberInk}>{t('sectionTheOriginalAudioIsMissing')}</T>
+                  <Button label={t('sectionChooseAudioFileAgain')} kind="soft" icon="upload" onPress={reattachAudio} style={{ alignSelf: 'flex-start' }} />
                 </Stack>
               </Notice>
             ) : null}
@@ -858,7 +862,7 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
                 setRangeAnchor(null);
                 setPickPracticeRange((active) => !active);
                 setSelId(null);
-                announce(pickPracticeRange ? 'ยกเลิกการเลือกช่วง' : 'แตะโน้ตเริ่มต้น แล้วแตะโน้ตปลายช่วง');
+                announce(pickPracticeRange ? t('sectionCancelRangeSelection') : t('sectionTapTheStartNoteThen'));
               }}
               canUndo={hist.canUndo} canRedo={hist.canRedo} onUndo={hist.undo} onRedo={hist.redo}
               onAdd={addAtHead} onNextFlag={nextFlag}
@@ -872,7 +876,7 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
                 geo.current.groupY = e.nativeEvent.layout.y;
               }}>
               {composed && !notes.length ? (
-                <Notice icon="pen">ยังไม่มีโน้ต แตะ + ในจังหวะว่าง หรือกด “+ โน้ต” เพื่อเริ่มเขียน</Notice>
+                <Notice icon="pen">{t('sectionNoNotesYetTapOn')}</Notice>
               ) : null}
               <View onLayout={(e) => {
                 geo.current.sheetY = e.nativeEvent.layout.y;
@@ -883,10 +887,10 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
                 />
               </View>
               {composed && mode === 'edit' ? (
-                <Button kind="soft" icon="plus" label="เพิ่มห้อง" style={{ alignSelf: 'flex-start' }}
+                <Button kind="soft" icon="plus" label={t('sectionAddBar')} style={{ alignSelf: 'flex-start' }}
                   onPress={() => updateSection(id, { bars: bars + 1 })} />
               ) : null}
-              {project.instrument === 'guitar' && section.capo ? <T v="small" muted>คาโป้ช่อง {section.capo}</T> : null}
+              {project.instrument === 'guitar' && section.capo ? <T v="small" muted>{t('sectionCapoFret')} {section.capo}</T> : null}
               <Legend guitar={project.instrument === 'guitar'} />
             </View>
           </View>
@@ -897,8 +901,8 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
             <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sidePanelContent}>
               {editor ?? (
                 <Stack gap={S.xs}>
-                  <T v="h3">ยังไม่ได้เลือกโน้ต</T>
-                  <T v="small" muted>แตะโน้ตบนแผ่นเพื่อแก้ หรือกด “จุดที่ควรตรวจถัดไป”</T>
+                  <T v="h3">{t('sectionNoNoteSelected')}</T>
+                  <T v="small" muted>{t('sectionTapANoteToEdit')}</T>
                 </Stack>
               )}
             </ScrollView>
@@ -912,12 +916,12 @@ function Workspace({ section, project, guest, sample, communityId, initialMode }
             <View style={{ gap: S.xs }}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={sheetExpanded ? 'ย่อตัวแก้โน้ต' : 'ขยายตัวแก้โน้ต'}
+                accessibilityLabel={sheetExpanded ? t('sectionCollapseNoteEditor') : t('sectionExpandNoteEditor')}
                 accessibilityState={{ expanded: sheetExpanded }}
                 onPress={() => setExpandedSelId((cur) => (cur === selId ? null : selId))}
                 style={styles.gripBtn}>
                 <View style={styles.grip} />
-                <T v="label" muted>{sheetExpanded ? 'ย่อ' : 'ตัวเลือกเพิ่ม'}</T>
+                <T v="label" muted>{sheetExpanded ? t('sectionCollapse') : t('sectionMoreOptions')}</T>
               </Pressable>
               {sheetExpanded ? (
                 <ScrollView style={{ maxHeight: fullSheetMaxHeight }} contentContainerStyle={{ gap: S.sm }} keyboardShouldPersistTaps="handled">
@@ -940,6 +944,7 @@ function ModeStrip(p: {
   canUndo: boolean; canRedo: boolean; onUndo: () => void; onRedo: () => void; onAdd: () => void; onNextFlag: () => void;
   showShortcuts: boolean; onOpenShortcuts: () => void;
 }) {
+  const { t } = useI18n();
   const { C } = useTheme();
   const styles = useThemedStyles(makeStyles);
   if (p.mode === 'view') {
@@ -949,16 +954,16 @@ function ModeStrip(p: {
           {p.flagged ? (
             <Row gap={S.md} wrap>
               <View style={{ flex: 1, minWidth: 180 }}>
-                <T v="bodyBold">มี {p.flagged} จุดที่ควรตรวจ</T>
-                <T v="small" muted>{p.guitar ? 'AI ไม่มั่นใจโน้ตหรือเทคนิค หรือโน้ตเล่นบนสายนี้ไม่ได้' : 'AI ไม่มั่นใจโน้ตหรือเทคนิค หรือโน้ตอยู่นอกบันไดเสียง'}</T>
+                <T v="bodyBold">{t('sectionReviewCount', { count: p.flagged })}</T>
+                <T v="small" muted>{p.guitar ? t('sectionAiIsUnsureOfThe') : t('sectionAiIsUnsureOfTheDetail')}</T>
               </View>
-              {p.guest ? null : <Button label="เริ่มตรวจ" icon="flag" onPress={p.onStartReview} />}
+              {p.guest ? null : <Button label={t('sectionStartReview')} icon="flag" onPress={p.onStartReview} />}
             </Row>
           ) : (
-            <Row><T v="bodyBold" color={C.mintInk}>ไม่มีโน้ตที่ต้องตรวจ</T></Row>
+            <Row><T v="bodyBold" color={C.mintInk}>{t('sectionNoNotesNeedReview')}</T></Row>
           )}
         </Card>
-        {p.tips ? <Coach text="กด ▶ แล้วดูโน้ตสีเขียววิ่งตามเสียง แตะโน้ตตัวไหนก็ได้เพื่อฟังตัวนั้น" /> : null}
+        {p.tips ? <Coach text={t('sectionTapToFollowTheHighlighted')} /> : null}
       </Stack>
     );
   }
@@ -966,29 +971,29 @@ function ModeStrip(p: {
     return (
       <Stack gap={S.sm}>
         <Button kind={p.pickRange ? 'primary' : 'soft'} icon="music"
-          label={p.pickRange ? 'ยกเลิกเลือกช่วง' : 'เลือกช่วงจากโน้ต'}
-          accessibilityLabel={p.pickRange ? 'ยกเลิกการเลือกช่วงจากโน้ต' : 'เลือกช่วงฝึกโดยแตะโน้ตเริ่มต้นและปลายช่วง'}
+          label={p.pickRange ? t('sectionCancelRange') : t('sectionSelectRangeFromNotes')}
+          accessibilityLabel={p.pickRange ? t('sectionCancelNoteRangeSelection') : t('sectionSelectAPracticeRangeBy')}
           onPress={p.onToggleRange} style={{ alignSelf: 'flex-start' }} />
         {p.pickRange ? (
           <T v="small" color={C.primaryInk} accessibilityLiveRegion="polite">
-            {p.hasRangeAnchor ? 'แตะโน้ตปลายช่วงบนแผ่นโน้ต' : 'แตะโน้ตเริ่มต้น แล้วแตะโน้ตปลายช่วง'}
+            {p.hasRangeAnchor ? t('sectionTapTheEndNoteOn') : t('sectionTapTheStartNoteThen')}
           </T>
         ) : null}
-        {p.tips ? <Coach text="เริ่มที่ 0.75× ใช้ “เลือกช่วงจากโน้ต” หรือแตะไอคอนวนที่ห้อง แล้วฝึกวนจนคล่อง กด “ช่วงถัดไป” เพื่อไปต่อ" /> : null}
+        {p.tips ? <Coach text={t('sectionStartAtSelectARange')} /> : null}
       </Stack>
     );
   }
   return (
     <Stack gap={S.sm}>
       <Row gap={S.sm} wrap>
-        <Button kind="ghost" icon="undo" label="เลิกทำ" disabled={!p.canUndo} onPress={p.onUndo} />
-        <Button kind="ghost" icon="redo" label="ทำซ้ำ" disabled={!p.canRedo} onPress={p.onRedo} />
-        <Button kind="ghost" icon="plus" label="+ โน้ต" accessibilityLabel="เพิ่มโน้ตที่ตำแหน่งเล่น" onPress={p.onAdd} />
-        <Button kind="ghost" icon="flag" label={`จุดที่ควรตรวจถัดไป (${p.flagged})`} disabled={!p.flagged} onPress={p.onNextFlag} />
-        {p.showShortcuts ? <Button kind="ghost" label="?" accessibilityLabel="คีย์ลัดแป้นพิมพ์" onPress={p.onOpenShortcuts} /> : null}
-        {p.canUndo || p.canRedo ? <T v="label" color={C.mintInk}>บันทึกอัตโนมัติแล้ว</T> : null}
+        <Button kind="ghost" icon="undo" label={t('sectionUndo')} disabled={!p.canUndo} onPress={p.onUndo} />
+        <Button kind="ghost" icon="redo" label={t('btnRedo')} disabled={!p.canRedo} onPress={p.onRedo} />
+        <Button kind="ghost" icon="plus" label={t('sectionNote')} accessibilityLabel={t('sectionAddNoteAtPlayhead')} onPress={p.onAdd} />
+        <Button kind="ghost" icon="flag" label={t('sectionNextFlaggedNote', { v1: p.flagged })} disabled={!p.flagged} onPress={p.onNextFlag} />
+        {p.showShortcuts ? <Button kind="ghost" label="?" accessibilityLabel={t('sectionKeyboardShortcuts')} onPress={p.onOpenShortcuts} /> : null}
+        {p.canUndo || p.canRedo ? <T v="label" color={C.mintInk}>{t('sectionAutosaved')}</T> : null}
       </Row>
-      {p.tips ? <Coach text="แตะโน้ตที่ผิดเพื่อแก้ แตะ + ในจังหวะว่างเพื่อเพิ่มโน้ต การแก้บันทึกให้อัตโนมัติ" /> : null}
+      {p.tips ? <Coach text={t('sectionTapANoteToEditDetail')} /> : null}
     </Stack>
   );
 }
@@ -1029,21 +1034,22 @@ function TremoloSlash({ color }: { color: string }) {
 }
 
 function Legend({ guitar }: { guitar: boolean }) {
+  const { t } = useI18n();
   const { C } = useTheme();
   const styles = useThemedStyles(makeStyles);
   const showVib = useStore((s) => s.showVib);
   const sw = (bg: string, border?: string) => <View style={[styles.sw, { backgroundColor: bg }, border ? { borderWidth: 1, borderColor: border } : null]} />;
   return (
-    <View style={styles.legend} accessibilityLabel="คำอธิบายสัญลักษณ์">
-      <Row gap={4}>{sw(C.amberSoft, C.amberInk)}<T v="label" muted>? ควรตรวจ</T></Row>
-      {!guitar ? <Row gap={4}>{sw(C.roseSoft, C.roseInk)}<T v="label" muted>! นอกบันไดเสียง</T></Row> : null}
-      <Row gap={4}>{sw(C.playBg, C.playBorder)}<T v="label" muted>กำลังเล่น</T></Row>
-      <Row gap={4}><Arc color={C.primary} /><T v="label" muted>H ตีขึ้น</T></Row>
-      <Row gap={4}><Arc color={C.blue} /><T v="label" muted>P ดึงลง</T></Row>
-      <Row gap={4}><Arc color={C.amberInk} dashed /><T v="label" muted>H? P? AI เดา</T></Row>
-      <Row gap={4}><TremoloSlash color={C.primary} /><T v="label" muted>{'/// กรอปิ๊ก'}</T></Row>
-      {showVib ? <Row gap={4}><Wave /><T v="label" muted>สั่นสาย (ทดลอง)</T></Row> : null}
-      <T v="label" muted>{guitar ? 'ตัวเลข = ช่องบนสาย' : 'จุดบน/ล่าง = อ็อกเทฟสูง/ต่ำ · ตัวเลข = ช่องบนสาย'}</T>
+    <View style={styles.legend} accessibilityLabel={t('sectionNotationLegend')}>
+      <Row gap={4}>{sw(C.amberSoft, C.amberInk)}<T v="label" muted>{t('sectionNeedsReview')}</T></Row>
+      {!guitar ? <Row gap={4}>{sw(C.roseSoft, C.roseInk)}<T v="label" muted>{t('sectionOutsideTheScale')}</T></Row> : null}
+      <Row gap={4}>{sw(C.playBg, C.playBorder)}<T v="label" muted>{t('cassettePlaying')}</T></Row>
+      <Row gap={4}><Arc color={C.primary} /><T v="label" muted>{t('sectionHHammerOn')}</T></Row>
+      <Row gap={4}><Arc color={C.blue} /><T v="label" muted>{t('sectionPPullOff')}</T></Row>
+      <Row gap={4}><Arc color={C.amberInk} dashed /><T v="label" muted>{t('sectionHPAiEstimate')}</T></Row>
+      <Row gap={4}><TremoloSlash color={C.primary} /><T v="label" muted>{t('sectionTremoloPicking')}</T></Row>
+      {showVib ? <Row gap={4}><Wave /><T v="label" muted>{t('sectionVibratoExperimental')}</T></Row> : null}
+      <T v="label" muted>{guitar ? t('sectionNumberFretOnTheString') : t('sectionDotAboveOrBelowHigher')}</T>
     </View>
   );
 }
@@ -1054,13 +1060,13 @@ const makeStyles = (C: Colors, isDark: boolean) => ({
   scroll: { paddingBottom: S.xl },
   col: { width: '100%' as const, maxWidth: MAX_W_WORK, alignSelf: 'center' as const, padding: S.lg, gap: S.md },
   center: { flex: 1, alignItems: 'center' as const, justifyContent: 'center' as const, padding: S.xl },
-  sidePanel: { width: SIDE_PANEL_W, marginVertical: S.md, marginRight: S.md, backgroundColor: C.surface, borderRadius: R.lg, borderWidth: 1, borderColor: C.line, ...shadowsFor(isDark).shadow2 },
+  sidePanel: { width: SIDE_PANEL_W, marginVertical: S.md, marginRight: S.md, backgroundColor: V13_DARK.glassModal, borderRadius: V13_RADIUS.lg, borderWidth: 1, borderColor: V13_DARK.border, ...shadowsFor(isDark).shadow2 },
   sidePanelContent: { padding: S.lg },
   summary: { backgroundColor: C.surface2, padding: S.md },
   bubble: { flex: 1, backgroundColor: C.surface, borderRadius: R.md, borderWidth: 1, borderColor: C.line, padding: S.sm },
   legend: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, columnGap: S.md, rowGap: S.xs },
   sw: { width: 12, height: 12, borderRadius: 3 },
-  footer: { borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.surface, ...shadowsFor(isDark).shadow2 },
+  footer: { borderTopWidth: 1, borderTopColor: C.line, backgroundColor: V13_DARK.glassBar, ...shadowsFor(isDark).shadow2 },
   footerCol: { width: '100%' as const, maxWidth: MAX_W_WORK, alignSelf: 'center' as const, paddingHorizontal: S.md, paddingVertical: S.sm, gap: S.xs },
   gripBtn: { height: TOUCH, alignItems: 'center' as const, justifyContent: 'center' as const, gap: 4 },
   grip: { alignSelf: 'center' as const, width: 40, height: 4, borderRadius: 2, backgroundColor: C.lineStrong },

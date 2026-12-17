@@ -875,6 +875,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                                    consent_audio=p["consent_audio"], consent_store_audio=p["consent_store_audio"],
                                    consent_version=p["consent_version"], consent_at=p["consent_at"],
                                    cancelled=lambda: job.cancel_requested)
+            job.result_committed = True
         store.sweep_expired_audio(app.state.queue.active_uploads(exclude_job_id=job.id))
         response = {"job_id": job_id, "sha": p["sha"], "cached": cached, "result": result_for_lai(result, p["lai"])}
         if result.get("alternate_phin_result"):
@@ -1074,6 +1075,16 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         if status is None:
             raise HTTPException(404, "ไม่พบงานในคิวนี้")
         return status
+
+    @app.delete("/api/queue/jobs/{queue_id}", status_code=204)
+    def api_cancel_queue_job(queue_id: str, request: Request):
+        with store._lock:
+            cancelled = app.state.queue.cancel(queue_id, request.state.user_email)
+        if cancelled is None:
+            raise HTTPException(404, "Queue job not found")
+        if not cancelled:
+            raise HTTPException(409, "Queue job already finished")
+        store.sweep_expired_audio(app.state.queue.active_uploads())
 
     def _youtube_error_response(exc: YoutubeImportError) -> JSONResponse:
         if isinstance(exc, YtdlpUnavailableError):

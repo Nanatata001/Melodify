@@ -2,11 +2,15 @@
 /**
  * Melody Studio v1.3 Score Bridge — parity port of `web/src/v13/score-bridge.test.ts`.
  *
- * The bridge is pure TypeScript (no DOM, no Expo), so these tests run in the
- * plain jest-expo environment with the app's own `@/lib/music` tuning tables.
  * The Em tuning case comes from the Studio's 3rd tuning (E4–B3–E3) which only
  * the bridge owns, plus the Home screen depends on the chord/rest round-trip.
  */
+import { act, render } from '@testing-library/react-native';
+import { createElement } from 'react';
+import { AccessibilityInfo, Animated } from 'react-native';
+
+import { buildScoreItems, buildTextTab } from '../src/components/v13/score/score-model';
+import { CassetteDeck } from '../src/components/v13/studio/cassette-deck';
 import {
   buildThai8RoomGrid,
   compositionItemsToSheet,
@@ -20,6 +24,18 @@ import {
   THAI_SUBBEATS_PER_ROOM,
   type BridgeMappedNote,
 } from '../src/lib/v13/score-bridge';
+import {
+  applySmartFingering,
+} from '../src/lib/v13/score-bridge';
+import {
+  boxRange,
+  fingerFor,
+  maxSameStringJump,
+  solveFingering,
+  type FingeringInput,
+  type FingeringPosition,
+} from '../src/lib/v13/fingering';
+import { patchV13Transport, resetV13Store } from '../src/state/v13-store';
 import type { CompositionItem, StudioProject } from '../src/types/v13';
 
 type NoteItem = Extract<CompositionItem, { type: 'note' }>;
@@ -296,4 +312,256 @@ describe('buildThai8RoomGrid', () => {
     );
     expect(low[0][0].tokens[3].text).toBe('ด\u0E3A');
   });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Smart Fingering: ergonomic pentatonic / Molam box solver                    */
+/* -------------------------------------------------------------------------- */
+
+const PHIN_AM = { 1: 64, 2: 57, 3: 52 }; // E4 A3 E3 (ลายใหญ่)
+const PHIN_GM = { 1: 62, 2: 55, 3: 50 }; // D4 G3 D3 (ลายเล็ก)
+const PHIN_EM = { 1: 64, 2: 59, 3: 52 }; // E4 B3 E3
+const GUITAR_STD = { 1: 64, 2: 59, 3: 55, 4: 50, 5: 45, 6: 40 };
+
+/** The user-reported phrase: TAB `8 → 6 → 11 → 8 → 8` written on string 2. */
+const reportedPhrase = (open: Record<number, number>): FingeringInput[] =>
+  [8, 6, 11, 8, 8].map((fret) => ({ midi: open[2] + fret }));
+
+const frettedSpan = (pos: (FingeringPosition | null)[]) => {
+  const frets = pos.filter((p): p is FingeringPosition => !!p && p.fret > 0).map((p) => p.fret);
+  return frets.length ? Math.max(...frets) - Math.min(...frets) : 0;
+};
+
+const pitchOf = (open: Record<number, number>, p: FingeringPosition | null) => (p ? open[p.string] + p.fret : null);
+
+describe('solveFingering (Smart Fingering)', () => {
+  test('guitar: 8 → 6 → 11 → 8 → 8 stays in the 5–8 pentatonic box by crossing to string 1', () => {
+    const notes = reportedPhrase(GUITAR_STD);
+    const pos = solveFingering(notes, { open: GUITAR_STD, maxFret: 19 });
+
+    expect(pos.map((p) => pitchOf(GUITAR_STD, p))).toEqual(notes.map((n) => n.midi));
+    expect(pos.map((p) => p && [p.string, p.fret])).toEqual([
+      [2, 8],
+      [2, 6],
+      [1, 6],
+      [2, 8],
+      [2, 8],
+    ]);
+    // One hand position for the whole phrase, inside Box 1 (frets 5–8).
+    expect(new Set(pos.map((p) => p?.box)).size).toBe(1);
+    expect(pos[0]?.box).toBe(5);
+    expect(frettedSpan(pos)).toBeLessThanOrEqual(3);
+    expect(maxSameStringJump(notes, pos)).toBeLessThanOrEqual(4);
+  });
+
+  test('phin Am: the same phrase never stretches 5 frets on one string', () => {
+    const notes = reportedPhrase(PHIN_AM);
+    const pos = solveFingering(notes, { open: PHIN_AM, maxFret: 17 });
+
+    expect(pos.map((p) => pitchOf(PHIN_AM, p))).toEqual(notes.map((n) => n.midi));
+    expect(maxSameStringJump(notes, pos)).toBeLessThanOrEqual(4);
+    // Whole phrase fits one left-hand position (4-fret box, at most a one-fret stretch).
+    expect(frettedSpan(pos)).toBeLessThanOrEqual(4);
+    expect(new Set(pos.map((p) => p?.box)).size).toBe(1);
+    // The high note crosses to the melody string 1 instead of fret 11 on string 2.
+    expect(pos[2]).toMatchObject({ string: 1, fret: 4 });
+    // Melody strings only (string 3 is the drone).
+    pos.forEach((p) => expect([1, 2]).toContain(p?.string));
+  });
+
+  test.each([
+    ['Gm (D4 G3 D3)', PHIN_GM],
+    ['Em (E4 B3 E3)', PHIN_EM],
+  ])('phin %s: the phrase stays playable in one box', (_label, open) => {
+    const notes = reportedPhrase(open);
+    const pos = solveFingering(notes, { open, maxFret: 17 });
+    expect(pos.map((p) => pitchOf(open, p))).toEqual(notes.map((n) => n.midi));
+    expect(maxSameStringJump(notes, pos)).toBeLessThanOrEqual(4);
+    expect(frettedSpan(pos)).toBeLessThanOrEqual(4);
+  });
+
+  test('Am pentatonic run in Box 1 (5–8) crosses strings without shifting the hand', () => {
+    // A4 C5 D5 E5 G5 A5 on guitar: the textbook Box 1 shape across strings 3 → 1.
+    const notes = [57, 60, 62, 64, 67, 69].map((midi) => ({ midi }));
+    const pos = solveFingering(notes, { open: GUITAR_STD, maxFret: 19, preference: 'mid' });
+    expect(pos.map((p) => pitchOf(GUITAR_STD, p))).toEqual(notes.map((n) => n.midi));
+    pos.forEach((p) => {
+      const [lo, hi] = boxRange(5);
+      if (p && p.fret > 0) {
+        expect(p.fret).toBeGreaterThanOrEqual(lo - 1);
+        expect(p.fret).toBeLessThanOrEqual(hi + 1);
+      }
+    });
+    expect(maxSameStringJump(notes, pos)).toBeLessThanOrEqual(3);
+  });
+
+  test('phin open position rewards open strings as anchors', () => {
+    // E4 (open string 1), A3 (open string 2), C4, D4.
+    const notes = [64, 57, 60, 62].map((midi) => ({ midi }));
+    const pos = solveFingering(notes, { open: PHIN_AM, maxFret: 17, preference: 'open' });
+    expect(pos.map((p) => p && [p.string, p.fret])).toEqual([
+      [1, 0],
+      [2, 0],
+      [2, 3],
+      [2, 5],
+    ]);
+    expect(pos[0]).toMatchObject({ string: 1, fret: 0, finger: 0 });
+    expect(pos[1]).toMatchObject({ string: 2, fret: 0, finger: 0 });
+    expect(pos.every((p) => p && p.box === 0)).toBe(true);
+  });
+
+  test('hammer-on / pull-off and slides keep the same string even across a long jump', () => {
+    const notes: FingeringInput[] = [
+      { midi: GUITAR_STD[2] + 6 },
+      { midi: GUITAR_STD[2] + 11, slide: true },
+      { midi: GUITAR_STD[2] + 13, tag: 'h' },
+      { midi: GUITAR_STD[2] + 11, tag: 'p' },
+    ];
+    const pos = solveFingering(notes, { open: GUITAR_STD, maxFret: 19 });
+    const strings = new Set(pos.map((p) => p?.string));
+    expect(strings.size).toBe(1);
+    expect(pos.map((p) => pitchOf(GUITAR_STD, p))).toEqual(notes.map((n) => n.midi));
+  });
+
+  test('locked notes are kept and the neighbours are fingered around them', () => {
+    const notes = reportedPhrase(GUITAR_STD);
+    notes[2] = { ...notes[2], lockString: 2, lockFret: 11 };
+    const pos = solveFingering(notes, { open: GUITAR_STD, maxFret: 19 });
+    expect(pos[2]).toMatchObject({ string: 2, fret: 11 });
+    expect(pos.map((p) => pitchOf(GUITAR_STD, p))).toEqual(notes.map((n) => n.midi));
+  });
+
+  test('position preference moves the box (Open / Mid / High)', () => {
+    const notes = [57, 60, 62, 64].map((midi) => ({ midi })); // A3 C4 D4 E4: playable in every position
+    const boxOf = (preference: 'open' | 'mid' | 'high') =>
+      solveFingering(notes, { open: GUITAR_STD, maxFret: 19, preference }).map((p) => p?.box);
+    expect(Math.max(...(boxOf('open') as number[]))).toBeLessThanOrEqual(2);
+    expect(boxOf('mid').every((b) => b !== undefined && b >= 4 && b <= 7)).toBe(true);
+    expect(boxOf('high').every((b) => b !== undefined && b >= 8)).toBe(true);
+  });
+
+  test('fingers follow the box: index on the box fret, pinky on box + 3, never crossing', () => {
+    expect(fingerFor(0, 5)).toBe(0);
+    expect(fingerFor(5, 5)).toBe(1);
+    expect(fingerFor(6, 5)).toBe(2);
+    expect(fingerFor(7, 5)).toBe(3);
+    expect(fingerFor(8, 5)).toBe(4);
+    expect(fingerFor(3, 0)).toBe(3);
+    const pos = solveFingering(reportedPhrase(GUITAR_STD), { open: GUITAR_STD, maxFret: 19 });
+    expect(pos.map((p) => p?.finger)).toEqual([4, 2, 2, 4, 4]);
+  });
+
+  test('out-of-range notes stay unassigned without breaking the rest of the phrase', () => {
+    const notes = [{ midi: 30 }, { midi: 65 }, { midi: 67 }];
+    const pos = solveFingering(notes, { open: PHIN_AM, maxFret: 17 });
+    expect(pos[0]).toBeNull();
+    expect(pos.slice(1).map((p) => pitchOf(PHIN_AM, p))).toEqual([65, 67]);
+  });
+});
+
+describe('Smart Fingering through the score bridge', () => {
+  const phraseItems = (open: Record<number, number>, extra: Partial<NoteItem>[] = []): CompositionItem[] =>
+    [8, 6, 11, 8, 8].map((fret, i) =>
+      note(`n${i}`, open[2] + fret, { dur: 0.5, startMs: i * 250, endMs: (i + 1) * 250, ...(extra[i] ?? {}) }),
+    );
+
+  test('compositionItemsToSheet fingers un-stringed notes as a phrase (guitar)', () => {
+    const sheet = compositionItemsToSheet(phraseItems(GUITAR_STD), { bpm: 120, instrument: 'guitar' });
+    expect(sheet.notes.map((n) => [n.string, n.fret])).toEqual([
+      [2, 8],
+      [2, 6],
+      [1, 6],
+      [2, 8],
+      [2, 8],
+    ]);
+    expect(sheet.notes.map((n) => n.finger)).toEqual([4, 2, 2, 4, 4]);
+  });
+
+  test('compositionItemsToSheet fingers the phrase on phin without same-string stretches', () => {
+    const sheet = compositionItemsToSheet(phraseItems(PHIN_AM), { bpm: 120, instrument: 'phin', tuning: 'Am' });
+    const pos = sheet.notes.map((n) => ({ string: n.string as number, fret: n.fret as number }));
+    const inputs = sheet.notes.map((n) => ({ midi: n.midi }));
+    expect(maxSameStringJump(inputs, pos)).toBeLessThanOrEqual(4);
+    sheet.notes.forEach((n) => expect(PHIN_AM[n.string as 1 | 2 | 3] + (n.fret as number)).toBe(n.midi));
+  });
+
+  test('text TAB annotates matching frets in edit mode and omits open strings and unsolved fingerings', () => {
+    const items = [
+      note('open', 64, { stringIdx: 0, fret: 0 }),
+      rest('pause'),
+      note('fretted', 65, { stringIdx: 0, fret: 1 }),
+      note('fret-only', 65, { fret: 12 }),
+      note('fretted-again', 68, { stringIdx: 0, fret: 4 }),
+    ];
+    const sheet = compositionItemsToSheet(items, { bpm: 120, instrument: 'guitar', fingeringPref: 'open' });
+    const entries = buildScoreItems(items, sheet);
+    const strings = Object.values(GUITAR_STD);
+
+    expect(sheet.notes.map(({ finger }) => finger)).toEqual([0, 1, null, 4]);
+    expect(buildTextTab(entries, strings, true)[0].split('\n')[0]).toBe('S1 (E4 ) |0-----1¹-12-|4⁴-');
+    expect(buildTextTab(entries, strings)[0].split('\n')[0]).toBe('S1 (E4 ) |0-----1--12-|4--');
+  });
+
+  test('applySmartFingering rewrites the crammed string-2 TAB and keeps locked notes', () => {
+    const crammed = phraseItems(GUITAR_STD, [
+      { stringIdx: 1, fret: 8 },
+      { stringIdx: 1, fret: 6 },
+      { stringIdx: 1, fret: 11 },
+      { stringIdx: 1, fret: 8, fingerLocked: true },
+      { stringIdx: 1, fret: 8 },
+    ]);
+    const fixed = applySmartFingering(crammed, { instrument: 'guitar', tuning: 'standard' });
+    const notes = notesOf(fixed);
+    expect(notes.map((n) => [n.stringIdx, n.fret])).toEqual([
+      [1, 8],
+      [1, 6],
+      [0, 6],
+      [1, 8],
+      [1, 8],
+    ]);
+    // The locked item is returned untouched (same object identity).
+    expect(fixed[3]).toBe(crammed[3]);
+    // Pitches never change.
+    expect(notes.map((n) => n.midi)).toEqual(notesOf(crammed).map((n) => n.midi));
+  });
+
+  test('applySmartFingering honours a locked note that forces a different shape', () => {
+    const items = phraseItems(GUITAR_STD, [{}, {}, { stringIdx: 1, fret: 11, fingerLocked: true }]);
+    const notes = notesOf(applySmartFingering(items, { instrument: 'guitar' }));
+    expect([notes[2].stringIdx, notes[2].fret]).toEqual([1, 11]);
+    notes.forEach((n) => expect(GUITAR_STD[((n.stringIdx as number) + 1) as 1] + (n.fret as number)).toBe(n.midi));
+  });
+
+  test('explicit strings on items stay authoritative in the sheet', () => {
+    const items = phraseItems(GUITAR_STD, [{ stringIdx: 1, fret: 8 }, {}, { stringIdx: 1, fret: 11 }]);
+    const sheet = compositionItemsToSheet(items, { bpm: 120, instrument: 'guitar' });
+    expect([sheet.notes[2].string, sheet.notes[2].fret]).toEqual([2, 11]);
+  });
+});
+
+test('cassette reels respond to reduced motion while tape playback stays active', async () => {
+  const remove = jest.fn();
+  const stop = jest.fn();
+  let setPreference: (enabled: boolean) => void = () => {};
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
+  jest.spyOn(AccessibilityInfo, 'addEventListener').mockImplementation((_name, listener) => {
+    setPreference = listener;
+    return { remove };
+  });
+  const loop = jest.spyOn(Animated, 'loop').mockReturnValue({ start: jest.fn(), stop, reset: jest.fn() });
+  patchV13Transport({ playing: true });
+
+  try {
+    const deck = await render(createElement(CassetteDeck, { project: projectWith([]), compact: false, onSwitch: jest.fn() }));
+    expect(loop).toHaveBeenCalledTimes(0);
+    await act(() => setPreference(false));
+    expect(loop).toHaveBeenCalledTimes(1);
+    await act(() => setPreference(true));
+    expect(stop).toHaveBeenCalledTimes(1);
+    await deck.unmount();
+    expect(remove).toHaveBeenCalledTimes(1);
+  } finally {
+    resetV13Store();
+    jest.restoreAllMocks();
+  }
 });

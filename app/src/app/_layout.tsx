@@ -1,8 +1,9 @@
-import { Inter_600SemiBold } from '@expo-google-fonts/inter/600SemiBold';
-import { Inter_700Bold } from '@expo-google-fonts/inter/700Bold';
-import { NotoSansThaiLooped_400Regular } from '@expo-google-fonts/noto-sans-thai-looped/400Regular';
-import { NotoSansThaiLooped_600SemiBold } from '@expo-google-fonts/noto-sans-thai-looped/600SemiBold';
-import { NotoSansThaiLooped_700Bold } from '@expo-google-fonts/noto-sans-thai-looped/700Bold';
+import { IBMPlexSansThai_400Regular } from '@expo-google-fonts/ibm-plex-sans-thai/400Regular';
+import { useI18n } from '@/lib/v13/i18n';
+import { IBMPlexSansThai_600SemiBold } from '@expo-google-fonts/ibm-plex-sans-thai/600SemiBold';
+import { IBMPlexSansThai_700Bold } from '@expo-google-fonts/ibm-plex-sans-thai/700Bold';
+import { JetBrainsMono_600SemiBold } from '@expo-google-fonts/jetbrains-mono/600SemiBold';
+import { JetBrainsMono_700Bold } from '@expo-google-fonts/jetbrains-mono/700Bold';
 import { useFonts } from 'expo-font';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, router, type ErrorBoundaryProps } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
@@ -14,20 +15,29 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui/button';
 import { DialogHost, showAlert } from '@/components/ui/dialog';
-import { Card, Stack as VStack } from '@/components/ui/primitives';
+import { Stack as VStack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { warmUpServer } from '@/lib/api';
 import { hydrateState } from '@/state/store';
 import { S } from '@/theme/tokens';
+import { GlassCard } from '@/components/v13/glass/primitives';
+import { V13_DARK } from '@/theme/v13-tokens';
 import { useTheme } from '@/theme/use-theme';
 
 SplashScreen.preventAutoHideAsync();
+
+// Keyboard users need a visible focus ring; RN-web strips the browser default.
+if (Platform.OS === 'web' && typeof document !== 'undefined') {
+  const style = document.createElement('style');
+  style.textContent = `:focus-visible{outline:2px solid ${V13_DARK.accent} !important;outline-offset:2px}`;
+  document.head.appendChild(style);
+}
 
 export default function RootLayout() {
   const { C, isDark, scheme } = useTheme();
   const [restored, setRestored] = useState(false);
   const [loaded, error] = useFonts({
-    NotoSansThaiLooped_400Regular, NotoSansThaiLooped_600SemiBold, NotoSansThaiLooped_700Bold, Inter_600SemiBold, Inter_700Bold,
+    IBMPlexSansThai_400Regular, IBMPlexSansThai_600SemiBold, IBMPlexSansThai_700Bold, JetBrainsMono_600SemiBold, JetBrainsMono_700Bold,
   });
 
   const navTheme = useMemo(() => {
@@ -100,7 +110,7 @@ function isChunkError(err: Error): boolean {
 }
 
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
-  const { C } = useTheme();
+  const { t } = useI18n();
   const chunk = isChunkError(error);
 
   useEffect(() => {
@@ -115,18 +125,18 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   }, [chunk]);
 
   return (
-    <View style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'center', alignItems: 'center', padding: S.lg }}>
-      <Card style={{ width: '100%', maxWidth: 420 }}>
+    <View style={{ flex: 1, backgroundColor: V13_DARK.bg, justifyContent: 'center', alignItems: 'center', padding: S.lg }}>
+      <GlassCard elevated style={{ width: '100%', maxWidth: 420, backgroundColor: V13_DARK.glassModal }}>
         <VStack gap={S.md}>
-          <T v="h3">{chunk ? 'หน้าเว็บอัปเดตหรือการเชื่อมต่อสะดุด' : 'เกิดข้อผิดพลาดระหว่างเปิดหน้า'}</T>
+          <T v="h3">{chunk ? t('rootChunkTitle') : t('rootErrorTitle')}</T>
           <T v="small" muted>
             {chunk
-              ? 'กำลังโหลดไฟล์หน้าใหม่ไม่สำเร็จ (อาจมีการอัปเดตเวอร์ชันใหม่หรือเน็ตสะดุดชั่วคราว) กดโหลดหน้านี้ใหม่ได้เลย'
-              : error.message || 'กรุณาลองโหลดหน้านี้อีกครั้ง'}
+              ? t('rootChunkDetail')
+              : error.message || t('rootErrorDetail')}
           </T>
           <VStack gap={S.sm}>
             <Button
-              label="โหลดหน้านี้ใหม่"
+              label={t('rootRetry')}
               icon="redo"
               onPress={() => {
                 if (chunk && Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -136,10 +146,10 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
                 void retry();
               }}
             />
-            <Button label="กลับหน้าหลัก" kind="ghost" icon="home" onPress={() => router.replace('/')} />
+            <Button label={t('processingBackToHome')} kind="ghost" icon="home" onPress={() => router.replace('/')} />
           </VStack>
         </VStack>
-      </Card>
+      </GlassCard>
     </View>
   );
 }

@@ -13,6 +13,12 @@
  * - Em tuning is E4–B3–E3 (string 1 = 64, string 2 = 59, string 3 = 52).
  */
 import { MAX_FRET_BY, OPEN, SOLF, TUNINGS } from '@/lib/music';
+import {
+  solveFingering,
+  type FingerNumber,
+  type FingeringInput,
+  type FingeringPreference,
+} from '@/lib/v13/fingering';
 import type { CompositionItem, MusicalKeyId, StudioProject } from '@/types/v13';
 
 /** A mapped note plus the fields the sheet renderers consume. */
@@ -30,6 +36,10 @@ export interface BridgeMappedNote {
   inScale: boolean;
   string: number | null;
   fret: number | null;
+  /** Left-hand box anchor from Smart Fingering (0 = open position), null when not solved. */
+  box?: number | null;
+  /** Suggested finger (0 open, 1 index … 4 pinky), null when not solved. */
+  finger?: FingerNumber | null;
   /** Thai solfège syllable with its octave mark, e.g. "ด" or "ล,". */
   thai: string;
   /** Composition items are always trusted edits, never uncertain AI guesses. */
@@ -74,6 +84,8 @@ export interface CompositionItemsToSheetOptions {
   strings?: number;
   /** Studio key (`C_major`, `D_minor`, …) so Thai solfège follows the key. */
   musicalKey?: MusicalKeyId | string;
+  /** Hand-position preference for notes without an explicit string. */
+  fingeringPref?: FingeringPreference;
 }
 
 type NoteItem = Extract<CompositionItem, { type: 'note' }>;
@@ -185,6 +197,59 @@ export function resolveTuning(instrument?: string, tuning?: string): ResolvedTun
   const fallbackId = inst === 'guitar' ? 'standard' : 'Am';
   const fallback = BRIDGE_TUNINGS[`${inst}:${fallbackId}`] ?? OPEN;
   return { id: fallbackId, open: fallback, maxFret: MAX_FRET_BY[inst] };
+}
+
+/** Strings that carry the melody (profiles/*.json melody_strings). */
+function melodyStringsFor(open: Record<number, number>): number[] {
+  return Object.keys(open).length <= 3 ? [1, 2] : [1, 2, 3];
+}
+
+/** Fingering input for a note item; `lock` keeps its explicit string/fret as a fixed point. */
+function fingeringInput(it: NoteItem, lock: boolean): FingeringInput {
+  const hasString = typeof it.stringIdx === 'number' && Number.isFinite(it.stringIdx);
+  return {
+    midi: it.midi,
+    tag: it.tag ?? null,
+    slide: it.slide === true,
+    lockString: lock && hasString ? (it.stringIdx as number) + 1 : null,
+    lockFret: lock && hasString && typeof it.fret === 'number' ? it.fret : null,
+  };
+}
+
+export interface SmartFingeringOptions {
+  instrument?: string;
+  tuning?: string;
+  preference?: FingeringPreference;
+}
+
+/**
+ * Smart Fingering (เรียงนิ้วอัตโนมัติ): re-finger every note item that the user has not locked, keeping
+ * locked notes (`fingerLocked`) as anchors. Notes are solved in time order; non-note items and the
+ * item order are kept. Returns new items (unchanged items keep their identity).
+ */
+export function applySmartFingering(items: CompositionItem[], opts: SmartFingeringOptions = {}): CompositionItem[] {
+  const tuning = resolveTuning(opts.instrument, opts.tuning);
+  const noteIdx = items
+    .map((it, i) => ({ it, i }))
+    .filter((x): x is { it: NoteItem; i: number } => x.it.type === 'note')
+    .sort((a, b) => (a.it.startMs ?? 0) - (b.it.startMs ?? 0) || a.i - b.i);
+  const positions = solveFingering(
+    noteIdx.map(({ it }) => fingeringInput(it, it.fingerLocked === true)),
+    {
+      open: tuning.open,
+      maxFret: tuning.maxFret,
+      melodyStrings: melodyStringsFor(tuning.open),
+      preference: opts.preference ?? 'auto',
+    },
+  );
+  const next = [...items];
+  noteIdx.forEach(({ it, i }, k) => {
+    const pos = positions[k];
+    if (!pos || it.fingerLocked) return;
+    if (it.stringIdx === pos.string - 1 && it.fret === pos.fret) return;
+    next[i] = { ...it, stringIdx: pos.string - 1, fret: pos.fret };
+  });
+  return next;
 }
 
 /** The string that plays `midi` with the lowest fret (closest playable when out of range). */
@@ -331,6 +396,18 @@ export function compositionItemsToSheet(
   // Chronological order keeps bars, lines and playhead anchors sane.
   const ordered = [...pending].sort((a, b) => a.startMs - b.startMs || a.seq - b.seq);
 
+  // One phrase-level solve: explicit strings (user edits, saved fingerings) are fixed points and the
+  // remaining notes are fingered around them instead of greedily, note by note.
+  const solved = solveFingering(
+    ordered.map((p) => fingeringInput(p.item, true)),
+    {
+      open: tuning.open,
+      maxFret: tuning.maxFret,
+      melodyStrings: melodyStringsFor(tuning.open),
+      preference: opts.fingeringPref ?? 'auto',
+    },
+  );
+
   const notes: BridgeMappedNote[] = ordered.map((p, index) => {
     const it = p.item;
     const rel = it.midi - doMidi;
@@ -340,8 +417,15 @@ export function compositionItemsToSheet(
     const thai = formatThaiOctave(syllable, octave);
     const tag = it.tag ?? null;
     const explicitString = typeof it.stringIdx === 'number' ? it.stringIdx + 1 : null;
-    const string = explicitString ?? defaultString(it.midi, tuning.open, tuning.maxFret);
-    const fret = typeof it.fret === 'number' ? it.fret : it.midi - (tuning.open[string] ?? it.midi);
+    const pos = solved[index];
+    const string = explicitString ?? pos?.string ?? defaultString(it.midi, tuning.open, tuning.maxFret);
+    const fret =
+      typeof it.fret === 'number'
+        ? it.fret
+        : pos && pos.string === string
+          ? pos.fret
+          : it.midi - (tuning.open[string] ?? it.midi);
+    const matchesFingering = pos?.string === string && pos.fret === fret;
     return {
       index,
       start_ms: p.startMs,
@@ -356,6 +440,8 @@ export function compositionItemsToSheet(
       inScale: true,
       string,
       fret,
+      box: matchesFingering ? pos.box : null,
+      finger: matchesFingering ? pos.finger : null,
       thai,
       unsure: false,
     };

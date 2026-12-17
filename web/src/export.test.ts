@@ -65,7 +65,7 @@ describe("export", () => {
   it("exports plain text with octave marks and positions", () => {
     const t = toText(doc("text"));
     expect(t.split("\r\n")[0]).toBe("ลายใหญ่ ทดสอบ");
-    expect(t).toContain("| ล,[2/0] ด[2/3] ร(h)[2/5] ม[1/0] | ล[1/5] ด'[1/8] - - | ซ[1/3] - - - |");
+    expect(t).toContain("| ล,[2/0] ด[2/3] ร(h)[2/5] ม[1/0] | ล[1/5] ด'[1/8] - - | ซ[2/10] - - - |");
   });
 
   it("groups bars into lines of at most 4 bars, rests as '-' slots", () => {

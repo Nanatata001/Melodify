@@ -1,0 +1,34 @@
+import { dragStudioClip, splitStudioClip, timecode } from '@/components/v13/studio/studio-math';
+import type { StudioClip } from '@/types/v13';
+
+const clip: StudioClip = {
+  id: 'take', name: 'Lead take', startSec: 3, duration: 4, trimStart: 1, gain: 0.8,
+  stretchRate: 1.25, fadeIn: true, fadeOut: true, mediaId: 'media', peaks: [0.2, 0.7, 0.3, 0.6],
+  synthNotes: null,
+};
+
+test('keeps the cassette timecode stable at a minute boundary', () => {
+  expect(timecode(0)).toBe('00:00.0');
+  expect(timecode(59.99)).toBe('00:59.9');
+  expect(timecode(60)).toBe('01:00.0');
+});
+
+test('splits a stretched clip at the timeline playhead without changing the source span', () => {
+  expect(splitStudioClip(clip, 3, 'tail')).toBeNull();
+  expect(splitStudioClip(clip, 7, 'tail')).toBeNull();
+  const parts = splitStudioClip(clip, 5, 'tail');
+  expect(parts).toMatchObject([
+    { id: 'take', startSec: 3, duration: 2, trimStart: 1, peaks: [0.2, 0.7], fadeIn: true, fadeOut: false },
+    { id: 'tail', startSec: 5, duration: 2, trimStart: 3.5, peaks: [0.3, 0.6], fadeIn: false, fadeOut: true },
+  ]);
+});
+
+test('moves starting at zero and distinguishes edge trimming from stretching', () => {
+  expect(dragStudioClip(clip, 'trim', 'move', -5)).toMatchObject({ startSec: 0, duration: 4, trimStart: 1 });
+  expect(dragStudioClip(clip, 'trim', 'left', 2)).toMatchObject({
+    startSec: 5, duration: 2, trimStart: 3.5, peaks: [0.3, 0.6], stretchRate: 1.25,
+  });
+  expect(dragStudioClip(clip, 'stretch', 'right', 1)).toMatchObject({
+    startSec: 3, duration: 5, trimStart: 1, peaks: clip.peaks, stretchRate: 1,
+  });
+});

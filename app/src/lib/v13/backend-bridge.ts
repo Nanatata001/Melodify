@@ -3,23 +3,24 @@
  *
  * Bridges v1.3 StudioProject / CompositionItem[] with the existing FastAPI worker (`app/src/lib/api.ts`):
  * - D1 / Cookie session support (POST/DELETE /api/auth/session with credentials: 'include')
- * - Auto dev-login on localhost / private-network servers when /api/health reports dev_login: true
+ * - Real Google Sign-In sessions only, also on localhost (no mock dev-login account)
  * - Queue job submission (strictly backend-supported instruments: 'phin' | 'guitar' & valid tuning keys)
  * - Demucs separated stem URLs for multi-layer Studio loading
  * - Share snapshot schema with `instrument`, `lai`, `tuning`, `bpm`, `edited_events`
  * - FastAPI `CorrectionIn` serverPayload (`raw_events`, `edited_events`, `edit_ops`, `meta`)
  * - Offline queue with `onJobComplete` callback
  */
-import { Platform } from 'react-native';
-
 import {
-  checkHealth,
   CONSENT_VERSION,
-  DEV_LOGIN_TOKEN,
+  cloudStorageRequest,
+  filePart,
   getApiBase,
+  getAuthHeaders,
+  getConfiguredApiBase,
+  getSessionGeneration,
   hasToken,
   isLocalServerUrl,
-  restoreGoogleSession,
+  projectApiRequest,
   revokeGoogleSession,
   setToken,
   setWebSession,
@@ -28,6 +29,8 @@ import {
   type PitchContourEvent,
   type QueueStatus,
 } from '@/lib/api';
+import { SharedLinkError } from '@/lib/share-api';
+import { getV13State } from '@/state/v13-store';
 import { V13_LAYER_COLORS } from '@/theme/v13-tokens';
 import type {
   BackendInstrument,
@@ -107,42 +110,47 @@ export function enqueueOfflineJob(req: TranscribeClipRequest): OfflineQueuedJob 
   return entry;
 }
 
-let usingLocalDevToken = false;
-let cachedWebSessionId: string | null = null;
-
-/** Build auth headers for direct fetch calls without hardcoding Bearer dev-login. */
+/** Auth headers for direct fetch calls: the signed-in Google session, never a mock token. */
 export function getV13AuthHeaders(): Record<string, string> {
-  if (usingLocalDevToken) {
-    return { Authorization: `Bearer ${DEV_LOGIN_TOKEN}` };
-  }
-  if (cachedWebSessionId) {
-    return { 'X-Melodify-Session': cachedWebSessionId };
-  }
-  return {};
+  return getAuthHeaders();
 }
 
-/** Auto-authenticate with local dev-login when talking to a local dev server. */
-export async function ensureLocalDevAuth(): Promise<{ health: Health | null; authed: boolean }> {
-  const base = getApiBase();
-  if (!base) return { health: null, authed: false };
-  try {
-    const health = await checkHealth(base);
-    if (!hasToken() && health.dev_login && isLocalServerUrl(base)) {
-      setToken(DEV_LOGIN_TOKEN);
-      usingLocalDevToken = true;
-    } else if (!health.dev_login || !isLocalServerUrl(base)) {
-      usingLocalDevToken = false;
-    }
-    if (hasToken() && !usingLocalDevToken && !cachedWebSessionId && Platform.OS === 'web') {
-      const session = await restoreGoogleSession().catch(() => null);
-      if (session?.session_id) {
-        cachedWebSessionId = session.session_id;
-      }
-    }
-    return { health, authed: hasToken() };
-  } catch {
-    return { health: null, authed: hasToken() };
+/** Why Google Sign-In cannot work against the current server, or null when it can. */
+export interface SignInReadiness {
+  ok: boolean;
+  /** Thai explanation shown on the sign-in / account screens. */
+  problems: string[];
+}
+
+const GOOGLE_CLIENT_ID = (process.env.EXPO_PUBLIC_MELODIFY_GOOGLE_CLIENT_ID ?? '').trim();
+
+/**
+ * Check what a local or remote run needs for real Google Sign-In: the app's client ID, the worker's
+ * MELODIFY_GOOGLE_CLIENT_ID (`auth_configured`), the configured API base, and the dev-login flag that
+ * the app no longer uses.
+ */
+export function describeSignInReadiness(health: Health | null, opts: { clientId?: string; base?: string; origin?: string } = {}): SignInReadiness {
+  const clientId = opts.clientId ?? GOOGLE_CLIENT_ID;
+  const base = opts.base ?? getApiBase();
+  const problems: string[] = [];
+  if (!clientId) {
+    problems.push('แอปยังไม่มี EXPO_PUBLIC_MELODIFY_GOOGLE_CLIENT_ID ใน app/.env.local (ใช้ค่าเดียวกับ app/.env.production) แล้วรีสตาร์ต npx expo start');
   }
+  if (base && getConfiguredApiBase() && base !== getConfiguredApiBase()) {
+    problems.push(`Google Sign-In ใช้ได้กับเซิร์ฟเวอร์ที่ตั้งใน EXPO_PUBLIC_MELODIFY_API_BASE (${getConfiguredApiBase()}) เท่านั้น`);
+  }
+  if (health && health.auth_configured === false) {
+    problems.push('เซิร์ฟเวอร์ (worker) ยังไม่ได้ตั้ง MELODIFY_GOOGLE_CLIENT_ID ใน worker/.env ให้ตรงกับ Client ID ของแอป');
+  }
+  if (health?.dev_login) {
+    problems.push('worker ยังเปิด MELODIFY_DEV_LOGIN_EMAIL อยู่ แอปไม่ใช้บัญชีทดสอบแล้ว ให้ลบค่านี้ออกจาก worker/.env');
+  }
+  if (base && isLocalServerUrl(base)) {
+    const origin = opts.origin ?? 'http://localhost:8081';
+    problems.push(`ถ้าปุ่ม Google ขึ้น "origin_mismatch" ให้เพิ่ม ${origin} ใน Authorized JavaScript origins ของ OAuth Client ใน Google Cloud Console`);
+  }
+  const blocking = problems.filter((p) => !p.startsWith('ถ้าปุ่ม Google') && !p.startsWith('worker ยังเปิด'));
+  return { ok: blocking.length === 0, problems };
 }
 
 export async function signInWithGoogleCredential(
@@ -151,16 +159,12 @@ export async function signInWithGoogleCredential(
   signal: AbortSignal,
 ) {
   const session = await verifyGoogleSession(credential, remember, signal);
-  usingLocalDevToken = false;
-  cachedWebSessionId = session.session_id;
   setWebSession(session.session_id);
   return session;
 }
 
 export async function signOutV13Backend(): Promise<void> {
   await revokeGoogleSession();
-  usingLocalDevToken = false;
-  cachedWebSessionId = null;
   setToken(null);
 }
 
@@ -232,6 +236,94 @@ export function buildShareSnapshot(project: StudioProject): ShareSnapshotPayload
   };
 }
 
+export type V13ShareExpiry = 7 | 30 | null;
+
+export interface V13ShareLink {
+  id: string;
+  expires_at: number | null;
+  token?: string;
+}
+
+async function projectResponse<T>(res: Response): Promise<T> {
+  if (!res.ok) throw new Error(`Project API (${res.status})`);
+  return res.json() as Promise<T>;
+}
+
+export async function createV13Share(projectId: string, expiry: V13ShareExpiry = 7) {
+  const project = getV13State().projects.find(({ id }) => id === projectId);
+  if (!project) throw new Error('Project not found');
+  const session = getSessionGeneration();
+  const { id } = await pushV13CloudProject(project);
+  if (!id || session !== getSessionGeneration()) throw new Error('Project API (404)');
+  return projectApiRequest(`/api/projects/${encodeURIComponent(id)}/shares`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expires_in_seconds: expiry === null ? null : expiry * 86_400 }),
+  }).then(projectResponse<V13ShareLink & { token: string }>);
+}
+
+export function listV13Shares(projectId: string) {
+  return projectApiRequest(`/api/projects/${encodeURIComponent(projectId)}/shares`)
+    .then(projectResponse<(V13ShareLink & { created_at: string })[]>);
+}
+
+export type V13SharedScore = Pick<StudioProject, 'title' | 'compositionItems'> &
+  Partial<Pick<StudioProject, 'instrument' | 'bpm' | 'tuning' | 'strings' | 'musicalKey'>>;
+
+export async function getV13SharedScore(token: string): Promise<V13SharedScore> {
+  if (!/^[A-Za-z0-9_-]{40,100}$/.test(token)) throw new SharedLinkError('Project API (404)', 404);
+  const res = await fetch(`${getApiBase()}/api/share/${encodeURIComponent(token)}`, {
+    credentials: 'omit', redirect: 'error',
+  });
+  if (!res.ok) throw new SharedLinkError(`Project API (${res.status})`, res.status);
+  const doc = await res.json() as { version?: string; snapshot?: V13SharedScore };
+  if (doc.version !== 'v13' || !doc.snapshot || !Array.isArray(doc.snapshot.compositionItems)) {
+    throw new SharedLinkError('Project API (404)', 404);
+  }
+  return doc.snapshot;
+}
+
+export async function revokeV13Share(shareId: string): Promise<void> {
+  const res = await projectApiRequest(`/api/shares/${encodeURIComponent(shareId)}`, { method: 'DELETE' });
+  if (!res.ok && res.status !== 404) throw new Error(`Project API (${res.status})`);
+}
+
+export interface V13CloudProject {
+  id: string | null;
+  snapshot: StudioProject | V13DeletedProject;
+}
+
+export type V13DeletedProject = { id: string; updatedAt: number; deleted: true };
+
+export function getV13SyncOwner() {
+  return cloudStorageRequest('/api/auth/storage-identity').then(projectResponse<{ owner: string }>);
+}
+
+export function listV13CloudProjects() {
+  return projectApiRequest('/api/projects/v13').then(projectResponse<V13CloudProject[]>);
+}
+
+export function pushV13CloudProject(snapshot: V13CloudProject['snapshot']) {
+  const base = getApiBase();
+  const cloudUri = (uri?: string | null) => uri?.startsWith(`${base}/api/`) ? uri : undefined;
+  const payload = 'deleted' in snapshot ? snapshot : {
+    ...snapshot,
+    sourceAudioUri: cloudUri(snapshot.sourceAudioUri),
+    separatedAudioUri: cloudUri(snapshot.separatedAudioUri),
+    refVideo: snapshot.refVideo?.type === 'local'
+      ? { ...snapshot.refVideo, uri: cloudUri(snapshot.refVideo.uri) } : snapshot.refVideo,
+    layers: snapshot.layers.map((layer) => {
+      const clips = layer.clips.map((clip) => ({ ...clip, uri: cloudUri(clip.uri) }));
+      return { ...layer, clips, missingMedia: clips.some((clip) => Boolean(clip.mediaId && !clip.uri && !clip.synthNotes)) };
+    }),
+  };
+  return projectApiRequest(`/api/projects/v13/${encodeURIComponent(snapshot.id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }).then(projectResponse<V13CloudProject>);
+}
+
 /** Build both downloadable JSON bundle and FastAPI CorrectionIn serverPayload (avoids 422). */
 export function buildTeamCorrectionPayload(
   project: StudioProject,
@@ -276,12 +368,13 @@ export async function transcribeClipOnBackend(
   req: TranscribeClipRequest,
   onProgress?: (status: QueueStatus) => void,
   signal?: AbortSignal,
+  onQueued?: (cancel: () => Promise<void>) => void,
 ): Promise<TranscribeClipResult> {
   validateTranscribeRequest(req);
   const base = getApiBase();
+  const session = getSessionGeneration();
   if (!base) throw new Error('ยังไม่ได้เชื่อมต่อเซิร์ฟเวอร์ถอดเสียง');
-  await ensureLocalDevAuth();
-  if (!hasToken()) throw new Error('กรุณาเข้าสู่ระบบที่หน้าบัญชีก่อนส่งเสียง');
+  if (!hasToken()) throw new Error('กรุณาเข้าสู่ระบบด้วย Google ที่หน้าบัญชีก่อนส่งเสียง');
 
   const form = new FormData();
   form.append('instrument', req.instrument);
@@ -295,11 +388,16 @@ export async function transcribeClipOnBackend(
   if (req.startSec !== undefined) form.append('start', String(req.startSec));
   if (req.endSec !== undefined) form.append('end', String(req.endSec));
 
-  const fileRes = await fetch(req.uri);
-  const blob = await fileRes.blob();
-  form.append('file', blob, req.fileName || 'clip.wav');
-
   const authHeaders = getV13AuthHeaders();
+  const name = req.fileName || 'clip.wav';
+  const authenticatedMedia = req.uri.startsWith(`${base}/api/`);
+  const part = await filePart({ uri: req.uri, name, mime: req.mimeType ?? 'application/octet-stream' }, {
+    signal,
+    ...(authenticatedMedia ? { headers: authHeaders, credentials: 'include', redirect: 'error' } : {}),
+  });
+  if (part instanceof Blob) form.append('file', part, name);
+  else form.append('file', part as unknown as Blob);
+  if (session !== getSessionGeneration()) throw new Error('Transcription session changed');
   const submitRes = await fetch(`${base}/api/queue/jobs`, {
     method: 'POST',
     body: form,
@@ -310,20 +408,33 @@ export async function transcribeClipOnBackend(
   if (!submitRes.ok) {
     throw new Error(`ส่งงานถอดเสียงไม่สำเร็จ (${submitRes.status})`);
   }
-  const { queue_id: queueId } = (await submitRes.json()) as { queue_id: string };
+  const submitted = (await submitRes.json()) as Partial<QueueStatus> & { queue_id?: string };
+  if (!submitted.queue_id) throw new Error('Missing transcription queue ID');
+  const queueUrl = `${base}/api/queue/jobs/${encodeURIComponent(submitted.queue_id)}`;
+  const request = (method: 'GET' | 'DELETE') => {
+    if (session !== getSessionGeneration()) throw new Error('Transcription session changed');
+    return fetch(queueUrl, { method, credentials: 'include', headers: authHeaders, signal });
+  };
+  onQueued?.(async () => {
+    const res = await request('DELETE');
+    if (!res.ok) throw new Error(`Transcription cancellation (${res.status})`);
+  });
+  if (submitted.status) onProgress?.(submitted as QueueStatus);
 
   for (;;) {
     if (signal?.aborted) throw new Error('ยกเลิกการถอดเสียงแล้ว');
-    const pollRes = await fetch(`${base}/api/queue/jobs/${queueId}`, {
-      credentials: 'include',
-      headers: getV13AuthHeaders(),
-      signal,
-    });
+    const pollRes = await request('GET');
     if (!pollRes.ok) throw new Error(`ตรวจสถานะคิวไม่สำเร็จ (${pollRes.status})`);
     const status = (await pollRes.json()) as QueueStatus;
+    if (session !== getSessionGeneration()) throw new Error('Transcription session changed');
     onProgress?.(status);
 
     if (status.status === 'error') {
+      if (status.step === 'cancelled') {
+        const cancelled = new Error('Transcription cancelled');
+        cancelled.name = 'AbortError';
+        throw cancelled;
+      }
       throw new Error(status.error || 'ถอดโน้ตไม่สำเร็จ');
     }
     if (status.status === 'done' && status.result) {

@@ -23,7 +23,7 @@ export const V13_DARK = {
   // Typography
   text: '#f1f4f9',
   text2: '#a8b2c4',
-  text3: '#768096',
+  text3: '#8a94a9', // friend's #768096 lifted to pass WCAG AA (4.6:1) on glass3
 
   // Signature matte champagne gold accent
   accent: '#d4a857',
@@ -71,8 +71,8 @@ export const V13_LIGHT: V13Colors = {
   text2: '#475569',
   text3: '#64748b',
 
-  accent: '#b6862e',
-  accentHover: '#9e7222',
+  accent: '#8a6116',
+  accentHover: '#755011',
   accentInk: '#ffffff',
   accentSoft: 'rgba(182, 134, 46, 0.14)',
   accentBorder: 'rgba(182, 134, 46, 0.42)',

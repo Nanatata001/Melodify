@@ -197,6 +197,9 @@ function legacyAssign(
     if (a.string !== b.string) c += 0.6;
     if (a.fret > 0 && b.fret > 0) c += Math.abs(a.fret - b.fret) * 0.3;
     if ((tag === "h" || tag === "p") && a.string !== b.string) c += LEGATO_STRING_PENALTY;
+    // Same-string stretch (> 4 frets, non-legato): crossing strings wins (BASE_HAND.sameStringJump).
+    const jump = Math.abs(a.fret - b.fret);
+    if (a.string === b.string && a.fret > 0 && b.fret > 0 && tag !== "h" && tag !== "p" && jump > 4) c += 4 + (jump - 4) * 0.5;
     return c;
   };
   const costs: number[][] = [];

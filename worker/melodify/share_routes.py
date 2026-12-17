@@ -12,7 +12,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictInt
 
 from .audio import sha256_file
 from .tools import find_ffmpeg
@@ -25,7 +25,7 @@ class _Body(BaseModel):
 
 
 class CreateShareIn(_Body):
-    expires_in_seconds: int = ShareStore.DEFAULT_EXPIRY_SECONDS
+    expires_in_seconds: StrictInt | None = ShareStore.DEFAULT_EXPIRY_SECONDS
 
 
 MAX_SHARED_AUDIO_SECONDS = MAX_SECTION_S

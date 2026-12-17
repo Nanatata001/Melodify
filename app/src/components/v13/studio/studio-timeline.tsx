@@ -1,518 +1,312 @@
-/**
- * Melody Studio v1.3 — Multi-Layer Studio Timeline (React Native SVG)
- *
- * Features:
- * - Multiple layers with color bar, Mute / Solo / Volume / Delete layer (×) button
- * - Waveform clips rendered with react-native-svg
- * - Clip selection, move clip up/down layer, nudge startSec, trim / stretch + stretch reset
- * - Timeline ruler scrubbing + A-B Loop indicator + Zoom (bars | sec | min)
- */
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { createElement, memo, useRef, useState, type ChangeEvent, type KeyboardEvent, type PointerEvent } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import Svg, { Line, Rect } from 'react-native-svg';
 
-import {
-  GlassBadge,
-  GlassButton,
-  GlassCard,
-  GlassPill,
-} from '@/components/v13/glass/primitives';
-import { syntheticPeaks, v13AudioEngine } from '@/lib/v13/audio-engine';
-import {
-  addV13Layer,
-  patchV13Transport,
-  patchV13Ui,
-  removeV13Layer,
-  updateActiveV13Project,
-  useV13Store,
-} from '@/state/v13-store';
-import { useTheme } from '@/theme/use-theme';
-import { V13_DARK, V13_LIGHT, V13_RADIUS, V13_SPACE, type V13Colors } from '@/theme/v13-tokens';
-import type { StudioClip, StudioLayer, StudioProject, TimelineUnit } from '@/types/v13';
+import { syntheticPeaks } from '@/lib/v13/audio-engine';
+import { useI18n } from '@/lib/v13/i18n';
+import { getV13State, patchV13Ui, updateActiveV13Project, useV13Store } from '@/state/v13-store';
+import { F } from '@/theme/tokens';
+import { V13_DARK as T } from '@/theme/v13-tokens';
+import type { StudioClip, StudioLayer, StudioProject } from '@/types/v13';
 
-export interface StudioTimelineProps {
-  project: StudioProject;
-  onRequestTranscribeClip?: (clip: StudioClip, layer: StudioLayer) => void;
-}
+import { dragStudioClip, studioEnd, type ClipDrag } from './studio-math';
+import { StudioButton, studioPointerX, studioStyles } from './studio-ui';
+import { STUDIO_STRINGS } from './strings';
 
-const UNITS: { id: TimelineUnit; label: string }[] = [
-  { id: 'bars', label: 'ห้อง (Bars)' },
-  { id: 'sec', label: 'วินาที' },
-  { id: 'min', label: 'นาที' },
-];
+const CHANNELS = { stereo: 'STER', mono: 'MONO', left: 'L', right: 'R' };
 
-export function StudioTimeline({ project, onRequestTranscribeClip }: StudioTimelineProps) {
-  const { isDark } = useTheme();
-  const T: V13Colors = isDark ? (V13_DARK as unknown as V13Colors) : V13_LIGHT;
-  const transport = useV13Store((s) => s.transport);
-  const ui = useV13Store((s) => s.ui);
+type TimelineProps = {
+  project: StudioProject; compact: boolean; onSeek: (sec: number) => void;
+  onEditLayer: () => void; onEditClip: () => void;
+};
 
-  const pxPerSec = Math.max(18, Math.round(36 * (ui.zoomPct / 100)));
-  const maxClipEnd = project.layers.reduce(
-    (acc, l) => l.clips.reduce((m, c) => Math.max(m, c.startSec + c.duration), acc),
-    16,
-  );
-  const totalSec = Math.max(20, Math.ceil(maxClipEnd + 4));
-  const trackWidth = Math.max(520, totalSec * pxPerSec);
-  const barSec = (60 / (project.bpm || 112)) * 4;
-  const tickStepSec = ui.timelineUnit === 'bars' ? barSec : 2;
-  const tickCount = Math.ceil(totalSec / tickStepSec);
+export function StudioTimeline({ project, compact, onSeek, onEditLayer, onEditClip }: TimelineProps) {
+  const { t } = useI18n();
+  const { selectedLayerId, selectedClipId, timelineUnit, zoomPct, clipEdgeMode } = useV13Store((s) => s.ui);
+  const headerWidth = compact ? 148 : 224;
+  const rowHeight = compact ? 100 : 71;
+  const rulerHeight = compact ? 44 : 30;
+  const pxPerSec = 44 * zoomPct / 100;
+  const end = Math.max(16, Math.ceil(studioEnd(project) + 2));
+  const gridWidth = Math.max(compact ? 572 : 676, Math.ceil(end * pxPerSec));
+  const barSec = 240 / (project.bpm || 108);
+  const tickStep = timelineUnit === 'bars' ? barSec : 2;
+  const tickStride = Math.max(1, Math.ceil(39 / (tickStep * pxPerSec)), Math.ceil(end / tickStep / 500));
 
-  const toggleMute = (layerId: string) => {
+  const select = (layerId: string, clipId: string | null = null) =>
+    patchV13Ui({ selectedLayerId: layerId, selectedClipId: clipId });
+  const tickLabels = { bars: 'BAR', sec: 'SEC', min: 'MIN' };
+
+  const commitClip = (updated: StudioClip, from: string, to: string) => {
     updateActiveV13Project((p) => ({
-      ...p,
-      layers: p.layers.map((l) => (l.id === layerId ? { ...l, muted: !l.muted } : l)),
+      ...p, layers: p.layers.map((l) => {
+        if (l.id === from) return {
+          ...l, clips: l.clips.flatMap((c) => c.id === updated.id ? (l.id === to ? [updated] : []) : [c]),
+        };
+        return l.id === to ? { ...l, clips: [...l.clips, updated] } : l;
+      }),
     }));
+    select(to, updated.id);
   };
-
-  const toggleSolo = (layerId: string) => {
-    updateActiveV13Project((p) => ({
-      ...p,
-      layers: p.layers.map((l) => (l.id === layerId ? { ...l, solo: !l.solo } : l)),
-    }));
-  };
-
-  const moveClipLayer = (layerIdx: number, clip: StudioClip, dir: -1 | 1) => {
-    const targetIdx = layerIdx + dir;
-    if (targetIdx < 0 || targetIdx >= project.layers.length) return;
-    updateActiveV13Project((p) => {
-      const next = p.layers.map((l) => ({ ...l, clips: [...l.clips] }));
-      next[layerIdx].clips = next[layerIdx].clips.filter((c) => c.id !== clip.id);
-      next[targetIdx].clips.push(clip);
-      return { ...p, layers: next };
-    });
-    patchV13Ui({ selectedLayerId: project.layers[targetIdx].id, selectedClipId: clip.id });
-  };
-
-  const updateSelectedClip = (patch: Partial<StudioClip>) => {
-    if (!ui.selectedLayerId || !ui.selectedClipId) return;
-    updateActiveV13Project((p) => ({
-      ...p,
-      layers: p.layers.map((l) =>
-        l.id === ui.selectedLayerId
-          ? {
-              ...l,
-              clips: l.clips.map((c) => (c.id === ui.selectedClipId ? { ...c, ...patch } : c)),
-            }
-          : l,
-      ),
-    }));
-  };
-
-  const deleteSelectedClip = () => {
-    if (!ui.selectedLayerId || !ui.selectedClipId) return;
-    updateActiveV13Project((p) => ({
-      ...p,
-      layers: p.layers.map((l) =>
-        l.id === ui.selectedLayerId
-          ? { ...l, clips: l.clips.filter((c) => c.id !== ui.selectedClipId) }
-          : l,
-      ),
-    }));
-    patchV13Ui({ selectedClipId: null });
-  };
-
-  const selectedLayerIdx = project.layers.findIndex((l) => l.id === ui.selectedLayerId);
-  const selectedLayer = selectedLayerIdx >= 0 ? project.layers[selectedLayerIdx] : null;
-  const selectedClip = selectedLayer?.clips.find((c) => c.id === ui.selectedClipId) ?? null;
-
-  const scrubTo = (sec: number) => {
-    const clamped = Math.max(0, Math.min(totalSec, sec));
-    void v13AudioEngine.seek(clamped);
-    patchV13Transport({ currentTimeSec: clamped });
-  };
-
   return (
-    <GlassCard padding="md" style={styles.container}>
-      {/* Toolbar */}
-      <View style={styles.toolbar}>
-        <GlassButton
-          variant="primary"
-          size="sm"
-          label="+ เพิ่มแทร็ก"
-          onPress={() => addV13Layer()}
-        />
-        <View style={styles.unitGroup}>
-          {UNITS.map((u) => (
-            <GlassPill
-              key={u.id}
-              label={u.label}
-              active={ui.timelineUnit === u.id}
-              onPress={() => patchV13Ui({ timelineUnit: u.id })}
-            />
-          ))}
-        </View>
-        <View style={styles.zoomGroup}>
-          <GlassButton
-            variant="ghost"
-            size="sm"
-            label="- ซูม"
-            onPress={() => patchV13Ui({ zoomPct: Math.max(50, ui.zoomPct - 25) })}
-          />
-          <GlassBadge label={`${ui.zoomPct}%`} tone="neutral" />
-          <GlassButton
-            variant="ghost"
-            size="sm"
-            label="+ ซูม"
-            onPress={() => patchV13Ui({ zoomPct: Math.min(250, ui.zoomPct + 25) })}
-          />
-        </View>
-      </View>
-
-      {/* Interactive Ruler + Layers */}
-      <ScrollView horizontal showsHorizontalScrollIndicator>
-        <View style={{ width: trackWidth + 170 }}>
-          {/* Ruler Row */}
-          <View style={[styles.rulerRow, { borderBottomColor: T.border }]}>
-            <View style={styles.trackHeaderCol}>
-              <Text style={[styles.rulerLabel, { color: T.text3 }]}>
-                {`Playhead: ${transport.currentTimeSec.toFixed(1)}s`}
-              </Text>
+    <View style={[studioStyles.panel, styles.card]}>
+      <ScrollView horizontal showsHorizontalScrollIndicator nestedScrollEnabled>
+        <View style={{ minWidth: headerWidth + gridWidth, flexGrow: 1 }}>
+          <View style={[styles.row, styles.ruler, { height: rulerHeight }]}>
+            <View style={[styles.header, styles.corner, { width: headerWidth }]}>
+              <Text style={studioStyles.mono}>TRACKS</Text>
+              <Text style={studioStyles.mono}>{tickLabels[timelineUnit]}</Text>
             </View>
-            <View style={[styles.rulerTrack, { width: trackWidth }]}>
-              {/* A-B Loop Highlight */}
-              {transport.loopOn ? (
-                <View
-                  style={[
-                    styles.loopOverlay,
-                    {
-                      left: transport.loopA * pxPerSec,
-                      width: Math.max(8, (transport.loopB - transport.loopA) * pxPerSec),
-                      backgroundColor: T.accentSoft,
-                      borderColor: T.accentBorder,
-                    },
-                  ]}
-                />
-              ) : null}
-
-              {/* Clickable BPM-synced bar or 2-second ruler ticks */}
-              {Array.from({ length: tickCount }).map((_, i) => {
-                const sec = i * tickStepSec;
-                const roundedSec = Math.round(sec);
-                const label =
-                  ui.timelineUnit === 'bars'
-                    ? `B${i + 1}`
-                    : ui.timelineUnit === 'min'
-                      ? `${Math.floor(roundedSec / 60)}:${String(roundedSec % 60).padStart(2, '0')}`
-                      : `${roundedSec}s`;
-                return (
-                  <Pressable
-                    key={`tick-${i}`}
-                    onPress={() => scrubTo(sec)}
-                    style={[styles.tickBtn, { left: sec * pxPerSec, width: pxPerSec * tickStepSec }]}
-                  >
-                    <Text style={[styles.tickText, { color: T.text3 }]}>{label}</Text>
-                  </Pressable>
-                );
-              })}
-
-              {/* Playhead Needle */}
-              <View
-                pointerEvents="none"
-                style={[
-                  styles.playheadNeedle,
-                  { left: transport.currentTimeSec * pxPerSec, backgroundColor: T.accent },
-                ]}
-              />
-            </View>
-          </View>
-
-          {/* Layers */}
-          {project.layers.map((layer, layerIdx) => {
-            const isLayerSelected = ui.selectedLayerId === layer.id;
-            return (
-              <View
-                key={layer.id}
-                style={[
-                  styles.layerRow,
-                  {
-                    borderBottomColor: T.border,
-                    backgroundColor: isLayerSelected ? T.glass2 : 'transparent',
-                  },
-                ]}
-              >
-                {/* Left Track Header */}
-                <Pressable
-                  onPress={() => patchV13Ui({ selectedLayerId: layer.id })}
-                  style={[styles.trackHeaderCol, { borderRightColor: T.border }]}
-                >
-                  <View style={styles.layerTitleRow}>
-                    <View style={[styles.colorDot, { backgroundColor: layer.color }]} />
-                    <Text numberOfLines={1} style={[styles.layerName, { color: T.text }]}>
-                      {layer.name}
-                    </Text>
-                    {project.layers.length > 1 ? (
-                      <Pressable
-                        accessibilityLabel={`ลบแทร็ก ${layer.name}`}
-                        hitSlop={8}
-                        onPress={() => removeV13Layer(layer.id)}
-                        style={styles.deleteLayerBtn}
-                      >
-                        <Text style={[styles.deleteLayerText, { color: T.danger }]}>×</Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                  <View style={styles.layerControls}>
-                    <GlassPill label="M" active={layer.muted} onPress={() => toggleMute(layer.id)} />
-                    <GlassPill label="S" active={layer.solo} onPress={() => toggleSolo(layer.id)} />
-                  </View>
-                </Pressable>
-
-                {/* Right Clips Lane */}
-                <View style={[styles.clipsLane, { width: trackWidth }]}>
-                  {layer.clips.map((clip) => {
-                    const left = clip.startSec * pxPerSec;
-                    const width = Math.max(44, clip.duration * pxPerSec);
-                    const isClipSelected = ui.selectedClipId === clip.id;
-                    const peaks = clip.peaks.length ? clip.peaks : syntheticPeaks(clip.id, 36);
-
-                    return (
-                      <Pressable
-                        key={clip.id}
-                        onPress={() =>
-                          patchV13Ui({ selectedLayerId: layer.id, selectedClipId: clip.id })
-                        }
-                        style={[
-                          styles.clipBox,
-                          {
-                            left,
-                            width,
-                            backgroundColor: isClipSelected ? T.accentSoft : T.glass3,
-                            borderColor: isClipSelected ? T.accent : layer.color,
-                          },
-                        ]}
-                      >
-                        <Text numberOfLines={1} style={[styles.clipName, { color: T.text }]}>
-                          {`${clip.name}${clip.stretchRate !== 1 ? ` (${clip.stretchRate.toFixed(2)}×)` : ''}`}
-                        </Text>
-                        <Svg width={width - 8} height={28}>
-                          {peaks.map((pk, idx) => {
-                            const x = (idx / Math.max(1, peaks.length)) * (width - 8);
-                            const h = Math.max(3, pk * 24);
-                            return (
-                              <Rect
-                                key={idx}
-                                x={x}
-                                y={14 - h / 2}
-                                width={Math.max(1.5, (width - 8) / peaks.length - 1)}
-                                height={h}
-                                rx={1}
-                                fill={layer.color}
-                                opacity={layer.muted ? 0.3 : 0.85}
-                              />
-                            );
-                          })}
-                          <Line x1={0} y1={14} x2={width - 8} y2={14} stroke={T.border} strokeWidth={0.5} />
-                        </Svg>
-                      </Pressable>
-                    );
-                  })}
-
-                  {/* Vertical playhead line across lane */}
-                  <View
-                    pointerEvents="none"
-                    style={[
-                      styles.playheadNeedle,
-                      { left: transport.currentTimeSec * pxPerSec, backgroundColor: T.accent },
-                    ]}
-                  />
-                </View>
+            <Pressable accessibilityRole="adjustable" accessibilityLabel={t('playhead')}
+              accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+              onAccessibilityAction={(e) => {
+                const delta = e.nativeEvent.actionName === 'increment' ? tickStep : -tickStep;
+                onSeek(Math.min(end, Math.max(0, getV13State().transport.currentTimeSec + delta)));
+              }}
+              onPress={(e) => onSeek(Math.min(end, studioPointerX(e) / pxPerSec))}
+              style={{ flex: 1 }}>
+              <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+                <LoopStrip scale={pxPerSec} />
+                {Array.from({ length: Math.floor(end / (tickStep * tickStride)) + 1 }, (_, i) => {
+                  const tick = i * tickStride;
+                  const sec = tick * tickStep;
+                  const label = timelineUnit === 'bars' ? `B${tick + 1}`
+                    : timelineUnit === 'min' ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : `${sec}s`;
+                  return <Text key={tick} style={[studioStyles.mono, styles.tick, { left: sec * pxPerSec }]}>{label}</Text>;
+                })}
               </View>
-            );
-          })}
+            </Pressable>
+          </View>
+          {project.layers.map((layer, index) => (
+            <View key={layer.id} style={[styles.row, { height: rowHeight, borderBottomWidth: index === project.layers.length - 1 ? 0 : 1 }]}>
+              <View style={[styles.header, { width: headerWidth }, selectedLayerId === layer.id && styles.selectedHeader]}>
+                <Pressable accessibilityRole="button" accessibilityLabel={layer.name}
+                  accessibilityState={{ selected: selectedLayerId === layer.id }}
+                  onPress={() => select(layer.id)} style={styles.trackTitle}>
+                  <View style={[styles.dot, { backgroundColor: layer.color }]} />
+                  <Text numberOfLines={1} style={styles.trackName}>{layer.name}</Text>
+                  {!compact && <Text style={[studioStyles.mono, styles.tag]}>{CHANNELS[layer.channelMode]}</Text>}
+                </Pressable>
+                <View style={[styles.trackControls, compact && styles.compactControls]}>
+                  <StudioButton label={`${t(STUDIO_STRINGS.studioTrackMute)} · ${layer.name}`} icon="M" compact={compact} small active={layer.muted}
+                    onPress={() => patchStudioLayer(layer.id, { muted: !layer.muted })} />
+                  <StudioButton label={`${t('tagSolo')} · ${layer.name}`} icon="S" compact={compact} small active={layer.solo}
+                    onPress={() => patchStudioLayer(layer.id, { solo: !layer.solo })} />
+                  <StudioButton label={`${t('studioEditLayer')} · ${layer.name}`} icon="✎" compact={compact} small
+                    onPress={() => { select(layer.id); onEditLayer(); }} />
+                  {!compact && <VolumeSlider layer={layer} compact={false} />}
+                </View>
+                {compact && <VolumeSlider layer={layer} compact />}
+              </View>
+              <View style={[styles.lane, { width: gridWidth }]}>
+                <LaneGrid width={gridWidth} spacing={pxPerSec} />
+                {layer.clips.map((clip) => (
+                  <ClipBlock key={clip.id} clip={clip} layer={layer} scale={pxPerSec} compact={compact}
+                    mode={clipEdgeMode}
+                    selected={selectedClipId === clip.id && selectedLayerId === layer.id}
+                    onSelect={() => select(layer.id, clip.id)}
+                    onEdit={() => { select(layer.id, clip.id); onEditClip(); }}
+                    onDrag={(edge, dx, dy) => {
+                      const to = edge === 'move' ? Math.min(project.layers.length - 1, Math.max(0, index + Math.round(dy / rowHeight))) : index;
+                      commitClip(dragStudioClip(clip, clipEdgeMode, edge, dx / pxPerSec), layer.id, project.layers[to].id);
+                    }} />
+                ))}
+              </View>
+            </View>
+          ))}
+          <Playhead offset={headerWidth} scale={pxPerSec} limit={end} />
         </View>
       </ScrollView>
+    </View>
+  );
+}
 
-      {/* Selected Clip Controls */}
-      {selectedClip && selectedLayer ? (
-        <View style={[styles.clipInspector, { borderTopColor: T.border }]}>
-          <Text style={[styles.inspectorTitle, { color: T.accent }]}>
-            {`คลิปที่เลือก: ${selectedClip.name} (${selectedClip.startSec.toFixed(1)}s · ยาว ${selectedClip.duration.toFixed(1)}s)`}
-          </Text>
-          <View style={styles.inspectorActions}>
-            <GlassButton
-              variant="primary"
-              size="sm"
-              label="ถอดโน้ตจากคลิปนี้"
-              onPress={() => onRequestTranscribeClip?.(selectedClip, selectedLayer)}
-            />
-            <GlassButton
-              variant="ghost"
-              size="sm"
-              label="← เลื่อนซ้าย"
-              onPress={() =>
-                updateSelectedClip({ startSec: Math.max(0, Number((selectedClip.startSec - 0.5).toFixed(2))) })
-              }
-            />
-            <GlassButton
-              variant="ghost"
-              size="sm"
-              label="เลื่อนขวา →"
-              onPress={() =>
-                updateSelectedClip({ startSec: Number((selectedClip.startSec + 0.5).toFixed(2)) })
-              }
-            />
-            <GlassButton
-              variant="ghost"
-              size="sm"
-              label="ย้ายขึ้น"
-              disabled={selectedLayerIdx <= 0}
-              onPress={() => moveClipLayer(selectedLayerIdx, selectedClip, -1)}
-            />
-            <GlassButton
-              variant="ghost"
-              size="sm"
-              label="ย้ายลง"
-              disabled={selectedLayerIdx >= project.layers.length - 1}
-              onPress={() => moveClipLayer(selectedLayerIdx, selectedClip, 1)}
-            />
-            <GlassButton
-              variant="ghost"
-              size="sm"
-              label="รีเซ็ต Stretch"
-              disabled={selectedClip.stretchRate === 1}
-              onPress={() => updateSelectedClip({ stretchRate: 1 })}
-            />
-            <GlassButton variant="danger" size="sm" label="ลบคลิป" onPress={deleteSelectedClip} />
+export function patchStudioLayer(id: string, patch: Partial<StudioLayer>) {
+  updateActiveV13Project((project) => ({
+    ...project, layers: project.layers.map((layer) => layer.id === id ? { ...layer, ...patch } : layer),
+  }));
+}
+
+function VolumeSlider({ layer, compact }: { layer: StudioLayer; compact: boolean }) {
+  const { t } = useI18n();
+  const [width, setWidth] = useState(1);
+  const [draft, setDraft] = useState<number | null>(null);
+  const value = draft ?? layer.volume;
+  const fromEvent = (e: GestureResponderEvent) =>
+    Math.round(Math.max(0, Math.min(1, e.nativeEvent.locationX / width)) * 100) / 100;
+
+  if (Platform.OS === 'web') {
+    const commit = (next: number) => {
+      if (next !== layer.volume) patchStudioLayer(layer.id, { volume: next });
+      setDraft(null);
+    };
+    return createElement('input', {
+      type: 'range', min: 0, max: 1, step: 0.01,
+      'aria-label': `${t('lblTrackGain')} · ${layer.name}`,
+      value,
+      onChange: (e: ChangeEvent<HTMLInputElement>) => setDraft(e.currentTarget.valueAsNumber),
+      onPointerUp: (e: PointerEvent<HTMLInputElement>) => commit(e.currentTarget.valueAsNumber),
+      onKeyUp: (e: KeyboardEvent<HTMLInputElement>) => commit(e.currentTarget.valueAsNumber),
+      onBlur: () => { if (draft !== null) commit(draft); },
+      style: {
+        minWidth: 0, flex: compact ? undefined : 1, width: compact ? '100%' : undefined,
+        height: compact ? 30 : 16, margin: 0, accentColor: T.accent, cursor: 'pointer',
+      },
+    });
+  }
+  return (
+    <View accessible accessibilityRole="adjustable" accessibilityLabel={`${t('lblTrackGain')} · ${layer.name}`}
+      accessibilityValue={{ min: 0, max: 100, now: Math.round(value * 100) }}
+      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+      onAccessibilityAction={(e) => patchStudioLayer(layer.id, {
+        volume: Math.max(0, Math.min(1, value + (e.nativeEvent.actionName === 'increment' ? 0.05 : -0.05))),
+      })}
+      onLayout={(e) => setWidth(Math.max(1, e.nativeEvent.layout.width))}
+      onStartShouldSetResponder={() => true}
+      onResponderGrant={(e) => setDraft(fromEvent(e))}
+      onResponderMove={(e) => setDraft(fromEvent(e))}
+      onResponderRelease={(e) => {
+        const volume = fromEvent(e);
+        if (volume !== layer.volume) patchStudioLayer(layer.id, { volume });
+        setDraft(null);
+      }}
+      onResponderTerminate={() => setDraft(null)}
+      style={[styles.slider, compact && styles.compactSlider]}
+    >
+      <View pointerEvents="none" style={styles.sliderTrack}>
+        <View style={[styles.sliderFill, { width: `${value * 100}%` }]} />
+        <View style={[styles.thumb, { left: value * Math.max(0, width - 14) }]} />
+      </View>
+    </View>
+  );
+}
+
+const LaneGrid = memo(function LaneGrid({ width, spacing }: { width: number; spacing: number }) {
+  const steps = Math.ceil(width / spacing);
+  const stride = Math.max(1, Math.ceil(steps / 500));
+  return (
+    <Svg width={width} height="100%" style={StyleSheet.absoluteFill} pointerEvents="none">
+      {Array.from({ length: Math.ceil(steps / stride) }, (_, i) => i * stride * spacing).map((x) =>
+        <Line key={x} x1={x} x2={x} y1={0} y2="100%" stroke="#ffffff0a" />)}
+    </Svg>
+  );
+});
+
+function ClipBlock({ clip, layer, scale, compact, mode, selected, onSelect, onEdit, onDrag }: {
+  clip: StudioClip; layer: StudioLayer; scale: number; compact: boolean; selected: boolean;
+  mode: 'trim' | 'stretch'; onSelect: () => void; onEdit: () => void;
+  onDrag: (edge: ClipDrag, dx: number, dy: number) => void;
+}) {
+  const { t } = useI18n();
+  const [draggedClip, setDraggedClip] = useState<StudioClip | null>(null);
+  const grab = useRef<{ x: number; y: number; edge: ClipDrag } | null>(null);
+  const clipWidth = Math.max(44, clip.duration * scale);
+  const width = Math.max(44, (draggedClip ?? clip).duration * scale);
+  const showGear = width >= (compact ? 92 : 65);
+  const waveWidth = Math.max(16, width - 21);
+  const peaks = clip.peaks.length ? clip.peaks : syntheticPeaks(clip.id, 42);
+  const barWidth = Math.max(2, Math.min(5, waveWidth / peaks.length));
+  const count = Math.min(peaks.length, Math.floor(waveWidth / barWidth));
+  return (
+    <View style={[styles.clip, {
+      left: (draggedClip ?? clip).startSec * scale, width, borderLeftColor: layer.color,
+    }, selected && styles.selectedClip, draggedClip && { zIndex: 1 }]}>
+      <View style={styles.clipGesture}
+        onStartShouldSetResponderCapture={(event) => {
+          const x = studioPointerX(event);
+          grab.current = {
+            x: event.nativeEvent.pageX, y: event.nativeEvent.pageY,
+            edge: x < 9 ? 'left' : x > clipWidth - 9 ? 'right' : 'move',
+          };
+          return false;
+        }}
+        onMoveShouldSetResponderCapture={(event) => {
+          const origin = grab.current;
+          return selected && Boolean(origin && Math.hypot(event.nativeEvent.pageX - origin.x, event.nativeEvent.pageY - origin.y) > 6);
+        }}
+        onResponderMove={(event) => {
+          const origin = grab.current;
+          if (origin) setDraggedClip(dragStudioClip(clip, mode, origin.edge, (event.nativeEvent.pageX - origin.x) / scale));
+        }}
+        onResponderRelease={(event) => {
+          const origin = grab.current;
+          if (origin) onDrag(origin.edge, event.nativeEvent.pageX - origin.x, event.nativeEvent.pageY - origin.y);
+          grab.current = null;
+          setDraggedClip(null);
+        }}
+        onResponderTerminate={() => {
+          grab.current = null;
+          setDraggedClip(null);
+        }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={clip.name} accessibilityState={{ selected }}
+          onPress={onSelect} onLongPress={onEdit} style={styles.clipBody}>
+          <View pointerEvents="none" style={[styles.clipHead, showGear && { paddingRight: compact ? 45 : 23 }]}>
+            <Text numberOfLines={1} style={styles.clipName}>{clip.name}{clip.tag ? ` · ${clip.tag}` : ''}</Text>
+            {!compact && width > 155 && <Text style={studioStyles.mono}>{clip.startSec.toFixed(1)}s · {(clip.startSec + clip.duration).toFixed(1)}s</Text>}
           </View>
-        </View>
-      ) : null}
-    </GlassCard>
+          {compact && width > 120 && <Text pointerEvents="none" style={studioStyles.mono}>{clip.startSec.toFixed(1)}s · {(clip.startSec + clip.duration).toFixed(1)}s</Text>}
+          <Svg width={waveWidth} height={22} pointerEvents="none">
+            {Array.from({ length: count }, (_, i) => {
+              const peak = peaks[Math.floor(i * peaks.length / count)];
+              const height = Math.max(3, Math.min(19, peak * 19));
+              return <Rect key={i} x={i * waveWidth / count} y={(22 - height) / 2} width={Math.min(4, waveWidth / count - 1)} height={height}
+                rx={1} fill={layer.color} opacity={layer.muted || clip.silenced ? 0.32 : 0.84} />;
+            })}
+          </Svg>
+        </Pressable>
+      </View>
+      {showGear && <StudioButton label={`${t('btnTrackSettings')} · ${clip.name}`} icon="⚙" compact={compact} small
+        onPress={onEdit} style={styles.gear} />}
+    </View>
+  );
+}
+
+function LoopStrip({ scale }: { scale: number }) {
+  const { loopOn, loopA, loopB } = useV13Store((s) => s.transport);
+  if (!loopOn) return null;
+  return <View style={[styles.loop, { left: loopA * scale, width: (loopB - loopA) * scale }]} />;
+}
+
+function Playhead({ offset, scale, limit }: { offset: number; scale: number; limit: number }) {
+  const sec = useV13Store((s) => s.transport.currentTimeSec);
+  return (
+    <View pointerEvents="none" style={[styles.playhead, { left: offset + Math.min(limit, sec) * scale }]}>
+      <View style={styles.needle} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    gap: V13_SPACE.sm,
+  card: { overflow: 'hidden' },
+  row: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: T.border },
+  ruler: { backgroundColor: '#ffffff0a' },
+  header: { paddingHorizontal: 8, justifyContent: 'center', borderRightWidth: 1, borderRightColor: T.border, borderLeftWidth: 2, borderLeftColor: 'transparent' },
+  corner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  tick: { position: 'absolute', bottom: 0, paddingLeft: 4, borderLeftWidth: 1, borderLeftColor: T.borderStrong },
+  selectedHeader: { backgroundColor: '#ffffff0f', borderLeftColor: T.accent },
+  trackTitle: { flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 24 },
+  trackName: { color: T.text, flex: 1, fontFamily: F.semibold, fontSize: 12 },
+  tag: { borderWidth: 1, borderColor: T.border, paddingHorizontal: 4, borderRadius: 4, backgroundColor: T.bgDeep },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  trackControls: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  compactControls: { gap: 0, marginHorizontal: -3 },
+  slider: { flex: 1, height: 24, justifyContent: 'center', paddingHorizontal: 2 },
+  compactSlider: { flex: 0, height: 30 },
+  sliderTrack: { height: 4, backgroundColor: '#555862', borderRadius: 3 },
+  sliderFill: { height: 4, borderRadius: 3, backgroundColor: T.accent },
+  thumb: { width: 14, height: 14, borderRadius: 7, top: -5, position: 'absolute', backgroundColor: T.accent },
+  lane: { backgroundColor: '#080a0f8f' },
+  clip: {
+    position: 'absolute', top: 7, bottom: 7, borderRadius: 10, borderWidth: 1, borderLeftWidth: 3,
+    borderColor: T.borderStrong, backgroundColor: '#242a3ac7', overflow: 'hidden',
   },
-  toolbar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: V13_SPACE.xs,
-  },
-  unitGroup: {
-    flexDirection: 'row',
-    gap: 4,
-  },
-  zoomGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginLeft: 'auto',
-  },
-  rulerRow: {
-    flexDirection: 'row',
-    height: 30,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  trackHeaderCol: {
-    width: 170,
-    paddingHorizontal: V13_SPACE.sm,
-    paddingVertical: 6,
-    justifyContent: 'center',
-    borderRightWidth: StyleSheet.hairlineWidth,
-  },
-  rulerLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  rulerTrack: {
-    position: 'relative',
-    height: 30,
-  },
-  loopOverlay: {
-    position: 'absolute',
-    top: 2,
-    bottom: 2,
-    borderWidth: 1,
-    borderRadius: 4,
-  },
-  tickBtn: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    justifyContent: 'center',
-    paddingLeft: 4,
-  },
-  tickText: {
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  layerRow: {
-    flexDirection: 'row',
-    minHeight: 74,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  layerTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: 6,
-  },
-  colorDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  layerName: {
-    flex: 1,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  deleteLayerBtn: {
-    minWidth: 28,
-    minHeight: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-  },
-  deleteLayerText: {
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  layerControls: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  clipsLane: {
-    position: 'relative',
-    minHeight: 74,
-    justifyContent: 'center',
-  },
-  clipBox: {
-    position: 'absolute',
-    top: 8,
-    bottom: 8,
-    borderRadius: V13_RADIUS.sm,
-    borderWidth: 1.5,
-    paddingHorizontal: 4,
-    paddingVertical: 3,
-    justifyContent: 'space-between',
-    overflow: 'hidden',
-  },
-  clipName: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  playheadNeedle: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    width: 2,
-  },
-  clipInspector: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: V13_SPACE.sm,
-    gap: V13_SPACE.xs,
-  },
-  inspectorTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  inspectorActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
+  selectedClip: { borderTopColor: T.accentBorder, borderBottomColor: T.accentBorder, borderRightColor: T.accentBorder, backgroundColor: '#3a342a' },
+  clipGesture: { flex: 1 },
+  clipBody: { flex: 1, paddingHorizontal: 8, paddingVertical: 4, justifyContent: 'center', gap: 2 },
+  clipHead: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  clipName: { fontFamily: F.semibold, color: T.text, fontSize: 11.5, flex: 1 },
+  gear: { position: 'absolute', right: 4, top: 3 },
+  playhead: { position: 'absolute', top: 0, bottom: 0, width: 2, backgroundColor: T.accent },
+  needle: { left: -4, width: 0, height: 0, borderLeftWidth: 5, borderRightWidth: 5, borderTopWidth: 7, borderLeftColor: 'transparent', borderRightColor: 'transparent', borderTopColor: T.accent },
+  loop: { position: 'absolute', top: 0, bottom: 0, backgroundColor: T.accentSoft },
 });

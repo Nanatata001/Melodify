@@ -55,6 +55,30 @@ def test_section_job_id_must_be_numeric_and_owned(tmp_path):
     assert c.get("/api/projects",).status_code == 401
 
 
+def test_v13_snapshots_are_owner_scoped_and_latest_write_wins(tmp_path):
+    c = client(tmp_path)
+    alice = {"x-user": "alice@example.com"}
+    bob = {"x-user": "bob@example.com"}
+    path = "/api/projects/v13/proj_123"
+    snapshot = {"id": "proj_123", "title": "Song", "updatedAt": 10, "layers": [],
+                "compositionItems": [{"type": "note", "midi": 64}], "lyrics": "private"}
+    assert c.put(path, json=snapshot).status_code == 401
+    assert c.put(path, headers=alice, json={**snapshot, "id": "other"}).status_code == 422
+    created = c.put(path, headers=alice, json=snapshot).json()
+    assert created["snapshot"] == snapshot
+    assert c.get("/api/projects/v13", headers=bob).json() == []
+    assert c.put(path, headers=bob, json=snapshot).json()["id"] != created["id"]
+    newer = {**snapshot, "title": "Version 2", "updatedAt": 11}
+    assert c.put(path, headers=alice, json=newer).json() == {"id": created["id"], "snapshot": newer}
+    assert c.put(path, headers=alice, json=snapshot).json()["snapshot"] == newer
+    assert c.get("/api/projects/v13", headers=alice).json()[0]["snapshot"] == newer
+    tombstone = {"id": snapshot["id"], "updatedAt": 12, "deleted": True}
+    assert c.put(path, headers=alice, json=tombstone).json() == {"id": None, "snapshot": tombstone}
+    assert c.put(path, headers=alice, json=newer).json()["snapshot"] == tombstone
+    assert c.get(f"/api/projects/{created['id']}", headers=alice).status_code == 404
+    assert c.get("/api/projects/v13", headers=bob).json()[0]["snapshot"] == snapshot
+
+
 def test_project_routes_enrich_section_audio_status(tmp_path):
     store = Store(tmp_path / "data")
     projects = ProjectStore(store.db_path)

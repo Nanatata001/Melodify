@@ -4,8 +4,10 @@
  * Allows editing MIDI pitch, string, fret, duration, H/P/~ legato, Slide, Accent, Tremolo,
  * duplicating, or deleting the selected note while preserving all chord items in the project.
  */
+import { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { insertNoteAfter, recordScoreEdit, timeEditorItems, type NoteItem } from './editor-items';
 import {
   GlassBadge,
   GlassButton,
@@ -13,32 +15,46 @@ import {
   GlassPill,
 } from '@/components/v13/glass/primitives';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
-import { doMidiForKey, noteToThai, resolveTuning } from '@/lib/v13/score-bridge';
-import { updateActiveV13Project } from '@/state/v13-store';
+import { compositionItemsToSheet, resolveTuning } from '@/lib/v13/score-bridge';
+import { updateActiveV13Project, useV13Store } from '@/state/v13-store';
+import { useI18n } from '@/lib/v13/i18n';
+import { F } from '@/theme/tokens';
 import { useTheme } from '@/theme/use-theme';
 import { V13_DARK, V13_LIGHT, V13_SPACE, type V13Colors } from '@/theme/v13-tokens';
-import type { CompositionItem, StudioProject } from '@/types/v13';
+import type { StudioProject } from '@/types/v13';
 
 export interface ScoreEditorPanelProps {
   project: StudioProject;
   selectedNoteIndex: number | null;
-  onChangeSelected: (idx: number | null) => void;
+  onChangeSelected: (id: string | null) => void;
 }
 
-type NoteItem = Extract<CompositionItem, { type: 'note' }>;
+function newNoteId() {
+  return `n_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
 
 export function ScoreEditorPanel({
   project,
   selectedNoteIndex,
   onChangeSelected,
 }: ScoreEditorPanelProps) {
+  const { t } = useI18n();
   const { isDark } = useTheme();
   const T: V13Colors = isDark ? (V13_DARK as unknown as V13Colors) : V13_LIGHT;
 
-  const noteIndices: number[] = [];
-  project.compositionItems.forEach((it, idx) => {
-    if (it.type === 'note') noteIndices.push(idx);
-  });
+  const noteIndices = useMemo(() => timeEditorItems(project.compositionItems, project.bpm)
+    .filter(({ item }) => item.type === 'note')
+    .sort((a, b) => a.item.startMs - b.item.startMs || a.index - b.index)
+    .map(({ index }) => index), [project.compositionItems, project.bpm]);
+  const fingeringPref = useV13Store((s) => s.ui.fingeringPref);
+  const sheet = useMemo(() => compositionItemsToSheet(project.compositionItems, {
+    bpm: project.bpm,
+    instrument: project.instrument,
+    tuning: project.tuning,
+    strings: project.strings,
+    musicalKey: project.musicalKey,
+    fingeringPref,
+  }), [project, fingeringPref]);
 
   const tuningInfo = resolveTuning(project.instrument, project.tuning);
 
@@ -46,7 +62,7 @@ export function ScoreEditorPanel({
     const starterMidi = tuningInfo.open[1] ?? 64;
     const beatMs = Math.round(60000 / Math.max(40, project.bpm || 112));
     const firstNote: NoteItem = {
-      id: `n_${Date.now().toString(36)}`,
+      id: newNoteId(),
       type: 'note',
       midi: starterMidi,
       dur: 1,
@@ -56,11 +72,8 @@ export function ScoreEditorPanel({
       startMs: 0,
       endMs: beatMs,
     };
-    updateActiveV13Project((p) => ({
-      ...p,
-      compositionItems: [...p.compositionItems, firstNote],
-    }));
-    onChangeSelected(0);
+    updateActiveV13Project((p) => recordScoreEdit(p, [...p.compositionItems, firstNote], { op: 'insert', index: 0 }));
+    onChangeSelected(firstNote.id);
     v13AudioEngine.playNote(starterMidi, project.instrument, 0.4);
   };
 
@@ -68,12 +81,12 @@ export function ScoreEditorPanel({
     return (
       <GlassCard padding="md" style={styles.emptyCard}>
         <Text style={[styles.hint, { color: T.text2 }]}>
-          ยังไม่มีโน้ตในเพลงนี้ กดปุ่มด้านล่างเพื่อเริ่มต้นเพิ่มโน้ตแรก
+          {t('emptyScore')}
         </Text>
         <GlassButton
           variant="primary"
           size="md"
-          label="+ เพิ่มโน้ตแรก"
+          label={t('addFirstNote')}
           onPress={addFirstNote}
         />
       </GlassCard>
@@ -84,7 +97,7 @@ export function ScoreEditorPanel({
     return (
       <GlassCard padding="md">
         <Text style={[styles.hint, { color: T.text2 }]}>
-          แตะที่เลขเฟรตบนแท็บสากล หรือแตะช่องในตารางโน้ตไทย 8 ห้อง เพื่อฟังเสียงและแก้ไขโน้ต
+          {t('chooseScoreNote')}
         </Text>
       </GlassCard>
     );
@@ -92,10 +105,10 @@ export function ScoreEditorPanel({
 
   const rawIdx = noteIndices[selectedNoteIndex];
   const note = project.compositionItems[rawIdx] as NoteItem;
-  const doMidi = doMidiForKey(project.musicalKey) ?? 60;
-  const thaiLabel = noteToThai(note.midi, doMidi, 'thai');
+  const mappedNote = sheet.notes[selectedNoteIndex];
+  const thaiLabel = mappedNote.thai;
   const maxStrings = project.instrument === 'guitar' ? 6 : 3;
-  const activeStringIdx = note.stringIdx ?? 0;
+  const activeStringIdx = (mappedNote.string ?? 1) - 1;
   const openMidi = tuningInfo.open[activeStringIdx + 1];
   const currentFret =
     typeof note.fret === 'number'
@@ -111,65 +124,64 @@ export function ScoreEditorPanel({
       const cur = next[rawIdx];
       if (cur && cur.type === 'note') {
         const updated: NoteItem = { ...cur, ...patch };
-        if ((patch.midi !== undefined || patch.stringIdx !== undefined) && patch.fret === undefined) {
+        if (patch.stringIdx !== undefined || patch.fret !== undefined) {
+          updated.fingerLocked = true;
+        }
+        if (patch.midi !== undefined || patch.stringIdx !== undefined || patch.fret !== undefined) {
           const tInfo = resolveTuning(p.instrument, p.tuning);
-          const sIdx = updated.stringIdx ?? 0;
+          const sIdx = updated.stringIdx ?? activeStringIdx;
           const sOpen = tInfo.open[sIdx + 1];
-          if (typeof sOpen === 'number') {
+          if (patch.fret !== undefined && typeof sOpen === 'number') {
+            updated.stringIdx = sIdx;
+            updated.midi = sOpen + patch.fret;
+          } else if (typeof sOpen === 'number' && (updated.fingerLocked || updated.stringIdx !== undefined)) {
             updated.fret = updated.midi - sOpen;
-          } else {
+          } else if (patch.fret === undefined) {
             updated.fret = undefined;
           }
         }
         next[rawIdx] = updated;
-        if (patch.midi !== undefined) {
+        if (updated.midi !== cur.midi) {
           v13AudioEngine.playNote(updated.midi, p.instrument, 0.4);
         }
       }
-      return { ...p, compositionItems: next };
+      return recordScoreEdit(p, next, { op: 'update', index: selectedNoteIndex, detail: JSON.stringify(patch) });
     });
   };
 
   const deleteNote = () => {
-    updateActiveV13Project((p) => ({
-      ...p,
-      compositionItems: p.compositionItems.filter((_, i) => i !== rawIdx),
-    }));
+    updateActiveV13Project((p) => recordScoreEdit(
+      p,
+      p.compositionItems.filter((_, i) => i !== rawIdx),
+      { op: 'delete', index: selectedNoteIndex },
+    ));
     onChangeSelected(null);
   };
 
   const insertAfter = () => {
-    const newNote: NoteItem = {
-      id: `n_${Date.now().toString(36)}`,
-      type: 'note',
-      midi: note.midi,
-      dur: note.dur,
-      stringIdx: note.stringIdx,
-      fret: note.fret,
-      tag: null,
-    };
-    updateActiveV13Project((p) => {
-      const next = [...p.compositionItems];
-      next.splice(rawIdx + 1, 0, newNote);
-      return { ...p, compositionItems: next };
-    });
-    onChangeSelected(selectedNoteIndex + 1);
+    const id = newNoteId();
+    updateActiveV13Project((p) => recordScoreEdit(
+      p,
+      insertNoteAfter(p.compositionItems, p.bpm, rawIdx, id),
+      { op: 'insert', index: selectedNoteIndex + 1 },
+    ));
+    onChangeSelected(id);
   };
 
   return (
     <GlassCard padding="md" tone="accent" style={styles.card}>
       <View style={styles.topRow}>
         <View style={styles.titleGroup}>
-          <GlassBadge label={`โน้ต #${selectedNoteIndex + 1}`} tone="accent" />
+          <GlassBadge label={t('noteNumber', { number: selectedNoteIndex + 1 })} tone="accent" />
           <Text style={[styles.noteTitle, { color: T.text }]}>
-            {`${thaiLabel} (MIDI ${note.midi} · เฟรต ${currentFret})`}
+            {`${thaiLabel} (MIDI ${note.midi} · ${t('fretNumber', { number: currentFret })})`}
           </Text>
           {isOutOfRange ? (
             <GlassBadge
               label={
                 currentFret < 0
-                  ? `ต่ำกว่าสายเปล่า (${currentFret})`
-                  : `เกินเฟรต ${tuningInfo.maxFret} (${currentFret})`
+                  ? t('fretBelow', { fret: currentFret })
+                  : t('fretAbove', { max: tuningInfo.maxFret, fret: currentFret })
               }
               tone="warn"
             />
@@ -179,17 +191,17 @@ export function ScoreEditorPanel({
           <GlassButton
             variant="secondary"
             size="sm"
-            label="ฟัง"
+            label={t('listen')}
             onPress={() => v13AudioEngine.playNote(note.midi, project.instrument, 0.45)}
           />
-          <GlassButton variant="secondary" size="sm" label="+ แทรก" onPress={insertAfter} />
-          <GlassButton variant="danger" size="sm" label="ลบ" onPress={deleteNote} />
+          <GlassButton variant="secondary" size="sm" label={t('insertAfter')} onPress={insertAfter} />
+          <GlassButton variant="danger" size="sm" label={t('btnDelete')} onPress={deleteNote} />
         </View>
       </View>
 
       {/* Pitch & Duration */}
       <View style={styles.controlRow}>
-        <Text style={[styles.label, { color: T.text2 }]}>ระดับเสียง</Text>
+        <Text style={[styles.label, { color: T.text2 }]}>{t('pitch')}</Text>
         <GlassButton variant="ghost" size="sm" label="-1" onPress={() => mutateNote({ midi: Math.max(36, note.midi - 1) })} />
         <GlassButton variant="ghost" size="sm" label="+1" onPress={() => mutateNote({ midi: Math.min(96, note.midi + 1) })} />
         <GlassButton variant="ghost" size="sm" label="-12" onPress={() => mutateNote({ midi: Math.max(36, note.midi - 12) })} />
@@ -198,26 +210,32 @@ export function ScoreEditorPanel({
 
       {/* String selector */}
       <View style={styles.controlRow}>
-        <Text style={[styles.label, { color: T.text2 }]}>สาย</Text>
+        <Text style={[styles.label, { color: T.text2 }]}>{t('stringLabel')}</Text>
         {Array.from({ length: maxStrings }).map((_, idx) => (
           <GlassPill
             key={`s-${idx}`}
-            label={`สาย ${idx + 1}`}
-            active={(note.stringIdx ?? 0) === idx}
+            label={t('stringNumber', { number: idx + 1 })}
+            active={activeStringIdx === idx}
             onPress={() => mutateNote({ stringIdx: idx })}
           />
         ))}
       </View>
 
+      <View style={styles.controlRow}>
+        <Text style={[styles.label, { color: T.text2 }]}>{t('fretNumber', { number: currentFret })}</Text>
+        <GlassButton variant="ghost" size="sm" label="−1" disabled={currentFret <= 0} onPress={() => mutateNote({ fret: Math.min(tuningInfo.maxFret, currentFret - 1) })} />
+        <GlassButton variant="ghost" size="sm" label="+1" disabled={currentFret >= tuningInfo.maxFret} onPress={() => mutateNote({ fret: Math.max(0, currentFret + 1) })} />
+      </View>
+
       {/* Techniques */}
       <View style={styles.controlRow}>
-        <Text style={[styles.label, { color: T.text2 }]}>เทคนิค</Text>
+        <Text style={[styles.label, { color: T.text2 }]}>{t('technique')}</Text>
         <GlassPill label="H" active={note.tag === 'h'} onPress={() => mutateNote({ tag: note.tag === 'h' ? null : 'h' })} />
         <GlassPill label="P" active={note.tag === 'p'} onPress={() => mutateNote({ tag: note.tag === 'p' ? null : 'p' })} />
         <GlassPill label="~" active={note.tag === '~'} onPress={() => mutateNote({ tag: note.tag === '~' ? null : '~' })} />
-        <GlassPill label="Slide" active={Boolean(note.slide)} onPress={() => mutateNote({ slide: !note.slide })} />
-        <GlassPill label="Accent >" active={Boolean(note.accent)} onPress={() => mutateNote({ accent: !note.accent })} />
-        <GlassPill label="กรอพิณ" active={Boolean(note.tremolo)} onPress={() => mutateNote({ tremolo: !note.tremolo })} />
+        <GlassPill label={t('slide')} active={Boolean(note.slide)} onPress={() => mutateNote({ slide: !note.slide })} />
+        <GlassPill label={`${t('accent')} >`} active={Boolean(note.accent)} onPress={() => mutateNote({ accent: !note.accent })} />
+        <GlassPill label={t('tremolo')} active={Boolean(note.tremolo)} onPress={() => mutateNote({ tremolo: !note.tremolo })} />
       </View>
     </GlassCard>
   );
@@ -232,6 +250,7 @@ const styles = StyleSheet.create({
     gap: V13_SPACE.sm,
   },
   hint: {
+    fontFamily: F.regular,
     fontSize: 13,
     textAlign: 'center',
   },
@@ -249,7 +268,7 @@ const styles = StyleSheet.create({
   },
   noteTitle: {
     fontSize: 16,
-    fontWeight: '700',
+    fontFamily: F.bold,
   },
   actions: {
     flexDirection: 'row',
@@ -263,7 +282,7 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: F.semibold,
     minWidth: 56,
   },
 });

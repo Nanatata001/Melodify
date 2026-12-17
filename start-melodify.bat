@@ -14,15 +14,21 @@ echo 2. Open Expo Web in the browser
 echo 3. Run Playwright mobile viewport checks
 echo 4. Build Android APK (EAS preview)
 echo 5. Start local Python API for the Expo app
+echo 6. Start API + Expo Web together (Google Sign-In on localhost)
+echo 7. Run all Playwright e2e checks
 echo 0. Exit
 echo.
 echo Requirements: Node.js/npm and dependencies in app\node_modules.
 echo Android local run: Android Studio/SDK, JDK, ADB, and an authorized device or emulator.
 echo APK build: Expo account login, linked Expo project, and app build env.
 echo Web/Playwright: Chromium installed for the first test run.
+echo Sign-in: real Google only. Add http://localhost:8081 to the OAuth client
+echo          "Authorized JavaScript origins" in Google Cloud Console.
 echo.
-choice /c 123450 /n /m "Select an option: "
-if errorlevel 6 goto :eof
+choice /c 12345670 /n /m "Select an option: "
+if errorlevel 8 goto :eof
+if errorlevel 7 goto e2e_all
+if errorlevel 6 goto both
 if errorlevel 5 goto api
 if errorlevel 4 goto apk
 if errorlevel 3 goto playwright
@@ -93,8 +99,10 @@ goto menu
 :web
 call :check_app_deps
 if errorlevel 1 goto menu
+call :check_app_env
 echo.
 echo Starting the React Native app through Expo web for preview and Playwright...
+echo Open http://localhost:8081 (not 127.0.0.1) so Google Sign-In works.
 pushd app
 call npm run web
 popd
@@ -140,18 +148,76 @@ pause
 goto menu
 
 :api
+call :check_worker
+if errorlevel 1 goto menu
 echo.
-echo Starting the Melodify API at http://127.0.0.1:8000/api/health
-if not exist "worker\.venv\Scripts\python.exe" (
-  echo [Prerequisite missing] worker\.venv\Scripts\python.exe
-  echo See docs\SETUP.md to install the Python API environment.
-  pause
-  goto menu
-)
+echo Starting the Melodify API at http://localhost:8000/api/health
 echo For USB Android with a localhost API URL, run adb reverse tcp:8000 tcp:8000.
 "worker\.venv\Scripts\python.exe" -m uvicorn melodify.server:create_app --factory --host 127.0.0.1 --port 8000
 if errorlevel 1 pause
 goto menu
+
+:both
+call :check_worker
+if errorlevel 1 goto menu
+call :check_app_deps
+if errorlevel 1 goto menu
+call :check_app_env
+echo.
+echo Starting the API in a separate window: http://localhost:8000/api/health
+start "Melodify API" /d "%~dp0" "%~dp0worker\.venv\Scripts\python.exe" -m uvicorn melodify.server:create_app --factory --host 127.0.0.1 --port 8000
+echo Starting Expo Web: open http://localhost:8081 (not 127.0.0.1) to sign in with Google.
+echo Close the "Melodify API" window to stop the API.
+pushd app
+call npm run web
+popd
+pause
+goto menu
+
+:e2e_all
+call :check_app_deps
+if errorlevel 1 goto menu
+echo.
+echo Running every Playwright project (desktop + mobile viewports)...
+pushd app
+call npm run test:e2e
+popd
+pause
+goto menu
+
+:check_worker
+if not exist "worker\.venv\Scripts\python.exe" (
+  echo.
+  echo [Prerequisite missing] worker\.venv\Scripts\python.exe
+  echo Run setup-home-pc.bat first, or see docs\SETUP.md.
+  pause
+  exit /b 1
+)
+if not exist "worker\.env" (
+  echo [Warning] worker\.env not found. Run setup-home-pc.bat to create it.
+  exit /b 0
+)
+findstr /r /c:"^MELODIFY_DEV_LOGIN_EMAIL=." "worker\.env" >nul 2>nul
+if not errorlevel 1 (
+  echo [Warning] worker\.env still sets MELODIFY_DEV_LOGIN_EMAIL - the old test-account login.
+  echo           Clear it so only real Google Sign-In is used.
+)
+findstr /r /c:"^MELODIFY_GOOGLE_CLIENT_ID=your-" "worker\.env" >nul 2>nul
+if not errorlevel 1 (
+  echo [Warning] MELODIFY_GOOGLE_CLIENT_ID in worker\.env is still the placeholder.
+  echo           Use the same client ID as app\.env.production.
+)
+exit /b 0
+
+:check_app_env
+if exist "app\.env.local" exit /b 0
+echo.
+echo [Warning] app\.env.local not found - the app will use app\.env.production.
+echo           For the local API, create app\.env.local with:
+echo             EXPO_PUBLIC_MELODIFY_API_BASE=http://localhost:8000
+echo             EXPO_PUBLIC_MELODIFY_GOOGLE_CLIENT_ID=(same as app\.env.production)
+echo           setup-home-pc.bat creates it for you.
+exit /b 0
 
 :check_app_deps
 if exist "app\node_modules\.bin\expo.cmd" exit /b 0

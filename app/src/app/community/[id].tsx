@@ -1,4 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
+import { useI18n, type I18n } from '@/lib/v13/i18n';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
 
@@ -19,6 +20,7 @@ import { cacheCommunityProject } from '@/state/community-cache';
 import { updateSection, useStore, useSectionContext, type Section } from '@/state/store';
 import { MAX_W_READ, MAX_W_WORK, SIDE_PANEL_W } from '@/theme/layout';
 import { R, S, TOUCH, shadowsFor } from '@/theme/tokens';
+import { V13_DARK, V13_RADIUS } from '@/theme/v13-tokens';
 import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
 const EMPTY_LOOP = { on: false, a: 0, b: 4 };
@@ -27,15 +29,16 @@ function PublicSection({ project, section, head, selectedId, onSelect }: {
   project: CommunityProject; section: Section; head: ReturnType<typeof createHeadStore>;
   selectedId: number | null; onSelect: (note: Note) => void;
 }) {
+  const { t } = useI18n();
   useSectionContext(section, project.snapshot.instrument);
   return (
     <Card style={{ gap: S.md }}>
       <Row style={{ justifyContent: 'space-between' }}>
         <View style={{ flex: 1 }}>
           <T v="bodyBold">{section.name}</T>
-          <T v="small" muted>{section.notes.length} โน้ต · {section.bars} ห้อง · {section.bpm} BPM</T>
+          <T v="small" muted>{t('sharedSectionSummary', { notes: section.notes.length, bars: section.bars, bpm: section.bpm ?? '—' })}</T>
         </View>
-        <Button label="ฝึก" icon="play" kind="soft" onPress={() => router.push({
+        <Button label={t('sectionPractice')} icon="play" kind="soft" onPress={() => router.push({
           pathname: '/section/[id]', params: { id: section.id, community: project.id, guest: '1', mode: 'practice' },
         })} />
       </Row>
@@ -46,16 +49,17 @@ function PublicSection({ project, section, head, selectedId, onSelect }: {
         head={head} mode="view" selId={selectedId} loop={EMPTY_LOOP}
         onNotePress={onSelect} onAddAt={() => {}} onBarLoop={() => {}}
       />
-      <T v="label" muted>แตะโน้ตเพื่อเสนอแก้เป็นจุด ๆ</T>
+      <T v="label" muted>{t('communityTapANoteToSuggest')}</T>
     </Card>
   );
 }
 
-function rankLabel(suggestion: CommunitySuggestion) {
-  return `${suggestion.author_rank.name} · แก้ที่รับแล้ว ${suggestion.author_rank.accepted_edits}`;
+function rankLabel(suggestion: CommunitySuggestion, t: I18n['t']) {
+  return t('communityAcceptedEdits', { v1: suggestion.author_rank.name, v2: suggestion.author_rank.accepted_edits });
 }
 
 export default function CommunityProjectScreen() {
+  const { t } = useI18n();
   const { id: rawId } = useLocalSearchParams<{ id: string }>();
   const id = String(rawId ?? '');
   const { C } = useTheme();
@@ -66,9 +70,9 @@ export default function CommunityProjectScreen() {
     qrBackdrop: { flex: 1, backgroundColor: colors.scrim, alignItems: 'center', justifyContent: 'center', padding: S.lg },
     activeProposalCard: { borderColor: colors.primary, borderWidth: 1.5 },
     dockedProposal: {
-      backgroundColor: colors.surface,
-      borderTopLeftRadius: R.lg,
-      borderTopRightRadius: R.lg,
+      backgroundColor: V13_DARK.glassModal,
+      borderTopLeftRadius: V13_RADIUS.lg,
+      borderTopRightRadius: V13_RADIUS.lg,
       borderTopWidth: 1.5,
       borderLeftWidth: 1.5,
       borderRightWidth: 1.5,
@@ -87,7 +91,7 @@ export default function CommunityProjectScreen() {
   const [suggestions, setSuggestions] = useState<CommunitySuggestion[]>([]);
   const [loadedId, setLoadedId] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ text: string; tone: 'info' | 'err' } | null>(null);
   const [target, setTarget] = useState<{ sectionId: string; note: Note } | null>(null);
   const [proposalMidi, setProposalMidi] = useState(60);
   const [proposalTag, setProposalTag] = useState<Note['tag']>(null);
@@ -102,18 +106,18 @@ export default function CommunityProjectScreen() {
       setDoc(result);
       cacheCommunityProject(result);
     }).catch((error: unknown) => {
-      if (active) setMessage(error instanceof Error ? error.message : 'เปิดผลงานนี้ไม่ได้');
+      if (active) setMessage({ text: error instanceof Error ? error.message : t('communityCouldNotOpenThisWork'), tone: 'err' });
     }).finally(() => { if (active) setLoadedId(id); });
     return () => { active = false; };
-  }, [id]);
+  }, [id, t]);
 
   useEffect(() => {
     if (!localProject) return;
     let active = true;
     getCommunitySuggestions(id).then((rows) => { if (active) setSuggestions(rows); })
-      .catch((error: unknown) => { if (active) setMessage(error instanceof Error ? error.message : 'โหลดข้อเสนอไม่สำเร็จ'); });
+      .catch((error: unknown) => { if (active) setMessage({ text: error instanceof Error ? error.message : t('communityCouldNotLoadSuggestions'), tone: 'err' }); });
     return () => { active = false; };
-  }, [localProject, id]);
+  }, [localProject, id, t]);
 
   const sections = useMemo(() => {
     if (!doc) return [];
@@ -137,21 +141,21 @@ export default function CommunityProjectScreen() {
   const toggleLike = async () => {
     if (!doc) return;
     if (!serverBase || !user || !hasToken()) {
-      setMessage('เข้าสู่ระบบและเชื่อมต่อเซิร์ฟเวอร์เพื่อกดใจ');
+      setMessage({ text: t('communitySignInAndConnectTo'), tone: 'info' });
       return;
     }
     setBusy('like');
     try {
       const result = await setCommunityLike(doc.id, !doc.liked);
       setDoc((current) => current ? { ...current, liked: result.liked, likes: result.likes } : current);
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'กดใจไม่สำเร็จ'); }
+    } catch (error) { setMessage({ text: error instanceof Error ? error.message : t('communityCouldNotLikeThisWork'), tone: 'err' }); }
     finally { setBusy(null); }
   };
 
   const sendSuggestion = async () => {
     if (!doc || !target) return;
     if (!serverBase || !user || !hasToken()) {
-      setMessage('เข้าสู่ระบบและเชื่อมต่อเซิร์ฟเวอร์เพื่อส่งข้อเสนอแก้โน้ต');
+      setMessage({ text: t('communitySignInAndConnectToDetail'), tone: 'info' });
       return;
     }
     if (reason.trim().length < 5 || (proposalMidi === target.note.midi && proposalTag === target.note.tag)) return;
@@ -163,9 +167,9 @@ export default function CommunityProjectScreen() {
         display_name: user.name,
       });
       setTarget(null);
-      setMessage('ส่งข้อเสนอแล้ว เจ้าของจะตรวจและเลือกว่าจะรับหรือไม่');
+      setMessage({ text: t('communitySuggestionSentTheOwnerWill'), tone: 'info' });
       setDoc(await getCommunityProject(doc.id));
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'ส่งข้อเสนอไม่สำเร็จ'); }
+    } catch (error) { setMessage({ text: error instanceof Error ? error.message : t('communityCouldNotSendSuggestion'), tone: 'err' }); }
     finally { setBusy(null); }
   };
 
@@ -183,20 +187,20 @@ export default function CommunityProjectScreen() {
         if (source && localProject?.sectionIds.includes(suggestion.section_id)) {
           updateSection(suggestion.section_id, { notes: source.notes, state: 'edit' });
         }
-        setMessage('รับข้อเสนอแล้ว อัปเดตฉบับสาธารณะและบันทึกเวอร์ชันก่อนหน้าให้แล้ว');
-      } else setMessage('ปฏิเสธข้อเสนอแล้ว');
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'บันทึกการพิจารณาไม่สำเร็จ'); }
+        setMessage({ text: t('communitySuggestionAcceptedThePublicVersion'), tone: 'info' });
+      } else setMessage({ text: t('communitySuggestionRejected'), tone: 'info' });
+    } catch (error) { setMessage({ text: error instanceof Error ? error.message : t('communityCouldNotSaveReview'), tone: 'err' }); }
     finally { setBusy(null); }
   };
 
   if (loadedId !== id) {
     return (
       <View style={styles.root}>
-        <TopBar safeTop title="คลังชุมชน" maxWidth={topBarMaxWidth} />
+        <TopBar safeTop title={t('sharingCommunityLibrary')} maxWidth={topBarMaxWidth} />
         <Screen edges={[]} maxWidth={topBarMaxWidth}>
           <Stack style={{ alignItems: 'center', padding: S.xl, paddingTop: S.xxl }} gap={S.md}>
             <ActivityIndicator size="large" color={C.primary} />
-            <T muted accessibilityLiveRegion="polite">กำลังโหลด…</T>
+            <T muted accessibilityLiveRegion="polite">{t('communityLoading')}</T>
           </Stack>
         </Screen>
       </View>
@@ -205,38 +209,38 @@ export default function CommunityProjectScreen() {
   if (!doc) {
     return (
       <View style={styles.root}>
-        <TopBar safeTop title="คลังชุมชน" maxWidth={topBarMaxWidth} />
+        <TopBar safeTop title={t('sharingCommunityLibrary')} maxWidth={topBarMaxWidth} />
         <Screen edges={[]} maxWidth={topBarMaxWidth}>
-          <Stack><Notice tone="err">{message ?? 'ไม่พบผลงานนี้ หรือเจ้าของนำออกจากคลังแล้ว'}</Notice><Button label="กลับไปคลัง" icon="left" kind="soft" onPress={() => router.back()} /></Stack>
+          <Stack><Notice tone="err">{message?.text ?? t('communityThisWorkWasNotFound')}</Notice><Button label={t('communityBackToLibrary')} icon="left" kind="soft" onPress={() => router.back()} /></Stack>
         </Screen>
       </View>
     );
   }
 
-  const statusText = doc.status === 'creator_edited' ? 'ผู้สร้างแก้โน้ตแล้ว' : 'AI ถอดโน้ตแล้ว';
+  const statusText = doc.status === 'creator_edited' ? t('communityEditedByTheCreator') : t('communityTranscribedByAi');
 
   const mainContent = (
     <>
-      {message ? <Notice tone={message.includes('ไม่สำเร็จ') || message.includes('ไม่ได้') ? 'err' : 'info'}>{message}</Notice> : null}
+      {message ? <Notice tone={message.tone}>{message.text}</Notice> : null}
       <Card>
         <Stack gap={S.sm}>
           <T v="h2" accessibilityRole="header">{doc.title}</T>
           <Row wrap>
-            <T v="small">โดย {doc.author_name}</T>
-            <Badge label={`แรงก์ ${doc.author_rank.name}`} />
+            <T v="small">{t('communityAuthor', { name: doc.author_name })}</T>
+            <Badge label={t('communityRank', { v1: doc.author_rank.name })} />
             <Badge label={statusText} />
-            {doc.pending_suggestions ? <Badge label={`${doc.pending_suggestions} ข้อเสนอรอตรวจ`} tone="warn" /> : null}
+            {doc.pending_suggestions ? <Badge label={t('communitySuggestionsPending', { v1: doc.pending_suggestions })} tone="warn" /> : null}
           </Row>
-          <T v="label" muted>แรงก์บอกการมีส่วนร่วมในชุมชน ไม่ได้รับรองความถูกต้องของโน้ต</T>
+          <T v="label" muted>{t('communityRankReflectsCommunityParticipationAnd')}</T>
           <Row wrap>
-            <Button label={`${doc.liked ? 'กดใจแล้ว' : 'กดใจ'} · ${doc.likes}`} icon="heart" kind={doc.liked ? 'primary' : 'soft'} busy={busy === 'like'} disabled={!!busy} onPress={() => void toggleLike()} />
-            <Button label="QR Code สำหรับเปิดบนมือถือ" icon="link" kind="soft" onPress={() => setQrOpen(true)} />
-            <T v="small" muted>{doc.section_count} ท่อน · {doc.instrument === 'phin' ? 'พิณ' : 'กีตาร์'}</T>
+            <Button label={`${doc.liked ? t('communityLiked') : t('communityLike')} · ${doc.likes}`} icon="heart" kind={doc.liked ? 'primary' : 'soft'} busy={busy === 'like'} disabled={!!busy} onPress={() => void toggleLike()} />
+            <Button label={t('communityQrCodeForMobile')} icon="link" kind="soft" onPress={() => setQrOpen(true)} />
+            <T v="small" muted>{t('communitySectionInstrument', { count: doc.section_count, instrument: doc.instrument === 'phin' ? t('sharingPhin') : t('sharingGuitar') })}</T>
           </Row>
         </Stack>
       </Card>
 
-      <T v="h3" accessibilityRole="header">โน้ตและแท็บ</T>
+      <T v="h3" accessibilityRole="header">{t('communityScoreAndTab')}</T>
       {sections.map((section, i) => (
         <View key={section.id}>
           <PublicSection project={doc} section={section} head={head} selectedId={target?.sectionId === section.id ? target.note.id : null}
@@ -247,19 +251,19 @@ export default function CommunityProjectScreen() {
 
       {localProject ? (
         <Card>
-          <T v="h3">ข้อเสนอที่รอตรวจ ({suggestions.length})</T>
-          {suggestions.length === 0 ? <T v="small" muted>ยังไม่มีข้อเสนอที่รอตรวจ</T> : suggestions.map((suggestion) => (
+          <T v="h3">{t('communityPendingHeading', { count: suggestions.length })}</T>
+          {suggestions.length === 0 ? <T v="small" muted>{t('communityNoPendingSuggestions')}</T> : suggestions.map((suggestion) => (
             <View key={suggestion.id} style={styles.suggestionRow}>
-              <T v="bodyBold">{suggestion.author_name} · แรงก์ {rankLabel(suggestion)}</T>
+              <T v="bodyBold">{t('communitySuggestionAuthor', { name: suggestion.author_name, rank: rankLabel(suggestion, t) })}</T>
               <T v="small">{suggestion.reason}</T>
-              <T v="small" muted>{suggestion.section_id} · โน้ต {suggestion.note_id} · {suggestion.original.midi} → {suggestion.proposed.midi}</T>
+              <T v="small" muted>{t('communitySuggestionDetail', { section: suggestion.section_id, note: suggestion.note_id, original: suggestion.original.midi ?? '', proposed: suggestion.proposed.midi ?? '' })}</T>
               <Row wrap>
-                <Button label="รับและแก้โน้ต" icon="check" busy={busy === suggestion.id} disabled={!!busy} onPress={() => void review(suggestion, true)} />
-                <Button label="ปฏิเสธ" kind="soft" icon="x" disabled={!!busy} onPress={() => void review(suggestion, false)} />
+                <Button label={t('communityAcceptAndEditNote')} icon="check" busy={busy === suggestion.id} disabled={!!busy} onPress={() => void review(suggestion, true)} />
+                <Button label={t('communityReject')} kind="soft" icon="x" disabled={!!busy} onPress={() => void review(suggestion, false)} />
               </Row>
             </View>
           ))}
-          <T v="label" muted>แรงก์ผู้เสนอสะท้อนข้อเสนอที่เจ้าของเคยรับ ไม่ใช่การรับรองความถูกต้อง</T>
+          <T v="label" muted>{t('communityRankReflectsPreviouslyAcceptedEdits')}</T>
         </Card>
       ) : null}
     </>
@@ -269,29 +273,29 @@ export default function CommunityProjectScreen() {
     <>
       <Row style={{ justifyContent: 'space-between' }}>
         <View style={{ flex: 1 }}>
-          <T v="h3">เสนอแก้โน้ต</T>
-          <T v="small" muted>{sections.find((section) => section.id === target.sectionId)?.name} · ห้อง {Math.floor(target.note.beat / 4) + 1} · {noteName(target.note)}</T>
+          <T v="h3">{t('communitySuggestANoteEdit')}</T>
+          <T v="small" muted>{t('communitySuggestionTarget', { section: sections.find((section) => section.id === target.sectionId)?.name ?? '', bar: Math.floor(target.note.beat / 4) + 1, note: noteName(target.note) })}</T>
         </View>
-        <IconButton icon="x" label="ปิด" size={TOUCH} onPress={() => setTarget(null)} />
+        <IconButton icon="x" label={t('btnClose')} size={TOUCH} onPress={() => setTarget(null)} />
       </Row>
       <Row gap={S.sm} wrap>
-        <T v="bodyBold">เสนอเป็น {noteName({ ...target.note, midi: proposalMidi })}</T>
-        <IconButton icon="down" label="ต่ำลงครึ่งเสียง" kind="soft" onPress={() => setProposalMidi((value) => Math.max(0, value - 1))} />
-        <IconButton icon="up" label="สูงขึ้นครึ่งเสียง" kind="soft" onPress={() => setProposalMidi((value) => Math.min(127, value + 1))} />
+        <T v="bodyBold">{t('communityProposedPitch', { note: noteName({ ...target.note, midi: proposalMidi }) })}</T>
+        <IconButton icon="down" label={t('communityDownASemitone')} kind="soft" onPress={() => setProposalMidi((value) => Math.max(0, value - 1))} />
+        <IconButton icon="up" label={t('communityUpASemitone')} kind="soft" onPress={() => setProposalMidi((value) => Math.min(127, value + 1))} />
       </Row>
       <Row wrap>
-        {([null, 'h', 'p'] as const).map((tag) => <Chip key={tag ?? 'none'} label={tag ? tag.toUpperCase() : 'ไม่มีเทคนิค'} selected={proposalTag === tag} onPress={() => setProposalTag(tag)} />)}
+        {([null, 'h', 'p'] as const).map((tag) => <Chip key={tag ?? 'none'} label={tag ? tag.toUpperCase() : t('communityNoTechnique')} selected={proposalTag === tag} onPress={() => setProposalTag(tag)} />)}
       </Row>
-      <TextInput value={reason} onChangeText={setReason} maxLength={400} multiline placeholder="อธิบายสั้น ๆ ว่าควรแก้ตรงไหนและเพราะอะไร" placeholderTextColor={C.muted} accessibilityLabel="เหตุผลที่เสนอแก้โน้ต"
+      <TextInput value={reason} onChangeText={setReason} maxLength={400} multiline placeholder={t('communityBrieflyExplainWhatShouldChange')} placeholderTextColor={C.muted} accessibilityLabel={t('communityReasonForNoteEdit')}
         style={styles.reasonInput} />
-      <T v="label" muted>ข้อเสนอนี้จะส่งให้เจ้าของตรวจ ไม่เปลี่ยนโน้ตสาธารณะทันที</T>
-      <Button label="ส่งข้อเสนอ" icon="flag" busy={busy === 'suggestion'} disabled={!!busy || reason.trim().length < 5 || (proposalMidi === target.note.midi && proposalTag === target.note.tag)} onPress={() => void sendSuggestion()} />
+      <T v="label" muted>{t('communityTheOwnerWillReviewYour')}</T>
+      <Button label={t('communitySendSuggestion')} icon="flag" busy={busy === 'suggestion'} disabled={!!busy || reason.trim().length < 5 || (proposalMidi === target.note.midi && proposalTag === target.note.tag)} onPress={() => void sendSuggestion()} />
     </>
   ) : null;
 
   return (
     <View style={styles.root}>
-      <TopBar safeTop title={doc.title} overline="คลังชุมชน" maxWidth={topBarMaxWidth} />
+      <TopBar safeTop title={doc.title} overline={t('sharingCommunityLibrary')} maxWidth={topBarMaxWidth} />
 
       <Modal visible={qrOpen} transparent animationType="fade" onRequestClose={() => setQrOpen(false)}>
         <Pressable
@@ -300,10 +304,10 @@ export default function CommunityProjectScreen() {
         >
           <Pressable onPress={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: 340 }}>
             <Card style={{ alignItems: 'center', gap: S.md }}>
-              <T v="h3" center>สแกนเพื่อเปิดบนมือถือ</T>
+              <T v="h3" center>{t('communityScanToOpenOnMobile')}</T>
               <QrCode value={`https://melodify.app/community/${doc.id}`} size={200} />
               <T v="small" muted selectable center>{`https://melodify.app/community/${doc.id}`}</T>
-              <Button label="ปิด" kind="soft" onPress={() => setQrOpen(false)} />
+              <Button label={t('btnClose')} kind="soft" onPress={() => setQrOpen(false)} />
             </Card>
           </Pressable>
         </Pressable>
@@ -329,8 +333,8 @@ export default function CommunityProjectScreen() {
               </Card>
             ) : (
               <Card>
-                <T v="h3">เสนอแก้โน้ต</T>
-                <T v="small" muted>แตะโน้ตบนแผ่นเพื่อเสนอแก้เป็นจุด ๆ</T>
+                <T v="h3">{t('communitySuggestANoteEdit')}</T>
+                <T v="small" muted>{t('communityTapANoteOnThe')}</T>
               </Card>
             )}
           </ScrollView>
