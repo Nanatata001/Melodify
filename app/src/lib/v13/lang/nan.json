@@ -978,5 +978,7 @@
   "errTimeout": "傷久矣，請閣試",
   "errNetwork": "網路連袂著，檢查訊號才閣試",
   "errUnknown": "出毛病矣，請閣試",
-  "sharingLinkExpiredOrRevoked": "連結過期抑是取消矣"
+  "sharingLinkExpiredOrRevoked": "連結過期抑是取消矣",
+  "cloudConflictCopy": "這台裝置的副本",
+  "cloudConflictNotice": "另外一台裝置有修改。雲端版本佮這台裝置的修改攏有留落來。"
 }

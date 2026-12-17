@@ -31,7 +31,7 @@ from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadF
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from .audio import sha256_file, to_wav
@@ -63,6 +63,7 @@ from .youtube_import import (
 ROOT = Path(__file__).resolve().parents[2]
 PIPELINE_VERSION = "p2.6"  # bump when pipeline output changes, to invalidate the cache
 MAX_UPLOAD = 120 * 1024 * 1024
+MAX_CLIENT_ERROR = 8 * 1024
 MAX_SEGMENT_S = 600.0
 DEV_LOGIN_TOKEN = "dev-login"
 
@@ -121,6 +122,28 @@ class _RateLimiter:
                 for stale in [k for k, v in self._hits.items() if not v or v[-1] <= cutoff]:
                     del self._hits[stale]
             return True
+
+
+class ClientErrorIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    message: str = Field(min_length=1)
+    stack: str | None = None
+    route: str = Field(min_length=1, max_length=200)
+    appVersion: str = Field(pattern=r"^(unknown|[0-9]+(?:\.[0-9]+){1,3})$", max_length=32)
+    platform: str = Field(pattern=r"^(web|android|ios|windows|macos)$")
+
+
+_CLIENT_ERROR_SECRETS = re.compile(
+    r"""\b(?:authorization|(?:set-)?cookie)\s*[:=][^\r\n]+"""
+    r"""|\b(?:bearer\s+|(?:[\w-]*token|secret|password|credential|api[-_]?key|session(?:[-_]?id)?)["']?\s*[:=]\s*["']?)[^\s"'&,;]+"""
+    r"""|[?&#][^\s)'"]+(?=\s|[)'"]|$)"""
+    r"""|\b[A-Z0-9._%+-]+(?:@|%40)[A-Z0-9.-]+\.[A-Z]{2,}\b"""
+    r"""|(?<=/s/)(?!\[token\](?=$|[ /]))[^/\s]+|(?<=/api/share/)[^/\s]+"""
+    r"""|\b(?:mn_[\w-]+|ya29\.[\w.-]+|eyJ[\w-]+\.[\w-]+\.[\w-]+|[A-Z0-9_-]{32,})\b"""
+    r"""|\b(?:\d{1,3}\.){3}\d{1,3}\b|(?:[A-Z]:[\\/])?(?:/home/|/Users/|Users\\)[^\\/\s]+""",
+    re.IGNORECASE,
+)
 
 
 class Store:
@@ -537,6 +560,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
     max_upload_bytes = cfg.max_upload_mb * 1024 * 1024
     max_segment_s = cfg.max_segment_s
     rate_limiter = _RateLimiter(cfg.rate_limit_per_min, window_s=60.0)
+    client_error_limiter = _RateLimiter(cfg.rate_limit_per_min or 12, window_s=60.0)
+    client_error_ip_key = secrets.token_bytes(32)
 
     def _sep_meta(job: dict) -> dict:
         """Keep the separation choice with the answer key so the eval runs the clip the same way."""
@@ -588,6 +613,25 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                                community=community, queue=lambda: app.state.queue)
     app.state.account_deletion = deletion
 
+    @app.post("/api/client-errors", status_code=204)
+    async def report_client_error(request: Request):
+        ip = request.client.host if request.client else "unknown"
+        if not client_error_limiter.check_and_record(hmac.digest(client_error_ip_key, ip.encode(), "sha256").hex()):
+            raise HTTPException(429, "Too many client error reports", headers={"Retry-After": "60"})
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > MAX_CLIENT_ERROR:
+                raise HTTPException(413, "Client error report exceeds 8 KB")
+            body.extend(chunk)
+        try:
+            report = ClientErrorIn.model_validate_json(body)
+        except ValidationError:
+            raise HTTPException(422, "Invalid client error report") from None
+        safe = {key: _CLIENT_ERROR_SECRETS.sub("[redacted]", value)
+                for key, value in report.model_dump(exclude_none=True).items()}
+        log.warning("Client error: %s", json.dumps(safe, ensure_ascii=True))
+        return Response(status_code=204)
+
     def auth_error(request: Request, detail: str, status_code: int) -> JSONResponse:
         response = JSONResponse({"detail": detail}, status_code=status_code, headers={"Cache-Control": "no-store"})
         origin = request.headers.get("origin")
@@ -637,7 +681,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         optional_community_auth = public_community and (
             request.headers.get("authorization") or request.cookies.get(COOKIE)
         )
-        if path.startswith("/api/") and path not in ("/api/health", "/api/auth/session") and not (path == "/api/auth/native/session" and request.method == "POST") and request.method != "OPTIONS" and not guest_share and (not public_community or optional_community_auth):
+        public_post = request.method == "POST" and path in ("/api/auth/native/session", "/api/client-errors")
+        if path.startswith("/api/") and path not in ("/api/health", "/api/auth/session") and not public_post and request.method != "OPTIONS" and not guest_share and (not public_community or optional_community_auth):
             authorization = request.headers.get("authorization", "")
             scheme, _, token = authorization.partition(" ")
             if not durable_sessions and cfg.dev_login_email and scheme.lower() == "bearer" and token.strip() == DEV_LOGIN_TOKEN:

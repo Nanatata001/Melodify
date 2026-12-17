@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { Platform } from 'react-native';
 
@@ -54,15 +54,12 @@ test('Home coach card shows once and stays dismissed', async () => {
   expect(screen.queryByText(t('homeCoachTitle', 'เริ่มต้นใช้งาน'))).toBeNull();
 });
 
-test('Home opens the practice sample on native', async () => {
+test('Home opens the demo in Score on native too', async () => {
   jest.replaceProperty(Platform, 'OS', 'ios');
   await render(<Home />);
   await fireEvent.press(screen.getByRole('button', { name: t('btnTryDemo') }));
 
-  expect(router.push).toHaveBeenCalledWith({
-    pathname: '/section/[id]',
-    params: { id: 's1', mode: 'practice', sample: '1' },
-  });
+  expect(router.push).toHaveBeenCalledWith('/score');
 });
 
 test('Home opens the starter melody in Score and reuses the demo project on web', async () => {
@@ -94,12 +91,12 @@ test('Publish exports MusicXML under the chosen filename and exposes the three r
   await fireEvent.changeText(screen.getByLabelText(t('lblFileName')), 'ตัวอย่าง โน้ต.musicxml');
   await fireEvent.press(screen.getByRole('button', { name: t('btnExportNow') }));
 
-  expect(deliver).toHaveBeenCalledWith(
+  await waitFor(() => expect(deliver).toHaveBeenCalledWith(
     'ตัวอย่าง_โน้ต.musicxml',
     expect.stringContaining('<score-partwise'),
     'application/vnd.recordare.musicxml+xml',
     expect.any(String),
-  );
+  ));
 });
 
 test('Publish counts notes and chords while excluding rests', async () => {

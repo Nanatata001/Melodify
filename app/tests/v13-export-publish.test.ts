@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { createElement } from 'react';
@@ -25,7 +25,7 @@ test('native Publish disables WAV with a reason and exports real MIDI', async ()
   await fireEvent.press(screen.getByRole('radio', { name: /MIDI/ }));
   await fireEvent.changeText(screen.getByLabelText(t('lblFileName')), 'demo.mid');
   await fireEvent.press(screen.getByRole('button', { name: t('btnExportNow') }));
-  expect(deliver).toHaveBeenCalledWith('demo.mid', expect.any(Uint8Array), 'audio/midi', expect.any(String));
+  await waitFor(() => expect(deliver).toHaveBeenCalledWith('demo.mid', expect.any(Uint8Array), 'audio/midi', expect.any(String)));
 });
 
 test('web Publish passes the selected LUFS setting through to WAV export', async () => {
@@ -41,8 +41,8 @@ test('web Publish passes the selected LUFS setting through to WAV export', async
     await fireEvent.press(screen.getByRole('button', { name: new RegExp('^' + t('lblLoudness') + ',') }));
     await fireEvent.press(screen.getByRole('radio', { name: t('pubLoudStd') }));
     await fireEvent.press(screen.getByRole('button', { name: t('btnExportNow') }));
+    await waitFor(() => expect(deliver).toHaveBeenCalledWith(expect.stringMatching(/\.wav$/), bytes, 'audio/wav', expect.any(String)));
     expect(exportWav).toHaveBeenCalledWith(getActiveV13Project(), expect.any(Object), 'minus14');
-    expect(deliver).toHaveBeenCalledWith(expect.stringMatching(/\.wav$/), bytes, 'audio/wav', expect.any(String));
   } finally {
     if (original) Object.defineProperty(globalThis, 'OfflineAudioContext', original);
     else Reflect.deleteProperty(globalThis, 'OfflineAudioContext');
@@ -63,6 +63,6 @@ test('Publish imports MusicXML as a separate active project', async () => {
   await render(createElement(Publish));
   expect(screen.getByRole('button', { name: t('btnImportDb') })).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: t('publishImportMusicXml', PUBLISH_COPY.importMusicXml) }));
-  expect(getActiveV13Project()).toMatchObject({ title: 'New', compositionItems: [{ type: 'note', midi: 69, dur: 1 }] });
+  await waitFor(() => expect(getActiveV13Project()).toMatchObject({ title: 'New', compositionItems: [{ type: 'note', midi: 69, dur: 1 }] }));
   expect(getActiveV13Project()?.id).not.toBe(previous);
 });

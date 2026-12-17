@@ -978,5 +978,7 @@
   "errTimeout": "時間がかかりすぎました。再試行してください",
   "errNetwork": "接続できません。電波を確認して再試行してください",
   "errUnknown": "エラーが発生しました。再試行してください",
-  "sharingLinkExpiredOrRevoked": "リンクの有効期限切れ、または取り消されました"
+  "sharingLinkExpiredOrRevoked": "リンクの有効期限切れ、または取り消されました",
+  "cloudConflictCopy": "この端末からのコピー",
+  "cloudConflictNotice": "別の端末で変更がありました。クラウド版とこの端末での編集内容を保存しました。"
 }

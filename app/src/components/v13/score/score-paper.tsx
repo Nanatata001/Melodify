@@ -1,5 +1,5 @@
 import { memo, useMemo, useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { useI18n } from '@/lib/v13/i18n';
 import { resolveTuning } from '@/lib/v13/score-bridge';
@@ -76,34 +76,30 @@ export const ScorePaper = memo(function ScorePaper({
   const inputColors = paper ? styles.paperInput : null;
   const insetColors = paper ? styles.paperInset : null;
   const ink = paper ? styles.paperInk : null;
-  const stampContents = (
-    <View style={[scoreStyles.row, { gap: 6 }]}>
-      {entries.map((entry) => {
-        const { item } = entry;
-        const chord = item.type === 'chord';
-        const active = !paper && (item.id === activeId || item.id === selectedId);
-        const label = itemLabel(entry);
-        const labelStyle = [scoreStyles.title, ink, chord && { color: paper ? '#4c3810' : T.accent }];
-        return (
-          <View key={item.id} style={[scoreStyles.inset, insetColors, styles.stamp,
-            chord && (paper ? styles.paperChord : styles.chord), active && { borderColor: T.accent }]}>
-            {paper ? <Text style={[labelStyle, { paddingHorizontal: 10 }]}>{label}</Text> : (
-              <>
-                <Pressable accessibilityRole="button" accessibilityLabel={item.type === 'rest' ? t('scoreAddRest') : label}
-                  onPress={() => onSelect(entry)} style={styles.stampAction}>
-                  <Text style={labelStyle}>{label}</Text>
-                </Pressable>
-                <Pressable accessibilityRole="button" accessibilityLabel={`${t('btnDelete')} ${label}`}
-                  onPress={() => onRemove(item.id)} style={[styles.stampAction, { minWidth: 44, paddingHorizontal: 0 }]}>
-                  <Text style={scoreStyles.muted}>×</Text>
-                </Pressable>
-              </>
-            )}
-          </View>
-        );
-      })}
-    </View>
-  );
+  const renderStamp = (entry: ScoreEntry, i: number) => {
+    const { item } = entry;
+    const chord = item.type === 'chord';
+    const active = !paper && (item.id === activeId || item.id === selectedId);
+    const label = itemLabel(entry);
+    const labelStyle = [scoreStyles.title, ink, chord && { color: paper ? '#4c3810' : T.accent }];
+    return (
+      <View key={item.id} style={[scoreStyles.inset, insetColors, styles.stamp,
+        chord && (paper ? styles.paperChord : styles.chord), active && { borderColor: T.accent }]}>
+        {paper ? <Text style={[labelStyle, { paddingHorizontal: 10 }]}>{label}</Text> : (
+          <>
+            <Pressable accessibilityRole="button" accessibilityLabel={item.type === 'rest' ? t('scoreAddRest') : `${i + 1}. ${label}`}
+              onPress={() => onSelect(entry)} style={styles.stampAction}>
+              <Text style={labelStyle}>{label}</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={`${t('btnDelete')} ${label}`}
+              onPress={() => onRemove(item.id)} style={[styles.stampAction, { minWidth: 44, paddingHorizontal: 0 }]}>
+              <Text style={scoreStyles.muted}>×</Text>
+            </Pressable>
+          </>
+        )}
+      </View>
+    );
+  };
 
   return (
     <View nativeID={scorePaperId} style={[scoreStyles.card, styles.paperShell, paper && styles.paper,
@@ -144,7 +140,7 @@ export const ScorePaper = memo(function ScorePaper({
                       const cellStyle = [styles.cell, paper && styles.paperCell, active && styles.active];
                       const cellText = <Text style={[scoreStyles.title, ink, !entry && { opacity: 0.45 }, active && { color: T.accentInk }]}>{content}</Text>;
                       return entry?.note && !paper ? (
-                        <Pressable key={cell} accessibilityRole="button" accessibilityLabel={itemLabel(entry)}
+                        <Pressable key={cell} accessibilityRole="button" accessibilityLabel={`BAR ${bar + 1} · ${itemLabel(entry)}`}
                           onPress={() => onSelect(entry)} style={cellStyle}>{cellText}</Pressable>
                       ) : <View key={cell} style={cellStyle}>{cellText}</View>;
                     })}
@@ -157,7 +153,17 @@ export const ScorePaper = memo(function ScorePaper({
         {stampsNumber > 0 && (
           <ScoreSection id="stamps" number={stampsNumber} label={t('secStamps')} paper={paper}>
             {entries.length ? (
-              paper ? stampContents : <ScrollView style={{ maxHeight: 196 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">{stampContents}</ScrollView>
+              !paper && entries.length > 40 ? (
+                <FlatList horizontal data={entries} keyExtractor={({ item }) => item.id}
+                  contentContainerStyle={styles.stampList} keyboardShouldPersistTaps="handled"
+                  renderItem={({ item, index }) => renderStamp(item, index)} />
+              ) : paper ? (
+                <View style={[scoreStyles.row, styles.stampList]}>{entries.map(renderStamp)}</View>
+              ) : (
+                <ScrollView style={{ maxHeight: 196 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">
+                  <View style={[scoreStyles.row, styles.stampList]}>{entries.map(renderStamp)}</View>
+                </ScrollView>
+              )
             ) : !paper ? (
               <View style={scoreStyles.row}>
                 <Text style={[scoreStyles.muted, { flexShrink: 1 }]}>{t('scoreNoItems')}</Text>
@@ -212,6 +218,7 @@ const styles = StyleSheet.create({
   paperCell: { backgroundColor: '#fff', borderColor: '#d7d2c6' },
   active: { backgroundColor: T.accent, borderColor: T.accent },
   stamp: { minHeight: 44, flexDirection: 'row', alignItems: 'center' },
+  stampList: { gap: 6 },
   stampAction: { minHeight: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 10 },
   chord: { backgroundColor: T.accentSoft, borderColor: T.accentBorder },
   paperChord: { backgroundColor: '#ece3cf', borderColor: '#bfa060' },

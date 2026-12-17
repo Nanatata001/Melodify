@@ -31,6 +31,7 @@ export function useScorePlayback(
   const playing = useV13Store((s) => s.transport.playing);
   const source = useV13Store((s) => s.transport.audioSource);
   const uri = audioUri(project, source);
+  const clip = uri ? project.layers.flatMap((layer) => layer.clips).find((clip) => clip.uri === uri) : undefined;
 
   useEffect(() => v13AudioEngine.onTimeUpdate((sec) => {
     if (uri && getV13State().transport.playing) patchV13Transport({ currentTimeSec: sec });
@@ -101,6 +102,8 @@ export function useScorePlayback(
     if (uri) {
       void v13AudioEngine.play({
         uri,
+        trimStart: clip ? Math.max(0, clip.trimStart || 0) : undefined,
+        duration: clip && clip.duration > 0 ? clip.duration * (clip.stretchRate || 1) : undefined,
         startSec: transport.loopOn ? transport.loopA : transport.currentTimeSec,
         speed: transport.speed,
         masterVol: transport.masterVol,

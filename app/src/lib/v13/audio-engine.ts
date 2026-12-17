@@ -33,6 +33,8 @@ export type TimeUpdateListener = (sec: number) => void;
 export interface PlaybackOptions {
   uri: string;
   startSec?: number;
+  trimStart?: number;
+  duration?: number;
   speed?: number;
   masterVol?: number;
   loopOn?: boolean;
@@ -147,7 +149,9 @@ export function syntheticPeaks(seed: string, bins = 64): number[] {
 class V13AudioEngine {
   private webCtx: WebAudioContext | null = null;
   private nativePlayer: AudioPlayer | null = null;
-  private nativeMultiPlayers: AudioPlayer[] = [];
+  private nativeMultiPlayers: { player: AudioPlayer; clip: PlayableClipSpec; started: boolean }[] = [];
+  private nativeStartedAt = 0;
+  private playbackRequest = 0;
   private activeWebSource: AudioBufferSourceNode | null = null;
   private activeGain: GainNode | null = null;
   private activeMultiSources: { src: AudioBufferSourceNode; gainNode: GainNode; baseGain: number; stretchRate: number }[] = [];
@@ -156,7 +160,7 @@ class V13AudioEngine {
   private tickHandle: ReturnType<typeof setInterval> | null = null;
   private listeners = new Set<TimeUpdateListener>();
 
-  private currentUri: string | null = null;
+  private activePlaybackOpts: PlaybackOptions | null = null;
   private playing = false;
   private currentSec = 0;
   private startedAtCtxSec = 0;
@@ -169,6 +173,21 @@ class V13AudioEngine {
   private loopA = 0;
   private loopB = 8;
   private onEndedCb?: () => void;
+
+  constructor() {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const unlock = () => {
+      const ctx = this.webCtx ??= getWebAudioContext();
+      const cleanup = () => {
+        document.removeEventListener('touchend', unlock, true);
+        document.removeEventListener('click', unlock, true);
+      };
+      if (!ctx || ctx.state === 'running') cleanup();
+      else void ctx.resume().then(cleanup, () => {});
+    };
+    document.addEventListener('touchend', unlock, true);
+    document.addEventListener('click', unlock, true);
+  }
 
   private ensureWebCtx(): WebAudioContext | null {
     if (Platform.OS !== 'web') return null;
@@ -204,8 +223,8 @@ class V13AudioEngine {
     if (this.nativePlayer) {
       this.nativePlayer.volume = this.masterVol;
     }
-    for (const p of this.nativeMultiPlayers) {
-      p.volume = this.masterVol;
+    for (const { player, clip } of this.nativeMultiPlayers) {
+      player.volume = Math.min(1, clip.gain * this.masterVol);
     }
     return this.masterVol;
   }
@@ -227,12 +246,16 @@ class V13AudioEngine {
         item.src.playbackRate.value = clampPlaybackRate(next * item.stretchRate);
       }
     }
+    if (this.playing && this.nativeMultiPlayers.length) {
+      this.startOffsetSec = this.computeNativeTimelineSec();
+      this.nativeStartedAt = Date.now();
+    }
     this.speed = next;
     if (this.nativePlayer) {
       this.nativePlayer.setPlaybackRate(next);
     }
-    for (const p of this.nativeMultiPlayers) {
-      p.setPlaybackRate(next);
+    for (const { player, clip } of this.nativeMultiPlayers) {
+      player.setPlaybackRate(clampPlaybackRate(next * clip.stretchRate));
     }
     return this.speed;
   }
@@ -278,6 +301,23 @@ class V13AudioEngine {
     return Math.max(0, this.startOffsetSec + elapsed);
   }
 
+  private computeNativeTimelineSec(): number {
+    return this.startOffsetSec + (Date.now() - this.nativeStartedAt) / 1000 * this.speed;
+  }
+
+  private updateNativeClips(sec: number): void {
+    for (const entry of this.nativeMultiPlayers) {
+      const { player, clip, started } = entry;
+      if (sec >= clip.startSec + clip.duration || player.currentTime >= clip.trimStart + clip.duration * clip.stretchRate) {
+        if (started) player.pause();
+        entry.started = false;
+      } else if (!started && sec >= clip.startSec) {
+        player.play();
+        entry.started = true;
+      }
+    }
+  }
+
   private stopTick() {
     if (this.tickHandle) {
       clearInterval(this.tickHandle);
@@ -293,9 +333,12 @@ class V13AudioEngine {
       if (Platform.OS === 'web') {
         sec = this.computeWebCurrentSec();
       } else if (this.nativePlayer) {
-        sec = this.nativePlayer.currentTime ?? sec;
+        const trimStart = this.activePlaybackOpts?.trimStart ?? 0;
+        sec = Math.max(0, this.nativePlayer.currentTime - trimStart);
+        const available = this.nativePlayer.duration - trimStart;
+        if (available > 0) this.durationSec = Math.min(this.activePlaybackOpts?.duration ?? available, available);
       } else if (this.nativeMultiPlayers.length > 0) {
-        sec = this.nativeMultiPlayers[0].currentTime ?? sec;
+        sec = this.computeNativeTimelineSec();
       }
 
       if (this.loopOn && this.loopB > this.loopA && sec >= this.loopB) {
@@ -307,6 +350,7 @@ class V13AudioEngine {
         this.onEndedCb?.();
         return;
       }
+      this.updateNativeClips(sec);
       this.emitTime(sec);
     }, 33);
   }
@@ -354,21 +398,26 @@ class V13AudioEngine {
 
   async play(opts: PlaybackOptions): Promise<void> {
     this.stop();
-    this.currentUri = opts.uri;
+    const request = this.playbackRequest;
+    this.activePlaybackOpts = opts;
     this.speed = clampPlaybackRate(opts.speed ?? this.speed);
     this.masterVol = clampMasterVolume(opts.masterVol ?? this.masterVol);
     if (opts.loopOn !== undefined) {
       this.setLoop(opts.loopOn, opts.loopA ?? this.loopA, opts.loopB ?? this.loopB);
     }
     this.onEndedCb = opts.onEnded;
+    const trimStart = opts.trimStart ?? 0;
     const startAt = Math.max(0, opts.startSec ?? 0);
 
     if (Platform.OS === 'web') {
       const ctx = this.ensureWebCtx();
-      if (!ctx) return;
+      if (!ctx) { opts.onEnded?.(); return; }
       const buf = await this.fetchAndDecodeWebBuffer(opts.uri, ctx);
-      this.durationSec = buf.duration;
-      const offset = Math.min(startAt, Math.max(0, buf.duration - 0.05));
+      if (request !== this.playbackRequest) return;
+      this.durationSec = Math.min(opts.duration ?? Infinity, buf.duration - trimStart);
+      if (this.durationSec <= 0) { opts.onEnded?.(); return; }
+      const position = Math.min(startAt, Math.max(0, this.durationSec - 0.05));
+      const offset = trimStart + position;
       const src = ctx.createBufferSource();
       src.buffer = buf;
       src.playbackRate.value = this.speed;
@@ -379,33 +428,44 @@ class V13AudioEngine {
       src.connect(gain);
       gain.connect(ctx.destination);
 
-      const bufferSpan = V13AudioEngine.computeBufferSpan(buf.duration, offset, 1);
+      const bufferSpan = this.durationSec - position;
       src.start(ctx.currentTime, offset, bufferSpan);
 
       this.activeWebSource = src;
       this.activeGain = gain;
       this.startedAtCtxSec = ctx.currentTime;
-      this.startOffsetSec = offset;
+      this.startOffsetSec = position;
       this.playing = true;
-      this.emitTime(offset);
+      this.emitTime(position);
       this.startTick();
       return;
     }
 
     // Native Android / iOS via expo-audio
     const createPlayer = loadCreateAudioPlayer();
-    if (!createPlayer) return;
+    if (!createPlayer) { opts.onEnded?.(); return; }
     const player = createPlayer({ uri: opts.uri });
     player.volume = this.masterVol;
     player.setPlaybackRate(this.speed);
     this.nativePlayer = player;
-    if (startAt > 0) {
-      await player.seekTo(startAt);
+    const position = Math.min(startAt, Math.max(0, (opts.duration ?? Infinity) - 0.05));
+    try {
+      if (trimStart + position > 0) await player.seekTo(trimStart + position, 0, 0);
+    } catch (error) {
+      if (request !== this.playbackRequest) return;
+      this.stop();
+      throw error;
     }
+    if (request !== this.playbackRequest) return;
+    player.addListener('playbackStatusUpdate', ({ didJustFinish, error }) => {
+      if (request !== this.playbackRequest || (!didJustFinish && !error)) return;
+      this.stop();
+      opts.onEnded?.();
+    });
     player.play();
-    this.durationSec = player.duration ?? 0;
+    this.durationSec = opts.duration ?? Math.max(0, player.duration - trimStart);
     this.playing = true;
-    this.emitTime(startAt);
+    this.emitTime(position);
     this.startTick();
   }
 
@@ -429,7 +489,13 @@ class V13AudioEngine {
       return;
     }
 
+    const [clip] = clips;
+    if (clips.length === 1 && clip.startSec === 0 && clip.stretchRate === 1 && clip.gain === 1) {
+      return this.play({ ...opts, uri: clip.uri, trimStart: clip.trimStart, duration: clip.duration });
+    }
+
     this.stop();
+    const request = this.playbackRequest;
     this.activeLayersOpts = opts;
     this.speed = clampPlaybackRate(opts.speed ?? this.speed);
     this.masterVol = clampMasterVolume(opts.masterVol ?? this.masterVol);
@@ -455,12 +521,14 @@ class V13AudioEngine {
           }
         }),
       );
+      if (request !== this.playbackRequest) return;
 
       let totalDuration = 0;
       for (const clip of clips) {
         const buf = decodedMap.get(clip.uri);
         if (!buf) continue;
-        const availableDur = Math.min(clip.duration, Math.max(0.05, buf.duration - clip.trimStart));
+        const availableDur = Math.min(clip.duration * clip.stretchRate, Math.max(0, buf.duration - clip.trimStart));
+        if (availableDur <= 0) continue;
         const endSec = clip.startSec + availableDur / clip.stretchRate;
         if (endSec > totalDuration) totalDuration = endSec;
       }
@@ -475,16 +543,15 @@ class V13AudioEngine {
       for (const clip of clips) {
         const buf = decodedMap.get(clip.uri);
         if (!buf) continue;
-        const availableDur = Math.min(clip.duration, Math.max(0.05, buf.duration - clip.trimStart));
+        const availableDur = Math.min(clip.duration * clip.stretchRate, Math.max(0, buf.duration - clip.trimStart));
+        if (availableDur <= 0) continue;
         const clipEnd = clip.startSec + availableDur / clip.stretchRate;
         if (clipEnd <= startAt) continue;
 
         const when = clip.startSec > startAt ? ctx.currentTime + (clip.startSec - startAt) / this.speed : ctx.currentTime;
         const offsetTimeline = Math.max(0, startAt - clip.startSec);
         const bufferOffset = clip.trimStart + offsetTimeline * clip.stretchRate;
-        if (bufferOffset >= buf.duration - 0.02) continue;
-
-        const bufferSpan = V13AudioEngine.computeBufferSpan(Math.min(buf.duration, clip.trimStart + availableDur), bufferOffset, 1);
+        const bufferSpan = clip.trimStart + availableDur - bufferOffset;
         const src = ctx.createBufferSource();
         src.buffer = buf;
         src.playbackRate.value = clampPlaybackRate(this.speed * clip.stretchRate);
@@ -510,20 +577,27 @@ class V13AudioEngine {
     // Native Android / iOS multi-layer playback via expo-audio
     const createPlayer = loadCreateAudioPlayer();
     if (!createPlayer) return;
-    let totalDuration = 0;
-    for (const clip of clips) {
-      const endSec = clip.startSec + clip.duration / clip.stretchRate;
-      if (endSec > totalDuration) totalDuration = endSec;
-      const player = createPlayer({ uri: clip.uri });
-      player.volume = Math.min(1, clip.gain * this.masterVol);
-      player.setPlaybackRate(clampPlaybackRate(this.speed * clip.stretchRate));
-      if (startAt > clip.startSec) {
-        await player.seekTo(clip.trimStart + (startAt - clip.startSec) * clip.stretchRate);
-      }
-      player.play();
-      this.nativeMultiPlayers.push(player);
+    const remaining = clips.filter((clip) => startAt < clip.startSec + clip.duration);
+    if (!remaining.length) { opts.onEnded?.(); return; }
+    try {
+      await Promise.all(remaining.map(async (clip) => {
+        const player = createPlayer({ uri: clip.uri });
+        this.nativeMultiPlayers.push({ player, clip, started: false });
+        player.volume = Math.min(1, clip.gain * this.masterVol);
+        player.setPlaybackRate(clampPlaybackRate(this.speed * clip.stretchRate));
+        const offset = clip.trimStart + Math.max(0, startAt - clip.startSec) * clip.stretchRate;
+        if (offset > 0) await player.seekTo(offset, 0, 0);
+      }));
+    } catch (error) {
+      if (request !== this.playbackRequest) return;
+      this.stop();
+      throw error;
     }
-    this.durationSec = totalDuration;
+    if (request !== this.playbackRequest) return;
+    this.durationSec = Math.max(...remaining.map((clip) => clip.startSec + clip.duration));
+    this.startOffsetSec = startAt;
+    this.nativeStartedAt = Date.now();
+    this.updateNativeClips(startAt);
     this.playing = true;
     this.emitTime(startAt);
     this.startTick();
@@ -547,10 +621,11 @@ class V13AudioEngine {
       });
       return;
     }
-    if (!this.currentUri) return;
+    const playback = this.activePlaybackOpts;
+    if (!playback) return;
     if (Platform.OS === 'web') {
       await this.play({
-        uri: this.currentUri,
+        ...playback,
         startSec: clamped,
         speed: this.speed,
         masterVol: this.masterVol,
@@ -560,12 +635,14 @@ class V13AudioEngine {
         onEnded: this.onEndedCb,
       });
     } else if (this.nativePlayer) {
-      await this.nativePlayer.seekTo(clamped);
+      await this.nativePlayer.seekTo((playback.trimStart ?? 0) + clamped, 0, 0);
     }
   }
 
   stop(): void {
+    this.playbackRequest += 1;
     this.playing = false;
+    this.activePlaybackOpts = null;
     this.activeLayersOpts = null;
     this.stopTick();
     if (this.activeWebSource) {
@@ -604,10 +681,10 @@ class V13AudioEngine {
       }
       this.nativePlayer = null;
     }
-    for (const p of this.nativeMultiPlayers) {
+    for (const { player } of this.nativeMultiPlayers) {
       try {
-        p.pause();
-        p.remove();
+        player.pause();
+        player.remove();
       } catch {
         /* ignore */
       }

@@ -21,7 +21,7 @@ test('static routes and a missing project survive direct loading and refresh', a
   for (const [url, marker] of [
     ['/account', text('การตั้งค่า')],
     ['/new', text('ที่มาของเสียง')],
-    ['/project/missing-test-id', text('ไม่พบโปรเจกต์นี้')],
+    ['/project/missing-test-id', (p: Page) => p.getByRole('heading', { name: 'เริ่มโปรเจกต์ใหม่', exact: true })],
     ['/score', button('เรียงนิ้วอัตโนมัติ (Smart Fingering)')],
     ['/studio', button('เครื่องมือเพิ่มเติม')],
     ['/publish', button('ส่งออกและดาวน์โหลด')],

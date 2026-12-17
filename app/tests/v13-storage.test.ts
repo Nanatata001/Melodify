@@ -6,7 +6,9 @@ import {
   createStarterProject,
   deleteV13Project,
   getActiveV13Project,
+  getV13State,
   resetV13Store,
+  setV13Projects,
   undoV13,
   updateActiveV13Project,
 } from '@/state/v13-store';
@@ -130,7 +132,7 @@ test('moves old data URL clips and video into IndexedDB and clears only Studio m
   }
 });
 
-test('pulls a newer snapshot on sign-in, then debounces pushes and skips demo mode', async () => {
+test('pulls on sign-in, sends the base revision, and preserves edits made during a conflict', async () => {
   jest.useFakeTimers();
   const originalFetch = globalThis.fetch;
   const originalPlatform = Platform.OS;
@@ -139,10 +141,38 @@ test('pulls a newer snapshot on sign-in, then debounces pushes and skips demo mo
   setApiBase('https://sync.example.com');
   const project = getActiveV13Project()!;
   const remote = { ...project, title: 'Server project', updatedAt: project.updatedAt + 1 };
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  let stored: string | null = JSON.stringify({
+    projects: [project], activeProjectId: project.id,
+    syncOwners: { [project.id]: JSON.stringify(['https://sync.example.com', 'alice']) },
+    syncBases: { [project.id]: { revision: 'a'.repeat(32), updatedAt: project.updatedAt } },
+  });
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      addEventListener: jest.fn(),
+      localStorage: {
+        getItem: (key: string) => key === workspaceKey ? stored : null,
+        setItem: (key: string, value: string) => { if (key === workspaceKey) stored = value; },
+        removeItem: (key: string) => { if (key === workspaceKey) stored = null; },
+      },
+    },
+  });
+  let revision = 'b'.repeat(32);
+  let completeWrite: ((response: Response) => void) | undefined;
+  let conflictNext = false;
   const fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input).endsWith('/storage-identity')) return Response.json({ owner: 'alice' });
-    if (init?.method === 'PUT') return Response.json({ id: 'server-id', snapshot: JSON.parse(String(init.body)) });
-    return Response.json([{ id: 'server-id', snapshot: remote }]);
+    if (init?.method === 'PUT') {
+      if (conflictNext) {
+        conflictNext = false;
+        return new Promise<Response>((resolve) => { completeWrite = resolve; });
+      }
+      const { baseRevision: _baseRevision, ...snapshot } = JSON.parse(String(init.body));
+      revision = revision === 'b'.repeat(32) ? 'c'.repeat(32) : 'b'.repeat(32);
+      return Response.json({ id: 'server-id', snapshot, revision });
+    }
+    return Response.json([{ id: 'server-id', snapshot: remote, revision }]);
   });
   globalThis.fetch = fetch;
   try {
@@ -158,21 +188,43 @@ test('pulls a newer snapshot on sign-in, then debounces pushes and skips demo mo
     await jest.advanceTimersByTimeAsync(600);
     const writes = fetch.mock.calls.filter(([, init]) => init?.method === 'PUT');
     expect(writes).toHaveLength(1);
-    expect(JSON.parse(String(writes[0][1]?.body))).toMatchObject({ title: 'Final edit' });
+    expect(JSON.parse(String(writes[0][1]?.body))).toMatchObject({ title: 'Final edit', baseRevision: 'b'.repeat(32) });
     expect(writes[0][1]?.body).not.toContain('file:///');
     expect(undoV13()).toBe(true);
     await jest.advanceTimersByTimeAsync(600);
     const undo = fetch.mock.calls.filter(([, init]) => init?.method === 'PUT').at(-1);
-    expect(JSON.parse(String(undo?.[1]?.body))).toMatchObject({ title: 'First edit' });
+    expect(JSON.parse(String(undo?.[1]?.body))).toMatchObject({ title: 'First edit', baseRevision: 'c'.repeat(32) });
+
+    const current = { ...remote, title: 'Other device', updatedAt: remote.updatedAt - 1 };
+    conflictNext = true;
+    updateActiveV13Project((p) => ({ ...p, title: 'Sent edit' }));
+    await jest.advanceTimersByTimeAsync(600);
+    updateActiveV13Project((p) => ({ ...p, title: 'Edited during upload', sourceAudioUri: 'file:///keep.wav' }));
+    completeWrite!(Response.json({ current: { id: 'server-id', snapshot: current, revision: 'd'.repeat(32) } }, { status: 409 }));
+    await jest.advanceTimersByTimeAsync(0);
+    const copy = getActiveV13Project()!;
+    expect(copy.id).not.toBe(project.id);
+    expect(copy).toMatchObject({ title: 'Edited during upload (สำเนาจากเครื่องนี้)', sourceAudioUri: 'file:///keep.wav' });
+    expect(getV13State().projects).toContainEqual(current);
+    expect(JSON.parse(stored!).projects).toEqual(getV13State().projects);
+
+    const both = getV13State().projects;
+    deleteV13Project(project.id);
+    setV13Projects(both);
+    await jest.advanceTimersByTimeAsync(600);
+    expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT' && JSON.parse(String(init.body)).deleted)).toBe(false);
+
     deleteV13Project(project.id);
     await jest.advanceTimersByTimeAsync(600);
     expect(fetch.mock.calls.filter(([, init]) => init?.method === 'PUT').map(([, init]) => JSON.parse(String(init?.body))))
-      .toContainEqual(expect.objectContaining({ id: project.id, deleted: true }));
+      .toContainEqual(expect.objectContaining({ id: project.id, deleted: true, baseRevision: 'd'.repeat(32) }));
   } finally {
     setToken(null);
     setApiBase('');
     Platform.OS = originalPlatform;
     globalThis.fetch = originalFetch;
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
     jest.useRealTimers();
   }
 });

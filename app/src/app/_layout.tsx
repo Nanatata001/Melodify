@@ -5,7 +5,7 @@ import { IBMPlexSansThai_700Bold } from '@expo-google-fonts/ibm-plex-sans-thai/7
 import { JetBrainsMono_600SemiBold } from '@expo-google-fonts/jetbrains-mono/600SemiBold';
 import { JetBrainsMono_700Bold } from '@expo-google-fonts/jetbrains-mono/700Bold';
 import { useFonts } from 'expo-font';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider, router, type ErrorBoundaryProps } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, router, useSegments, type ErrorBoundaryProps } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
@@ -18,6 +18,7 @@ import { DialogHost, showAlert } from '@/components/ui/dialog';
 import { Stack as VStack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { warmUpServer } from '@/lib/api';
+import { listenForWebErrors, reportClientError } from '@/lib/v13/error-report';
 import { migrateLegacyProjects } from '@/lib/v13/legacy-migration';
 import { hydrateState } from '@/state/store';
 import { S } from '@/theme/tokens';
@@ -42,6 +43,8 @@ if (Platform.OS === 'web' && typeof document !== 'undefined') {
 }
 
 export default function RootLayout() {
+  const route = `/${useSegments().join('/')}`;
+  useEffect(() => listenForWebErrors(route), [route]);
   const { C, isDark, scheme } = useTheme();
   const uploadOptions = { ...uploadModalOptions, contentStyle: { backgroundColor: Platform.OS === 'web' ? C.scrim : C.bg } };
   const [restored, setRestored] = useState(false);
@@ -123,7 +126,13 @@ function isChunkError(err: Error): boolean {
 
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   const { t } = useI18n();
+  const route = `/${useSegments().join('/')}`;
   const chunk = isChunkError(error);
+
+  useEffect(() => {
+    void reportClientError(error, route);
+    return listenForWebErrors(route);
+  }, [error, route]);
 
   useEffect(() => {
     if (!chunk || Platform.OS !== 'web' || typeof window === 'undefined') return;

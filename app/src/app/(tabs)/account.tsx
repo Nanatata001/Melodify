@@ -72,6 +72,26 @@ function CommunityRankCard() {
   );
 }
 
+// Whole row toggles, so the touch target is the row, not the small web switch.
+function SwitchRow({ title, sub, label, value, onChange }: { title: string; sub: string; label: string; value: boolean; onChange: (v: boolean) => void }) {
+  const { C } = useTheme();
+  return (
+    <Pressable accessibilityRole="switch" accessibilityLabel={label} accessibilityState={{ checked: value }} onPress={() => onChange(!value)}>
+      <Row style={{ minHeight: TOUCH, justifyContent: 'space-between' }}>
+        <View style={{ flex: 1 }}>
+          <T v="bodyBold">{title}</T>
+          <T v="small" muted>{sub}</T>
+        </View>
+        <View aria-hidden pointerEvents="none">
+          <Switch value={value} onValueChange={onChange} accessible={false} focusable={false}
+            trackColor={{ true: C.primaryInk, false: C.lineStrong }} thumbColor={C.surface}
+            {...(Platform.OS === 'web' ? { activeThumbColor: C.surface } : {})} />
+        </View>
+      </Row>
+    </Pressable>
+  );
+}
+
 export default function Account() {
   const { t, lang, setLang } = useI18n();
   const { C } = useTheme();
@@ -135,8 +155,8 @@ export default function Account() {
 
       <Card>
         <T v="h2" accessibilityRole="header">{t('settingsSecAccount', 'บัญชี')}</T>
-        {isCompact ? (
-          <Button label={user ? t('accountManageAccount') : t('btnLogin')} icon="user" kind="ghost" onPress={() => router.push('/sign-in')} />
+        {isCompact && user ? (
+          <Button label={t('accountManageAccount')} icon="user" kind="ghost" onPress={() => router.push('/sign-in')} />
         ) : null}
         {!user && serverBase ? <SignInReadiness compact /> : null}
         {legacyAvailable && (!serverBase || user) ? (
@@ -179,24 +199,8 @@ export default function Account() {
         </Row>
         <Divider />
         <T v="bodyBold">{t('accountPreferences')}</T>
-        <Row style={{ minHeight: TOUCH, justifyContent: 'space-between' }}>
-          <View style={{ flex: 1 }}>
-            <T v="bodyBold">{t('accountTips')}</T>
-            <T v="small" muted>{t('accountShowShortTipsOnFirst')}</T>
-          </View>
-          <Switch value={tips} onValueChange={(v) => setState({ tips: v })} accessibilityLabel={t('accountToggleTips')}
-            trackColor={{ true: C.primaryInk, false: C.lineStrong }} thumbColor={C.surface}
-            {...(Platform.OS === 'web' ? { activeThumbColor: C.surface } : {})} />
-        </Row>
-        <Row style={{ minHeight: TOUCH, justifyContent: 'space-between' }}>
-          <View style={{ flex: 1 }}>
-            <T v="bodyBold">{t('accountShowVibratoExperimental')}</T>
-            <T v="small" muted>{t('accountShowAGreyWavyLine')}</T>
-          </View>
-          <Switch value={showVib} onValueChange={setShowVib} accessibilityLabel={t('accountToggleVibratoDisplay')}
-            trackColor={{ true: C.primaryInk, false: C.lineStrong }} thumbColor={C.surface}
-            {...(Platform.OS === 'web' ? { activeThumbColor: C.surface } : {})} />
-        </Row>
+        <SwitchRow title={t('accountTips')} sub={t('accountShowShortTipsOnFirst')} label={t('accountToggleTips')} value={tips} onChange={(v) => setState({ tips: v })} />
+        <SwitchRow title={t('accountShowVibratoExperimental')} sub={t('accountShowAGreyWavyLine')} label={t('accountToggleVibratoDisplay')} value={showVib} onChange={setShowVib} />
         <Divider />
         <T v="bodyBold">{t('accountAudioSync')}</T>
         <LatencyControl />

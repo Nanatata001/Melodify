@@ -37,7 +37,7 @@ export const V13_DARK = {
   okSoft: 'rgba(107, 194, 140, 0.15)',
   warn: '#dda358',
   warnSoft: 'rgba(221, 163, 88, 0.16)',
-  danger: '#d66f6f',
+  danger: '#e07b7b',
   dangerSoft: 'rgba(214, 111, 111, 0.16)',
 
   // Crisp White-Paper / Black-Ink tokens for Guitar Pro TAB & 8-Room Thai Table
@@ -69,7 +69,7 @@ export const V13_LIGHT: V13Colors = {
 
   text: '#111318',
   text2: '#475569',
-  text3: '#64748b',
+  text3: '#5b6a80',
 
   accent: '#8a6116',
   accentHover: '#755011',
@@ -77,9 +77,9 @@ export const V13_LIGHT: V13Colors = {
   accentSoft: 'rgba(182, 134, 46, 0.14)',
   accentBorder: 'rgba(182, 134, 46, 0.42)',
 
-  ok: '#1f8f53',
+  ok: '#17794a',
   okSoft: 'rgba(31, 143, 83, 0.12)',
-  warn: '#b4741d',
+  warn: '#8f5a10',
   warnSoft: 'rgba(180, 116, 29, 0.14)',
   danger: '#c24141',
   dangerSoft: 'rgba(194, 65, 65, 0.12)',

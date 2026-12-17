@@ -978,5 +978,7 @@
   "errTimeout": "Took too long, please retry",
   "errNetwork": "No connection, check your signal and retry",
   "errUnknown": "Something went wrong, please retry",
-  "sharingLinkExpiredOrRevoked": "Link expired or revoked"
+  "sharingLinkExpiredOrRevoked": "Link expired or revoked",
+  "cloudConflictCopy": "Copy from this device",
+  "cloudConflictNotice": "Another device made changes. The cloud version and your local work were kept."
 }

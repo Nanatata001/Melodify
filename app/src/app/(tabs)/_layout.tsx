@@ -65,7 +65,7 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
   );
 
   return (
-    <View style={[s.bar, { paddingTop: insets.top + 8, paddingLeft: insets.left + 16, paddingRight: insets.right + 16 }]}>
+    <View style={[s.bar, { paddingTop: insets.top + 8, paddingLeft: insets.left + (isCompact ? 12 : 16), paddingRight: insets.right + (isCompact ? 12 : 16) }]}>
       <View style={[s.row, isCompact && { gap: 8 }]}>
         <Pressable accessibilityRole="button" accessibilityLabel="Melody Studio" onPress={() => router.navigate('/')} style={s.brand}>
           <MelodyLogo size={34} />
@@ -76,7 +76,7 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
         </Pressable>
         {inline && nav}
         <View style={[s.right, isCompact && { gap: 5 }]}>
-          <Pressable accessibilityRole="button" accessibilityLabel={t('btnUploadTop')} onPress={openV13Upload} style={({ hovered }: PressState) => [s.cta, isCompact && { paddingHorizontal: 10 }, hovered && { backgroundColor: G.accentHover }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t('btnUploadTop')} onPress={openV13Upload} style={({ hovered }: PressState) => [s.cta, isCompact && { paddingHorizontal: 10, minWidth: 40, minHeight: 40, justifyContent: 'center' }, hovered && { backgroundColor: G.accentHover }]}>
             <Icon name="upload" size={15} color={G.accentInk} />
             {width >= 360 && <Text style={[s.ctaText, isCompact && { fontSize: 12 }]}>{t('btnUploadTop')}</Text>}
           </Pressable>
@@ -150,7 +150,7 @@ function IconBtn({ label, onPress, danger, children }: { label: string; onPress:
   const { isCompact } = useLayout();
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={isCompact ? 5 : 4}
-      style={({ hovered }: PressState) => [s.iconBtn, isCompact && { minWidth: 34, minHeight: 34, paddingHorizontal: 0 }, hovered && { borderColor: danger ? G.danger : G.borderStrong }]}>
+      style={({ hovered }: PressState) => [s.iconBtn, isCompact && { minWidth: 40, minHeight: 40, paddingHorizontal: 0 }, hovered && { borderColor: danger ? G.danger : G.borderStrong }]}>
       {children}
     </Pressable>
   );
@@ -177,12 +177,13 @@ function StatusBar({ onShortcuts }: { onShortcuts: () => void }) {
   const { t } = useI18n();
   const { bottom } = useSafeAreaInsets();
   const save = useSaveState();
+  const wide = useWindowDimensions().width >= 600; // phones have no keyboard for shortcuts
   return (
     <View style={[s.status, { paddingBottom: bottom + 6 }]}>
       <Text numberOfLines={1} style={[s.statusText, save && !save.ok && { color: G.danger }]}>
         {t('footerReady')}{save && !save.ok ? ` · ${t('footerSaveFailed')}` : ''}
       </Text>
-      {Platform.OS === 'web' && (
+      {Platform.OS === 'web' && wide && (
         <Pressable accessibilityRole="button" onPress={onShortcuts} hitSlop={8}>
           <Text style={s.statusLink}>{t('btnShortcuts')}</Text>
         </Pressable>
@@ -264,7 +265,7 @@ const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: G.bg },
   bar: { backgroundColor: G.glassBar, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: G.border, paddingBottom: 8, gap: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 42 },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 10, marginRight: 'auto' },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 10, marginRight: 'auto', minHeight: 44 },
   brandName: { color: G.text, fontFamily: F.bold, fontSize: 15, lineHeight: 18 },
   brandSub: { color: G.text3, fontFamily: F.regular, fontSize: 11, lineHeight: 14 },
   nav: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: 999, backgroundColor: G.glass1, borderWidth: StyleSheet.hairlineWidth, borderColor: G.border },

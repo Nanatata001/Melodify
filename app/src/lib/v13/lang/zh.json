@@ -978,5 +978,7 @@
   "errTimeout": "耗时过长，请重试",
   "errNetwork": "无法连接网络，请检查信号后重试",
   "errUnknown": "出错了，请重试",
-  "sharingLinkExpiredOrRevoked": "链接已过期或已撤销"
+  "sharingLinkExpiredOrRevoked": "链接已过期或已撤销",
+  "cloudConflictCopy": "此设备的副本",
+  "cloudConflictNotice": "另一台设备进行了修改。已保留云端版本和本机的编辑。"
 }

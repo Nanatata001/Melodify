@@ -1,5 +1,10 @@
+import { render, waitFor } from '@testing-library/react-native';
+import { Redirect } from 'expo-router';
+import { createElement } from 'react';
 import { Platform } from 'react-native';
 
+import ProjectRoute from '@/app/project/[id]';
+import SectionRoute from '@/app/section/[id]';
 import { migrateLegacyProjects } from '@/lib/v13/legacy-migration';
 import { loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
 import { getState, type AppState, type Section } from '@/state/store';
@@ -7,6 +12,12 @@ import { createV13Project, deleteV13Project, getV13State, resetV13Store } from '
 
 jest.mock('@/state/store', () => ({ getState: jest.fn() }));
 jest.mock('@/lib/api', () => ({ hasStorageSession: () => false, subscribeApiSession: jest.fn() }));
+jest.mock('expo-router', () => ({
+  Redirect: jest.fn(() => null),
+  useLocalSearchParams: () => ({ id: mockRouteId }),
+}));
+
+let mockRouteId: string;
 
 test('migrates local sections with notes once, including across a restart and after deletion', async () => {
   const originalPlatform = Platform.OS;
@@ -73,6 +84,12 @@ test('migrates local sections with notes once, including across a restart and af
     });
     expect(getV13State().projects.find((project) => project.id === active.id)?.title).toBe('Preserved');
 
+    mockRouteId = 'song';
+    const projectRoute = await render(createElement(ProjectRoute));
+    await waitFor(() => expect(jest.mocked(Redirect).mock.lastCall?.[0].href).toBe('/score'));
+    expect(getV13State().activeProjectId).toBe(id);
+    await projectRoute.unmount();
+
     deleteV13Project(id);
     await saveV13Workspace();
     resetV13Store();
@@ -81,6 +98,11 @@ test('migrates local sections with notes once, including across a restart and af
     expect(getV13State().projects).toHaveLength(2);
     expect(getV13State().projects.some((project) => project.id === id)).toBe(false);
     expect(JSON.stringify(legacy)).toBe(before);
+
+    mockRouteId = 'verse';
+    const sectionRoute = await render(createElement(SectionRoute));
+    await waitFor(() => expect(jest.mocked(Redirect).mock.lastCall?.[0].href).toBe('/'));
+    await sectionRoute.unmount();
   } finally {
     Platform.OS = originalPlatform;
     if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);

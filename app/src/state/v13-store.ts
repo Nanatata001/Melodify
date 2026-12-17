@@ -204,6 +204,10 @@ export function setV13Projects(projects: StudioProject[], activeProjectId?: stri
   emit();
 }
 
+export function createV13ConflictCopy(project: StudioProject, suffix: string): StudioProject {
+  return { ...project, id: makeId('proj'), title: `${project.title} (${suffix})`, updatedAt: Date.now() };
+}
+
 export function selectV13Project(projectId: string): void {
   const found = state.projects.find((p) => p.id === projectId);
   if (!found) return;

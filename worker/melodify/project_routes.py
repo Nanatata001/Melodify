@@ -9,9 +9,10 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Path, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from .projects import ProjectError, ProjectStore
+from .projects import ProjectConflict, ProjectError, ProjectStore
 
 
 class _Body(BaseModel):
@@ -36,12 +37,14 @@ class V13ProjectIn(BaseModel):
     layers: list[V13LayerIn]
     compositionItems: list[dict[str, Any]]
     deleted: Literal[False] | None = None
+    baseRevision: str | None = Field(default=None, pattern=r"^(initial|[0-9a-f]{32})$")
 
 
 class V13DeletedProjectIn(_Body):
     id: str
     updatedAt: int = Field(strict=True, ge=0, le=9_007_199_254_740_991)
     deleted: Literal[True]
+    baseRevision: str | None = Field(default=None, pattern=r"^(initial|[0-9a-f]{32})$")
 
 
 class SectionIn(_Body):
@@ -141,7 +144,11 @@ def create_project_router(projects: ProjectStore, store: Any) -> APIRouter:
         email = owner(request)
         if body.id != client_id:
             raise HTTPException(422, "Project ID mismatch")
-        return run(lambda: projects.put_v13_project(email, client_id, body.model_dump(exclude_unset=True)))
+        snapshot = body.model_dump(exclude_unset=True, exclude={"baseRevision"})
+        try:
+            return run(lambda: projects.put_v13_project(email, client_id, snapshot, body.baseRevision))
+        except ProjectConflict as exc:
+            return JSONResponse({"current": exc.current, "unchanged": exc.unchanged}, status_code=409)
 
     @router.get("/{project_id}")
     def get_project(project_id: str, request: Request):

@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { Icon, type IconName } from '@/components/ui/icon';
 import { GlassButton, GlassCard, GlassModal } from '@/components/v13/glass/primitives';
@@ -86,10 +86,6 @@ export default function Home() {
   ];
 
   const playDemo = () => {
-    if (Platform.OS !== 'web') {
-      router.push({ pathname: '/section/[id]', params: { id: 's1', mode: 'practice', sample: '1' } });
-      return;
-    }
     const demo = getV13State().projects.find((project) => project.id === DEMO_PROJECT_ID);
     if (demo) selectV13Project(demo.id);
     else createV13Project({ id: DEMO_PROJECT_ID, title: t('btnDemoPhin') });

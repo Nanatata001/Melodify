@@ -104,8 +104,7 @@ export default function PublishScreen() {
       } finally {
         if (Platform.OS === 'web' && asset.uri.startsWith('blob:')) URL.revokeObjectURL(asset.uri);
       }
-      if (isXml) {
-        const imported = importMusicXml(contents);
+      if (isXml) {        const imported = importMusicXml(contents);
         createV13Project({ ...imported, title: imported.title || asset.name.replace(extension, '') });
         setStatusMsg(t(PUBLISH_COPY.musicXmlImported));
         return;
@@ -148,18 +147,21 @@ export default function PublishScreen() {
 
     try {
       switch (format) {
-        case 'midi':
-          await save('mid', exportSheetToMidi(sheet), 'audio/midi');
+        case 'midi': {          await save('mid', exportSheetToMidi(sheet), 'audio/midi');
           break;
-        case 'wav':
-          await save('wav', await exportProjectToWav(project, sheet, loudness), 'audio/wav');
+        }
+        case 'wav': {          await save('wav', await exportProjectToWav(project, sheet, loudness), 'audio/wav');
           break;
+        }
         case 'pdf': {
-          const html = exportPrintableA4Html(sheet, project, pdfPrintMode);
           const win = Platform.OS === 'web' && typeof window !== 'undefined'
             ? window.open('', '_blank', 'width=900,height=700')
             : null;
-          if (win) {
+          try {            const html = exportPrintableA4Html(sheet, project, pdfPrintMode);
+            if (!win || win.closed) {
+              await save('html', html, 'text/html;charset=utf-8');
+              break;
+            }
             win.document.open();
             win.document.write(html);
             win.document.close();
@@ -167,13 +169,13 @@ export default function PublishScreen() {
             win.focus();
             win.print();
             setStatusMsg(t('printOpened'));
-          } else {
-            await save('html', html, 'text/html;charset=utf-8');
+          } catch (error) {
+            win?.close();
+            throw error;
           }
           break;
         }
-        case 'musicxml': {
-          const xml = exportSheetToMusicXml(sheet, {
+        case 'musicxml': {          const xml = exportSheetToMusicXml(sheet, {
             title: project.title,
             composer: project.composer,
             stringsCount: project.strings ?? (project.instrument === 'guitar' ? 6 : 3),
@@ -181,9 +183,9 @@ export default function PublishScreen() {
           await save('musicxml', xml, 'application/vnd.recordare.musicxml+xml');
           break;
         }
-        case 'tab':
-          await save('txt', exportSheetToTabText(sheet, project), 'text/plain;charset=utf-8');
+        case 'tab': {          await save('txt', exportSheetToTabText(sheet, project), 'text/plain;charset=utf-8');
           break;
+        }
         case 'backup':
           await save('json', JSON.stringify(buildShareSnapshot(project), null, 2), 'application/json;charset=utf-8');
           break;

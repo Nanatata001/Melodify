@@ -7,7 +7,7 @@
  * - videoHidden flag per project
  */
 import * as FileSystem from 'expo-file-system/legacy';
-import { Platform } from 'react-native';
+import { Platform, ToastAndroid } from 'react-native';
 
 import { getApiBase, getSessionGeneration, hasStorageSession, subscribeApiSession } from '@/lib/api';
 import { restoreAudio } from '@/lib/audio-store';
@@ -18,8 +18,10 @@ import {
   type V13CloudProject,
   type V13DeletedProject,
 } from '@/lib/v13/backend-bridge';
+import { translate } from '@/lib/v13/i18n';
 import {
   clampMasterVolume,
+  createV13ConflictCopy,
   getV13State,
   patchV13Eq,
   patchV13Prefs,
@@ -29,6 +31,7 @@ import {
   setV13Projects,
   subscribeV13,
 } from '@/state/v13-store';
+import { V13_DARK } from '@/theme/v13-tokens';
 import type { EqSettings, StudioProject, V13Prefs } from '@/types/v13';
 
 const STORAGE_KEY = 'melodify.v13.workspace.v1';
@@ -47,6 +50,7 @@ interface PersistedWorkspace {
   masterVol: number;
   syncOwners?: Record<string, string>;
   syncDeletes?: V13DeletedProject[];
+  syncBases?: Record<string, SyncBase>;
   migratedLegacySections?: string[];
 }
 
@@ -213,6 +217,7 @@ async function writeWorkspace(migrated = migratedLegacySections): Promise<void> 
     masterVol: s.transport.masterVol,
     syncOwners: Object.fromEntries(syncOwners),
     syncDeletes: [...syncDeletes.values()],
+    syncBases: Object.fromEntries(syncBases),
     migratedLegacySections: [...migrated],
   };
 
@@ -253,8 +258,10 @@ async function readWorkspace(strict: boolean): Promise<boolean> {
     for (const id of parsed.migratedLegacySections ?? []) migratedLegacySections.add(id);
     syncOwners = new Map(Object.entries(parsed.syncOwners ?? {}));
     syncDeletes = new Map((parsed.syncDeletes ?? []).map((snapshot) => [snapshot.id, snapshot]));
+    syncBases = new Map(Object.entries(parsed.syncBases ?? {}));
     if (Array.isArray(parsed.projects) && parsed.projects.length > 0) {
       const projects = Platform.OS === 'web' ? await decodeWebProjects(parsed.projects) : parsed.projects;
+      for (const project of projects) syncDeletes.delete(project.id);
       projectsSeen = projects;
       setV13Projects(projects, parsed.activeProjectId ?? projects[0].id);
     }
@@ -306,6 +313,7 @@ async function clearWorkspace(): Promise<void> {
   }
   syncOwners.clear();
   syncDeletes.clear();
+  syncBases.clear();
   migratedLegacySections.clear();
   invalidateSync();
   projectsSeen = undefined;
@@ -354,21 +362,19 @@ export async function deleteV13Media(uri: string | null | undefined): Promise<vo
 
 let syncOwners = new Map<string, string>();
 let syncDeletes = new Map<string, V13DeletedProject>();
+type SyncBase = { revision: string; updatedAt: number };
+let syncBases = new Map<string, SyncBase>();
 let projectsSeen: StudioProject[] | undefined;
 let syncStarted = false;
 let syncTimer: ReturnType<typeof setTimeout> | undefined;
 let syncEpoch = 0;
-let syncing = false;
-let syncAgain = false;
 let syncOwner: string | undefined;
-const syncedVersions = new Map<string, number>();
+let pendingCloud: Promise<unknown> = Promise.resolve();
 
 function invalidateSync() {
   clearTimeout(syncTimer);
   syncEpoch++;
-  syncAgain = false;
   syncOwner = undefined;
-  syncedVersions.clear();
 }
 
 function scheduleSync() {
@@ -400,6 +406,7 @@ function startSync() {
       setV13Projects(revised, activeProjectId);
     }
     const currentIds = new Set(projects.map((project) => project.id));
+    for (const id of currentIds) syncDeletes.delete(id);
     for (const { id, updatedAt } of prior) {
       if (!currentIds.has(id) && syncOwners.has(id)) {
         syncDeletes.set(id, { id, updatedAt: Math.max(Date.now(), updatedAt + 1), deleted: true });
@@ -418,17 +425,16 @@ function startSync() {
 function applyCloudProjects(rows: V13CloudProject[], owner: string) {
   const { projects, activeProjectId } = getV13State();
   const merged = new Map(projects.map((project) => [project.id, project]));
-  for (const { snapshot } of rows) {
+  for (const { snapshot, revision } of rows) {
     const local = merged.get(snapshot.id);
     const boundOwner = syncOwners.get(snapshot.id);
     if (boundOwner && boundOwner !== owner) continue;
+    const basis = syncBases.get(snapshot.id);
+    if (syncDeletes.has(snapshot.id) || (local && local.updatedAt !== basis?.updatedAt)) continue;
+    if (local && revision === basis?.revision) continue;
     syncOwners.set(snapshot.id, owner);
-    syncedVersions.set(snapshot.id, snapshot.updatedAt);
-    const pendingDelete = syncDeletes.get(snapshot.id);
-    if (pendingDelete && pendingDelete.updatedAt > snapshot.updatedAt) continue;
-    syncDeletes.delete(snapshot.id);
-    if (local && local.updatedAt > snapshot.updatedAt) continue;
-    if ('deleted' in snapshot) {
+    syncBases.set(snapshot.id, { revision, updatedAt: snapshot.updatedAt });
+    if (!('layers' in snapshot)) {
       merged.delete(snapshot.id);
       continue;
     }
@@ -446,55 +452,119 @@ function applyCloudProjects(rows: V13CloudProject[], owner: string) {
   const active = activeProjectId && merged.has(activeProjectId) ? activeProjectId : next[0]?.id;
   projectsSeen = next;
   setV13Projects(next, active);
+  if (active && merged.get(active) !== projects.find(({ id }) => id === activeProjectId)) selectV13Project(active);
+}
+
+let webNoticeTimer: ReturnType<typeof setTimeout>;
+
+function showConflictNotice() {
+  const message = translate(getV13State().prefs.lang, 'cloudConflictNotice',
+    'มีการแก้ไขจากอีกเครื่อง เก็บเวอร์ชันบนคลาวด์และงานจากเครื่องนี้ไว้แล้ว');
+  if (Platform.OS === 'android') ToastAndroid.show(message, ToastAndroid.LONG);
+  if (Platform.OS === 'web' && typeof document !== 'undefined' && document.body) {
+    let notice = document.getElementById('v13-cloud-conflict');
+    if (!notice) {
+      notice = document.createElement('div');
+      notice.id = 'v13-cloud-conflict';
+      notice.setAttribute('role', 'status');
+      Object.assign(notice.style, {
+        position: 'fixed', zIndex: '1000', left: '16px', bottom: '24px',
+        maxWidth: 'calc(100% - 32px)', padding: '12px 16px', borderRadius: '12px',
+        boxSizing: 'border-box', pointerEvents: 'none',
+        backgroundColor: V13_DARK.glassModal, color: V13_DARK.text,
+        border: `1px solid ${V13_DARK.borderStrong}`,
+      });
+      document.body.append(notice);
+    }
+    notice.textContent = message;
+    clearTimeout(webNoticeTimer);
+    webNoticeTimer = setTimeout(() => notice.remove(), 8000);
+  }
+}
+
+function queueCloud<T>(operation: (isCurrent: () => boolean) => Promise<T>): Promise<T> {
+  const epoch = syncEpoch;
+  const session = getSessionGeneration();
+  const isCurrent = () => epoch === syncEpoch && session === getSessionGeneration();
+  const next = pendingCloud.then(() => operation(isCurrent));
+  pendingCloud = next.catch(() => undefined);
+  return next;
+}
+
+async function prepareSync(isCurrent: () => boolean) {
+  if (!isCurrent() || !hasStorageSession()) return;
+  if (!syncOwner) {
+    const { owner } = await getV13SyncOwner();
+    if (!isCurrent()) return;
+    const rows = await listV13CloudProjects();
+    if (!isCurrent()) return;
+    syncOwner = JSON.stringify([getApiBase(), owner]);
+    applyCloudProjects(rows, syncOwner);
+    await saveV13Workspace();
+  }
+  return isCurrent() ? syncOwner : undefined;
+}
+
+async function syncProject(id: string, owner: string, isCurrent: () => boolean) {
+  const boundOwner = syncOwners.get(id);
+  if (!isCurrent() || (boundOwner && boundOwner !== owner)) return;
+  const project = syncDeletes.get(id) ?? getV13State().projects.find((p) => p.id === id);
+  if (!project) return;
+  syncOwners.set(id, owner);
+  await saveV13Workspace();
+  if (!isCurrent() || (!('layers' in project) && syncDeletes.get(id) !== project)) return;
+  const result = await pushV13CloudProject(project, syncBases.get(id)?.revision ?? null);
+  if (!isCurrent()) return;
+  if ('saved' in result) {
+    syncBases.set(id, { revision: result.saved.revision, updatedAt: project.updatedAt });
+    if (syncDeletes.get(id) === project) syncDeletes.delete(id);
+    await saveV13Workspace();
+    return result.saved.id;
+  }
+
+  const { projects, activeProjectId } = getV13State();
+  const local = projects.find((p) => p.id === id);
+  const copy = local && createV13ConflictCopy(local,
+    translate(getV13State().prefs.lang, 'cloudConflictCopy', 'สำเนาจากเครื่องนี้'));
+  const remote = result.conflict;
+  syncDeletes.delete(id);
+  if (remote) syncBases.set(id, { revision: remote.revision, updatedAt: remote.snapshot.updatedAt });
+  else syncBases.delete(id);
+  if (copy) syncOwners.set(copy.id, owner);
+  const next = projects.filter((p) => p.id !== id);
+  if (remote && 'layers' in remote.snapshot) next.unshift(remote.snapshot);
+  if (copy) next.unshift(copy);
+  const active = activeProjectId === id ? copy?.id ?? next[0]?.id : activeProjectId;
+  projectsSeen = next;
+  setV13Projects(next, active);
   if (active && active !== activeProjectId) selectV13Project(active);
+  await saveV13Workspace();
+  if (isCurrent()) {
+    showConflictNotice();
+    if (copy) scheduleSync();
+  }
+}
+
+export function syncV13ProjectForShare(id: string) {
+  return queueCloud(async (isCurrent) => {
+    const owner = await prepareSync(isCurrent);
+    if (owner) return syncProject(id, owner, isCurrent);
+  });
 }
 
 async function syncProjects() {
-  if (!hasStorageSession() || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
-  if (syncing) {
-    syncAgain = true;
-    return;
-  }
-  syncing = true;
-  const epoch = syncEpoch;
-  const session = getSessionGeneration();
-  const base = getApiBase();
-  const isCurrent = () => epoch === syncEpoch && session === getSessionGeneration();
   try {
-    if (!syncOwner) {
-      const { owner } = await getV13SyncOwner();
-      if (!isCurrent()) return;
-      const rows = await listV13CloudProjects();
-      if (!isCurrent()) return;
-      syncOwner = JSON.stringify([base, owner]);
-      applyCloudProjects(rows, syncOwner);
-      await saveV13Workspace();
-    }
-    const owner = syncOwner;
-    for (const project of [...getV13State().projects, ...syncDeletes.values()]) {
-      if (!isCurrent()) return;
-      const boundOwner = syncOwners.get(project.id);
-      if (boundOwner && boundOwner !== owner) continue;
-      if (syncedVersions.get(project.id) === project.updatedAt) continue;
-      if (!boundOwner) {
-        syncOwners.set(project.id, owner);
-        await saveV13Workspace();
+    await queueCloud(async (isCurrent) => {
+      const owner = await prepareSync(isCurrent);
+      if (!owner) return;
+      for (const { id, updatedAt } of [...getV13State().projects, ...syncDeletes.values()]) {
         if (!isCurrent()) return;
+        if (syncDeletes.has(id) || syncBases.get(id)?.updatedAt !== updatedAt) {
+          await syncProject(id, owner, isCurrent);
+        }
       }
-      const snapshot = 'deleted' in project ? project : mapProjectMedia(project, (uri) =>
-        uri?.startsWith(`${base}/api/`) ? uri : undefined);
-      const row = await pushV13CloudProject(snapshot);
-      if (!isCurrent()) return;
-      applyCloudProjects([row], owner);
-      if ('deleted' in project) await saveV13Workspace();
-    }
+    });
   } catch {
     // Keep unsynced edits on-device so a later change, reconnect or sign-in can retry.
-  } finally {
-    syncing = false;
-    if (syncAgain) {
-      syncAgain = false;
-      scheduleSync();
-    }
   }
 }

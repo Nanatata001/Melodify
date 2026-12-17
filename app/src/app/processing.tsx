@@ -249,7 +249,7 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
 
   const cancel = () => {
     clearActiveJob?.();
-    router.replace(`/project/${section.projectId}`);
+    router.replace('/');
   };
   const retry = () => {
     clearActiveJob?.();
@@ -376,7 +376,7 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
             ) : null}
             <Button label={t('processingTryAgain')} icon="repeat" kind={isDemoMode() && getConfiguredApiBase() ? 'soft' : 'primary'} block onPress={retry} />
             <Button kind="ghost" label={t('processingGoToAccount')} block onPress={() => router.push('/sign-in')} />
-            <Button kind="ghost" label={t('processingBackToProject')} block onPress={cancel} />
+            <Button kind="ghost" label={t('processingBackToHome')} block onPress={cancel} />
           </Stack>
         ) : null}
       </Card>

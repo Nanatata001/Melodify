@@ -253,7 +253,10 @@ export async function createV13Share(projectId: string, expiry: V13ShareExpiry =
   const project = getV13State().projects.find(({ id }) => id === projectId);
   if (!project) throw new Error('Project not found');
   const session = getSessionGeneration();
-  const { id } = await pushV13CloudProject(project);
+  // Resolve storage at call time because it uses the project API in this module.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { syncV13ProjectForShare } = require('@/lib/v13/storage') as typeof import('@/lib/v13/storage');
+  const id = await syncV13ProjectForShare(project.id);
   if (!id || session !== getSessionGeneration()) throw new Error('Project API (404)');
   return projectApiRequest(`/api/projects/${encodeURIComponent(id)}/shares`, {
     method: 'POST',
@@ -290,10 +293,14 @@ export async function revokeV13Share(shareId: string): Promise<void> {
 
 export interface V13CloudProject {
   id: string | null;
+  revision: string;
   snapshot: StudioProject | V13DeletedProject;
 }
 
 export type V13DeletedProject = { id: string; updatedAt: number; deleted: true };
+export type V13CloudWrite =
+  | { saved: V13CloudProject }
+  | { conflict: V13CloudProject | null };
 
 export function getV13SyncOwner() {
   return cloudStorageRequest('/api/auth/storage-identity').then(projectResponse<{ owner: string }>);
@@ -303,10 +310,10 @@ export function listV13CloudProjects() {
   return projectApiRequest('/api/projects/v13').then(projectResponse<V13CloudProject[]>);
 }
 
-export function pushV13CloudProject(snapshot: V13CloudProject['snapshot']) {
+export async function pushV13CloudProject(snapshot: V13CloudProject['snapshot'], baseRevision: string | null): Promise<V13CloudWrite> {
   const base = getApiBase();
   const cloudUri = (uri?: string | null) => uri?.startsWith(`${base}/api/`) ? uri : undefined;
-  const payload = 'deleted' in snapshot ? snapshot : {
+  const payload = !('layers' in snapshot) ? snapshot : {
     ...snapshot,
     sourceAudioUri: cloudUri(snapshot.sourceAudioUri),
     separatedAudioUri: cloudUri(snapshot.separatedAudioUri),
@@ -317,11 +324,16 @@ export function pushV13CloudProject(snapshot: V13CloudProject['snapshot']) {
       return { ...layer, clips, missingMedia: clips.some((clip) => Boolean(clip.mediaId && !clip.uri && !clip.synthNotes)) };
     }),
   };
-  return projectApiRequest(`/api/projects/v13/${encodeURIComponent(snapshot.id)}`, {
+  const response = await projectApiRequest(`/api/projects/v13/${encodeURIComponent(snapshot.id)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  }).then(projectResponse<V13CloudProject>);
+    body: JSON.stringify({ ...payload, baseRevision }),
+  });
+  if (response.status === 409) {
+    const { current, unchanged } = await response.json() as { current: V13CloudProject | null; unchanged: boolean };
+    return unchanged && current ? { saved: current } : { conflict: current };
+  }
+  return { saved: await projectResponse<V13CloudProject>(response) };
 }
 
 /** Build both downloadable JSON bundle and FastAPI CorrectionIn serverPayload (avoids 422). */

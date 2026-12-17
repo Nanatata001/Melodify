@@ -22,6 +22,12 @@ class ProjectError(ValueError):
     """Invalid project or section data, or a resource not owned by the caller."""
 
 
+class ProjectConflict(Exception):
+    def __init__(self, current: dict | None, unchanged: bool):
+        self.current = current
+        self.unchanged = unchanged
+
+
 class ProjectStore:
     def __init__(self, path: str | Path):
         self.path = str(path)
@@ -60,9 +66,13 @@ class ProjectStore:
                     project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
                     updated_at INTEGER NOT NULL,
                     snapshot TEXT NOT NULL,
+                    revision TEXT NOT NULL DEFAULT 'initial',
                     PRIMARY KEY(owner, client_id)
                 );
             """)
+            db.execute("BEGIN IMMEDIATE")
+            if not any(row["name"] == "revision" for row in db.execute("PRAGMA table_info(v13_project_snapshots)")):
+                db.execute("ALTER TABLE v13_project_snapshots ADD COLUMN revision TEXT NOT NULL DEFAULT 'initial'")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=10, isolation_level="DEFERRED")
@@ -146,12 +156,16 @@ class ProjectStore:
     def list_v13_projects(self, owner: str) -> list[dict]:
         with self._connect() as db:
             rows = db.execute(
-                "SELECT project_id, snapshot FROM v13_project_snapshots WHERE owner=?",
+                "SELECT project_id, snapshot, revision FROM v13_project_snapshots WHERE owner=?",
                 (self._owner(owner),),
             ).fetchall()
-        return [{"id": row["project_id"], "snapshot": json.loads(row["snapshot"])} for row in rows]
+        return [self._v13_snapshot(row) for row in rows]
 
-    def put_v13_project(self, owner: str, client_id: str, snapshot: dict) -> dict:
+    @staticmethod
+    def _v13_snapshot(row: sqlite3.Row) -> dict:
+        return {"id": row["project_id"], "snapshot": json.loads(row["snapshot"]), "revision": row["revision"]}
+
+    def put_v13_project(self, owner: str, client_id: str, snapshot: dict, base_revision: str | None = None) -> dict:
         owner = self._owner(owner)
         try:
             encoded = json.dumps(snapshot, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
@@ -163,13 +177,18 @@ class ProjectStore:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT project_id, updated_at, snapshot FROM v13_project_snapshots WHERE owner=? AND client_id=?",
+                "SELECT project_id, snapshot, revision FROM v13_project_snapshots WHERE owner=? AND client_id=?",
                 (owner, client_id),
             ).fetchone()
-            if row is not None and row["updated_at"] >= updated_at:
-                return {"id": row["project_id"], "snapshot": json.loads(row["snapshot"])}
+            current = self._v13_snapshot(row) if row else None
+            unchanged = row is not None and row["snapshot"] == encoded
+            if base_revision != (current["revision"] if current else None):
+                raise ProjectConflict(current, unchanged)
+            if unchanged:
+                return current
             previous_id = row["project_id"] if row else None
             project_id = None
+            revision = uuid.uuid4().hex
             if not snapshot.get("deleted"):
                 name = snapshot["title"].strip()[:120] or "Melodify"
                 project_id = previous_id or str(uuid.uuid4())
@@ -178,13 +197,14 @@ class ProjectStore:
                     ON CONFLICT(id) DO UPDATE SET name=excluded.name, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
                     """, (project_id, owner, name))
             db.execute("""
-                INSERT INTO v13_project_snapshots VALUES(?,?,?,?,?)
+                INSERT INTO v13_project_snapshots(owner, client_id, project_id, updated_at, snapshot, revision)
+                VALUES(?,?,?,?,?,?)
                 ON CONFLICT(owner, client_id) DO UPDATE SET project_id=excluded.project_id,
-                    updated_at=excluded.updated_at, snapshot=excluded.snapshot
-                """, (owner, client_id, project_id, updated_at, encoded))
+                    updated_at=excluded.updated_at, snapshot=excluded.snapshot, revision=excluded.revision
+                """, (owner, client_id, project_id, updated_at, encoded, revision))
             if project_id is None and previous_id is not None:
                 db.execute("DELETE FROM projects WHERE id=?", (previous_id,))
-        return {"id": project_id, "snapshot": snapshot}
+        return {"id": project_id, "snapshot": snapshot, "revision": revision}
 
     def delete_v13_tombstones(self, owner: str) -> None:
         with self._connect() as db:

@@ -54,12 +54,8 @@ export function useStudioPlayback(project: StudioProject, onNotice: (key: string
     engineStarting = true;
     setLoading(true);
     try {
-      // The engine takes a source span; Studio stores the visible (stretched) duration.
-      const layers = active.layers.map((layer) => ({
-        ...layer, clips: layer.clips.map((clip) => ({ ...clip, duration: clip.duration * clip.stretchRate })),
-      }));
       await v13AudioEngine.playLayers({
-        ...transport, layers, fallbackUri, startSec: currentTimeSec,
+        ...transport, layers: active.layers, fallbackUri, startSec: currentTimeSec,
         onEnded: () => {
           if (request.current === token) patchV13Transport({ playing: false });
         },

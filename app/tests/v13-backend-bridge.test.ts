@@ -63,7 +63,9 @@ test('creates and manages share links with the requested expiry', async () => {
   const link = { id: 's1', token: 'a'.repeat(43), expires_at: null };
   const score = { title: project.title, compositionItems: project.compositionItems };
   const fetch = jest.spyOn(globalThis, 'fetch')
-    .mockResolvedValueOnce(Response.json({ id: 'server-id', snapshot: project }))
+    .mockResolvedValueOnce(Response.json({ owner: 'alice' }))
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(Response.json({ id: 'server-id', snapshot: project, revision: 'a'.repeat(32) }))
     .mockResolvedValueOnce(Response.json(link))
     .mockResolvedValueOnce(Response.json([link]))
     .mockResolvedValueOnce(Response.json({ version: 'v13', snapshot: score }))
@@ -71,10 +73,10 @@ test('creates and manages share links with the requested expiry', async () => {
     .mockResolvedValueOnce(new Response(null, { status: 503 }));
   try {
     await expect(createV13Share(project.id, null)).resolves.toEqual(link);
-    expect(fetch).toHaveBeenNthCalledWith(1, `https://api.example.com/api/projects/v13/${project.id}`,
+    expect(fetch).toHaveBeenNthCalledWith(3, `https://api.example.com/api/projects/v13/${project.id}`,
       expect.objectContaining({ method: 'PUT' }));
-    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).not.toHaveProperty('sourceAudioUri');
-    expect(fetch).toHaveBeenNthCalledWith(2, 'https://api.example.com/api/projects/server-id/shares',
+    expect(JSON.parse(String(fetch.mock.calls[2][1]?.body))).not.toHaveProperty('sourceAudioUri');
+    expect(fetch).toHaveBeenNthCalledWith(4, 'https://api.example.com/api/projects/server-id/shares',
       expect.objectContaining({ method: 'POST', body: JSON.stringify({ expires_in_seconds: null }) }));
     await expect(listV13Shares(project.id)).resolves.toEqual([link]);
     await expect(getV13SharedScore(link.token)).resolves.toEqual(score);
@@ -83,7 +85,7 @@ test('creates and manages share links with the requested expiry', async () => {
     await revokeV13Share('s1');
     expect(fetch).toHaveBeenLastCalledWith('https://api.example.com/api/shares/s1', expect.objectContaining({ method: 'DELETE' }));
     await expect(createV13Share(project.id)).rejects.toThrow('503');
-    expect(fetch).toHaveBeenCalledTimes(6);
+    expect(fetch).toHaveBeenCalledTimes(8);
   } finally {
     fetch.mockRestore();
     setToken(null);
