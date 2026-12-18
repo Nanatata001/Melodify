@@ -494,7 +494,7 @@
   "scoreMergeTremolo": "合做輪撥",
   "scoreMergedTremolo": "已經合做輪撥",
   "uploadImportFromLink": "對連結匯入",
-  "uploadPasteLinkHint": "貼 YouTube、Facebook、TikTok、Instagram、X 的連結，抑是聲音／影片檔案的直接連結（.mp3 .wav .m4a .mp4）",
+  "uploadPasteLinkHint": "貼 YouTube、Facebook、TikTok 的連結，抑是聲音／影片檔案的直接連結（.mp3 .wav .m4a .mp4）",
   "uploadLinkLabel": "影片抑是聲音檔案連結",
   "uploadLinkInvalid": "連結無效，愛用 http:// 抑是 https:// 開頭",
   "uploadLinkNotMedia": "這條連結毋是會當開的聲音抑是影片檔案"

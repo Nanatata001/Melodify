@@ -1,4 +1,4 @@
-"""Experimental audio preview & download from YouTube, Facebook, TikTok, Instagram and X via yt-dlp + ffmpeg."""
+"""Experimental audio preview & download from YouTube, Facebook and TikTok via yt-dlp + ffmpeg."""
 
 from __future__ import annotations
 
@@ -29,8 +29,6 @@ ALLOWED_PLATFORM_HOSTS = frozenset(
     {
         "facebook.com", "www.facebook.com", "m.facebook.com", "web.facebook.com", "fb.watch", "www.fb.watch",
         "tiktok.com", "www.tiktok.com", "m.tiktok.com", "vm.tiktok.com", "vt.tiktok.com",
-        "instagram.com", "www.instagram.com",
-        "x.com", "www.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com",
     }
 )
 
@@ -82,7 +80,7 @@ def validate_youtube_url(url: str) -> str:
             raise YoutubeInvalidUrlError("ลิงก์ต้องชี้ไปที่โพสต์หรือวิดีโอ")
         return raw
     if host not in ALLOWED_YOUTUBE_HOSTS:
-        raise YoutubeInvalidUrlError("รองรับลิงก์จาก YouTube, Facebook, TikTok, Instagram และ X")
+        raise YoutubeInvalidUrlError("รองรับลิงก์จาก YouTube, Facebook และ TikTok")
 
     path = parsed.path or ""
     if host in ("youtu.be", "www.youtu.be"):

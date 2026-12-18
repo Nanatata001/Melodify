@@ -42,9 +42,6 @@ def test_validate_youtube_url_accepts_supported_hosts():
         "https://fb.watch/abcDEF123/",
         "https://www.tiktok.com/@artist/video/7212345678901234567",
         "https://vt.tiktok.com/ZSabc123/",
-        "https://www.instagram.com/reel/Cabc123xyz/",
-        "https://x.com/artist/status/1712345678901234567",
-        "https://twitter.com/artist/status/1712345678901234567",
     ],
 )
 def test_validate_accepts_other_platform_posts(url):
@@ -55,7 +52,8 @@ def test_validate_accepts_other_platform_posts(url):
     "bad_url",
     [
         "https://www.tiktok.com/",
-        "https://x.com",
+        "https://x.com/artist/status/1712345678901234567",
+        "https://www.instagram.com/reel/Cabc123xyz/",
         "https://www.facebook.com.evil.com/watch/?v=1",
         "",
         "   ",

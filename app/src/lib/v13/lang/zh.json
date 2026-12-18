@@ -494,7 +494,7 @@
   "scoreMergeTremolo": "合并为轮拨",
   "scoreMergedTremolo": "已合并为轮拨",
   "uploadImportFromLink": "从链接导入",
-  "uploadPasteLinkHint": "粘贴 YouTube、Facebook、TikTok、Instagram、X 的链接，或音频/视频文件的直接链接（.mp3 .wav .m4a .mp4）",
+  "uploadPasteLinkHint": "粘贴 YouTube、Facebook、TikTok 的链接，或音频/视频文件的直接链接（.mp3 .wav .m4a .mp4）",
   "uploadLinkLabel": "视频或音频文件链接",
   "uploadLinkInvalid": "链接无效，必须以 http:// 或 https:// 开头",
   "uploadLinkNotMedia": "此链接不是可打开的音频或视频文件"

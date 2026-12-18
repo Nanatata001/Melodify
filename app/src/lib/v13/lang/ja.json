@@ -494,7 +494,7 @@
   "scoreMergeTremolo": "トレモロにまとめる",
   "scoreMergedTremolo": "トレモロにまとめました",
   "uploadImportFromLink": "リンクから読み込む",
-  "uploadPasteLinkHint": "YouTube・Facebook・TikTok・Instagram・X のリンク、または音声・動画ファイルへの直接リンクを貼り付けてください（.mp3 .wav .m4a .mp4）",
+  "uploadPasteLinkHint": "YouTube・Facebook・TikTok のリンク、または音声・動画ファイルへの直接リンクを貼り付けてください（.mp3 .wav .m4a .mp4）",
   "uploadLinkLabel": "動画または音声ファイルのリンク",
   "uploadLinkInvalid": "リンクが正しくありません。http:// または https:// で始まる必要があります",
   "uploadLinkNotMedia": "このリンクは開ける音声・動画ファイルではありません"

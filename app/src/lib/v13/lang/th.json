@@ -494,7 +494,7 @@
   "scoreMergeTremolo": "รวมเป็นกรอปิ๊ก",
   "scoreMergedTremolo": "รวมเป็นกรอปิ๊กแล้ว",
   "uploadImportFromLink": "นำเข้าจากลิงก์",
-  "uploadPasteLinkHint": "วางลิงก์จาก YouTube, Facebook, TikTok, Instagram, X หรือลิงก์ไฟล์เสียง/วิดีโอโดยตรง (.mp3 .wav .m4a .mp4)",
+  "uploadPasteLinkHint": "วางลิงก์จาก YouTube, Facebook, TikTok หรือลิงก์ไฟล์เสียง/วิดีโอโดยตรง (.mp3 .wav .m4a .mp4)",
   "uploadLinkLabel": "ลิงก์วิดีโอหรือไฟล์เสียง",
   "uploadLinkInvalid": "ลิงก์ไม่ถูกต้อง ต้องขึ้นต้นด้วย http:// หรือ https://",
   "uploadLinkNotMedia": "ลิงก์นี้ไม่ใช่ไฟล์เสียงหรือวิดีโอที่เปิดได้"

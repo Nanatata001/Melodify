@@ -494,7 +494,7 @@
   "scoreMergeTremolo": "Merge into tremolo",
   "scoreMergedTremolo": "Merged into tremolo",
   "uploadImportFromLink": "Import from a link",
-  "uploadPasteLinkHint": "Paste a link from YouTube, Facebook, TikTok, Instagram or X, or a direct audio/video file link (.mp3 .wav .m4a .mp4)",
+  "uploadPasteLinkHint": "Paste a link from YouTube, Facebook or TikTok, or a direct audio/video file link (.mp3 .wav .m4a .mp4)",
   "uploadLinkLabel": "Video or audio file link",
   "uploadLinkInvalid": "Invalid link. It must start with http:// or https://",
   "uploadLinkNotMedia": "This link is not an audio or video file that can be opened"

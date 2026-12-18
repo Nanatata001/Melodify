@@ -44,7 +44,7 @@ type PendingDraftPayload = {
 
 // Social platforms the worker fetches with yt-dlp (any post path; the worker validates further).
 const PLATFORM_HOSTS = ['facebook.com', 'm.facebook.com', 'web.facebook.com', 'fb.watch', 'tiktok.com', 'm.tiktok.com',
-  'vm.tiktok.com', 'vt.tiktok.com', 'instagram.com', 'x.com', 'twitter.com', 'mobile.twitter.com'];
+  'vm.tiktok.com', 'vt.tiktok.com'];
 
 function isPlatformUrl(raw: string): boolean {
   try {
@@ -399,7 +399,7 @@ export default function NewTranscription() {
           </Row>
           {serverBase ? (
             <>
-              <T v="small" muted>{t('uploadPasteLinkHint', 'วางลิงก์จาก YouTube, Facebook, TikTok, Instagram, X หรือลิงก์ไฟล์เสียง/วิดีโอโดยตรง (.mp3 .wav .m4a .mp4)')}</T>
+              <T v="small" muted>{t('uploadPasteLinkHint', 'วางลิงก์จาก YouTube, Facebook, TikTok หรือลิงก์ไฟล์เสียง/วิดีโอโดยตรง (.mp3 .wav .m4a .mp4)')}</T>
               <TextInput
                 value={youtubeUrl}
                 onChangeText={(text) => {
