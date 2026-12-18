@@ -7,7 +7,7 @@ test('keyboard can open the score from a home starter and add a note', async ({ 
   await expect(starter).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('tab', { name: /^โน้ต/ })).toHaveAttribute('aria-selected', 'true');
-  const fret = page.getByRole('button', { name: 'สาย 1 (สูง) F5 · A4', exact: true });
+  const fret = page.getByRole('button', { name: 'สาย 1 (สูง) F4 · A4', exact: true });
   await expect(fret).toBeVisible();
   const chips = page.getByRole('button', { name: /^ลบ .+ \([A-G]#?\d\)$/ });
   const before = await chips.count();

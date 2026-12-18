@@ -6,7 +6,7 @@ for (const width of [320, 768, 1440]) {
     await page.goto('/');
     await expect(page.getByRole('tab', { name: 'หน้าหลัก', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'พิณ 3 สาย (เปล่า)', exact: true }).click();
-    const fret = page.getByRole('button', { name: 'สาย 1 (สูง) F5 · A4', exact: true });
+    const fret = page.getByRole('button', { name: 'สาย 1 (สูง) F4 · A4', exact: true });
     await expect(fret).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.reload();
