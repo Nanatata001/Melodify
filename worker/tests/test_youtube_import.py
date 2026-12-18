@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from melodify.server import create_app
 from melodify.youtube_import import (
     YoutubeBotCheckError,
+    YoutubeImportError,
     YoutubeInvalidUrlError,
     YtdlpUnavailableError,
     download_youtube_audio,
@@ -35,8 +36,27 @@ def test_validate_youtube_url_accepts_supported_hosts():
 
 
 @pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.facebook.com/watch/?v=1234567890",
+        "https://fb.watch/abcDEF123/",
+        "https://www.tiktok.com/@artist/video/7212345678901234567",
+        "https://vt.tiktok.com/ZSabc123/",
+        "https://www.instagram.com/reel/Cabc123xyz/",
+        "https://x.com/artist/status/1712345678901234567",
+        "https://twitter.com/artist/status/1712345678901234567",
+    ],
+)
+def test_validate_accepts_other_platform_posts(url):
+    assert validate_youtube_url(url) == url
+
+
+@pytest.mark.parametrize(
     "bad_url",
     [
+        "https://www.tiktok.com/",
+        "https://x.com",
+        "https://www.facebook.com.evil.com/watch/?v=1",
         "",
         "   ",
         "-o /tmp/evil https://youtube.com/watch?v=123",
@@ -277,3 +297,21 @@ def test_youtube_import_route_submits_job_and_handles_bot_check(tmp_path, monkey
         submitted_payload = mock_submit.call_args[0][0]
         assert submitted_payload["filename"] == "Phin YT Clip"
         assert submitted_payload["instrument"] == "phin"
+
+
+@pytest.mark.parametrize(
+    ("stderr", "hint"),
+    [
+        ("ERROR: [TikTok] 1: Your IP address is blocked from accessing this post", "บล็อก"),
+        ("ERROR: [Instagram] C3: Instagram sent an empty media response. use --cookies-from-browser", "ล็อกอิน"),
+        ("ERROR: [twitter] 1: No video could be found in this tweet", "ล็อกอิน"),
+    ],
+)
+def test_platform_failures_get_actionable_messages(stderr, hint):
+    failed = subprocess.CompletedProcess(args=["yt-dlp"], returncode=1, stdout="", stderr=stderr)
+    with patch("melodify.youtube_import.shutil.which", return_value="yt-dlp"), patch(
+        "melodify.youtube_import.subprocess.run", return_value=failed
+    ):
+        with pytest.raises(YoutubeImportError) as exc:
+            preview_youtube("https://www.tiktok.com/@a/video/1")
+    assert hint in str(exc.value)

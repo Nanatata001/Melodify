@@ -42,10 +42,15 @@ type PendingDraftPayload = {
   audioKey?: string | null;
 };
 
-function isValidYoutubeUrl(raw: string): boolean {
+// Social platforms the worker fetches with yt-dlp (any post path; the worker validates further).
+const PLATFORM_HOSTS = ['facebook.com', 'm.facebook.com', 'web.facebook.com', 'fb.watch', 'tiktok.com', 'm.tiktok.com',
+  'vm.tiktok.com', 'vt.tiktok.com', 'instagram.com', 'x.com', 'twitter.com', 'mobile.twitter.com'];
+
+function isPlatformUrl(raw: string): boolean {
   try {
     const parsed = new URL(raw.trim());
     const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (PLATFORM_HOSTS.includes(host)) return parsed.pathname.replace(/\//g, '') !== '';
     const id = host === 'youtu.be'
       ? parsed.pathname.split('/').filter(Boolean)[0]
       : parsed.searchParams.get('v') ?? parsed.pathname.match(/^\/(?:shorts|embed)\/([^/]+)/)?.[1];
@@ -313,7 +318,7 @@ export default function NewTranscription() {
 
   const fetchYoutubePreview = async () => {
     const trimmed = youtubeUrl.trim();
-    const isYoutube = isValidYoutubeUrl(trimmed);
+    const isYoutube = isPlatformUrl(trimmed);
     let linkError: string | null = null;
     if (isYoutube && !youtubeEnabled) linkError = t('uploadThisServerHasNotEnabled');
     else if (!isYoutube && !/^https?:\/\/[^\s]+$/i.test(trimmed)) linkError = t('uploadLinkInvalid', 'ลิงก์ไม่ถูกต้อง ต้องขึ้นต้นด้วย http:// หรือ https://');
@@ -328,7 +333,8 @@ export default function NewTranscription() {
     try {
       if (isYoutube) {
         const preview = await previewYoutube(trimmed);
-        setAudio(preview.audio_url, preview.title, preview.duration_s, 'youtube', false);
+        const dur = preview.duration_s > 0 ? preview.duration_s : await readDuration(preview.audio_url);
+        setAudio(preview.audio_url, preview.title, dur, 'youtube', false);
       } else {
         // A direct file link: the worker downloads it, then the app reads its length like a picked file.
         const media = await fetchMediaLink(trimmed);
@@ -393,7 +399,7 @@ export default function NewTranscription() {
           </Row>
           {serverBase ? (
             <>
-              <T v="small" muted>{t('uploadPasteLinkHint', 'วางลิงก์ YouTube หรือลิงก์ไฟล์เสียง/วิดีโอโดยตรง (.mp3 .wav .m4a .mp4)')}</T>
+              <T v="small" muted>{t('uploadPasteLinkHint', 'วางลิงก์จาก YouTube, Facebook, TikTok, Instagram, X หรือลิงก์ไฟล์เสียง/วิดีโอโดยตรง (.mp3 .wav .m4a .mp4)')}</T>
               <TextInput
                 value={youtubeUrl}
                 onChangeText={(text) => {
@@ -408,7 +414,7 @@ export default function NewTranscription() {
                 onSubmitEditing={fetchYoutubePreview}
                 placeholder="https://..."
                 placeholderTextColor={C.muted}
-                accessibilityLabel={t('uploadLinkLabel', 'ลิงก์ YouTube หรือไฟล์เสียง')}
+                accessibilityLabel={t('uploadLinkLabel', 'ลิงก์วิดีโอหรือไฟล์เสียง')}
                 style={styles.urlInput}
               />
               {ytBotCheck || ytError ? (

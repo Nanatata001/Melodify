@@ -555,12 +555,13 @@ export async function previewYoutube(url: string, signal?: AbortSignal): Promise
 
   const audioUrl = data.audio_url ?? data.stream_url ?? '';
   const duration = typeof data.duration_s === 'number' ? data.duration_s : (typeof data.duration === 'number' ? data.duration : 0);
-  if (!audioUrl || duration <= 0) throw new Error('ไม่พบข้อมูลเสียงจากลิงก์ YouTube นี้');
+  // duration 0 = the platform did not say; the caller measures the file.
+  if (!audioUrl) throw new Error('ไม่พบข้อมูลเสียงจากลิงก์นี้');
   const resolvedUrl = resolveMediaUrl(audioUrl);
   return {
     url: data.url ?? url,
     video_id: data.video_id,
-    title: data.title || 'YouTube Audio',
+    title: data.title || 'Audio',
     duration_s: duration,
     audio_url: resolvedUrl,
     mime_type: data.mime_type,

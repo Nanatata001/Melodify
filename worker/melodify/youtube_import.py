@@ -1,4 +1,4 @@
-"""Experimental YouTube audio preview & download via yt-dlp + ffmpeg."""
+"""Experimental audio preview & download from YouTube, Facebook, TikTok, Instagram and X via yt-dlp + ffmpeg."""
 
 from __future__ import annotations
 
@@ -22,6 +22,15 @@ ALLOWED_YOUTUBE_HOSTS = frozenset(
         "music.youtube.com",
         "youtu.be",
         "www.youtu.be",
+    }
+)
+# Other platforms yt-dlp handles; a link only needs to point at a post (non-empty path).
+ALLOWED_PLATFORM_HOSTS = frozenset(
+    {
+        "facebook.com", "www.facebook.com", "m.facebook.com", "web.facebook.com", "fb.watch", "www.fb.watch",
+        "tiktok.com", "www.tiktok.com", "m.tiktok.com", "vm.tiktok.com", "vt.tiktok.com",
+        "instagram.com", "www.instagram.com",
+        "x.com", "www.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com",
     }
 )
 
@@ -66,10 +75,14 @@ def validate_youtube_url(url: str) -> str:
         raise YoutubeInvalidUrlError("URL ไม่ถูกต้อง")
     parsed = urlparse(raw)
     if parsed.scheme.lower() not in ("http", "https"):
-        raise YoutubeInvalidUrlError("รองรับเฉพาะลิงก์ http หรือ https ของ YouTube")
+        raise YoutubeInvalidUrlError("รองรับเฉพาะลิงก์ http หรือ https")
     host = (parsed.hostname or "").lower()
+    if host in ALLOWED_PLATFORM_HOSTS:
+        if not (parsed.path or "").strip("/"):
+            raise YoutubeInvalidUrlError("ลิงก์ต้องชี้ไปที่โพสต์หรือวิดีโอ")
+        return raw
     if host not in ALLOWED_YOUTUBE_HOSTS:
-        raise YoutubeInvalidUrlError("รองรับเฉพาะลิงก์จาก youtube.com, youtu.be หรือ music.youtube.com")
+        raise YoutubeInvalidUrlError("รองรับลิงก์จาก YouTube, Facebook, TikTok, Instagram และ X")
 
     path = parsed.path or ""
     if host in ("youtu.be", "www.youtu.be"):
@@ -106,8 +119,13 @@ def _is_bot_check_error(stderr: str) -> bool:
 def _raise_for_ytdlp_failure(stderr: str, action: str) -> None:
     if _is_bot_check_error(stderr):
         raise YoutubeBotCheckError(
-            "YouTube ขอให้ยืนยันตัวตน (bot check / rate limit) ไม่สามารถดึงเสียงจากลิงก์นี้ได้ในขณะนี้"
+            "แพลตฟอร์มขอให้ยืนยันตัวตน (bot check / rate limit) ไม่สามารถดึงเสียงจากลิงก์นี้ได้ในขณะนี้"
         )
+    text = (stderr or "").lower()
+    if "ip address is blocked" in text or "not available in your country" in text or "geo restrict" in text:
+        raise YoutubeDownloadError("แพลตฟอร์มบล็อกโพสต์นี้จากเซิร์ฟเวอร์ (เช่น จำกัดประเทศ) ลองโพสต์อื่นหรือดาวน์โหลดไฟล์มาอัปโหลดแทน")
+    if "cookies" in text or "log in" in text or "login" in text or "no video could be found" in text:
+        raise YoutubeDownloadError("โพสต์นี้ต้องล็อกอินหรือไม่มีวิดีโอ จึงดึงเสียงไม่ได้ ลองดาวน์โหลดไฟล์มาอัปโหลดแทน")
     detail = (stderr or "").strip().splitlines()[-1] if (stderr or "").strip() else action
     raise YoutubeDownloadError(f"{action}: {detail}")
 
@@ -131,7 +149,7 @@ def preview_youtube(url: str) -> dict[str, Any]:
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=30)
     if proc.returncode != 0:
-        _raise_for_ytdlp_failure(proc.stderr, "ไม่สามารถอ่านข้อมูลวิดีโอจาก YouTube ได้")
+        _raise_for_ytdlp_failure(proc.stderr, "ไม่สามารถอ่านข้อมูลวิดีโอจากลิงก์นี้ได้")
     try:
         info = json.loads(proc.stdout)
     except json.JSONDecodeError as exc:
@@ -211,7 +229,7 @@ def download_youtube_audio(
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=180)
     if proc.returncode != 0:
-        _raise_for_ytdlp_failure(proc.stderr, "ดาวน์โหลดเสียงจาก YouTube ไม่สำเร็จ")
+        _raise_for_ytdlp_failure(proc.stderr, "ดาวน์โหลดเสียงจากลิงก์นี้ไม่สำเร็จ")
 
     downloaded: Path | None = None
     for line in reversed((proc.stdout or "").splitlines()):
@@ -224,7 +242,7 @@ def download_youtube_audio(
         if matches:
             downloaded = matches[0]
     if downloaded is None or not downloaded.exists():
-        raise YoutubeDownloadError("ไม่พบไฟล์เสียงที่ดาวน์โหลดจาก YouTube")
+        raise YoutubeDownloadError("ไม่พบไฟล์เสียงที่ดาวน์โหลดมา")
 
     if start_sec is not None or end_sec is not None:
         trimmed = out_dir / f"{stem}-trimmed.wav"

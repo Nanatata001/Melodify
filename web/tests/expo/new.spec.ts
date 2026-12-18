@@ -109,7 +109,7 @@ test("a direct file link is fetched by the worker and opens the range picker", a
 
   await page.goto("/new");
   await page.getByRole("tab", { name: "ลิงก์" }).click();
-  const link = page.getByRole("textbox", { name: "ลิงก์ YouTube หรือไฟล์เสียง" });
+  const link = page.getByRole("textbox", { name: "ลิงก์วิดีโอหรือไฟล์เสียง" });
   await link.fill("ftp://files.example/song.wav");
   await page.getByRole("button", { name: "ดึงตัวอย่างเสียง" }).click();
   await expect(page.getByText("ลิงก์ไม่ถูกต้อง ต้องขึ้นต้นด้วย http:// หรือ https://")).toBeVisible();
@@ -119,4 +119,37 @@ test("a direct file link is fetched by the worker and opens the range picker", a
   await page.getByRole("button", { name: "ดึงตัวอย่างเสียง" }).click();
   await expect(page.getByText("เลือกช่วงที่จะถอด", { exact: true })).toBeVisible({ timeout: 15_000 });
   expect(fetched).toEqual(["https://files.example/song.wav"]);
+});
+
+test("a TikTok link goes through the platform fetch and works without a reported duration", async ({ page }) => {
+  const cors = {
+    "access-control-allow-origin": "http://127.0.0.1:4180",
+    "access-control-allow-credentials": "true",
+    "access-control-allow-headers": "content-type, authorization, x-melodify-session",
+  };
+  const previewed: string[] = [];
+  await page.route("https://api.melodify.test/**", async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    if (path === "/api/health") return route.fulfill({ headers: cors, json: { ok: true, youtube_import_enabled: true } });
+    if (path === "/api/youtube/preview") {
+      previewed.push(JSON.parse(req.postData() ?? "{}").url);
+      return route.fulfill({ status: 202, headers: cors, json: { job_id: "j2", status: "pending" } });
+    }
+    if (path === "/api/media/jobs/j2") {
+      return route.fulfill({ headers: cors, json: { status: "done", result: { title: "clip", duration_s: null, audio_url: "/api/youtube/audio/tok2" } } });
+    }
+    if (path === "/api/youtube/audio/tok2") {
+      return route.fulfill({ headers: { ...cors, "content-type": "audio/wav" }, body: silentWav(5) });
+    }
+    return route.fulfill({ status: 401, headers: cors, json: { detail: "login" } });
+  });
+
+  await page.goto("/new");
+  await page.getByRole("tab", { name: "ลิงก์" }).click();
+  await page.getByRole("textbox", { name: "ลิงก์วิดีโอหรือไฟล์เสียง" }).fill("https://www.tiktok.com/@artist/video/7212345678901234567");
+  await page.getByRole("button", { name: "ดึงตัวอย่างเสียง" }).click();
+  await expect(page.getByText("เลือกช่วงที่จะถอด", { exact: true })).toBeVisible({ timeout: 15_000 });
+  expect(previewed).toEqual(["https://www.tiktok.com/@artist/video/7212345678901234567"]);
 });

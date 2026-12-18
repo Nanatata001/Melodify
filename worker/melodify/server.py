@@ -1210,8 +1210,9 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
 
         def work() -> tuple[Path, dict]:
             info = preview_youtube(url)
-            duration = info.get("duration_sec") or 0.0
-            if not 0 < duration <= YOUTUBE_MAX_PREVIEW_S:
+            # Some platforms (X, Instagram) omit the duration; the app then measures the file itself.
+            duration = info.get("duration_sec")
+            if duration is not None and duration > YOUTUBE_MAX_PREVIEW_S:
                 raise MediaFetchError(
                     f"วิดีโอต้องยาวไม่เกิน {YOUTUBE_MAX_PREVIEW_S // 60} นาที", code="YOUTUBE_TOO_LONG"
                 )
