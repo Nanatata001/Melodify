@@ -25,6 +25,8 @@
  * Pure TypeScript, no React Native imports, so Jest and the web build can both use it.
  */
 
+import { fretForSemitones, semitonesForFret } from '@/lib/music';
+
 export type FingeringPreference = 'auto' | 'open' | 'mid' | 'high';
 export type FingerNumber = 0 | 1 | 2 | 3 | 4;
 
@@ -42,6 +44,8 @@ export interface FingeringOptions {
   /** Open-string MIDI per 1-based string (string 1 = highest). */
   open: Record<number, number>;
   maxFret: number;
+  /** Phin frets follow the scale (PHIN_FRET_STEPS); guitar frets are semitones. */
+  phinFrets?: boolean;
   /** Strings that normally carry the melody; others cost extra. Defaults by string count. */
   melodyStrings?: number[];
   preference?: FingeringPreference;
@@ -204,19 +208,21 @@ export function solveFingering(notes: FingeringInput[], opts: FingeringOptions):
     return e;
   };
 
+  const phin = opts.phinFrets === true;
   /** Playable (string, fret) pairs, honouring locks. */
   const placements = notes.map((n): { s: number; fret: number }[] => {
     const midi = Math.round(n.midi);
     if (n.lockString != null && Number.isFinite(n.lockString)) {
       const s = n.lockString;
-      const fret = n.lockFret != null && Number.isFinite(n.lockFret)
-        ? n.lockFret
-        : midi - (opts.open[s] ?? NaN);
+      const semis = midi - (opts.open[s] ?? NaN);
+      // A saved fret that no longer sounds this pitch (e.g. stored before phin frets followed the scale) is recomputed.
+      const lockOk = n.lockFret != null && Number.isFinite(n.lockFret) && semitonesForFret(n.lockFret, phin) === semis;
+      const fret = lockOk ? (n.lockFret as number) : fretForSemitones(semis, phin);
       if (Number.isFinite(fret) && fret >= 0) return [{ s, fret }];
     }
     const out: { s: number; fret: number }[] = [];
     for (const s of strings) {
-      const fret = midi - opts.open[s];
+      const fret = fretForSemitones(midi - opts.open[s], phin);
       if (fret >= 0 && fret <= opts.maxFret) out.push({ s, fret });
     }
     return out;

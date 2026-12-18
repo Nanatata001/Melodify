@@ -2,7 +2,7 @@
 import type { LegatoMarker } from "./events";
 import { SOLFEGE, type MappedNote, type Sheet } from "./notemapper/mapper";
 import { mod12, midiToName } from "./notemapper/pitch";
-import { openStrings, positionsOf, solfegeMidi } from "./notemapper/positions";
+import { openStrings, positionsOf, semitonesAt, solfegeMidi } from "./notemapper/positions";
 import type { InstrumentProfile } from "./notemapper/profile";
 import { icon, type IconName } from "./icons";
 import { isLegatoUnsure, isUnsure, octaveDots } from "./sheetview";
@@ -223,7 +223,7 @@ export function renderInspector(root: HTMLElement, c: InspectorContext | null) {
     const r = h("div", "frow");
     r.appendChild(h("span", "slabel", `สาย ${s}`));
     for (let f = 0; f <= profile.max_fret; f++) {
-      const m = o + f;
+      const m = o + semitonesAt(profile, f);
       const rel = m - doMidi;
       const cell = h("button", "fcell");
       cell.type = "button";

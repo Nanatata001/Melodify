@@ -19,6 +19,7 @@ export interface InstrumentProfile {
   id: string;
   name_th: string;
   max_fret: number;
+  fret_steps?: number[]; // semitones above the open string per fret; absent = chromatic
   melody_strings: number[];
   range_midi: [number, number];
   tunings: Record<string, TuningDef>;

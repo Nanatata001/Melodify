@@ -12,7 +12,7 @@
  * - `musicalKey` decides where ด (do) sits via `DO_MIDI_BY_KEY`.
  * - Em tuning is E4–B3–E3 (string 1 = 64, string 2 = 59, string 3 = 52).
  */
-import { MAX_FRET_BY, OPEN, SOLF, TUNINGS } from '@/lib/music';
+import { fretForSemitones, MAX_FRET_BY, OPEN, semitonesForFret, SOLF, TUNINGS } from '@/lib/music';
 import {
   solveFingering,
   type FingerNumber,
@@ -229,6 +229,7 @@ export interface SmartFingeringOptions {
  */
 export function applySmartFingering(items: CompositionItem[], opts: SmartFingeringOptions = {}): CompositionItem[] {
   const tuning = resolveTuning(opts.instrument, opts.tuning);
+  const isPhin = normalizeInstrument(opts.instrument) === 'phin';
   const noteIdx = items
     .map((it, i) => ({ it, i }))
     .filter((x): x is { it: NoteItem; i: number } => x.it.type === 'note')
@@ -238,6 +239,7 @@ export function applySmartFingering(items: CompositionItem[], opts: SmartFingeri
     {
       open: tuning.open,
       maxFret: tuning.maxFret,
+      phinFrets: isPhin,
       melodyStrings: melodyStringsFor(tuning.open),
       preference: opts.preference ?? 'auto',
     },
@@ -245,26 +247,29 @@ export function applySmartFingering(items: CompositionItem[], opts: SmartFingeri
   const next = [...items];
   noteIdx.forEach(({ it, i }, k) => {
     const pos = positions[k];
-    if (!pos || it.fingerLocked) return;
+    if (!pos) return;
     if (it.stringIdx === pos.string - 1 && it.fret === pos.fret) return;
+    // A locked note keeps its string; only a saved fret that no longer sounds its pitch is corrected.
+    if (it.fingerLocked && it.stringIdx !== pos.string - 1) return;
     next[i] = { ...it, stringIdx: pos.string - 1, fret: pos.fret };
   });
   return next;
 }
 
 /** The string that plays `midi` with the lowest fret (closest playable when out of range). */
-function defaultString(midi: number, open: Record<number, number>, maxFret: number): number {
+function defaultString(midi: number, open: Record<number, number>, maxFret: number, phin: boolean): number {
   const strings = Object.keys(open).map(Number);
   const playable = strings.filter((s) => {
-    const f = midi - open[s];
+    const f = fretForSemitones(midi - open[s], phin);
     return Number.isFinite(f) && f >= 0 && f <= maxFret;
   });
   if (playable.length) {
     return playable.reduce((best, s) => (midi - open[s] < midi - open[best] ? s : best));
   }
+  const top = semitonesForFret(maxFret, phin);
   const miss = (s: number) => {
-    const f = midi - open[s];
-    return f < 0 ? -f : f - maxFret;
+    const semis = midi - open[s];
+    return semis < 0 ? -semis : semis > top ? semis - top : 0.5;
   };
   return strings.reduce((best, s) => (miss(s) < miss(best) ? s : best));
 }
@@ -350,6 +355,7 @@ export function compositionItemsToSheet(
   const keyDo = doMidiForKey(opts.musicalKey);
   const doMidi = Number.isFinite(opts.doMidi) ? Math.round(opts.doMidi as number) : keyDo ?? 60;
   const tuning = resolveTuning(opts.instrument, opts.tuning);
+  const isPhin = normalizeInstrument(opts.instrument) === 'phin';
   const doPc = mod12(doMidi);
   const scale = MAJOR.map((k) => (doPc + k) % 12);
 
@@ -403,6 +409,7 @@ export function compositionItemsToSheet(
     {
       open: tuning.open,
       maxFret: tuning.maxFret,
+      phinFrets: isPhin,
       melodyStrings: melodyStringsFor(tuning.open),
       preference: opts.fingeringPref ?? 'auto',
     },
@@ -418,13 +425,16 @@ export function compositionItemsToSheet(
     const tag = it.tag ?? null;
     const explicitString = typeof it.stringIdx === 'number' ? it.stringIdx + 1 : null;
     const pos = solved[index];
-    const string = explicitString ?? pos?.string ?? defaultString(it.midi, tuning.open, tuning.maxFret);
-    const fret =
-      typeof it.fret === 'number'
-        ? it.fret
-        : pos && pos.string === string
-          ? pos.fret
-          : it.midi - (tuning.open[string] ?? it.midi);
+    const string = explicitString ?? pos?.string ?? defaultString(it.midi, tuning.open, tuning.maxFret, isPhin);
+    const semis = it.midi - (tuning.open[string] ?? Number.NaN);
+    // A saved fret is trusted only while it still sounds this pitch (older phin saves counted semitones).
+    const storedOk = typeof it.fret === 'number' && semitonesForFret(it.fret, isPhin) === semis;
+    const fretRaw = storedOk
+      ? (it.fret as number)
+      : pos && pos.string === string
+        ? pos.fret
+        : fretForSemitones(semis, isPhin);
+    const fret = Number.isFinite(fretRaw) ? fretRaw : null;
     const matchesFingering = pos?.string === string && pos.fret === fret;
     return {
       index,

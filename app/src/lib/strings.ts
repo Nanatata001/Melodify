@@ -9,7 +9,7 @@
  * the context is set.
  */
 import { fitGuitarChords } from '../../../profiles/guitar-chords';
-import { defString, maxFret, openStrings, type Tag } from './music';
+import { defString, fretForSemitones, maxFret, openStrings, type Tag } from './music';
 
 type Pos = { s: number; fret: number };
 
@@ -116,7 +116,7 @@ function assignStringsCore(notes: StringInput[]): (Pos | null)[] {
   const options: Pos[][] = notes.map(({ midi, hint }) => {
     const ps: Pos[] = [];
     for (const s of strings) {
-      const fret = midi - open[s];
+      const fret = fretForSemitones(midi - open[s], !isGuitar);
       if (fret >= 0 && fret <= top) ps.push({ s, fret });
     }
     const forced = ps.filter((p) => p.s === hint);

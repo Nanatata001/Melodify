@@ -22,6 +22,7 @@ import { TabEngraving } from '@/components/v13/score/tab-engraving';
 import { TabGuideModal } from '@/components/v13/score/tab-guide-modal';
 import { Thai8RoomTable } from '@/components/v13/score/thai-8room-table';
 import { useI18n } from '@/lib/v13/i18n';
+import { fretForSemitones } from '@/lib/music';
 import { applySmartFingering, compositionItemsToSheet, resolveTuning } from '@/lib/v13/score-bridge';
 import { getActiveV13Project, getV13State, patchV13Ui, redoV13, undoV13, updateActiveV13Project, useV13Store } from '@/state/v13-store';
 import { V13_DARK as T } from '@/theme/v13-tokens';
@@ -148,7 +149,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
       // Preserve pitch and keep the chosen string wherever that string still has the pitch.
       compositionItems: p.compositionItems.map((item) => {
         if (item.type !== 'note' || item.stringIdx === undefined) return item;
-        const fret = item.midi - next.open[item.stringIdx + 1];
+        const fret = fretForSemitones(item.midi - next.open[item.stringIdx + 1], p.instrument === 'phin');
         return fret >= 0 && fret <= next.maxFret
           ? { ...item, fret }
           : { ...item, stringIdx: undefined, fret: undefined, fingerLocked: undefined };

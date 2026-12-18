@@ -4,6 +4,7 @@
  */
 import type { PitchContourEvent, TranscriptionResult } from "../events";
 import { noteNameToMidi } from "../notemapper/pitch";
+import { semitonesAt } from "../notemapper/positions";
 import { PROFILES } from "../notemapper/profile";
 import { resample, stftMag, type Mat } from "./dsp";
 import { beatTempo, fluxOnsetsWithEnv } from "./librosa";
@@ -92,7 +93,7 @@ export function resolveProfile(instrument: string, lai?: string | null, tuning?:
     scalePcs: laiDef.scale ? new Set(laiDef.scale.map(pitchClass)) : null,
     range: prof.range_midi,
     strings: tun.strings.map(noteNameToMidi),
-    maxFret: prof.max_fret,
+    maxFret: semitonesAt(prof, prof.max_fret), // reach in semitones
   };
 }
 

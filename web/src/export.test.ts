@@ -65,7 +65,7 @@ describe("export", () => {
   it("exports plain text with octave marks and positions", () => {
     const t = toText(doc("text"));
     expect(t.split("\r\n")[0]).toBe("ลายใหญ่ ทดสอบ");
-    expect(t).toContain("| ล,[2/0] ด[2/3] ร(h)[2/5] ม[1/0] | ล[1/5] ด'[1/8] - - | ซ[2/10] - - - |");
+    expect(t).toContain("| ล,[2/0] ด[2/3] ร(h)[2/4] ม[1/0] | ล[1/4] ด'[1/6] - - | ซ[1/3] - - - |");
   });
 
   it("groups bars into lines of at most 4 bars, rests as '-' slots", () => {
@@ -90,7 +90,7 @@ describe("export", () => {
     expect(xml).toContain('w:bidi="th-TH"');
     expect((xml.match(/<w:tbl>/g) ?? []).length).toBe(1);
     // syllables, octave dots, tag and tab fret numbers are all in the table
-    for (const s of [">ล<", ">ด<", ">ร<", ">ม<", ">ซ<", ">•<", ">(h)<", ">8<"]) expect(xml).toContain(s);
+    for (const s of [">ล<", ">ด<", ">ร<", ">ม<", ">ซ<", ">•<", ">(h)<", ">6<"]) expect(xml).toContain(s);
     // rows: dots-up, syllable, dots-down, tag, 3 strings
     expect((xml.match(/<w:tr>/g) ?? []).length).toBe(7);
   });

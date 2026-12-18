@@ -35,6 +35,7 @@ import {
   type FingeringInput,
   type FingeringPosition,
 } from '../src/lib/v13/fingering';
+import { semitonesForFret } from '../src/lib/music';
 import { patchV13Transport, resetV13Store } from '../src/state/v13-store';
 import type { CompositionItem, StudioProject } from '../src/types/v13';
 
@@ -95,9 +96,10 @@ describe('mod12 / noteToThai', () => {
 describe('compositionItemsToSheet', () => {
   test('builds a renderable timed sheet with 1-based strings, frets, Thai syllables and bars', () => {
     const items: CompositionItem[] = [
-      note('a', 60, { stringIdx: 0, fret: 0, tag: null }),
-      note('b', 62, { stringIdx: 1, fret: 2, tag: 'h' }),
-      note('c', 64, { dur: 2, stringIdx: 2, fret: 4, tag: null }),
+      // Positions are real on phin lai yai (E4-A3-E3), whose frets follow the scale.
+      note('a', 60, { stringIdx: 1, fret: 3, tag: null }),
+      note('b', 62, { stringIdx: 1, fret: 4, tag: 'h' }),
+      note('c', 64, { dur: 2, stringIdx: 0, fret: 0, tag: null }),
     ];
 
     const sheet = compositionItemsToSheet(items, { bpm: 120 });
@@ -185,7 +187,7 @@ describe('sheetToCompositionItems', () => {
     const items: CompositionItem[] = [
       note('a', 64, { stringIdx: 0, fret: 0, tag: 'h' }),
       rest('r', 1),
-      note('b', 67, { stringIdx: 1, fret: 3, tag: null }),
+      note('b', 67, { stringIdx: 1, fret: 7, tag: null }),
     ];
 
     const sheet = compositionItemsToSheet(items, { bpm: 120 });
@@ -195,7 +197,7 @@ describe('sheetToCompositionItems', () => {
 
     expect(notes.map((n) => n.midi)).toEqual([64, 67]);
     expect(notes.map((n) => n.stringIdx)).toEqual([0, 1]);
-    expect(notes.map((n) => n.fret)).toEqual([0, 3]);
+    expect(notes.map((n) => n.fret)).toEqual([0, 7]);
     expect(notes.map((n) => n.tag)).toEqual(['h', null]);
     expect(notes.map((n) => [n.startMs, n.endMs])).toEqual([
       [0, 500],
@@ -227,7 +229,7 @@ describe('round-trip compositionItems -> Sheet -> compositionItems', () => {
   test('keeps the pitch sequence and legato techniques', () => {
     const tags: (null | 'h' | 'p' | '~')[] = [null, 'h', 'p', '~'];
     const items: CompositionItem[] = [60, 62, 64, 65].map((midi, i) =>
-      note(`n${i}`, midi, { dur: 1, stringIdx: 0, fret: i, tag: tags[i] ?? null }),
+      note(`n${i}`, midi, { dur: 1, stringIdx: 1, fret: [3, 4, 5, 6][i], tag: tags[i] ?? null }),
     );
 
     const sheet = compositionItemsToSheet(items, { bpm: 100 });
@@ -236,8 +238,8 @@ describe('round-trip compositionItems -> Sheet -> compositionItems', () => {
     expect(notes.map((n) => n.midi)).toEqual([60, 62, 64, 65]);
     expect(notes.map((n) => n.tag)).toEqual([null, 'h', 'p', '~']);
     expect(notes.map((n) => n.dur)).toEqual([1, 1, 1, 1]);
-    expect(notes.map((n) => n.stringIdx)).toEqual([0, 0, 0, 0]);
-    expect(notes.map((n) => n.fret)).toEqual([0, 1, 2, 3]);
+    expect(notes.map((n) => n.stringIdx)).toEqual([1, 1, 1, 1]);
+    expect(notes.map((n) => n.fret)).toEqual([3, 4, 5, 6]);
   });
 });
 
@@ -482,10 +484,12 @@ describe('Smart Fingering through the score bridge', () => {
     const pos = sheet.notes.map((n) => ({ string: n.string as number, fret: n.fret as number }));
     const inputs = sheet.notes.map((n) => ({ midi: n.midi }));
     expect(maxSameStringJump(inputs, pos)).toBeLessThanOrEqual(4);
-    sheet.notes.forEach((n) => expect(PHIN_AM[n.string as 1 | 2 | 3] + (n.fret as number)).toBe(n.midi));
+    // A pitch between phin scale frets (63 here) gets no fret; every other fret must sound its pitch.
+    sheet.notes.filter((n) => n.fret !== null).forEach((n) => expect(PHIN_AM[n.string as 1 | 2 | 3] + semitonesForFret(n.fret as number, true)).toBe(n.midi));
+    expect(sheet.notes.filter((n) => n.midi === 63).every((n) => n.fret === null)).toBe(true);
   });
 
-  test('text TAB annotates matching frets in edit mode and omits open strings and unsolved fingerings', () => {
+  test('text TAB annotates matching frets in edit mode, omits open strings and corrects stale frets', () => {
     const items = [
       note('open', 64, { stringIdx: 0, fret: 0 }),
       rest('pause'),
@@ -497,9 +501,10 @@ describe('Smart Fingering through the score bridge', () => {
     const entries = buildScoreItems(items, sheet);
     const strings = Object.values(GUITAR_STD);
 
-    expect(sheet.notes.map(({ finger }) => finger)).toEqual([0, 1, null, 4]);
-    expect(buildTextTab(entries, strings, true)[0].split('\n')[0]).toBe('S1 (E4 ) |0-----1¹-12-|4⁴-');
-    expect(buildTextTab(entries, strings)[0].split('\n')[0]).toBe('S1 (E4 ) |0-----1--12-|4--');
+    // fret-only's saved fret 12 does not sound F4 on string 1, so it is corrected to fret 1.
+    expect(sheet.notes.map(({ finger }) => finger)).toEqual([0, 1, 1, 4]);
+    expect(buildTextTab(entries, strings, true)[0].split('\n')[0]).toBe('S1 (E4 ) |0-----1¹-1¹-|4⁴-');
+    expect(buildTextTab(entries, strings)[0].split('\n')[0]).toBe('S1 (E4 ) |0-----1--1--|4--');
   });
 
   test('applySmartFingering rewrites the crammed string-2 TAB and keeps locked notes', () => {

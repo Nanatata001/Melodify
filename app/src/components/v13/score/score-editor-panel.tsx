@@ -15,6 +15,7 @@ import {
   GlassPill,
 } from '@/components/v13/glass/primitives';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
+import { fretForSemitones, PHIN_FRET_STEPS, semitonesForFret } from '@/lib/music';
 import { compositionItemsToSheet, resolveTuning } from '@/lib/v13/score-bridge';
 import { updateActiveV13Project, useV13Store } from '@/state/v13-store';
 import { useI18n } from '@/lib/v13/i18n';
@@ -115,13 +116,12 @@ export function ScoreEditorPanel({
   const maxStrings = project.instrument === 'guitar' ? 6 : 3;
   const activeStringIdx = (mappedNote.string ?? 1) - 1;
   const openMidi = tuningInfo.open[activeStringIdx + 1];
-  const currentFret =
-    typeof note.fret === 'number'
-      ? note.fret
-      : typeof openMidi === 'number'
-        ? note.midi - openMidi
-        : 0;
-  const isOutOfRange = currentFret < 0 || currentFret > tuningInfo.maxFret;
+  const phin = project.instrument === 'phin';
+  // The pitch decides the fret; a phin pitch between scale frets shows the fret below it and counts as out of range.
+  const semis = typeof openMidi === 'number' ? note.midi - openMidi : (note.fret ?? 0);
+  const exactFret = fretForSemitones(semis, phin);
+  const currentFret = Number.isFinite(exactFret) ? exactFret : PHIN_FRET_STEPS.filter((s) => s <= semis).length - 1;
+  const isOutOfRange = !Number.isFinite(exactFret) || currentFret < 0 || currentFret > tuningInfo.maxFret;
 
   const mutateNote = (patch: Partial<NoteItem>) => {
     updateActiveV13Project((p) => {
@@ -138,9 +138,10 @@ export function ScoreEditorPanel({
           const sOpen = tInfo.open[sIdx + 1];
           if (patch.fret !== undefined && typeof sOpen === 'number') {
             updated.stringIdx = sIdx;
-            updated.midi = sOpen + patch.fret;
+            updated.midi = sOpen + semitonesForFret(patch.fret, p.instrument === 'phin');
           } else if (typeof sOpen === 'number' && (updated.fingerLocked || updated.stringIdx !== undefined)) {
-            updated.fret = updated.midi - sOpen;
+            const f = fretForSemitones(updated.midi - sOpen, p.instrument === 'phin');
+            updated.fret = Number.isFinite(f) ? f : undefined;
           } else if (patch.fret === undefined) {
             updated.fret = undefined;
           }

@@ -2,6 +2,7 @@ import { memo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { useI18n } from '@/lib/v13/i18n';
+import { semitonesForFret } from '@/lib/music';
 import { mod12, resolveTuning } from '@/lib/v13/score-bridge';
 import { F } from '@/theme/tokens';
 import { V13_DARK as T } from '@/theme/v13-tokens';
@@ -67,7 +68,7 @@ export const ScoreInputs = memo(function ScoreInputs({ guitar, tuning, strings, 
                 <View key={stringIdx} style={styles.fretRow}>
                   <Text style={[scoreStyles.muted, styles.stringLabel]}>{stringLabel} {pitchName(open)}</Text>
                   {frets.map((fret) => {
-                    const midi = open + fret;
+                    const midi = open + semitonesForFret(fret, !guitar);
                     const pc = mod12(midi);
                     const isRoot = pc === (lock?.root ?? root);
                     const disabled = !!lock && !lock.pitches.includes(pc);

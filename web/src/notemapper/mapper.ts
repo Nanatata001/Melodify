@@ -6,6 +6,7 @@
 import { fitGuitarChords } from "../../../profiles/guitar-chords";
 import type { LegatoMarker, PitchContourEvent } from "../events";
 import { mod12, noteNameToMidi, pitchClass } from "./pitch";
+import { fretAt } from "./positions";
 import type { InstrumentProfile } from "./profile";
 
 /** Cost of an h/p pair changing strings: far above any fret-distance saving, so the same string wins when playable. */
@@ -198,7 +199,7 @@ function assignStringsCore(notes: StringInput[], profile: InstrumentProfile, tun
   const options: Pos[][] = notes.map(({ midi, stringHint }) => {
     const ps: Pos[] = [];
     open.forEach((o, i) => {
-      const fret = midi - o;
+      const fret = fretAt(profile, midi - o);
       if (fret >= 0 && fret <= profile.max_fret - capo) ps.push({ string: i + 1, fret });
     });
     // A user-chosen string wins when the note is playable there.
