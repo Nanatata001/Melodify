@@ -2,7 +2,7 @@ import { selectedRangeWav } from '@/lib/segment';
 import { importTranscribedSection } from '@/lib/v13/transcription-import';
 import { persistV13Media, saveV13LegacyMigration } from '@/lib/v13/storage';
 import type { Section } from '@/state/store';
-import { getActiveV13Project, getV13State, resetV13Store } from '@/state/v13-store';
+import { getActiveV13Project, getV13State, patchV13Transport, resetV13Store } from '@/state/v13-store';
 
 jest.mock('@/lib/segment', () => ({ selectedRangeWav: jest.fn().mockResolvedValue(null) }));
 jest.mock('@/lib/v13/storage', () => ({
@@ -31,6 +31,7 @@ test.each([
     pinned: { tuning: 'drop_d', lai: 'yai', separation: 'off', fileName: 'recording.wav' },
   };
   const signal = new AbortController().signal;
+  patchV13Transport({ audioSource: 'synth' }); // as left by the home demo
   jest.mocked(persistV13Media).mockClear();
   jest.mocked(saveV13LegacyMigration).mockRejectedValueOnce(new Error('disk full'));
   if (cutAudio) {
@@ -48,6 +49,7 @@ test.each([
     layers: [{ clips: [{ startSec: 0, duration: 2, trimStart: cutAudio ? 0 : 2, uri: 'file:///v13/recording.wav' }] }],
     compositionItems: [{ type: 'note', midi: 64, dur: 1, tag: 'h', tremolo: true, startMs: 270, endMs: 780 }],
   });
+  expect(getV13State().transport.audioSource).toBe('original');
   expect(persistV13Media).toHaveBeenCalledTimes(1);
   expect(persistV13Media).toHaveBeenCalledWith(
     expect.any(String), cutAudio ? expect.stringMatching(/^blob:/) : section.audioUri, cutAudio ? 'section.wav' : 'audio.wav',

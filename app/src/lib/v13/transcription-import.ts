@@ -4,7 +4,7 @@ import { tuningKeyFor } from '@/lib/server-result';
 import { buildDemucsStemLayer, pitchEventsToCompositionItems } from '@/lib/v13/backend-bridge';
 import { loadV13Workspace, persistV13Media, saveV13LegacyMigration } from '@/lib/v13/storage';
 import type { Section } from '@/state/store';
-import { createV13Project, getV13State, hasInitialV13Projects, selectV13Project } from '@/state/v13-store';
+import { createV13Project, getV13State, hasInitialV13Projects, patchV13Transport, selectV13Project } from '@/state/v13-store';
 import type { StudioProject } from '@/types/v13';
 
 export function transcriptionProjectFields(section: Section, instrument: Instrument) {
@@ -73,5 +73,8 @@ export async function importTranscribedSection(section: Section, instrument: Ins
     }
   }
   if (getV13State().activeProjectId !== id) selectV13Project(id);
+  // The source mode is global; the home demo leaves it on synth, so a fresh transcription would play only the synth.
+  const hasOriginal = Boolean(getV13State().projects.find((project) => project.id === id)?.sourceAudioUri);
+  patchV13Transport({ audioSource: hasOriginal ? 'original' : 'synth', currentTimeSec: 0, playing: false });
   await saveV13LegacyMigration([section.id]);
 }
