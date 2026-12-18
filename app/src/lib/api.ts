@@ -479,6 +479,49 @@ export function isYoutubeImportEnabled(health?: Health | null): boolean {
 }
 
 /** Fetch ad-free audio preview metadata & stream URL for a YouTube link (experimental). */
+type YoutubeJobResult = Partial<YoutubePreview> & { duration?: number; stream_url?: string };
+
+function youtubeError(status: number, code: string, msg: string): Error {
+  const isBotCheck = code === 'YOUTUBE_BOT_CHECK'
+    || /YOUTUBE_BOT_CHECK/i.test(msg)
+    || ((status === 422 || status === 503) && /bot.?check|confirm you.?re not a bot|sign in to confirm/i.test(msg));
+  return isBotCheck ? new YoutubeBotCheckError(msg, status) : new Error(msg);
+}
+
+async function youtubeFailure(res: Response): Promise<Error> {
+  let msg = `เซิร์ฟเวอร์ตอบกลับ ${res.status}`;
+  let code = '';
+  try {
+    const body = (await res.json()) as { detail?: unknown; message?: unknown; code?: unknown; error?: unknown };
+    if (typeof body.code === 'string') code = body.code;
+    else if (typeof body.error === 'string') code = body.error;
+    if (typeof body.detail === 'string') msg = body.detail;
+    else if (typeof body.message === 'string') msg = body.message;
+  } catch {
+    /* not JSON */
+  }
+  return youtubeError(res.status, code, msg);
+}
+
+/** The worker downloads media in the background; poll the job until it is ready or failed. */
+async function pollMediaJob(jobId: string, signal?: AbortSignal): Promise<YoutubeJobResult> {
+  const path = `/api/media/jobs/${jobId}`;
+  const deadline = Date.now() + 5 * 60_000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const init: RequestInit = { signal, redirect: 'error' };
+    const res = hasToken()
+      ? await authed(path, init)
+      : await fetch(`${base}${path}`, { ...init, credentials: 'include' });
+    if (!res.ok) throw await youtubeFailure(res);
+    const state = (await res.json()) as { status: string; result?: YoutubeJobResult; error?: string; message?: string };
+    if (state.status === 'done' && state.result) return state.result;
+    if (state.status === 'failed') throw youtubeError(422, state.error ?? '', state.message ?? 'ดึงเสียงจาก YouTube ไม่สำเร็จ');
+  }
+  throw new Error('ดึงเสียงจาก YouTube นานเกินไป กรุณาลองใหม่');
+}
+
 export async function previewYoutube(url: string, signal?: AbortSignal): Promise<YoutubePreview> {
   if (!base) throw new Error('กรุณาเชื่อมต่อเซิร์ฟเวอร์ก่อนใช้งานนำเข้า YouTube');
   const init: RequestInit = {
@@ -491,27 +534,10 @@ export async function previewYoutube(url: string, signal?: AbortSignal): Promise
   const res = hasToken()
     ? await authed('/api/youtube/preview', init)
     : await fetch(`${base}/api/youtube/preview`, { ...init, credentials: 'include' });
+  if (!res.ok) throw await youtubeFailure(res);
+  const { job_id: jobId } = (await res.json()) as { job_id: string };
+  const data = await pollMediaJob(jobId, signal);
 
-  if (!res.ok) {
-    let msg = `เซิร์ฟเวอร์ตอบกลับ ${res.status}`;
-    let code = '';
-    try {
-      const body = (await res.json()) as { detail?: unknown; message?: unknown; code?: unknown; error?: unknown };
-      if (typeof body.code === 'string') code = body.code;
-      else if (typeof body.error === 'string') code = body.error;
-      if (typeof body.detail === 'string') msg = body.detail;
-      else if (typeof body.message === 'string') msg = body.message;
-    } catch {
-      /* not JSON */
-    }
-    const isBotCheck = code === 'YOUTUBE_BOT_CHECK'
-      || /YOUTUBE_BOT_CHECK/i.test(msg)
-      || ((res.status === 422 || res.status === 503) && /bot.?check|confirm you.?re not a bot|sign in to confirm/i.test(msg));
-    if (isBotCheck) throw new YoutubeBotCheckError(msg, res.status);
-    throw new Error(msg);
-  }
-
-  const data = (await res.json()) as Partial<YoutubePreview> & { duration?: number; stream_url?: string };
   const audioUrl = data.audio_url ?? data.stream_url ?? '';
   const duration = typeof data.duration_s === 'number' ? data.duration_s : (typeof data.duration === 'number' ? data.duration : 0);
   if (!audioUrl || duration <= 0) throw new Error('ไม่พบข้อมูลเสียงจากลิงก์ YouTube นี้');

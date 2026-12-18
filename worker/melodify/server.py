@@ -27,7 +27,9 @@ from contextlib import asynccontextmanager
 from collections import OrderedDict, deque
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from typing import Callable
+
+from fastapi import BackgroundTasks, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -59,6 +61,7 @@ from .youtube_import import (
     download_youtube_audio,
     preview_youtube,
 )
+from .url_fetch import MediaFetchError, fetch_url_to_file, filename_from_url
 
 ROOT = Path(__file__).resolve().parents[2]
 PIPELINE_VERSION = "p2.6"  # bump when pipeline output changes, to invalidate the cache
@@ -517,10 +520,15 @@ class WebLoginIn(BaseModel):
 
 
 YOUTUBE_MAX_PREVIEW_S = 15 * 60
-YOUTUBE_AUDIO_TTL_S = 60 * 60
+MEDIA_LINK_TTL_S = 60 * 60
+MEDIA_JOB_TTL_S = 2 * 60 * 60
 
 
 class YoutubePreviewIn(BaseModel):
+    url: str
+
+
+class MediaFetchIn(BaseModel):
     url: str
 
 
@@ -1145,43 +1153,99 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             return JSONResponse({"error": "INVALID_YOUTUBE_URL", "message": str(exc)}, status_code=422)
         return JSONResponse({"error": "YOUTUBE_IMPORT_FAILED", "message": str(exc)}, status_code=422)
 
-    # Unguessable, short-lived links to preview audio; the browser fetches them without auth headers.
-    youtube_audio: dict[str, tuple[Path, float]] = {}
-    youtube_dir = store.data / "youtube-preview"
+    # Slow fetches run as background jobs: the client polls the job, then plays a short-lived,
+    # unguessable link (browsers cannot use YouTube's IP-bound stream URLs, and need no auth for audio).
+    media_jobs: dict[str, dict] = {}
+    media_links: dict[str, tuple[Path, float]] = {}
+    media_dir = store.data / "media-fetch"
 
-    @app.post("/api/youtube/preview")
-    async def api_youtube_preview(body: YoutubePreviewIn):
+    def _media_error_code(exc: Exception) -> str:
+        if isinstance(exc, MediaFetchError):
+            return exc.code
+        if isinstance(exc, YtdlpUnavailableError):
+            return "YTDLP_UNAVAILABLE"
+        if isinstance(exc, YoutubeBotCheckError):
+            return "YOUTUBE_BOT_CHECK"
+        if isinstance(exc, YoutubeInvalidUrlError):
+            return "INVALID_YOUTUBE_URL"
+        return "YOUTUBE_IMPORT_FAILED"
+
+    def _prune_media() -> None:
+        now = time.time()
+        for token, (path, expires) in list(media_links.items()):
+            if expires < now:
+                media_links.pop(token, None)
+                shutil.rmtree(path.parent, ignore_errors=True)
+        for job_id, job in list(media_jobs.items()):
+            if job["created"] < now - MEDIA_JOB_TTL_S:
+                media_jobs.pop(job_id, None)
+
+    def _start_media_job(owner: str, work: Callable[[], tuple[Path, dict]], background: BackgroundTasks) -> str:
+        _prune_media()
+        job_id = uuid.uuid4().hex
+        job = {"owner": owner, "status": "pending", "created": time.time()}
+        media_jobs[job_id] = job
+
+        async def run() -> None:
+            try:
+                path, info = await run_in_threadpool(work)
+            except (YoutubeImportError, MediaFetchError) as exc:
+                job.update(status="failed", error=_media_error_code(exc), message=str(exc))
+                return
+            token = secrets.token_urlsafe(24)
+            media_links[token] = (path, time.time() + MEDIA_LINK_TTL_S)
+            job.update(status="done", result={**info, "audio_url": f"/api/youtube/audio/{token}"})
+
+        background.add_task(run)
+        return job_id
+
+    @app.post("/api/youtube/preview", status_code=202)
+    async def api_youtube_preview(body: YoutubePreviewIn, request: Request, background: BackgroundTasks):
         if not cfg.youtube_import_enabled:
             return JSONResponse(
                 {"error": "YOUTUBE_IMPORT_DISABLED", "message": "ฟีเจอร์นำเข้าจาก YouTube ยังปิดใช้งานอยู่"},
                 status_code=403,
             )
-        try:
-            info = await run_in_threadpool(preview_youtube, body.url)
+        url = body.url
+
+        def work() -> tuple[Path, dict]:
+            info = preview_youtube(url)
             duration = info.get("duration_sec") or 0.0
             if not 0 < duration <= YOUTUBE_MAX_PREVIEW_S:
-                return JSONResponse(
-                    {"error": "YOUTUBE_TOO_LONG", "message": f"วิดีโอต้องยาวไม่เกิน {YOUTUBE_MAX_PREVIEW_S // 60} นาที"},
-                    status_code=422,
+                raise MediaFetchError(
+                    f"วิดีโอต้องยาวไม่เกิน {YOUTUBE_MAX_PREVIEW_S // 60} นาที", code="YOUTUBE_TOO_LONG"
                 )
-            # Browsers cannot play YouTube's IP-bound stream URLs, so serve a local copy.
-            path = await run_in_threadpool(download_youtube_audio, body.url, youtube_dir / uuid.uuid4().hex)
-        except YoutubeImportError as exc:
-            return _youtube_error_response(exc)
-        now = time.time()
-        for key, (old_path, expires) in list(youtube_audio.items()):
-            if expires < now:
-                youtube_audio.pop(key, None)
-                shutil.rmtree(old_path.parent, ignore_errors=True)
-        token = secrets.token_urlsafe(24)
-        youtube_audio[token] = (path, now + YOUTUBE_AUDIO_TTL_S)
-        return {**info, "duration_s": duration, "audio_url": f"/api/youtube/audio/{token}"}
+            path = download_youtube_audio(url, media_dir / uuid.uuid4().hex)
+            return path, {**info, "duration_s": duration}
+
+        return {"job_id": _start_media_job(request.state.user_email, work, background), "status": "pending"}
+
+    @app.post("/api/media/fetch", status_code=202)
+    async def api_media_fetch(body: MediaFetchIn, request: Request, background: BackgroundTasks):
+        owner = request.state.user_email
+        if not rate_limiter.check_and_record(owner):
+            raise HTTPException(429, "ส่งงานถี่เกินไป กรุณารอสักครู่แล้วลองใหม่")
+        url = body.url
+        name = filename_from_url(url)
+
+        def work() -> tuple[Path, dict]:
+            path = fetch_url_to_file(url, media_dir / uuid.uuid4().hex / name)
+            return path, {"title": name, "duration_s": None}
+
+        return {"job_id": _start_media_job(owner, work, background), "status": "pending"}
+
+    @app.get("/api/media/jobs/{job_id}")
+    async def api_media_job(job_id: str, request: Request):
+        job = media_jobs.get(job_id)
+        if not job or job["owner"] != request.state.user_email:
+            raise HTTPException(404, "ไม่พบงาน")
+        return {k: v for k, v in job.items() if k not in ("owner", "created")}
 
     @app.get("/api/youtube/audio/{token}")
     async def api_youtube_audio(token: str):
-        entry = youtube_audio.get(token)
+        entry = media_links.get(token)
         if not entry or entry[1] < time.time() or not entry[0].exists():
-            raise HTTPException(404, "ลิงก์เสียง YouTube หมดอายุแล้ว กรุณาโหลดใหม่")
+            raise HTTPException(404, "ลิงก์เสียงหมดอายุแล้ว กรุณาโหลดใหม่")
         return FileResponse(entry[0], media_type=mimetypes.guess_type(entry[0].name)[0] or "audio/webm")
 
     @app.post("/api/youtube/import")

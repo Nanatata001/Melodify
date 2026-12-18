@@ -158,34 +158,34 @@ def test_youtube_routes_disabled_returns_403(tmp_path, monkeypatch):
         assert r2.json()["error"] == "YOUTUBE_IMPORT_DISABLED"
 
 
+def _preview_job(client, url):
+    """Preview runs as a background job: POST answers 202, then the job holds the outcome."""
+    started = client.post("/api/youtube/preview", json={"url": url}, headers=AUTH_HEADERS)
+    assert started.status_code == 202
+    return client.get(f"/api/media/jobs/{started.json()['job_id']}", headers=AUTH_HEADERS).json()
+
+
 def test_youtube_preview_route_responses(tmp_path, monkeypatch):
     _auth_env(monkeypatch, youtube_enabled=True)
     with TestClient(create_app(data_dir=tmp_path / "data"), client=("127.0.0.1", 50000)) as client:
-        # Invalid URL -> 422 INVALID_YOUTUBE_URL
-        bad = client.post("/api/youtube/preview", json={"url": "https://example.com/v"}, headers=AUTH_HEADERS)
-        assert bad.status_code == 422
-        assert bad.json()["error"] == "INVALID_YOUTUBE_URL"
+        # Invalid URL -> failed job INVALID_YOUTUBE_URL
+        bad = _preview_job(client, "https://example.com/v")
+        assert bad["status"] == "failed" and bad["error"] == "INVALID_YOUTUBE_URL"
 
-        # yt-dlp missing -> 501 YTDLP_UNAVAILABLE
+        # yt-dlp missing -> failed job YTDLP_UNAVAILABLE
         with patch("melodify.youtube_import.shutil.which", return_value=None):
-            missing = client.post(
-                "/api/youtube/preview", json={"url": "https://youtu.be/dQw4w9WgXcQ"}, headers=AUTH_HEADERS
-            )
-        assert missing.status_code == 501
-        assert missing.json()["error"] == "YTDLP_UNAVAILABLE"
+            missing = _preview_job(client, "https://youtu.be/dQw4w9WgXcQ")
+        assert missing["status"] == "failed" and missing["error"] == "YTDLP_UNAVAILABLE"
 
-        # Bot check -> 422 YOUTUBE_BOT_CHECK
+        # Bot check -> failed job YOUTUBE_BOT_CHECK
         bot_proc = subprocess.CompletedProcess(
             args=["yt-dlp"], returncode=1, stdout="", stderr="ERROR: Sign in to confirm you're not a bot"
         )
         with patch("melodify.youtube_import.shutil.which", return_value="yt-dlp"), patch(
             "melodify.youtube_import.subprocess.run", return_value=bot_proc
         ):
-            bot = client.post(
-                "/api/youtube/preview", json={"url": "https://youtu.be/dQw4w9WgXcQ"}, headers=AUTH_HEADERS
-            )
-        assert bot.status_code == 422
-        assert bot.json()["error"] == "YOUTUBE_BOT_CHECK"
+            bot = _preview_job(client, "https://youtu.be/dQw4w9WgXcQ")
+        assert bot["status"] == "failed" and bot["error"] == "YOUTUBE_BOT_CHECK"
 
         # Success -> 200
         ok_proc = subprocess.CompletedProcess(
@@ -200,15 +200,14 @@ def test_youtube_preview_route_responses(tmp_path, monkeypatch):
         with patch("melodify.youtube_import.shutil.which", return_value="yt-dlp"), patch(
             "melodify.youtube_import.subprocess.run", return_value=ok_proc
         ), patch("melodify.server.download_youtube_audio", return_value=audio):
-            ok = client.post(
-                "/api/youtube/preview", json={"url": "https://youtu.be/dQw4w9WgXcQ"}, headers=AUTH_HEADERS
-            )
-        assert ok.status_code == 200
-        assert ok.json()["title"] == "Test Song"
-        assert ok.json()["duration_sec"] == 42.0
-        assert ok.json()["duration_s"] == 42.0
+            ok = _preview_job(client, "https://youtu.be/dQw4w9WgXcQ")
+        assert ok["status"] == "done"
+        result = ok["result"]
+        assert result["title"] == "Test Song"
+        assert result["duration_sec"] == 42.0
+        assert result["duration_s"] == 42.0
         # The browser fetches the preview audio without auth headers.
-        served = client.get(ok.json()["audio_url"])
+        served = client.get(result["audio_url"])
         assert served.status_code == 200 and served.content == b"fake-audio"
         assert client.get("/api/youtube/audio/" + "x" * 32).status_code == 404
 
@@ -216,8 +215,8 @@ def test_youtube_preview_route_responses(tmp_path, monkeypatch):
         with patch("melodify.youtube_import.shutil.which", return_value="yt-dlp"), patch(
             "melodify.youtube_import.subprocess.run", return_value=long_proc
         ):
-            too_long = client.post("/api/youtube/preview", json={"url": "https://youtu.be/dQw4w9WgXcQ"}, headers=AUTH_HEADERS)
-        assert too_long.status_code == 422 and too_long.json()["error"] == "YOUTUBE_TOO_LONG"
+            too_long = _preview_job(client, "https://youtu.be/dQw4w9WgXcQ")
+        assert too_long["status"] == "failed" and too_long["error"] == "YOUTUBE_TOO_LONG"
 
 
 def test_youtube_import_route_submits_job_and_handles_bot_check(tmp_path, monkeypatch):
