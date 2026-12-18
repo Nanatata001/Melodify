@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import re
 import socket
@@ -28,25 +29,69 @@ def _is_public_ip(text: str) -> bool:
     return ip.is_global
 
 
-def validate_fetch_url(raw_url: str) -> str:
-    """Accept only http(s) URLs whose host resolves exclusively to public addresses.
+def _public_addrinfos(host: str, port: int) -> list:
+    """Resolve host and require every address to be public (getaddrinfo also expands forms like 0x7f.1)."""
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (socket.gaierror, UnicodeError) as exc:
+        raise MediaFetchError("ไม่พบเซิร์ฟเวอร์ของลิงก์นี้", code="INVALID_URL") from exc
+    if not infos or not all(_is_public_ip(info[4][0].split("%")[0]) for info in infos):
+        raise MediaFetchError("ลิงก์นี้ชี้ไปยังเครือข่ายภายใน จึงไม่รองรับ", code="INVALID_URL")
+    return infos
 
-    Resolving the name also catches obscured forms such as 0x7f.1 or 2130706433, since getaddrinfo expands them.
-    """
+
+def validate_fetch_url(raw_url: str) -> str:
+    """Accept only http(s) URLs whose host resolves exclusively to public addresses."""
     url = (raw_url or "").strip()
     parsed = urlparse(url)
     if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
         raise MediaFetchError("รองรับเฉพาะลิงก์ http หรือ https", code="INVALID_URL")
     if parsed.username is not None or parsed.password is not None:
         raise MediaFetchError("ลิงก์ต้องไม่มีชื่อผู้ใช้หรือรหัสผ่าน", code="INVALID_URL")
-    port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
     try:
-        infos = socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM)
-    except (socket.gaierror, UnicodeError) as exc:
-        raise MediaFetchError("ไม่พบเซิร์ฟเวอร์ของลิงก์นี้", code="INVALID_URL") from exc
-    if not infos or not all(_is_public_ip(info[4][0].split("%")[0]) for info in infos):
-        raise MediaFetchError("ลิงก์นี้ชี้ไปยังเครือข่ายภายใน จึงไม่รองรับ", code="INVALID_URL")
+        port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    except ValueError as exc:
+        raise MediaFetchError("พอร์ตในลิงก์ไม่ถูกต้อง", code="INVALID_URL") from exc
+    _public_addrinfos(parsed.hostname, port)
     return url
+
+
+def _connect_public(host: str, port: int, timeout) -> socket.socket:
+    """Connect to an address checked in this same call, so a second DNS answer (rebinding) cannot swap in a private IP."""
+    last: OSError | None = None
+    for family, socktype, proto, _name, addr in _public_addrinfos(host, port):
+        sock = socket.socket(family, socktype, proto)
+        try:
+            if timeout is not None and timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:  # type: ignore[attr-defined]
+                sock.settimeout(timeout)
+            sock.connect(addr)
+            return sock
+        except OSError as exc:
+            sock.close()
+            last = exc
+    raise last or OSError("connect failed")
+
+
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    def connect(self) -> None:
+        self.sock = _connect_public(self.host, self.port, self.timeout)
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    def connect(self) -> None:
+        sock = _connect_public(self.host, self.port, self.timeout)
+        # Certificate is still checked against the real host name.
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
+class _PinnedHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_PinnedHTTPConnection, req)
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_PinnedHTTPSConnection, req, context=self._context)
 
 
 class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
@@ -58,7 +103,9 @@ class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
 
 
 # ProxyHandler({}) stops urllib from routing through an env proxy, which would skip the DNS check above.
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _CheckedRedirects)
+_OPENER = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}), _PinnedHTTPHandler, _PinnedHTTPSHandler, _CheckedRedirects
+)
 
 
 def filename_from_url(raw_url: str) -> str:

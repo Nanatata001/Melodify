@@ -517,13 +517,14 @@ async function pollMediaJob(jobId: string, signal?: AbortSignal): Promise<Youtub
     if (!res.ok) throw await youtubeFailure(res);
     const state = (await res.json()) as { status: string; result?: YoutubeJobResult; error?: string; message?: string };
     if (state.status === 'done' && state.result) return state.result;
-    if (state.status === 'failed') throw youtubeError(422, state.error ?? '', state.message ?? 'ดึงเสียงจาก YouTube ไม่สำเร็จ');
+    if (state.status === 'failed') throw youtubeError(422, state.error ?? '', state.message ?? 'ดึงไฟล์เสียงไม่สำเร็จ');
   }
-  throw new Error('ดึงเสียงจาก YouTube นานเกินไป กรุณาลองใหม่');
+  throw new Error('ดึงไฟล์เสียงนานเกินไป กรุณาลองใหม่');
 }
 
-export async function previewYoutube(url: string, signal?: AbortSignal): Promise<YoutubePreview> {
-  if (!base) throw new Error('กรุณาเชื่อมต่อเซิร์ฟเวอร์ก่อนใช้งานนำเข้า YouTube');
+/** Start a worker media job for url at path, then wait for its result. */
+async function runMediaJob(path: string, url: string, signal?: AbortSignal): Promise<YoutubeJobResult> {
+  if (!base) throw new Error('กรุณาเชื่อมต่อเซิร์ฟเวอร์ก่อนนำเข้าจากลิงก์');
   const init: RequestInit = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -532,16 +533,30 @@ export async function previewYoutube(url: string, signal?: AbortSignal): Promise
     redirect: 'error',
   };
   const res = hasToken()
-    ? await authed('/api/youtube/preview', init)
-    : await fetch(`${base}/api/youtube/preview`, { ...init, credentials: 'include' });
+    ? await authed(path, init)
+    : await fetch(`${base}${path}`, { ...init, credentials: 'include' });
   if (!res.ok) throw await youtubeFailure(res);
   const { job_id: jobId } = (await res.json()) as { job_id: string };
-  const data = await pollMediaJob(jobId, signal);
+  return pollMediaJob(jobId, signal);
+}
+
+const resolveMediaUrl = (audioUrl: string) =>
+  /^https?:\/\//i.test(audioUrl) ? audioUrl : `${base}${audioUrl.startsWith('/') ? '' : '/'}${audioUrl}`;
+
+/** Have the worker download a direct audio/video file link; returns a short-lived URL the app can play and upload. */
+export async function fetchMediaLink(url: string, signal?: AbortSignal): Promise<{ audio_url: string; title: string }> {
+  const data = await runMediaJob('/api/media/fetch', url, signal);
+  if (!data.audio_url) throw new Error('ไม่พบไฟล์เสียงจากลิงก์นี้');
+  return { audio_url: resolveMediaUrl(data.audio_url), title: data.title || 'audio' };
+}
+
+export async function previewYoutube(url: string, signal?: AbortSignal): Promise<YoutubePreview> {
+  const data = await runMediaJob('/api/youtube/preview', url, signal);
 
   const audioUrl = data.audio_url ?? data.stream_url ?? '';
   const duration = typeof data.duration_s === 'number' ? data.duration_s : (typeof data.duration === 'number' ? data.duration : 0);
   if (!audioUrl || duration <= 0) throw new Error('ไม่พบข้อมูลเสียงจากลิงก์ YouTube นี้');
-  const resolvedUrl = /^https?:\/\//i.test(audioUrl) ? audioUrl : `${base}${audioUrl.startsWith('/') ? '' : '/'}${audioUrl}`;
+  const resolvedUrl = resolveMediaUrl(audioUrl);
   return {
     url: data.url ?? url,
     video_id: data.video_id,

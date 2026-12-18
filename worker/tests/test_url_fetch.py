@@ -96,3 +96,22 @@ def test_fetch_rejects_declared_size_over_limit(tmp_path, monkeypatch):
     with pytest.raises(MediaFetchError) as exc:
         fetch_url_to_file("https://93.184.216.34/a.mp3", tmp_path / "a.mp3", max_bytes=10)
     assert exc.value.code == "FILE_TOO_LARGE"
+
+
+def test_dns_rebinding_to_private_address_is_refused_at_connect(tmp_path, monkeypatch):
+    """The name passes the first check, then resolves to loopback when the socket connects."""
+    answers = iter(["93.184.216.34", "127.0.0.1", "127.0.0.1", "127.0.0.1"])
+    real = url_fetch.socket.getaddrinfo
+
+    def flipping(host, port, *args, **kwargs):
+        if host != "media.example":
+            return real(host, port, *args, **kwargs)
+        return [(url_fetch.socket.AF_INET, url_fetch.socket.SOCK_STREAM, 6, "", (next(answers), port))]
+
+    monkeypatch.setattr(url_fetch.socket, "getaddrinfo", flipping)
+    connected = []
+    monkeypatch.setattr(url_fetch.socket.socket, "connect", lambda self, addr: connected.append(addr))
+    with pytest.raises(MediaFetchError) as exc:
+        fetch_url_to_file("http://media.example/a.mp3", tmp_path / "a.mp3", attempts=1)
+    assert exc.value.code == "INVALID_URL"
+    assert connected == []

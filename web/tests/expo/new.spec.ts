@@ -63,3 +63,60 @@ test("remembers a draft across reload and asks for the sound again", async ({ pa
   await expect(page.getByRole("button", { name: "ถอดโน้ต", exact: true })).toBeDisabled();
   await expect(page.getByText(/0:02–0:08/).first()).toBeVisible();
 });
+
+function silentWav(seconds: number, rate = 8000): Buffer {
+  const pcmBytes = seconds * rate * 2;
+  const wav = Buffer.alloc(44 + pcmBytes);
+  wav.write("RIFF");
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(rate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(pcmBytes, 40);
+  return wav;
+}
+
+test("a direct file link is fetched by the worker and opens the range picker", async ({ page }) => {
+  const cors = {
+    "access-control-allow-origin": "http://127.0.0.1:4180",
+    "access-control-allow-credentials": "true",
+    "access-control-allow-headers": "content-type, authorization, x-melodify-session",
+  };
+  const fetched: string[] = [];
+  await page.route("https://api.melodify.test/**", async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    if (path === "/api/health") return route.fulfill({ headers: cors, json: { ok: true, youtube_import_enabled: false } });
+    if (path === "/api/media/fetch") {
+      fetched.push(JSON.parse(req.postData() ?? "{}").url);
+      return route.fulfill({ status: 202, headers: cors, json: { job_id: "j1", status: "pending" } });
+    }
+    if (path === "/api/media/jobs/j1") {
+      return route.fulfill({ headers: cors, json: { status: "done", result: { title: "song.wav", audio_url: "/api/youtube/audio/tok" } } });
+    }
+    if (path === "/api/youtube/audio/tok") {
+      return route.fulfill({ headers: { ...cors, "content-type": "audio/wav" }, body: silentWav(6) });
+    }
+    return route.fulfill({ status: 401, headers: cors, json: { detail: "login" } });
+  });
+
+  await page.goto("/new");
+  await page.getByRole("tab", { name: "ลิงก์" }).click();
+  const link = page.getByRole("textbox", { name: "ลิงก์ YouTube หรือไฟล์เสียง" });
+  await link.fill("ftp://files.example/song.wav");
+  await page.getByRole("button", { name: "ดึงตัวอย่างเสียง" }).click();
+  await expect(page.getByText("ลิงก์ไม่ถูกต้อง ต้องขึ้นต้นด้วย http:// หรือ https://")).toBeVisible();
+  expect(fetched).toEqual([]);
+
+  await link.fill("https://files.example/song.wav");
+  await page.getByRole("button", { name: "ดึงตัวอย่างเสียง" }).click();
+  await expect(page.getByText("เลือกช่วงที่จะถอด", { exact: true })).toBeVisible({ timeout: 15_000 });
+  expect(fetched).toEqual(["https://files.example/song.wav"]);
+});

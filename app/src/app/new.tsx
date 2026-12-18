@@ -19,7 +19,7 @@ import { T } from '@/components/ui/text';
 import { TopBar } from '@/components/ui/top-bar';
 import { useLayout } from '@/hooks/use-layout';
 import { fmtTime } from '@/lib/music';
-import { checkHealth, hasToken, isYoutubeImportEnabled, previewYoutube, YoutubeBotCheckError } from '@/lib/api';
+import { checkHealth, fetchMediaLink, hasToken, isYoutubeImportEnabled, previewYoutube, YoutubeBotCheckError } from '@/lib/api';
 import { keepAudio, restoreAudio } from '@/lib/audio-store';
 import { sendsWholeFile } from '@/lib/transcribe';
 import { clearPendingDraft, readPendingDraft, writePendingDraft } from '@/state/persistence';
@@ -313,17 +313,33 @@ export default function NewTranscription() {
 
   const fetchYoutubePreview = async () => {
     const trimmed = youtubeUrl.trim();
-    if (!isValidYoutubeUrl(trimmed)) {
+    const isYoutube = isValidYoutubeUrl(trimmed);
+    let linkError: string | null = null;
+    if (isYoutube && !youtubeEnabled) linkError = t('uploadThisServerHasNotEnabled');
+    else if (!isYoutube && !/^https?:\/\/[^\s]+$/i.test(trimmed)) linkError = t('uploadLinkInvalid', 'ลิงก์ไม่ถูกต้อง ต้องขึ้นต้นด้วย http:// หรือ https://');
+    if (linkError) {
       setYtBotCheck(false);
-      setYtError(t('uploadThatYoutubeLinkIsInvalid'));
+      setYtError(linkError);
       return;
     }
     setYtError(null);
     setYtBotCheck(false);
     setYtLoading(true);
     try {
-      const preview = await previewYoutube(trimmed);
-      setAudio(preview.audio_url, preview.title, preview.duration_s, 'youtube', false);
+      if (isYoutube) {
+        const preview = await previewYoutube(trimmed);
+        setAudio(preview.audio_url, preview.title, preview.duration_s, 'youtube', false);
+      } else {
+        // A direct file link: the worker downloads it, then the app reads its length like a picked file.
+        const media = await fetchMediaLink(trimmed);
+        let dur: number;
+        try {
+          dur = await readDuration(media.audio_url);
+        } catch {
+          throw new Error(t('uploadLinkNotMedia', 'ลิงก์นี้ไม่ใช่ไฟล์เสียงหรือวิดีโอที่เปิดได้'));
+        }
+        setAudio(media.audio_url, media.title, dur, 'youtube', isVideoFile(media.title, null));
+      }
     } catch (e: unknown) {
       if (e instanceof YoutubeBotCheckError) {
         setYtBotCheck(true);
@@ -372,12 +388,12 @@ export default function NewTranscription() {
       {draft.source === 'youtube' ? (
         <Stack gap={S.md}>
           <Row style={{ justifyContent: 'space-between' }}>
-            <T v="smallBold">{t('uploadImportFromYoutube')}</T>
-            <Badge label={youtubeEnabled ? t('uploadExperimental') : t('uploadDisabled')} tone={youtubeEnabled ? 'info' : 'warn'} />
+            <T v="smallBold">{t('uploadImportFromLink', 'นำเข้าจากลิงก์')}</T>
+            <Badge label={serverBase ? t('uploadExperimental') : t('uploadDisabled')} tone={serverBase ? 'info' : 'warn'} />
           </Row>
-          {youtubeEnabled ? (
+          {serverBase ? (
             <>
-              <T v="small" muted>{t('uploadPasteAYoutubeLinkTo')}</T>
+              <T v="small" muted>{t('uploadPasteLinkHint', 'วางลิงก์ YouTube หรือลิงก์ไฟล์เสียง/วิดีโอโดยตรง (.mp3 .wav .m4a .mp4)')}</T>
               <TextInput
                 value={youtubeUrl}
                 onChangeText={(text) => {
@@ -390,9 +406,9 @@ export default function NewTranscription() {
                 keyboardType="url"
                 returnKeyType="go"
                 onSubmitEditing={fetchYoutubePreview}
-                placeholder="https://youtu.be/..."
+                placeholder="https://..."
                 placeholderTextColor={C.muted}
-                accessibilityLabel={t('uploadYoutubeLink')}
+                accessibilityLabel={t('uploadLinkLabel', 'ลิงก์ YouTube หรือไฟล์เสียง')}
                 style={styles.urlInput}
               />
               {ytBotCheck || ytError ? (
@@ -439,9 +455,7 @@ export default function NewTranscription() {
           ) : (
             <>
               <Notice tone="warn">
-                {serverBase
-                  ? t('uploadThisServerHasNotEnabled')
-                  : t('uploadConnectToAMelodifyServer')}
+                {t('uploadConnectToAMelodifyServer')}
               </Notice>
               <Row wrap>
                 <Button kind="soft" label={t('upPickFile')} icon="file" onPress={() => updateDraft({ source: 'file' })} />
