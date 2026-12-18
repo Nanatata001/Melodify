@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import uuid
 from pathlib import Path
 from typing import Any
@@ -88,7 +89,8 @@ def validate_youtube_url(url: str) -> str:
 
 
 def _find_ytdlp() -> str:
-    exe = shutil.which("yt-dlp")
+    # The venv Scripts dir is not on PATH when the worker runs without activating it.
+    exe = shutil.which("yt-dlp") or shutil.which("yt-dlp", path=str(Path(sys.executable).parent))
     if not exe:
         raise YtdlpUnavailableError("ไม่พบ yt-dlp บนเซิร์ฟเวอร์")
     return exe
