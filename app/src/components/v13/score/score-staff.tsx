@@ -13,8 +13,10 @@ import { scoreStrings } from './strings';
 
 const staffWidth = 1100;
 const staffLines = [68, 82, 96, 110, 124];
-const barLeft = [96, 325, 575, 825];
-const barRight = [325, 575, 825, 1075];
+const STAFF_LEFT = 96;
+const STAFF_RIGHT = 1075;
+const MIN_STEP = 30; // narrowest gap between onsets before noteheads and Thai labels collide
+const MIN_BAR = 170;
 const diatonicSteps = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6];
 const naturalPitches = [0, 2, 4, 5, 7, 9, 11];
 
@@ -29,22 +31,42 @@ function staffMidi(y: number) {
 
 function layoutStaff(entries: ScoreEntry[], bpm: number) {
   const measureMs = 240000 / (bpm || 108);
-  const bars = new Map<number, Map<number, ScoreEntry[]>>();
+  const measures = new Map<number, ScoreEntry[]>();
   for (const entry of entries) {
     const measure = Math.floor(entry.startMs / measureMs + 1e-7);
-    const system = Math.floor(measure / 4);
-    const systemsBars = bars.get(system) ?? new Map<number, ScoreEntry[]>();
-    const bar = measure % 4;
-    const items = systemsBars.get(bar) ?? [];
-    items.push(entry);
-    systemsBars.set(bar, items);
-    bars.set(system, systemsBars);
+    measures.set(measure, [...(measures.get(measure) ?? []), entry]);
   }
-  if (!bars.size) bars.set(0, new Map());
-  return [...bars].sort(([a], [b]) => a - b).map(([system, systemsBars]) => {
-    const positioned = [...systemsBars].flatMap(([bar, items]) => {
-      const onsets = [...new Set(items.map(({ startMs }) => startMs))].sort((a, b) => a - b);
-      const distance = barRight[bar] - barLeft[bar] - 36;
+  const onsetsOf = (items: ScoreEntry[]) => [...new Set(items.map(({ startMs }) => startMs))].sort((x, y) => x - y);
+  const need = (items: ScoreEntry[]) => Math.max(MIN_BAR, 60 + (onsetsOf(items).length - 1) * MIN_STEP);
+  // Pack bars into systems by the room their notes need (at most 4 per line) so dense bars never overlap.
+  const room = STAFF_RIGHT - STAFF_LEFT;
+  const systems: number[][] = [[]];
+  let used = 0;
+  for (let m = 0; m <= Math.max(0, ...measures.keys()); m++) {
+    const w = Math.min(room, need(measures.get(m) ?? []));
+    const current = systems[systems.length - 1];
+    if (current.length && (current.length >= 4 || used + w > room)) {
+      systems.push([]);
+      used = 0;
+    }
+    systems[systems.length - 1].push(m);
+    used += w;
+  }
+  return systems.map((bars, system) => {
+    const widths = bars.map((m) => Math.min(room, need(measures.get(m) ?? [])));
+    const total = widths.reduce((sum, w) => sum + w, 0);
+    // Fill the line, except a short last line keeps its natural spacing.
+    const stretch = system < systems.length - 1 || total > room * 0.7 ? room / total : 1;
+    let left = STAFF_LEFT;
+    const edges = widths.map((w) => {
+      const edge = { left, right: left + w * stretch };
+      left = edge.right;
+      return edge;
+    });
+    const positioned = bars.flatMap((m, bar) => {
+      const items = measures.get(m) ?? [];
+      const onsets = onsetsOf(items);
+      const distance = edges[bar].right - edges[bar].left - 36;
       const step = Math.min(56, distance / Math.max(1, onsets.length - 1));
       const chordRows = new Map<number, number>();
       return items.map((entry) => {
@@ -52,7 +74,7 @@ function layoutStaff(entries: ScoreEntry[], bpm: number) {
         if (entry.item.type === 'chord') chordRows.set(entry.startMs, chordRow + 1);
         return {
           ...entry,
-          x: barLeft[bar] + 24 + onsets.indexOf(entry.startMs) * step,
+          x: edges[bar].left + 24 + onsets.indexOf(entry.startMs) * step,
           chordRow,
         };
       });
@@ -61,7 +83,7 @@ function layoutStaff(entries: ScoreEntry[], bpm: number) {
     const chordSpace = positioned.reduce((max, entry) => entry.item.type === 'chord' ? Math.max(max, entry.chordRow * 25) : max, 0);
     const top = yPositions.reduce((min, y) => Math.min(min, y - 54), 0) - chordSpace;
     const labelY = yPositions.reduce((max, y) => Math.max(max, y + 53), 168);
-    return { system, positioned, labelY, top, height: labelY + 17 - top };
+    return { system, positioned, barRight: edges.map((e) => e.right), labelY, top, height: labelY + 17 - top };
   });
 }
 
@@ -86,11 +108,11 @@ export const ScoreStaff = memo(function ScoreStaff({ entries, bpm, paper, width,
   const ink = paper ? '#14171e' : T.text;
   const accent = paper ? '#8a621c' : T.accent;
   const muted = paper ? '#5b6374' : T.text2;
-  const notation = rows.map(({ system, positioned, top, height, labelY }) => (
+  const notation = rows.map(({ system, positioned, barRight, top, height, labelY }) => (
     <View key={system} nativeID={`score-staff-row-${system}`} style={{ width: drawWidth, height: height * scale }}>
       <View pointerEvents="none" accessibilityElementsHidden={!paper} importantForAccessibility={paper ? 'auto' : 'no-hide-descendants'}>
         <Svg accessibilityLabel={t(scoreStrings.staff)} width={drawWidth} height={height * scale} viewBox={`0 ${top} ${staffWidth} ${height}`}>
-          {staffLines.map((y) => <Line key={y} x1={20} x2={1080} y1={y} y2={y} stroke={line} strokeWidth={1.2} />)}
+          {staffLines.map((y) => <Line key={y} x1={20} x2={barRight.at(-1) ?? STAFF_RIGHT} y1={y} y2={y} stroke={line} strokeWidth={1.2} />)}
           {barRight.map((x) => <Line key={x} x1={x} x2={x} y1={68} y2={124} stroke={line} strokeWidth={1.2} />)}
           <Path d="M49 115 C38 117 31 112 32 104 C33 92 55 85 54 75 C54 67 47 68 45 77 C42 89 47 108 50 121 C53 136 45 139 40 131 M39 107 C35 99 44 93 52 98 C64 106 54 118 44 115"
             stroke={accent} strokeWidth={3} strokeLinecap="round" fill="none" />
