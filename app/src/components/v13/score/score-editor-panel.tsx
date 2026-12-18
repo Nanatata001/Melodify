@@ -7,7 +7,7 @@
 import { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { insertNoteAfter, recordScoreEdit, timeEditorItems, type NoteItem } from './editor-items';
+import { insertNoteAfter, mergeTremoloRun, recordScoreEdit, timeEditorItems, type NoteItem } from './editor-items';
 import {
   GlassBadge,
   GlassButton,
@@ -151,6 +151,11 @@ export function ScoreEditorPanel({
     });
   };
 
+  const mergeTremolo = () => updateActiveV13Project((p) => {
+    const next = mergeTremoloRun(p.compositionItems, p.bpm, rawIdx);
+    return next === p.compositionItems ? p : recordScoreEdit(p, next, { op: 'mergeTremolo', index: selectedNoteIndex });
+  });
+
   const insertAfter = () => {
     const id = newNoteId();
     updateActiveV13Project((p) => recordScoreEdit(
@@ -229,6 +234,7 @@ export function ScoreEditorPanel({
         <GlassPill label={t('slide')} active={Boolean(note.slide)} onPress={() => mutateNote({ slide: !note.slide })} />
         <GlassPill label={`${t('accent')} >`} active={Boolean(note.accent)} onPress={() => mutateNote({ accent: !note.accent })} />
         <GlassPill label={t('tremolo')} active={Boolean(note.tremolo)} onPress={() => mutateNote({ tremolo: !note.tremolo })} />
+        <GlassPill label={t('scoreMergeTremolo', 'รวมเป็นกรอปิ๊ก')} active={false} onPress={mergeTremolo} />
       </View>
     </GlassCard>
   );

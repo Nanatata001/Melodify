@@ -194,15 +194,30 @@ def test_youtube_preview_route_responses(tmp_path, monkeypatch):
             stdout=json.dumps({"title": "Test Song", "duration": 42, "thumbnail": "https://img/1.jpg"}),
             stderr="",
         )
+        audio = tmp_path / "dl" / "yt-1.webm"
+        audio.parent.mkdir()
+        audio.write_bytes(b"fake-audio")
         with patch("melodify.youtube_import.shutil.which", return_value="yt-dlp"), patch(
             "melodify.youtube_import.subprocess.run", return_value=ok_proc
-        ):
+        ), patch("melodify.server.download_youtube_audio", return_value=audio):
             ok = client.post(
                 "/api/youtube/preview", json={"url": "https://youtu.be/dQw4w9WgXcQ"}, headers=AUTH_HEADERS
             )
         assert ok.status_code == 200
         assert ok.json()["title"] == "Test Song"
         assert ok.json()["duration_sec"] == 42.0
+        assert ok.json()["duration_s"] == 42.0
+        # The browser fetches the preview audio without auth headers.
+        served = client.get(ok.json()["audio_url"])
+        assert served.status_code == 200 and served.content == b"fake-audio"
+        assert client.get("/api/youtube/audio/" + "x" * 32).status_code == 404
+
+        long_proc = subprocess.CompletedProcess(args=["yt-dlp"], returncode=0, stdout=json.dumps({"title": "Long", "duration": 3600}), stderr="")
+        with patch("melodify.youtube_import.shutil.which", return_value="yt-dlp"), patch(
+            "melodify.youtube_import.subprocess.run", return_value=long_proc
+        ):
+            too_long = client.post("/api/youtube/preview", json={"url": "https://youtu.be/dQw4w9WgXcQ"}, headers=AUTH_HEADERS)
+        assert too_long.status_code == 422 and too_long.json()["error"] == "YOUTUBE_TOO_LONG"
 
 
 def test_youtube_import_route_submits_job_and_handles_bot_check(tmp_path, monkeypatch):

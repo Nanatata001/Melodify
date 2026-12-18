@@ -82,3 +82,25 @@ export function insertNoteAfter(items: CompositionItem[], bpm: number, selectedI
   next.splice(selectedIndex + 1, 0, inserted);
   return next;
 }
+
+/** Merge the selected note and the same-pitch notes right after it into one tremolo (กรอปิ๊ก) note. */
+export function mergeTremoloRun(items: CompositionItem[], bpm: number, selectedIndex: number) {
+  const timeline = timeEditorItems(items, bpm);
+  const at = timeline.findIndex(({ index }) => index === selectedIndex);
+  const first = timeline[at];
+  if (!first || first.item.type !== 'note') return items;
+  const midi = first.item.midi;
+  let last = at;
+  while (timeline[last + 1]?.item.type === 'note' && (timeline[last + 1].item as NoteItem).midi === midi) last++;
+  if (last === at) return items;
+  const run = timeline.slice(at, last + 1);
+  const merged: NoteItem = {
+    ...(items[first.index] as NoteItem),
+    tremolo: true,
+    dur: run.reduce((sum, { item }) => sum + (Number.isFinite(item.dur) ? item.dur : 1), 0),
+    startMs: first.item.startMs,
+    endMs: run[run.length - 1].item.endMs,
+  };
+  const drop = new Set(run.slice(1).map(({ index }) => index));
+  return items.flatMap((item, index) => (index === first.index ? [merged] : drop.has(index) ? [] : [item]));
+}

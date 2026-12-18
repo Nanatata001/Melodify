@@ -496,10 +496,11 @@ export async function previewYoutube(url: string, signal?: AbortSignal): Promise
     let msg = `เซิร์ฟเวอร์ตอบกลับ ${res.status}`;
     let code = '';
     try {
-      const body = (await res.json()) as { detail?: unknown; code?: unknown; error?: unknown };
+      const body = (await res.json()) as { detail?: unknown; message?: unknown; code?: unknown; error?: unknown };
       if (typeof body.code === 'string') code = body.code;
       else if (typeof body.error === 'string') code = body.error;
       if (typeof body.detail === 'string') msg = body.detail;
+      else if (typeof body.message === 'string') msg = body.message;
     } catch {
       /* not JSON */
     }

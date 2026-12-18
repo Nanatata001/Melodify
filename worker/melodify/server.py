@@ -516,6 +516,10 @@ class WebLoginIn(BaseModel):
     remember: bool = False
 
 
+YOUTUBE_MAX_PREVIEW_S = 15 * 60
+YOUTUBE_AUDIO_TTL_S = 60 * 60
+
+
 class YoutubePreviewIn(BaseModel):
     url: str
 
@@ -681,8 +685,9 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         optional_community_auth = public_community and (
             request.headers.get("authorization") or request.cookies.get(COOKIE)
         )
+        youtube_audio_link = request.method in ("GET", "HEAD") and re.fullmatch(r"/api/youtube/audio/[A-Za-z0-9_-]{32}", path) is not None
         public_post = request.method == "POST" and path in ("/api/auth/native/session", "/api/client-errors")
-        if path.startswith("/api/") and path not in ("/api/health", "/api/auth/session") and not public_post and request.method != "OPTIONS" and not guest_share and (not public_community or optional_community_auth):
+        if path.startswith("/api/") and path not in ("/api/health", "/api/auth/session") and not public_post and request.method != "OPTIONS" and not guest_share and not youtube_audio_link and (not public_community or optional_community_auth):
             authorization = request.headers.get("authorization", "")
             scheme, _, token = authorization.partition(" ")
             if not durable_sessions and cfg.dev_login_email and scheme.lower() == "bearer" and token.strip() == DEV_LOGIN_TOKEN:
@@ -1140,6 +1145,10 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             return JSONResponse({"error": "INVALID_YOUTUBE_URL", "message": str(exc)}, status_code=422)
         return JSONResponse({"error": "YOUTUBE_IMPORT_FAILED", "message": str(exc)}, status_code=422)
 
+    # Unguessable, short-lived links to preview audio; the browser fetches them without auth headers.
+    youtube_audio: dict[str, tuple[Path, float]] = {}
+    youtube_dir = store.data / "youtube-preview"
+
     @app.post("/api/youtube/preview")
     async def api_youtube_preview(body: YoutubePreviewIn):
         if not cfg.youtube_import_enabled:
@@ -1148,9 +1157,32 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                 status_code=403,
             )
         try:
-            return await run_in_threadpool(preview_youtube, body.url)
+            info = await run_in_threadpool(preview_youtube, body.url)
+            duration = info.get("duration_sec") or 0.0
+            if not 0 < duration <= YOUTUBE_MAX_PREVIEW_S:
+                return JSONResponse(
+                    {"error": "YOUTUBE_TOO_LONG", "message": f"วิดีโอต้องยาวไม่เกิน {YOUTUBE_MAX_PREVIEW_S // 60} นาที"},
+                    status_code=422,
+                )
+            # Browsers cannot play YouTube's IP-bound stream URLs, so serve a local copy.
+            path = await run_in_threadpool(download_youtube_audio, body.url, youtube_dir / uuid.uuid4().hex)
         except YoutubeImportError as exc:
             return _youtube_error_response(exc)
+        now = time.time()
+        for key, (old_path, expires) in list(youtube_audio.items()):
+            if expires < now:
+                youtube_audio.pop(key, None)
+                shutil.rmtree(old_path.parent, ignore_errors=True)
+        token = secrets.token_urlsafe(24)
+        youtube_audio[token] = (path, now + YOUTUBE_AUDIO_TTL_S)
+        return {**info, "duration_s": duration, "audio_url": f"/api/youtube/audio/{token}"}
+
+    @app.get("/api/youtube/audio/{token}")
+    async def api_youtube_audio(token: str):
+        entry = youtube_audio.get(token)
+        if not entry or entry[1] < time.time() or not entry[0].exists():
+            raise HTTPException(404, "ลิงก์เสียง YouTube หมดอายุแล้ว กรุณาโหลดใหม่")
+        return FileResponse(entry[0], media_type=mimetypes.guess_type(entry[0].name)[0] or "audio/webm")
 
     @app.post("/api/youtube/import")
     async def api_youtube_import(body: YoutubeImportIn, request: Request):
