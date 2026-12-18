@@ -15,6 +15,10 @@ test('keyboard can open the score from a home starter and add a note', async ({ 
   await expect(fret).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(chips).toHaveCount(before + 1);
+  // The new note is selected: ← steps to the previous note and Delete removes it.
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Delete');
+  await expect(chips).toHaveCount(before);
 });
 
 test('form exposes labelled inputs and required consent', async ({ page }) => {

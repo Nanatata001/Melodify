@@ -5,8 +5,9 @@
  * duplicating, or deleting the selected note while preserving all chord items in the project.
  */
 import { useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 
+import { pitchName } from './score-model';
 import { insertNoteAfter, mergeTremoloRun, recordScoreEdit, timeEditorItems, type NoteItem } from './editor-items';
 import {
   GlassBadge,
@@ -123,6 +124,13 @@ export function ScoreEditorPanel({
   const currentFret = Number.isFinite(exactFret) ? exactFret : PHIN_FRET_STEPS.filter((s) => s <= semis).length - 1;
   const isOutOfRange = !Number.isFinite(exactFret) || currentFret < 0 || currentFret > tuningInfo.maxFret;
 
+  const goTo = (noteIndex: number) => {
+    const target = project.compositionItems[noteIndices[noteIndex]];
+    if (target?.type !== 'note') return;
+    onChangeSelected(target.id);
+    v13AudioEngine.playNote(target.midi, project.instrument, 0.4);
+  };
+
   const mutateNote = (patch: Partial<NoteItem>) => {
     updateActiveV13Project((p) => {
       const next = [...p.compositionItems];
@@ -178,12 +186,14 @@ export function ScoreEditorPanel({
         <View style={styles.titleGroup}>
           <GlassBadge label={t('noteNumber', { number: selectedNoteIndex + 1 })} tone="accent" />
           <Text style={[styles.noteTitle, { color: T.text }]}>
-            {`${thaiLabel} (MIDI ${note.midi} · ${t('fretNumber', { number: currentFret })})`}
+            {`${thaiLabel} · ${pitchName(note.midi)} · ${t('stringNumber', { number: activeStringIdx + 1 })} · ${t('fretNumber', { number: currentFret })}`}
           </Text>
           {isOutOfRange ? (
             <GlassBadge
               label={
-                currentFret < 0
+                phin && !Number.isFinite(exactFret) && currentFret >= 0 && currentFret < tuningInfo.maxFret
+                  ? t('noPhinFret')
+                  : currentFret < 0
                   ? t('fretBelow', { fret: currentFret })
                   : t('fretAbove', { max: tuningInfo.maxFret, fret: currentFret })
               }
@@ -198,6 +208,8 @@ export function ScoreEditorPanel({
             label={t('listen')}
             onPress={() => v13AudioEngine.playNote(note.midi, project.instrument, 0.45)}
           />
+          <GlassButton variant="ghost" size="sm" label={t('prevNote')} disabled={selectedNoteIndex === 0} onPress={() => goTo(selectedNoteIndex - 1)} />
+          <GlassButton variant="ghost" size="sm" label={t('nextNote')} disabled={selectedNoteIndex >= noteIndices.length - 1} onPress={() => goTo(selectedNoteIndex + 1)} />
           <GlassButton variant="secondary" size="sm" label={t('insertAfter')} onPress={insertAfter} />
           <GlassButton variant="danger" size="sm" label={t('btnDelete')} onPress={() => onRemove(note.id)} />
         </View>
@@ -206,10 +218,10 @@ export function ScoreEditorPanel({
       {/* Pitch & Duration */}
       <View style={styles.controlRow}>
         <Text style={[styles.label, { color: T.text2 }]}>{t('pitch')}</Text>
-        <GlassButton variant="ghost" size="sm" label="-1" onPress={() => mutateNote({ midi: Math.max(36, note.midi - 1) })} />
-        <GlassButton variant="ghost" size="sm" label="+1" onPress={() => mutateNote({ midi: Math.min(96, note.midi + 1) })} />
-        <GlassButton variant="ghost" size="sm" label="-12" onPress={() => mutateNote({ midi: Math.max(36, note.midi - 12) })} />
-        <GlassButton variant="ghost" size="sm" label="+12" onPress={() => mutateNote({ midi: Math.min(96, note.midi + 12) })} />
+        <GlassButton variant="ghost" size="sm" label={t('semitoneDown')} onPress={() => mutateNote({ midi: Math.max(36, note.midi - 1) })} />
+        <GlassButton variant="ghost" size="sm" label={t('semitoneUp')} onPress={() => mutateNote({ midi: Math.min(96, note.midi + 1) })} />
+        <GlassButton variant="ghost" size="sm" label={t('octaveDown')} onPress={() => mutateNote({ midi: Math.max(36, note.midi - 12) })} />
+        <GlassButton variant="ghost" size="sm" label={t('octaveUp')} onPress={() => mutateNote({ midi: Math.min(96, note.midi + 12) })} />
       </View>
 
       {/* String selector */}
@@ -242,6 +254,7 @@ export function ScoreEditorPanel({
         <GlassPill label={t('tremolo')} active={Boolean(note.tremolo)} onPress={() => mutateNote({ tremolo: !note.tremolo })} />
         <GlassPill label={t('scoreMergeTremolo', 'รวมเป็นกรอปิ๊ก')} active={false} onPress={mergeTremolo} />
       </View>
+      {Platform.OS === 'web' ? <Text style={[styles.hint, { color: T.text2 }]}>{t('editorKeysHint')}</Text> : null}
     </GlassCard>
   );
 }
@@ -277,6 +290,7 @@ const styles = StyleSheet.create({
   },
   actions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 6,
   },
   controlRow: {

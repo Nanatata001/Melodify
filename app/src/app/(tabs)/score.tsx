@@ -221,7 +221,26 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
         if (!event.repeat) togglePlayback();
         return;
       }
-      if (!canEdit || event.repeat) return;
+      if (!canEdit) return;
+      // ← → step through notes and Delete removes the selected one; buttons and radios keep their own arrows.
+      if (selected && !(target instanceof HTMLElement && target.closest('[role="radio"], [role="tab"], [role="slider"]'))) {
+        const notes = entries.filter(({ item }) => item.type === 'note');
+        const at = notes.findIndex(({ item }) => item.id === selected.item.id);
+        if (event.code === 'ArrowLeft' || event.code === 'ArrowRight') {
+          const next = notes[at + (event.code === 'ArrowLeft' ? -1 : 1)];
+          event.preventDefault();
+          if (next) selectEntry(next);
+          return;
+        }
+        if ((event.code === 'Delete' || event.code === 'Backspace') && !event.repeat) {
+          event.preventDefault();
+          const after = notes[at + 1] ?? notes[at - 1];
+          removeItem(selected.item.id);
+          if (after) setSelectedId(after.item.id); // keep editing where the deleted note was
+          return;
+        }
+      }
+      if (event.repeat) return;
       const shortcut = scoreShortcut(event.code, event.shiftKey);
       if (!shortcut) return;
       event.preventDefault();
@@ -230,7 +249,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
     };
     document.addEventListener('keydown', keydown);
     return () => document.removeEventListener('keydown', keydown);
-  }, [addChord, addNote, canEdit, confirmReplace, guideOpen, togglePlayback, toolsOpen]));
+  }, [addChord, addNote, canEdit, confirmReplace, entries, guideOpen, removeItem, selectEntry, selected, togglePlayback, toolsOpen]));
 
   const lastItem = project.compositionItems.at(-1);
   const toolsLabel = t('scoreToolsTitle', 'เครื่องมือ');
