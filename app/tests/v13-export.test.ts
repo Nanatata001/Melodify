@@ -32,9 +32,11 @@ describe('v13 MusicXML & TAB exporters', () => {
   test('exportSheetToMusicXml emits paired start/stop hammer-on, pull-off, and wavy-line tags', () => {
     const sheet = compositionItemsToSheet(
       [
-        { id: 'n1', type: 'note', midi: 64, dur: 0.5, tag: 'h' },
-        { id: 'n2', type: 'note', midi: 67, dur: 0.5, tag: 'p' },
-        { id: 'n3', type: 'note', midi: 69, dur: 1, tag: '~' },
+        // The tag sits on the note reached by the technique: n2 is hammered from n1, n3 pulled off from n2.
+        { id: 'n1', type: 'note', midi: 64, dur: 0.5 },
+        { id: 'n2', type: 'note', midi: 67, dur: 0.5, tag: 'h' },
+        { id: 'n3', type: 'note', midi: 64, dur: 0.5, tag: 'p' },
+        { id: 'n4', type: 'note', midi: 69, dur: 1, tag: '~' },
       ],
       { bpm: 112, instrument: 'phin', tuning: 'yai', strings: 3 },
     );
@@ -50,6 +52,14 @@ describe('v13 MusicXML & TAB exporters', () => {
     expect(xml).toContain('<pull-off type="stop"');
     expect(xml).toContain('<wavy-line type="start"');
     expect(xml).toContain('<wavy-line type="stop"');
+    const notes = xml.split('<note>').slice(1);
+    expect(notes[0]).toContain('<hammer-on type="start"');
+    expect(notes[0]).toContain('<slur type="start"');
+    expect(notes[1]).toContain('<hammer-on type="stop"');
+    expect(notes[1]).toContain('<pull-off type="start"');
+    expect(notes[2]).toContain('<pull-off type="stop"');
+    expect(notes[1]).toContain('<string>1</string><fret>3</fret>');
+    expect(xml).toContain('<midi-program>26</midi-program>');
   });
 
   test('packs 4/4 measures by duration, preserving rests and tying notes across barlines', () => {
@@ -86,30 +96,35 @@ describe('v13 MusicXML & TAB exporters', () => {
     });
 
     const txt = exportSheetToTabText(sheet, proj);
-    expect(txt).toContain('[GUITAR PRO TAB]');
+    expect(txt).toContain('[TAB]');
     expect(txt).toContain('[ตารางโน้ตไทย 8 ห้องมาตรฐาน]');
+    // string 1 on top with its name, scale frets, bars split by |, tuning header and only the used legend
+    expect(txt).toContain('ตั้งสาย (Tuning): 1=E4  2=A3  3=E3');
+    expect(txt).toContain('e|-0-3-4h-5-6-4---|');
+    expect(txt).toContain('h = ตบสาย');
+    expect(txt).not.toContain('p = เกี่ยวสาย');
 
     const txtTabOnly = exportSheetToTabText(sheet, proj, { includeThai: false, include8Room: false });
-    expect(txtTabOnly).toContain('[GUITAR PRO TAB]');
+    expect(txtTabOnly).toContain('[TAB]');
     expect(txtTabOnly).not.toContain('[ตารางโน้ตไทย 8 ห้องมาตรฐาน]');
     expect(txtTabOnly).not.toContain('ด   ');
 
     const html8 = exportPrintableA4Html(sheet, proj, 'thai_8room');
     expect(html8).toContain('counter(page)');
     expect(html8).toContain('ตารางโน้ตอักษรไทย 8 ห้องมาตรฐาน');
-    expect(html8).not.toContain('[GUITAR PRO TAB]');
+    expect(html8).not.toContain('[TAB]');
     expect(html8).not.toContain('<pre class="tab-pre">');
 
     const htmlTab = exportPrintableA4Html(sheet, proj, 'tab_only');
-    expect(htmlTab).toContain('แท็บสากลล้วน (Guitar Pro)');
-    expect(htmlTab).toContain('[GUITAR PRO TAB]');
+    expect(htmlTab).toContain('แท็บสากลล้วน');
+    expect(htmlTab).toContain('[TAB]');
     expect(htmlTab).not.toContain('ตารางโน้ตอักษรไทย 8 ห้องมาตรฐาน');
     expect(htmlTab).not.toContain('[ตารางโน้ตไทย 8 ห้องมาตรฐาน]');
     expect(htmlTab).not.toContain('<table class="thai-grid">');
 
     const htmlTabThai = exportPrintableA4Html(sheet, proj, 'tab_thai');
     expect(htmlTabThai).toContain('แท็บสากล + โน้ตไทย');
-    expect(htmlTabThai).toContain('[GUITAR PRO TAB]');
+    expect(htmlTabThai).toContain('[TAB]');
     expect(htmlTabThai).toContain('<table class="thai-grid">');
     expect(htmlTabThai).not.toContain('[ตารางโน้ตไทย 8 ห้องมาตรฐาน]');
     expect(htmlTabThai.match(/ตารางโน้ตอักษรไทย 8 ห้องมาตรฐาน/g)?.length).toBe(1);

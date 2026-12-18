@@ -364,7 +364,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
           <ScoreDocument
             project={project} sheet={sheet} entries={entries} paper={paper} compact={compact}
             zoom={zoom} selectedId={selectedId} selectedIndex={selected?.note?.index ?? null}
-            sections={scoreSections(ui.scoreViewFilter, allFormats, paper)} displayMode={ui.tabDisplayMode} stringsCount={strings.length}
+            sections={scoreSections(ui.scoreViewFilter, allFormats, paper)} displayMode={ui.tabDisplayMode}
             onMetadataChange={setMetadata} onAdd={addNote} onFirstNote={addOpenNote}
             onSelect={selectEntry} onRemove={removeItem} onHoverPitch={hintOpen ? setHoverPitch : undefined}
           />
@@ -448,10 +448,9 @@ type ScoreDocumentProps = Omit<React.ComponentProps<typeof ScorePaper>, 'activeI
   sheet: ReturnType<typeof compositionItemsToSheet>;
   selectedIndex: number | null;
   displayMode: 'tab_only' | 'tab_thai';
-  stringsCount: number;
 };
 
-function ScoreDocument({ sheet, selectedIndex, displayMode, stringsCount, ...props }: ScoreDocumentProps) {
+function ScoreDocument({ sheet, selectedIndex, displayMode, ...props }: ScoreDocumentProps) {
   const { t } = useI18n();
   const transport = useV13Store((s) => s.transport);
   const { paper, project, entries, sections, onSelect } = props;
@@ -478,7 +477,7 @@ function ScoreDocument({ sheet, selectedIndex, displayMode, stringsCount, ...pro
               ))}
             </View>
           )}
-          <TabEngraving sheet={sheet} paper={paper} items={project.compositionItems} stringsCount={stringsCount} displayMode={displayMode}
+          <TabEngraving sheet={sheet} paper={paper} items={project.compositionItems} openMidi={Object.values(resolveTuning(project.instrument, project.tuning).open)} displayMode={displayMode}
             currentTimeSec={time} offsetMs={offset} selectedNoteIndex={paper ? null : selectedIndex}
             onSelectNote={paper ? undefined : selectNote} />
         </ScoreSection>

@@ -25,7 +25,7 @@ test('a signed-out phone user can edit the demo score and reach every workspace'
   expect(before).toBeGreaterThan(0);
   await button('ลบตัวท้าย').click();
   await expect(noteChips).toHaveCount(before - 1);
-  await button('สาย 1 (สูง) F5 · A4').click();
+  await button('สาย 1 (สูง) F4 · A4').click();
   await expect(noteChips).toHaveCount(before);
 
   await tab('Studio').click();

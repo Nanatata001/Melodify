@@ -2,7 +2,7 @@
  * Melody Studio v1.3 — Pure TypeScript MusicXML Exporter (React Native + Web)
  *
  * Guarantees valid MusicXML 4.0 structure for MuseScore / Guitar Pro / Sibelius:
- * - Paired `type="start"` and `type="stop"` tags for <hammer-on>, <pull-off>, and <wavy-line>.
+ * - <hammer-on>/<pull-off> (+ <slur>) start on the note before the tagged one and stop on it; <wavy-line> spans the tagged note.
  * - TAB clef and tuning reflect the instrument's strings.
  * - Thai solfege <lyric> attached to every note.
  */
@@ -104,7 +104,9 @@ export function exportSheetToMusicXml(
   }
   if (cursor === 0) pack(null, measureCapacity);
 
-  let openTag: 'h' | 'p' | '~' | null = null;
+  // A tag sits on the note reached by the technique (ร(h)): the arc starts on the note before it.
+  const nextNote = new Map(sheet.notes.map((n, i) => [n, sheet.notes[i + 1]]));
+  const arc = { h: 'hammer-on', p: 'pull-off' } as const;
 
   const measureXml = measures
     .map((mNotes, mIdx) => {
@@ -127,44 +129,28 @@ export function exportSheetToMusicXml(
         .map(({ note: n, value: [duration, type, dotted], first, last }) => {
           const rhythm = `<type>${type}</type>${dotted ? '<dot/>' : ''}`;
           if (!n) return `<note><rest/><duration>${duration}</duration>${rhythm}</note>`;
-          const strNum = Math.max(1, Math.min(stringsCount, n.string ?? 1));
-          const fretNum = Math.max(0, n.fret ?? 0);
-
           const techParts: string[] = [];
           const ornParts: string[] = [];
+          const slurs: string[] = [];
+          const next = nextNote.get(n);
 
-          // Close any previously opened spanner cleanly on this note
-          if (first && openTag === 'h') {
-            techParts.push('<hammer-on type="stop" number="1"/>');
-            openTag = null;
-          } else if (first && openTag === 'p') {
-            techParts.push('<pull-off type="stop" number="1"/>');
-            openTag = null;
-          } else if (first && openTag === '~') {
-            ornParts.push('<wavy-line type="stop" number="1"/>');
-            openTag = null;
+          if (first && (n.tag === 'h' || n.tag === 'p')) {
+            techParts.push(`<${arc[n.tag]} type="stop" number="1"/>`);
+            slurs.push('<slur type="stop" number="1"/>');
           }
-
-          const isLastNoteOverall = n === sheet.notes.at(-1);
-          if (first && n.tag === 'h') {
-            techParts.push('<hammer-on type="start" number="1">H</hammer-on>');
-            if (isLastNoteOverall) techParts.push('<hammer-on type="stop" number="1"/>');
-            else openTag = 'h';
-          } else if (first && n.tag === 'p') {
-            techParts.push('<pull-off type="start" number="1">P</pull-off>');
-            if (isLastNoteOverall) techParts.push('<pull-off type="stop" number="1"/>');
-            else openTag = 'p';
-          } else if (first && n.tag === '~') {
-            ornParts.push('<wavy-line type="start" number="1"/>');
-            if (isLastNoteOverall) ornParts.push('<wavy-line type="stop" number="1"/>');
-            else openTag = '~';
+          if (last && (next?.tag === 'h' || next?.tag === 'p')) {
+            techParts.push(`<${arc[next.tag]} type="start" number="1">${next.tag.toUpperCase()}</${arc[next.tag]}>`);
+            slurs.push('<slur type="start" number="1"/>');
           }
+          if (n.tag === '~' && first) ornParts.push('<wavy-line type="start" number="1"/>');
+          if (n.tag === '~' && last) ornParts.push('<wavy-line type="stop" number="1"/>');
 
-          techParts.push(`<string>${strNum}</string>`, `<fret>${fretNum}</fret>`);
+          // No fret (a pitch between phin scale frets) = no string/fret, so the TAB never shows a wrong position.
+          if (n.string !== null && n.fret !== null) techParts.push(`<string>${n.string}</string>`, `<fret>${n.fret}</fret>`);
           const ties = [!first && 'stop', !last && 'start'].filter(Boolean);
-          const notations = `<notations>${ties.map((tie) => `<tied type="${tie}"/>`).join('')}${
+          const notations = `<notations>${ties.map((tie) => `<tied type="${tie}"/>`).join('')}${slurs.join('')}${
             ornParts.length ? `<ornaments>${ornParts.join('')}</ornaments>` : ''
-          }<technical>${techParts.join('')}</technical></notations>`;
+          }${techParts.length ? `<technical>${techParts.join('')}</technical>` : ''}</notations>`;
 
           return `<note>
         <pitch>${pitchXml(n.midi)}</pitch>
@@ -190,7 +176,10 @@ export function exportSheetToMusicXml(
   <work><work-title>${title}</work-title></work>
   <identification><creator type="composer">${composer}</creator></identification>
   <part-list>
-    <score-part id="P1"><part-name>${instrument === 'guitar' ? 'Guitar' : 'Phin'}</part-name></score-part>
+    <score-part id="P1"><part-name>${instrument === 'guitar' ? 'Guitar' : 'Phin'}</part-name>
+      <score-instrument id="P1-I1"><instrument-name>${instrument === 'guitar' ? 'Acoustic Guitar' : 'Phin'}</instrument-name></score-instrument>
+      <midi-instrument id="P1-I1"><midi-channel>1</midi-channel><midi-program>26</midi-program></midi-instrument>
+    </score-part>
   </part-list>
   <part id="P1">
 ${measureXml}

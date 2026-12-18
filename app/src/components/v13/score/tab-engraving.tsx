@@ -20,12 +20,14 @@ import { F } from '@/theme/tokens';
 import { V13_DARK, V13_RADIUS, V13_SPACE } from '@/theme/v13-tokens';
 import type { CompositionItem, TabDisplayMode } from '@/types/v13';
 
+import { pitchName } from './score-model';
 import { scoreStrings } from './strings';
 
 export interface TabEngravingProps {
   sheet: BridgeSheet;
   items: CompositionItem[];
-  stringsCount: number;
+  /** Open-string MIDI, string 1 (highest) first. */
+  openMidi: number[];
   displayMode: TabDisplayMode;
   currentTimeSec: number;
   offsetMs: number;
@@ -38,12 +40,12 @@ const ROW_BARS = 4;
 const STRING_GAP = 16;
 const CLEF_W = 54;
 const BAR_W = 190;
-const PAD_X = 16;
+const PAD_X = 30; // room for the string names left of the staff
 
 export function TabEngraving({
   sheet,
   items,
-  stringsCount,
+  openMidi,
   displayMode,
   currentTimeSec,
   offsetMs,
@@ -58,7 +60,12 @@ export function TabEngraving({
   const ink = paper ? V13_DARK.paperInk : V13_DARK.text;
   const line = paper ? V13_DARK.paperLine : '#3a4254';
   const muted = paper ? V13_DARK.paperMuted : V13_DARK.text2;
-  const nStrings = Math.max(3, Math.min(6, stringsCount || 3));
+  const nStrings = Math.max(3, Math.min(6, openMidi.length || 3));
+  // String names as tab readers expect (e B G D A E): string 1 is lower-case when it shares the lowest string's letter.
+  const stringNames = Array.from({ length: nStrings }, (_, i) => {
+    const name = openMidi[i] === undefined ? String(i + 1) : pitchName(openMidi[i]).replace(/-?\d+$/, '');
+    return i === 0 && openMidi.length > 1 && name === pitchName(openMidi[openMidi.length - 1]).replace(/-?\d+$/, '') ? name.toLowerCase() : name;
+  });
   const noteItems = useMemo(
     () => timeEditorItems(items, sheet.bpm)
       .filter(({ item }) => item.type === 'note')
@@ -148,15 +155,12 @@ export function TabEngraving({
                 {Array.from({ length: nStrings }).map((_, sIdx) => {
                   const y = topPad + sIdx * STRING_GAP;
                   return (
-                    <Line
-                      key={`str-${sIdx}`}
-                      x1={PAD_X}
-                      y1={y}
-                      x2={contentRight}
-                      y2={y}
-                      stroke={line}
-                      strokeWidth={1}
-                    />
+                    <G key={`str-${sIdx}`}>
+                      <Line x1={PAD_X} y1={y} x2={contentRight} y2={y} stroke={line} strokeWidth={1} />
+                      <SvgText x={PAD_X - 6} y={y + 4} fill={muted} fontSize={11} fontFamily={F.bold} textAnchor="end">
+                        {stringNames[sIdx]}
+                      </SvgText>
+                    </G>
                   );
                 })}
 
@@ -313,7 +317,8 @@ export function TabEngraving({
                       {noteCoords.map(({ n, x, y, item }, nIdx) => {
                         const isSelected = selectedNoteIndex === n.index;
                         const isActive = playheadMs >= n.start_ms && playheadMs <= n.end_ms;
-                        const fretLabel = n.fret !== null ? String(n.fret) : '0';
+                        // No fret = the pitch sits between phin scale frets or off the neck: flag it instead of showing a wrong 0.
+                        const fretLabel = n.fret !== null ? String(n.fret) : '?';
                         const finger = !paper && n.finger ? String(n.finger) : null;
                         const nextCoord = noteCoords[nIdx + 1];
                         const thai = formatThaiOctave(n.syllable, n.octave);
