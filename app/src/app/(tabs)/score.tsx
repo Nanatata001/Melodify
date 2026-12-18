@@ -60,6 +60,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   const toolsOpen = mobile && showTools;
   const [confirmReplace, setConfirmReplace] = useState<'clear' | 'demo' | null>(null);
   const [deletedSnapshot, setDeletedSnapshot] = useState<StudioProject>();
+  const [toastText, setToastText] = useState('');
   const [allFormats, setAllFormats] = useState(false);
   const [hintOpen, setHintOpen] = useState(true);
   const [hoverPitch, setHoverPitch] = useState<number | null>(null);
@@ -116,9 +117,10 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
     if (current?.id !== project.id || !current.compositionItems.some((item) => item.id === id)) return;
     updateActiveV13Project((p) => deleteScoreItem(p, id));
     setDeletedSnapshot(getV13State().undoStack.at(-1));
+    setToastText(t('sectionNoteDeleted'));
     setSelectedId((current) => current === id ? null : current);
     setStatus('');
-  }, [project.id]);
+  }, [project.id, t]);
 
   useEffect(() => {
     if (!deletedSnapshot) return;
@@ -369,7 +371,10 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
             <>
               {!!sheet.notes.length && (
                 <ScoreEditorPanel project={project} selectedNoteIndex={selected?.note?.index ?? null}
-                  onChangeSelected={setSelectedId} onRemove={removeItem} />
+                  onChangeSelected={setSelectedId} onRemove={removeItem} onMerged={() => {
+                    setDeletedSnapshot(getV13State().undoStack.at(-1));
+                    setToastText(t('scoreMergedTremolo', 'รวมเป็นกรอปิ๊กแล้ว'));
+                  }} />
               )}
               <ScoreInputs guitar={guitar} tuning={tuning.id} strings={strings} scaleLock={ui.scaleLock} root={sheet.doPc}
                 onTune={setTuning} onScale={(scaleLock) => patchV13Ui({ scaleLock })} onNote={addNote} onChord={addChord} />
@@ -380,7 +385,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
       {deletedSnapshot && deletedSnapshot === undoTop && (
         <View pointerEvents="box-none" style={styles.toastPosition}>
           <View style={[scoreStyles.row, styles.toast]}>
-            <Text accessibilityLiveRegion="polite" style={scoreStyles.title}>{t('sectionNoteDeleted')}</Text>
+            <Text accessibilityLiveRegion="polite" style={scoreStyles.title}>{toastText}</Text>
             <ScoreButton label={t('sectionUndo')} tone="goldSoft" onPress={() => {
               if (getV13State().undoStack.at(-1) === deletedSnapshot) undo();
             }} />

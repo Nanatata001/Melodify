@@ -28,6 +28,8 @@ export interface ScoreEditorPanelProps {
   selectedNoteIndex: number | null;
   onChangeSelected: (id: string | null) => void;
   onRemove: (id: string) => void;
+  /** Called after a merge changed the score, so the screen can offer Undo. */
+  onMerged?: () => void;
 }
 
 function newNoteId() {
@@ -39,6 +41,7 @@ export function ScoreEditorPanel({
   selectedNoteIndex,
   onChangeSelected,
   onRemove,
+  onMerged,
 }: ScoreEditorPanelProps) {
   const { t } = useI18n();
   const { isDark } = useTheme();
@@ -151,10 +154,12 @@ export function ScoreEditorPanel({
     });
   };
 
-  const mergeTremolo = () => updateActiveV13Project((p) => {
-    const next = mergeTremoloRun(p.compositionItems, p.bpm, rawIdx);
-    return next === p.compositionItems ? p : recordScoreEdit(p, next, { op: 'mergeTremolo', index: selectedNoteIndex });
-  });
+  const mergeTremolo = () => {
+    const next = mergeTremoloRun(project.compositionItems, project.bpm, rawIdx);
+    if (next === project.compositionItems) return; // nothing to merge: keep Undo history clean
+    updateActiveV13Project((p) => recordScoreEdit(p, next, { op: 'mergeTremolo', index: selectedNoteIndex }));
+    onMerged?.();
+  };
 
   const insertAfter = () => {
     const id = newNoteId();

@@ -495,5 +495,6 @@
   "sharingLinkExpiredOrRevoked": "Link expired or revoked",
   "cloudConflictCopy": "Copy from this device",
   "cloudConflictNotice": "Another device made changes. The cloud version and your local work were kept.",
-  "scoreMergeTremolo": "Merge into tremolo"
+  "scoreMergeTremolo": "Merge into tremolo",
+  "scoreMergedTremolo": "Merged into tremolo"
 }

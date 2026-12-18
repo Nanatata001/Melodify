@@ -495,5 +495,6 @@
   "sharingLinkExpiredOrRevoked": "リンクの有効期限切れ、または取り消されました",
   "cloudConflictCopy": "この端末からのコピー",
   "cloudConflictNotice": "別の端末で変更がありました。クラウド版とこの端末での編集内容を保存しました。",
-  "scoreMergeTremolo": "トレモロにまとめる"
+  "scoreMergeTremolo": "トレモロにまとめる",
+  "scoreMergedTremolo": "トレモロにまとめました"
 }

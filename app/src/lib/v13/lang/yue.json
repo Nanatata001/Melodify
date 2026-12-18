@@ -495,5 +495,6 @@
   "sharingLinkExpiredOrRevoked": "連結已過期或者已撤銷",
   "cloudConflictCopy": "呢部裝置嘅副本",
   "cloudConflictNotice": "另一部裝置改過呢個專案。雲端版本同呢部機嘅修改都保留咗。",
-  "scoreMergeTremolo": "合併做輪撥"
+  "scoreMergeTremolo": "合併做輪撥",
+  "scoreMergedTremolo": "已經合併做輪撥"
 }

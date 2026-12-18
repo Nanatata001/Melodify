@@ -495,5 +495,6 @@
   "sharingLinkExpiredOrRevoked": "ลิงก์หมดอายุหรือถูกยกเลิก",
   "cloudConflictCopy": "สำเนาจากเครื่องนี้",
   "cloudConflictNotice": "มีการแก้ไขจากอีกเครื่อง เก็บเวอร์ชันบนคลาวด์และงานจากเครื่องนี้ไว้แล้ว",
-  "scoreMergeTremolo": "รวมเป็นกรอปิ๊ก"
+  "scoreMergeTremolo": "รวมเป็นกรอปิ๊ก",
+  "scoreMergedTremolo": "รวมเป็นกรอปิ๊กแล้ว"
 }
