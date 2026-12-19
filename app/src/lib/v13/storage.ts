@@ -11,6 +11,7 @@ import { Platform, ToastAndroid } from 'react-native';
 
 import { getApiBase, getSessionGeneration, hasStorageSession, subscribeApiSession } from '@/lib/api';
 import { restoreAudio } from '@/lib/audio-store';
+import { showAlert } from '@/lib/dialog-queue';
 import {
   getV13SyncOwner,
   listV13CloudProjects,
@@ -41,6 +42,8 @@ const liveMedia = new Map<string, string>();
 const restoredUrls = new Set<string>();
 const webMediaKey = (key: string) => /^(med_|v13-)/.test(key) ? key : `v13-${key}`;
 const migratedLegacySections = new Set<string>();
+// Set while a saved workspace exists but could not be read, so autosave cannot replace it with the starter state.
+let writesBlocked = false;
 
 interface PersistedWorkspace {
   projects: StudioProject[];
@@ -208,6 +211,7 @@ export function saveV13LegacyMigration(sectionIds: string[]): Promise<void> {
 }
 
 async function writeWorkspace(migrated = migratedLegacySections): Promise<void> {
+  if (writesBlocked) throw new Error('The saved workspace could not be read, so it is not overwritten');
   const s = getV13State();
   const payload: PersistedWorkspace = {
     projects: s.projects,
@@ -231,7 +235,9 @@ async function writeWorkspace(migrated = migratedLegacySections): Promise<void> 
 
   const path = nativeStorePath();
   if (!path) return;
-  await FileSystem.writeAsStringAsync(path, JSON.stringify(payload));
+  // Write beside the old file, then rename over it (atomic on Android): a killed app never leaves half a file.
+  await FileSystem.writeAsStringAsync(`${path}.tmp`, JSON.stringify(payload));
+  await FileSystem.moveAsync({ from: `${path}.tmp`, to: path });
 }
 
 export function loadV13Workspace({ strict = false } = {}): Promise<boolean> {
@@ -252,8 +258,15 @@ async function readWorkspace(strict: boolean): Promise<boolean> {
         if (info.exists) raw = await FileSystem.readAsStringAsync(path);
       }
     }
+    writesBlocked = false;
     if (!raw) return false;
-    const parsed = JSON.parse(raw) as Partial<PersistedWorkspace>;
+    let parsed: Partial<PersistedWorkspace>;
+    try {
+      parsed = JSON.parse(raw) as Partial<PersistedWorkspace>;
+    } catch {
+      await keepUnreadableWorkspace(raw);
+      return false;
+    }
     migratedLegacySections.clear();
     for (const id of parsed.migratedLegacySections ?? []) migratedLegacySections.add(id);
     syncOwners = new Map(Object.entries(parsed.syncOwners ?? {}));
@@ -279,9 +292,28 @@ async function readWorkspace(strict: boolean): Promise<boolean> {
     }
     return true;
   } catch (error) {
+    // It exists but could not be read (or kept aside); it may read fine next launch, so never overwrite it.
+    writesBlocked = true;
     if (strict) throw error;
     return false;
   }
+}
+
+/** Move a damaged workspace aside (kept until local data is wiped) so the app starts fresh, and tell the user. */
+async function keepUnreadableWorkspace(raw: string): Promise<void> {
+  if (Platform.OS === 'web') {
+    window.localStorage.setItem(`${STORAGE_KEY}.unreadable`, raw);
+    window.localStorage.removeItem(STORAGE_KEY);
+  } else {
+    const path = nativeStorePath();
+    if (path) await FileSystem.moveAsync({ from: path, to: `${path}.unreadable` });
+  }
+  const { lang } = getV13State().prefs;
+  showAlert({
+    title: translate(lang, 'workspaceUnreadableTitle'),
+    message: translate(lang, 'workspaceUnreadableDetail'),
+    tone: 'danger',
+  });
 }
 
 /**
@@ -298,11 +330,12 @@ async function clearWorkspace(): Promise<void> {
     await clearWebMedia();
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.removeItem(STORAGE_KEY);
+      window.localStorage.removeItem(`${STORAGE_KEY}.unreadable`);
     }
   } else {
     const path = nativeStorePath();
     const media = nativeMediaDir();
-    for (const target of [path, media]) {
+    for (const target of [path, path && `${path}.tmp`, path && `${path}.unreadable`, media]) {
       if (!target) continue;
       try {
         await FileSystem.deleteAsync(target, { idempotent: true });
@@ -315,6 +348,7 @@ async function clearWorkspace(): Promise<void> {
   syncDeletes.clear();
   syncBases.clear();
   migratedLegacySections.clear();
+  writesBlocked = false;
   invalidateSync();
   projectsSeen = undefined;
   resetV13Store();

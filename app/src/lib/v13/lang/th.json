@@ -491,6 +491,8 @@
   "sharingLinkExpiredOrRevoked": "ลิงก์หมดอายุหรือถูกยกเลิก",
   "cloudConflictCopy": "สำเนาจากเครื่องนี้",
   "cloudConflictNotice": "มีการแก้ไขจากอีกเครื่อง เก็บเวอร์ชันบนคลาวด์และงานจากเครื่องนี้ไว้แล้ว",
+  "workspaceUnreadableTitle": "เปิดงานที่บันทึกไว้ไม่ได้",
+  "workspaceUnreadableDetail": "ไฟล์งานในเครื่องนี้เสียหาย แอปเก็บสำเนาไฟล์เดิมไว้แล้วและเริ่มใหม่ให้",
   "scoreMergeTremolo": "รวมเป็นกรอปิ๊ก",
   "scoreMergedTremolo": "รวมเป็นกรอปิ๊กแล้ว",
   "uploadImportFromLink": "นำเข้าจากลิงก์",

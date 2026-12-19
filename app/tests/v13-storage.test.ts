@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 
 import { setApiBase, setToken, setWebSession } from '@/lib/api';
+import { currentDialog, dismissCurrent } from '@/lib/dialog-queue';
 import { clearV13Workspace, loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
 import {
   createStarterProject,
@@ -226,5 +227,62 @@ test('pulls on sign-in, sends the base revision, and preserves edits made during
     if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
     else Reflect.deleteProperty(globalThis, 'window');
     jest.useRealTimers();
+  }
+});
+
+test('keeps a damaged workspace aside and never saves over one it could not read', async () => {
+  const originalPlatform = Platform.OS;
+  const damaged = '{"projects":[{"id":';
+  const backupKey = `${workspaceKey}.unreadable`;
+  const json = new Map([[workspaceKey, damaged]]);
+  let readFails = false;
+  const globals = {
+    indexedDB: memoryIndexedDb(new Map()),
+    window: {
+      localStorage: {
+        getItem: (key: string) => {
+          if (readFails) throw new Error('storage unavailable');
+          return json.get(key) ?? null;
+        },
+        setItem: (key: string, value: string) => json.set(key, value),
+        removeItem: (key: string) => json.delete(key),
+      },
+      addEventListener: jest.fn(),
+    },
+  };
+  const before = Object.fromEntries(Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  }
+  Platform.OS = 'web';
+  setApiBase('');
+  try {
+    resetV13Store();
+    expect(await loadV13Workspace()).toBe(false);
+    expect(json.get(backupKey)).toBe(damaged);
+    expect(json.has(workspaceKey)).toBe(false);
+    expect(currentDialog()).toMatchObject({ title: 'เปิดงานที่บันทึกไว้ไม่ได้', tone: 'danger' });
+    dismissCurrent();
+    await saveV13Workspace();
+    const fresh = json.get(workspaceKey);
+    expect(JSON.parse(fresh ?? '')).toHaveProperty('projects');
+
+    readFails = true;
+    expect(await loadV13Workspace()).toBe(false);
+    readFails = false;
+    await expect(saveV13Workspace()).rejects.toThrow('not overwritten');
+    expect(json.get(workspaceKey)).toBe(fresh);
+
+    expect(await loadV13Workspace()).toBe(true);
+    await saveV13Workspace();
+    await clearV13Workspace();
+    expect(json.has(workspaceKey) || json.has(backupKey)).toBe(false);
+  } finally {
+    Platform.OS = originalPlatform;
+    for (const key of Object.keys(globals)) {
+      const prop = before[key];
+      if (prop) Object.defineProperty(globalThis, key, prop);
+      else Reflect.deleteProperty(globalThis, key);
+    }
   }
 });

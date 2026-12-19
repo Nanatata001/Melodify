@@ -491,6 +491,8 @@
   "sharingLinkExpiredOrRevoked": "リンクの有効期限切れ、または取り消されました",
   "cloudConflictCopy": "この端末からのコピー",
   "cloudConflictNotice": "別の端末で変更がありました。クラウド版とこの端末での編集内容を保存しました。",
+  "workspaceUnreadableTitle": "保存した内容を開けませんでした",
+  "workspaceUnreadableDetail": "この端末の保存ファイルが破損していました。元のファイルのコピーを残し、新しい状態で開始しました。",
   "scoreMergeTremolo": "トレモロにまとめる",
   "scoreMergedTremolo": "トレモロにまとめました",
   "uploadImportFromLink": "リンクから読み込む",

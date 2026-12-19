@@ -491,6 +491,8 @@
   "sharingLinkExpiredOrRevoked": "Link expired or revoked",
   "cloudConflictCopy": "Copy from this device",
   "cloudConflictNotice": "Another device made changes. The cloud version and your local work were kept.",
+  "workspaceUnreadableTitle": "Could not open your saved work",
+  "workspaceUnreadableDetail": "The saved file on this device is damaged. A copy of it was kept and the app started fresh.",
   "scoreMergeTremolo": "Merge into tremolo",
   "scoreMergedTremolo": "Merged into tremolo",
   "uploadImportFromLink": "Import from a link",
