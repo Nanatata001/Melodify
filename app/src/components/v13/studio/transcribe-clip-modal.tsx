@@ -66,7 +66,8 @@ export function TranscribeClipModal({
   const [instrument, setInstrument] = useState<BackendInstrument>('phin');
   const [tuning, setTuning] = useState<BackendTuningKey>('');
   const [consentAudio, setConsentAudio] = useState(true);
-  const [consentStoreAudio, setConsentStoreAudio] = useState(true);
+  // Keeping audio on the server for 180 days is opt-in (PDPA): never pre-ticked.
+  const [consentStoreAudio, setConsentStoreAudio] = useState(false);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<QueueStatus | null>(null);
   const [cancelJob, setCancelJob] = useState<(() => Promise<void>) | null>(null);
