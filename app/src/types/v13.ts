@@ -28,7 +28,7 @@ export type ChannelMode = 'stereo' | 'mono' | 'left' | 'right';
 export type WaveMode = 'wave' | 'infrared' | 'split';
 export type TimelineUnit = 'bars' | 'sec' | 'min';
 export type ClipEdgeMode = 'trim' | 'stretch';
-export type ScoreMode = 'edit' | 'paper';
+export type ScoreMode = 'edit' | 'practice' | 'paper';
 export type ScoreViewFilter = 'all' | 'staff' | 'tab' | 'thai';
 /** Guitar Pro default = tab_only; 1-click toggle to tab_thai. */
 export type TabDisplayMode = 'tab_only' | 'tab_thai';
@@ -54,6 +54,8 @@ export type CompositionItem =
       accent?: boolean;
       tuplet?: number | null;
       tremolo?: boolean;
+      /** AI was unsure of this; cleared when the user confirms or edits */
+      unsure?: 'pitch' | 'technique' | 'tremolo';
       startMs?: number;
       endMs?: number;
     }

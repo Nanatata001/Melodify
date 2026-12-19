@@ -34,6 +34,10 @@ export interface TabEngravingProps {
   selectedNoteIndex: number | null;
   paper?: boolean;
   onSelectNote?: (noteIndex: number) => void;
+  /** tap a bar number (practice: loop that bar) */
+  onPressBar?: (barIndex: number) => void;
+  /** first and last looped bar, highlighted on the bar numbers */
+  loopBars?: [number, number] | null;
 }
 
 const ROW_BARS = 4;
@@ -52,6 +56,8 @@ export function TabEngraving({
   selectedNoteIndex,
   paper = false,
   onSelectNote,
+  onPressBar,
+  loopBars,
 }: TabEngravingProps) {
   const { t } = useI18n();
   const reduceMotion = useReducedMotion();
@@ -399,7 +405,7 @@ export function TabEngraving({
                             <SvgText
                               x={x}
                               y={y + 4}
-                              fill={ink}
+                              fill={!paper && n.unsure && !isSelected && !isActive ? V13_DARK.warn : ink}
                               fontSize={12}
                               fontFamily={F.bold}
                               textAnchor="middle"
@@ -459,6 +465,16 @@ export function TabEngraving({
                   );
                 })}
               </Svg>
+              {onPressBar ? rowBars.map((bar, localIdx) => {
+                const scale = drawWidth / svgWidth;
+                const inLoop = !!loopBars && bar.barIndex >= loopBars[0] && bar.barIndex <= loopBars[1];
+                return (
+                  <Pressable key={`bar-hit-${bar.barIndex}`} accessibilityRole="button"
+                    accessibilityLabel={t("tpLoopBar", { bar: bar.barIndex + 1 })} accessibilityState={{ selected: inLoop }}
+                    onPress={() => onPressBar(bar.barIndex)}
+                    style={[styles.barHitbox, inLoop && styles.barHitboxOn, { left: (PAD_X + CLEF_W + localIdx * BAR_W) * scale, width: BAR_W * scale }]} />
+                );
+              }) : null}
               {onSelectNote
                 ? rowHitboxes.map((hb) => (
                     <Pressable
@@ -484,6 +500,8 @@ export function TabEngraving({
 }
 
 const styles = StyleSheet.create({
+  barHitbox: { position: "absolute", top: 0, height: 22, borderRadius: 6 },
+  barHitboxOn: { backgroundColor: "rgba(212,175,55,0.22)" },
   paperShell: {
     backgroundColor: V13_DARK.paperBg,
     borderRadius: V13_RADIUS.md,

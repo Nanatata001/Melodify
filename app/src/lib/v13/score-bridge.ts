@@ -42,8 +42,8 @@ export interface BridgeMappedNote {
   finger?: FingerNumber | null;
   /** Thai solfège syllable with its octave mark, e.g. "ด" or "ล,". */
   thai: string;
-  /** Composition items are always trusted edits, never uncertain AI guesses. */
   unsure: boolean;
+  unsureReason?: NoteItem['unsure'];
 }
 
 export interface BridgeSheetCell {
@@ -453,7 +453,8 @@ export function compositionItemsToSheet(
       box: matchesFingering ? pos.box : null,
       finger: matchesFingering ? pos.finger : null,
       thai,
-      unsure: false,
+      unsure: it.unsure != null,
+      unsureReason: it.unsure,
     };
   });
 
@@ -510,6 +511,7 @@ export function sheetToCompositionItems(sheet: BridgeSheet): CompositionItem[] {
         stringIdx: typeof n.string === 'number' ? n.string - 1 : undefined,
         fret: n.fret ?? undefined,
         tag: n.tag ?? null,
+        ...(n.unsureReason ? { unsure: n.unsureReason } : {}),
         startMs: n.start_ms,
         endMs: n.end_ms,
       },
@@ -572,7 +574,8 @@ function sheetMatchesProject(
   if ((sheet.bpm ?? null) !== expectedBpm) return false;
   return noteItems.every(
     (item, i) =>
-      sheet.notes[i].midi === item.midi && (sheet.notes[i].tag ?? null) === (item.tag ?? null),
+      sheet.notes[i].midi === item.midi && (sheet.notes[i].tag ?? null) === (item.tag ?? null) &&
+      sheet.notes[i].unsureReason === item.unsure,
   );
 }
 

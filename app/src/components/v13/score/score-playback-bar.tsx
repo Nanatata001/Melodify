@@ -12,7 +12,7 @@ import { ScoreButton, ScoreSelect, scoreStyles } from './score-controls';
 import { chordPitches, type ScoreEntry } from './score-model';
 import { scoreStrings } from './strings';
 
-const speeds = [0.5, 0.75, 1, 1.25].map((speed) => ({ key: String(speed), label: `${speed}×` }));
+export const speeds = [0.5, 0.75, 1, 1.25].map((speed) => ({ key: String(speed), label: `${speed}×` }));
 
 function audioUri(project: StudioProject, source: AudioSourceMode) {
   const original = project.sourceAudioUri ?? project.layers[0]?.clips[0]?.uri ?? null;
@@ -23,6 +23,13 @@ function audioUri(project: StudioProject, source: AudioSourceMode) {
 export function stopScorePlayback() {
   v13AudioEngine.stop();
   patchV13Transport({ playing: false, currentTimeSec: 0 });
+}
+
+/** Move the playhead; the audio engine restarts there, the synth loop picks the new time up on its next tick. */
+export function seekScorePlayback(sec: number) {
+  const at = Math.max(0, sec);
+  patchV13Transport({ currentTimeSec: at });
+  void v13AudioEngine.seek(at);
 }
 
 export function useScorePlayback(
@@ -63,10 +70,12 @@ export function useScorePlayback(
 
     v13AudioEngine.setMasterVolume(initial.masterVol);
     seek(position);
+    patchV13Transport({ currentTimeSec: position });
     trigger(position, initial.speed);
     const timer = setInterval(() => {
       const transport = getV13State().transport;
       if (!transport.playing) return;
+      if (transport.currentTimeSec !== position) seek(transport.currentTimeSec);
       const now = Date.now();
       const nextPosition = position + ((now - previousTime) / 1000) * transport.speed;
       previousTime = now;

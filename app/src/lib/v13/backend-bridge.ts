@@ -190,7 +190,7 @@ export function compositionItemsToPitchEvents(
       start_ms: startMs,
       end_ms: Math.max(startMs + 40, endMs),
       midi_pitch: Math.round(item.midi),
-      confidence: 1,
+      confidence: item.unsure === 'pitch' ? 0.5 : 1,
       legato_marker: item.tag ?? null,
       legato_confidence: item.tag ? 1 : null,
       legato_source: item.tag ? 'user' : null,
@@ -202,6 +202,8 @@ export function compositionItemsToPitchEvents(
   return out;
 }
 
+const UNSURE_CONFIDENCE = 0.6;
+
 /** Convert backend PitchContourEvent[] into v1.3 CompositionItem[]. */
 export function pitchEventsToCompositionItems(
   events: PitchContourEvent[],
@@ -210,6 +212,13 @@ export function pitchEventsToCompositionItems(
   const msPerBeat = bpm > 0 ? 60000 / bpm : 500;
   return events.map((ev, idx) => {
     const durBeats = Math.max(0.25, Math.round(((ev.end_ms - ev.start_ms) / msPerBeat) * 4) / 4);
+    const unsure = ev.confidence < UNSURE_CONFIDENCE
+      ? 'pitch'
+      : ev.legato_marker && ev.legato_confidence != null && ev.legato_confidence < UNSURE_CONFIDENCE
+        ? 'technique'
+        : ev.tremolo && ev.tremolo_confidence != null && ev.tremolo_confidence < UNSURE_CONFIDENCE
+          ? 'tremolo'
+          : undefined;
     return {
       id: `ai_${idx}_${Math.round(ev.start_ms)}`,
       type: 'note',
@@ -217,6 +226,7 @@ export function pitchEventsToCompositionItems(
       dur: durBeats,
       tag: ev.legato_marker ?? null,
       tremolo: Boolean(ev.tremolo),
+      ...(unsure ? { unsure } : {}),
       startMs: ev.start_ms,
       endMs: ev.end_ms,
     };

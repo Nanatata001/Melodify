@@ -40,3 +40,20 @@ test('a signed-out phone user can edit the demo score and reach every workspace'
   await tab('หน้าหลัก').click();
   await expect(tab('หน้าหลัก')).toHaveAttribute('aria-selected', 'true');
 });
+
+test('phone: a tapped note opens the edit sheet in place of the play bar; practice loops a tapped bar', async ({ page }) => {
+  await page.goto('/score');
+  const button = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' });
+
+  await expect(button('เล่น')).toBeVisible();
+  await button(/^1\. /).click();
+  await expect(button('ปิดแผงแก้โน้ต')).toBeVisible();
+  await expect(button('เล่น')).toHaveCount(0);
+  await button('ปิดแผงแก้โน้ต').click();
+  await expect(button('เล่น')).toBeVisible();
+
+  await page.getByText('โหมดฝึก', { exact: true }).click();
+  await expect(page.getByText('แตะเลขห้องเพื่อวนห้องนั้น', { exact: false })).toBeVisible();
+  await button('วนห้อง 1').click();
+  await expect(page.getByText(/วน ห้อง 1/).first()).toBeVisible();
+});
