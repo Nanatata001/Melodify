@@ -16,15 +16,15 @@ from .legato import HOP, TransientFeatures, pick_attack_probability
 DEFAULT_FPS = 22050.0 / HOP
 DEFAULT_BEAT_MS = 500.0
 
-# Pick tremolo is ~10-16 Hz. A burst only counts as tremolo when its median stroke
-# interval is clearly faster than the clip's 16th-note grid (deliberate repeated 16ths
-# must stay separate notes) and never slower than ~9.5 Hz, whatever the tempo.
-TREMOLO_MAX_MEDIAN_IOI_MS = 105.0  # ~9.5 Hz
+# Pick tremolo is ~7-16 Hz. A burst counts as tremolo when its median stroke interval is
+# at or faster than the clip's 16th-note grid (on phin, 4+ same-pitch 16ths are tremolo)
+# and never slower than ~7.4 Hz, whatever the tempo.
+TREMOLO_MAX_MEDIAN_IOI_MS = 135.0  # ~7.4 Hz: slow phin tremolo still reads as one note
 TREMOLO_MIN_MEDIAN_IOI_MS = 55.0  # ~18 Hz (faster than a human pick)
-TREMOLO_SIXTEENTH_FRACTION = 0.85
+TREMOLO_SIXTEENTH_FRACTION = 1.1  # 4+ same-pitch 16ths in a row are played as tremolo on phin
 TREMOLO_FASTEST_MEDIAN_IOI_MS = 62.5  # 16 Hz is always accepted, even at fast tempos
 TREMOLO_IOI_JITTER = 1.3  # per-stroke slack around the median bound
-PASS2_MIN_RATE_HZ = 9.0
+PASS2_MIN_RATE_HZ = 7.0
 PASS2_MAX_RATE_HZ = 18.0
 
 

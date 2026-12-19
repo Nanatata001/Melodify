@@ -2,8 +2,10 @@ import { router } from 'expo-router';
 import { type ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 
+import { useI18n } from '@/lib/v13/i18n';
 import { MAX_W_READ } from '@/theme/layout';
 import { S, TOUCH } from '@/theme/tokens';
+import { V13_DARK } from '@/theme/v13-tokens';
 import { useTheme } from '@/theme/use-theme';
 import { IconButton } from './button';
 import { useSafeInsets } from './primitives';
@@ -28,11 +30,12 @@ export function TopBar({
   onOverlinePress?: () => void;
 }) {
   const { C } = useTheme();
+  const { t } = useI18n();
   const insets = useSafeInsets();
   return (
-    <View style={{ backgroundColor: C.bg, paddingTop: safeTop ? insets.top : undefined }}>
+    <View style={{ backgroundColor: V13_DARK.glassBar, borderBottomWidth: 1, borderBottomColor: V13_DARK.border, paddingTop: safeTop ? insets.top : undefined }}>
       <View style={{ width: '100%', maxWidth, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: S.sm, paddingHorizontal: S.sm, paddingVertical: S.xs }}>
-        <IconButton icon="left" label="กลับ" onPress={onBack ?? (() => (router.canGoBack() ? router.back() : router.replace('/')))} />
+        <IconButton icon="left" label={t('sectionBack')} onPress={onBack ?? (() => (router.canGoBack() ? router.back() : router.replace('/')))} />
         <View style={{ flex: 1, minWidth: 0 }}>
           {overline ? (
             onOverlinePress ? (

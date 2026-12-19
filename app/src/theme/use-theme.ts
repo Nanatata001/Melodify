@@ -1,38 +1,22 @@
-import { useCallback, useMemo } from 'react';
-import { StyleSheet, useColorScheme, type ImageStyle, type TextStyle, type ViewStyle } from 'react-native';
+import { useMemo } from 'react';
+import { StyleSheet, type ImageStyle, type TextStyle, type ViewStyle } from 'react-native';
 
-import { setState, useStore } from '@/state/store';
-import { DARK_C, LIGHT_C, shadowsFor, type Colors, type ThemeMode } from './tokens';
+import { DARK_C, shadowsFor, type Colors } from './tokens';
 
-export type { Colors, ThemeMode };
+export type { Colors };
 
 type NamedStyles<T> = { [P in keyof T]: ViewStyle | TextStyle | ImageStyle };
 
-export function resolveScheme(
-  mode: ThemeMode,
-  system: 'light' | 'dark' | null | undefined,
-): 'light' | 'dark' {
-  if (mode === 'light' || mode === 'dark') return mode;
-  return system === 'dark' ? 'dark' : 'light';
-}
+// The Melody Studio v1.3 design is dark-only (obsidian glass), so there is no scheme switch.
+const THEME = { scheme: 'dark' as const, isDark: true, C: DARK_C, ...shadowsFor(true) };
 
 export function useTheme() {
-  const mode: ThemeMode = useStore((s) => s.themeMode ?? 'system');
-  const system = useColorScheme();
-  const scheme = resolveScheme(mode, system);
-  const isDark = scheme === 'dark';
-  const C = isDark ? DARK_C : LIGHT_C;
-  const { shadow1, shadow2 } = shadowsFor(isDark);
-  const setMode = useCallback((m: ThemeMode) => {
-    setState({ themeMode: m });
-  }, []);
-  return { mode, scheme, isDark, C, shadow1, shadow2, setMode };
+  return THEME;
 }
 
 export function useThemedStyles<T extends NamedStyles<T>>(
   factory: (C: Colors, isDark: boolean) => T,
 ): T {
-  const { C, isDark } = useTheme();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => StyleSheet.create(factory(C, isDark)), [C, isDark]);
+  return useMemo(() => StyleSheet.create(factory(DARK_C, true)), []);
 }

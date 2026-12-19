@@ -292,21 +292,34 @@ export function renderTabSheet(sheet: Sheet, o: TabSheetOptions): SVGSVGElement[
     svg.setAttribute("data-end-ms", String(Math.round(row.endMs)));
     svg.setAttribute("aria-label", row.slots.map((s) => (s.kind === "note" ? s.note.text : "-")).join(" "));
 
-    // staff lines + clef
+    // staff lines + clef + left border + 4/4 time signature on first timed row
     if (staff) {
       for (let s = 0; s < o.strings; s++) {
         const y = yStaff + s * GAP;
         svg.appendChild(el("line", { x1: L, x2: rowEnd, y1: y, y2: y, class: "string" }));
         if (o.stringNames?.[s]) svg.appendChild(el("text", { x: L - 6, y: y + 4, class: "rowlabel", "text-anchor": "end" }, o.stringNames[s]));
       }
+      // Left closing barline (standard Guitar Pro / international TAB engraving)
+      svg.appendChild(el("line", { x1: L, x2: L, y1: yStaff, y2: yStaffEnd, class: "barline" }));
       const mid = yStaff + staffH / 2;
       const step = staffH / 3.2;
       const fs = Math.min(16, Math.max(9, step * 1.15));
+      const clefX = rowNo === 0 && timed ? L + 14 : L + 18;
       ["T", "A", "B"].forEach((ch, k) => {
-        const t = el("text", { x: L + 18, y: mid + (k - 1) * step + fs * 0.35, class: "clef" }, ch);
+        const t = el("text", { x: clefX, y: mid + (k - 1) * step + fs * 0.35, class: "clef" }, ch);
         t.setAttribute("style", `font-size:${fs.toFixed(1)}px`);
         svg.appendChild(t);
       });
+      if (rowNo === 0 && timed) {
+        const tsFs = Math.max(10, Math.min(15, staffH * 0.46));
+        const tsX = L + 31;
+        const top4 = el("text", { x: tsX, y: mid - staffH * 0.08, class: "timesig" }, "4");
+        top4.setAttribute("style", `font-size:${tsFs.toFixed(1)}px`);
+        const bot4 = el("text", { x: tsX, y: mid + staffH * 0.44, class: "timesig" }, "4");
+        bot4.setAttribute("style", `font-size:${tsFs.toFixed(1)}px`);
+        svg.appendChild(top4);
+        svg.appendChild(bot4);
+      }
       if (label) {
         const t = el("text", { x: 1, y: mid + 3.5, class: "rowlabel" }, label);
         t.setAttribute("style", "font-size:9px");
@@ -319,16 +332,23 @@ export function renderTabSheet(sheet: Sheet, o: TabSheetOptions): SVGSVGElement[
     // bar lines and numbers
     const lineTop = staff ? yStaff : ySyl - 18;
     const lineBot = staff ? yStaffEnd : yDown + 2;
+    const barNumY = o.tabOnly && staff ? yStaff - 6 : yTag;
     const barX = (at: number) => X0 + (row.slots[at]?.col ?? n) * slotW;
     if (timed) {
       for (const b of row.bars) {
         const x = barX(b.at);
         svg.appendChild(el("line", { x1: x, x2: x, y1: lineTop, y2: lineBot, class: "barline" }));
-        svg.appendChild(el("text", { x: x + 3, y: yTag, class: "barnum" }, String(b.number)));
+        svg.appendChild(el("text", { x: x + 3, y: barNumY, class: "barnum" }, String(b.number)));
       }
-      svg.appendChild(el("line", { x1: rowEnd, x2: rowEnd, y1: lineTop, y2: lineBot, class: "barline" }));
+      if (rowNo === rows.length - 1) {
+        // Final double barline at the end of the piece
+        svg.appendChild(el("line", { x1: rowEnd - 4, x2: rowEnd - 4, y1: lineTop, y2: lineBot, class: "barline" }));
+        svg.appendChild(el("line", { x1: rowEnd, x2: rowEnd, y1: lineTop, y2: lineBot, class: "barline barline-end" }));
+      } else {
+        svg.appendChild(el("line", { x1: rowEnd, x2: rowEnd, y1: lineTop, y2: lineBot, class: "barline" }));
+      }
     } else if (staff) {
-      svg.appendChild(el("line", { x1: L, x2: L, y1: lineTop, y2: lineBot, class: "barline" }));
+      svg.appendChild(el("line", { x1: rowEnd, x2: rowEnd, y1: lineTop, y2: lineBot, class: "barline" }));
     }
 
     // notes

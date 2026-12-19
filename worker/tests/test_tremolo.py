@@ -70,9 +70,9 @@ def test_hard_negative_fast_melodic_runs_and_trills_never_collapsed():
     assert all(not n.tremolo for n in out_t)
 
 
-@pytest.mark.parametrize("ioi_ms", [160.0, 150.0, 125.0, 120.0])
-def test_hard_negative_deliberate_repeated_picks_at_16th_grid_never_collapsed(ioi_ms):
-    """Four deliberate same-pitch picks at (or slower than) 16ths at 120 BPM stay separate notes."""
+@pytest.mark.parametrize("ioi_ms", [160.0, 150.0])
+def test_hard_negative_repeated_picks_slower_than_16ths_never_collapsed(ioi_ms):
+    """Same-pitch picks slower than 16ths at 120 BPM stay separate notes."""
     cfg = PipelineConfig()
     notes = [Note(_f(i * ioi_ms), _f(i * ioi_ms + 0.8 * ioi_ms), 64, 0.6) for i in range(6)]
     out = collapse_tremolo(notes, None, beat_ms=500.0, cfg=cfg)
@@ -80,10 +80,19 @@ def test_hard_negative_deliberate_repeated_picks_at_16th_grid_never_collapsed(io
     assert all(not n.tremolo for n in out)
 
 
-def test_hard_negative_repeated_16ths_at_fast_tempo_never_collapsed():
-    """At 150 BPM a 16th is 100 ms: repeated 16th picks are not tremolo there."""
+@pytest.mark.parametrize(("ioi_ms", "beat_ms"), [(125.0, 500.0), (120.0, 500.0), (100.0, 400.0)])
+def test_repeated_same_pitch_16ths_collapse_as_phin_tremolo(ioi_ms, beat_ms):
+    """On phin, 4+ same-pitch picks at the 16th grid are played as tremolo (กรอปิ๊ก)."""
     cfg = PipelineConfig()
-    notes = [Note(_f(i * 100), _f(i * 100 + 80), 64, 0.7) for i in range(6)]
+    notes = [Note(_f(i * ioi_ms), _f(i * ioi_ms + 0.8 * ioi_ms), 64, 0.7) for i in range(6)]
+    out = collapse_tremolo(notes, None, beat_ms=beat_ms, cfg=cfg)
+    assert len(out) == 1 and out[0].tremolo is True
+
+
+def test_hard_negative_repeated_eighths_at_fast_tempo_never_collapsed():
+    """At 150 BPM an 8th is 200 ms: repeated 8th picks are not tremolo."""
+    cfg = PipelineConfig()
+    notes = [Note(_f(i * 200), _f(i * 200 + 160), 64, 0.7) for i in range(6)]
     out = collapse_tremolo(notes, None, beat_ms=400.0, cfg=cfg)
     assert len(out) == len(notes)
     assert all(not n.tremolo for n in out)

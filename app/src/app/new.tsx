@@ -3,35 +3,38 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, TextInput, View } from 'react-native';
 
+import { useI18n } from '@/lib/v13/i18n';
 import { confirmAction } from '@/components/share/confirm';
 import { ConsentCard } from '@/components/source/consent-card';
 import { RangePicker } from '@/components/source/range-picker';
 import { RecordPanel, type Recording } from '@/components/source/record-panel';
 import { SettingsCard } from '@/components/source/settings-card';
 import {
-  MAX_FILE_BYTES, MAX_SEL, clampSel, defaultSel, goHint, isVideoFile, readDuration, stripExt,
+  MAX_FILE_BYTES, MAX_SEL, clampSel, defaultSel, estimateSec, isVideoFile, readDuration, stripExt,
 } from '@/components/source/source-utils';
 import { Button } from '@/components/ui/button';
 import { Icon, type IconName } from '@/components/ui/icon';
-import { Badge, Card, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
+import { Badge, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { TopBar } from '@/components/ui/top-bar';
 import { useLayout } from '@/hooks/use-layout';
-import { INSTR, fmtTime, type Instrument } from '@/lib/music';
-import { checkHealth, hasToken, isYoutubeImportEnabled, previewYoutube, YoutubeBotCheckError } from '@/lib/api';
+import { fmtTime } from '@/lib/music';
+import { checkHealth, fetchMediaLink, hasToken, isYoutubeImportEnabled, previewYoutube, YoutubeBotCheckError } from '@/lib/api';
 import { keepAudio, restoreAudio } from '@/lib/audio-store';
 import { sendsWholeFile } from '@/lib/transcribe';
 import { clearPendingDraft, readPendingDraft, writePendingDraft } from '@/state/persistence';
 import { addProject, addSection, getState, resetDraft, updateDraft, updateProject, useStore, type Draft } from '@/state/store';
 import { MAX_W_READ, MAX_W_WORK } from '@/theme/layout';
 import { R, S, TOUCH, type Colors } from '@/theme/tokens';
+import { GlassCard } from '@/components/v13/glass/primitives';
+import { V13_DARK, V13_RADIUS } from '@/theme/v13-tokens';
 import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
 type Source = Draft['source'];
 const TABS: { key: Source; icon: IconName; label: string }[] = [
-  { key: 'file', icon: 'upload', label: 'ไฟล์' },
-  { key: 'record', icon: 'mic', label: 'อัดเสียง' },
-  { key: 'youtube', icon: 'link', label: 'YouTube' },
+  { key: 'file', icon: 'upload', label: 'uploadFile' },
+  { key: 'youtube', icon: 'link', label: 'uploadLinkTab' },
+  { key: 'record', icon: 'mic', label: 'btnRec' },
 ];
 
 type PendingDraftPayload = {
@@ -39,10 +42,15 @@ type PendingDraftPayload = {
   audioKey?: string | null;
 };
 
-function isValidYoutubeUrl(raw: string): boolean {
+// Social platforms the worker fetches with yt-dlp (any post path; the worker validates further).
+const PLATFORM_HOSTS = ['facebook.com', 'm.facebook.com', 'web.facebook.com', 'fb.watch', 'tiktok.com', 'm.tiktok.com',
+  'vm.tiktok.com', 'vt.tiktok.com'];
+
+function isPlatformUrl(raw: string): boolean {
   try {
     const parsed = new URL(raw.trim());
     const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (PLATFORM_HOSTS.includes(host)) return parsed.pathname.replace(/\//g, '') !== '';
     const id = host === 'youtu.be'
       ? parsed.pathname.split('/').filter(Boolean)[0]
       : parsed.searchParams.get('v') ?? parsed.pathname.match(/^\/(?:shorts|embed)\/([^/]+)/)?.[1];
@@ -54,11 +62,12 @@ function isValidYoutubeUrl(raw: string): boolean {
 }
 
 function Stepper({ current }: { current: 1 | 2 | 3 }) {
+  const { t } = useI18n();
   const { C } = useTheme();
   const styles = useThemedStyles(makeStyles);
-  const items = ['เลือกเสียง', 'ตั้งค่า', 'ถอด'];
+  const items = [t('uploadChooseAudio'), t('btnSettings'), t('uploadTranscribe')];
   return (
-    <View accessibilityLabel={`ขั้นตอน ขั้นที่ ${current} จาก 3`} style={styles.stepper}>
+    <View accessibilityLabel={t('uploadStepOf', { v1: current })} style={styles.stepper}>
       {items.map((t, i) => {
         const n = i + 1;
         const done = n < current;
@@ -77,17 +86,18 @@ function Stepper({ current }: { current: 1 | 2 | 3 }) {
 }
 
 function SourceTabs({ value, onChange }: { value: Source; onChange: (s: Source) => void }) {
+  const { t } = useI18n();
   const { C } = useTheme();
   const styles = useThemedStyles(makeStyles);
   return (
-    <View accessibilityRole="tablist" accessibilityLabel="ที่มาของเสียง" style={{ flexDirection: 'row', gap: S.sm }}>
-      {TABS.map((t) => {
-        const on = t.key === value;
+    <View accessibilityRole="tablist" accessibilityLabel={t('uploadAudioSource')} style={styles.tabs}>
+      {TABS.map((tab) => {
+        const on = tab.key === value;
         return (
-          <Pressable key={t.key} accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => onChange(t.key)}
-            style={[styles.tab, on && { borderColor: C.primary, backgroundColor: C.primarySoft }]}>
-            <Icon name={t.icon} size={22} color={on ? C.primaryInk : C.muted} />
-            <T v="smallBold" color={on ? C.primaryInk : C.ink} center>{t.label}</T>
+          <Pressable key={tab.key} accessibilityRole="tab" accessibilityLabel={t(tab.label)} accessibilityState={{ selected: on }} aria-selected={on} onPress={() => onChange(tab.key)}
+            style={[styles.tab, on && { backgroundColor: V13_DARK.glass3 }]}>
+            <Icon name={tab.icon} size={16} color={on ? C.primaryInk : C.muted} />
+            <T v="smallBold" color={on ? C.primaryInk : C.ink} center>{t(tab.label)}</T>
           </Pressable>
         );
       })}
@@ -96,9 +106,14 @@ function SourceTabs({ value, onChange }: { value: Source; onChange: (s: Source) 
 }
 
 export default function NewTranscription() {
+  const { t } = useI18n();
   const { C } = useTheme();
   const styles = useThemedStyles(makeStyles);
-  const { projectId } = useLocalSearchParams<{ projectId?: string }>();
+  const { projectId, source: sourceParam } = useLocalSearchParams<{ projectId?: string; source?: string }>();
+  const validSource: Source | null =
+    sourceParam === 'file' || sourceParam === 'record' || sourceParam === 'youtube'
+      ? sourceParam
+      : null;
   const { isExpanded } = useLayout();
   const draft = useStore((s) => s.draft);
   const project = useStore((s) => s.projects[projectId ?? '']);
@@ -139,7 +154,10 @@ export default function NewTranscription() {
       draftAudioKeyRef.current = null;
       resetDraft(context);
     }
-  }, [projectId]);
+    if (validSource && getState().draft.source !== validSource) {
+      updateDraft({ source: validSource });
+    }
+  }, [projectId, validSource]);
 
   useEffect(() => {
     const context = projectId ?? null;
@@ -163,7 +181,7 @@ export default function NewTranscription() {
         }
         if (!active) return;
         updateDraft({
-          source: saved.source,
+          source: validSource ?? saved.source,
           sectionName: saved.sectionName,
           instrument: saved.instrument,
           lai: saved.lai,
@@ -181,7 +199,7 @@ export default function NewTranscription() {
       }
     });
     return () => { active = false; };
-  }, [projectId, user?.email]);
+  }, [projectId, user?.email, validSource]);
 
   useEffect(() => {
     if (!serverBase) return;
@@ -199,9 +217,9 @@ export default function NewTranscription() {
   const len = draft.sel[1] - draft.sel[0];
 
   const missing: string[] = [];
-  if (youtubeNeedsAudio) missing.push('ดึงเสียงจากลิงก์ YouTube หรือเลือกไฟล์แทน');
-  else if (!hasAudio) missing.push('เลือกเสียง');
-  if (!youtubeNeedsAudio && !draft.consent) missing.push('ยินยอมส่งเสียง');
+  if (youtubeNeedsAudio) missing.push(t('uploadLoadAudioFromAYoutube'));
+  else if (!hasAudio) missing.push(t('uploadChooseAudio'));
+  if (!youtubeNeedsAudio && !draft.consent) missing.push(t('uploadConsentToSendAudio'));
   const current: 1 | 2 | 3 = !hasAudio ? 1 : missing.length ? 2 : 3;
 
   const setAudio = (uri: string, name: string, dur: number, source: Source, video = false) => {
@@ -282,12 +300,12 @@ export default function NewTranscription() {
     }
     let pid = projectId ?? null;
     if (!pid || !project) {
-      const p = addProject(stripExt(audio.name) || 'โปรเจกต์ใหม่', draft.instrument);
+      const p = addProject(stripExt(audio.name) || t('uploadNewProject'), draft.instrument);
       updateProject(p.id, { songLen: audio.dur });
       pid = p.id;
     }
     const sec = addSection(pid, {
-      name: draft.sectionName.trim() || 'ท่อนที่ 1',
+      name: draft.sectionName.trim() || t('uploadSection'),
       a: draft.sel[0], b: draft.sel[1], state: 'none',
       audioUri: audio.uri, audioStart: draft.sel[0], stored: draft.storeAudio,
     });
@@ -295,28 +313,46 @@ export default function NewTranscription() {
     router.replace(`/processing?sectionId=${sec.id}`);
   };
 
-  const instrName = INSTR[draft.instrument as Instrument].name;
+  const instrName = t(draft.instrument === 'phin' ? 'sharingPhin' : 'sharingGuitar');
+  const eta = estimateSec(len);
 
   const fetchYoutubePreview = async () => {
     const trimmed = youtubeUrl.trim();
-    if (!isValidYoutubeUrl(trimmed)) {
+    const isYoutube = isPlatformUrl(trimmed);
+    let linkError: string | null = null;
+    if (isYoutube && !youtubeEnabled) linkError = t('uploadThisServerHasNotEnabled');
+    else if (!isYoutube && !/^https?:\/\/[^\s]+$/i.test(trimmed)) linkError = t('uploadLinkInvalid', 'ลิงก์ไม่ถูกต้อง ต้องขึ้นต้นด้วย http:// หรือ https://');
+    if (linkError) {
       setYtBotCheck(false);
-      setYtError('ลิงก์ YouTube ไม่ถูกต้อง กรุณาตรวจรูปแบบลิงก์แล้วลองอีกครั้ง');
+      setYtError(linkError);
       return;
     }
     setYtError(null);
     setYtBotCheck(false);
     setYtLoading(true);
     try {
-      const preview = await previewYoutube(trimmed);
-      setAudio(preview.audio_url, preview.title, preview.duration_s, 'youtube', false);
+      if (isYoutube) {
+        const preview = await previewYoutube(trimmed);
+        const dur = preview.duration_s > 0 ? preview.duration_s : await readDuration(preview.audio_url);
+        setAudio(preview.audio_url, preview.title, dur, 'youtube', false);
+      } else {
+        // A direct file link: the worker downloads it, then the app reads its length like a picked file.
+        const media = await fetchMediaLink(trimmed);
+        let dur: number;
+        try {
+          dur = await readDuration(media.audio_url);
+        } catch {
+          throw new Error(t('uploadLinkNotMedia', 'ลิงก์นี้ไม่ใช่ไฟล์เสียงหรือวิดีโอที่เปิดได้'));
+        }
+        setAudio(media.audio_url, media.title, dur, 'youtube', isVideoFile(media.title, null));
+      }
     } catch (e: unknown) {
       if (e instanceof YoutubeBotCheckError) {
         setYtBotCheck(true);
         setYtError(null);
       } else {
         setYtBotCheck(false);
-        setYtError(e instanceof Error ? e.message : 'ดึงตัวอย่างเสียงจาก YouTube ไม่สำเร็จ');
+        setYtError(e instanceof Error ? e.message : t('uploadCouldNotLoadTheYoutube'));
       }
     } finally {
       setYtLoading(false);
@@ -325,9 +361,14 @@ export default function NewTranscription() {
 
   const footer = (
     <>
-      <Button label={!missing.length && serverBase && !user ? 'เข้าสู่ระบบก่อนถอดโน้ต' : 'ถอดโน้ต'} iconRight="right" big block disabled={missing.length > 0} onPress={go} />
+      <Button label={!missing.length && serverBase && !user ? t('uploadSignInToTranscribe') : t('uploadTranscribeNotes')} iconRight="right" big block disabled={missing.length > 0} onPress={go} />
       <T v="small" muted center accessibilityLiveRegion="polite">
-        {missing.length ? `ยังขาด: ${missing.join(' · ')}` : goHint(len)}
+        {missing.length ? t('uploadStillNeeded', { v1: missing.join(' · ') }) : t('uploadReadyHint', {
+          scope: t(sendsWholeFile ? 'uploadSendWhole' : 'uploadSendSelection'),
+          duration: fmtTime(len),
+          eta: eta < 90 ? t('processingSeconds', { v1: Math.round(eta / 10) * 10 }) : t('processingMinutes', { v1: Math.round(eta / 60) }),
+          tip: len > 60 ? t('uploadShortRangeTip') : '',
+        })}
       </T>
     </>
   );
@@ -339,10 +380,10 @@ export default function NewTranscription() {
       : '';
 
   const sourceCard = (
-    <Card>
-      <T v="h3" accessibilityRole="header">ที่มาของเสียง</T>
+    <GlassCard elevated style={styles.panel}>
+      <T v="h3" accessibilityRole="header">{t('uploadAudioSource')}</T>
       {!audio && draft.audioHint ? (
-        <Notice>ค่าที่ตั้งยังอยู่ ไปที่แท็บไฟล์แล้วเลือกไฟล์เดิมเพื่อคืนช่วงที่เลือก หรือใช้เสียงใหม่เพื่อเลือกช่วงใหม่</Notice>
+        <Notice>{t('uploadYourSettingsAreSavedChoose')}</Notice>
       ) : null}
       <SourceTabs value={draft.source} onChange={(s) => {
         setYtError(null);
@@ -353,12 +394,12 @@ export default function NewTranscription() {
       {draft.source === 'youtube' ? (
         <Stack gap={S.md}>
           <Row style={{ justifyContent: 'space-between' }}>
-            <T v="smallBold">นำเข้าจาก YouTube</T>
-            <Badge label={youtubeEnabled ? 'ทดลอง' : 'ปิดใช้งาน'} tone={youtubeEnabled ? 'info' : 'warn'} />
+            <T v="smallBold">{t('uploadImportFromLink', 'นำเข้าจากลิงก์')}</T>
+            <Badge label={serverBase ? t('uploadExperimental') : t('uploadDisabled')} tone={serverBase ? 'info' : 'warn'} />
           </Row>
-          {youtubeEnabled ? (
+          {serverBase ? (
             <>
-              <T v="small" muted>วางลิงก์ YouTube เพื่อดึงเสียงตัวอย่างมาฟังและเลือกช่วงที่จะถอด (ทดลอง)</T>
+              <T v="small" muted>{t('uploadPasteLinkHint', 'วางลิงก์จาก YouTube, Facebook, TikTok หรือลิงก์ไฟล์เสียง/วิดีโอโดยตรง (.mp3 .wav .m4a .mp4)')}</T>
               <TextInput
                 value={youtubeUrl}
                 onChangeText={(text) => {
@@ -371,22 +412,22 @@ export default function NewTranscription() {
                 keyboardType="url"
                 returnKeyType="go"
                 onSubmitEditing={fetchYoutubePreview}
-                placeholder="https://youtu.be/..."
+                placeholder="https://..."
                 placeholderTextColor={C.muted}
-                accessibilityLabel="ลิงก์ YouTube"
+                accessibilityLabel={t('uploadLinkLabel', 'ลิงก์วิดีโอหรือไฟล์เสียง')}
                 style={styles.urlInput}
               />
               {ytBotCheck || ytError ? (
                 <Stack gap={S.sm}>
                   <Notice tone="warn">
                     {ytBotCheck
-                      ? 'YouTube บล็อกการดึงคลิปอัตโนมัติชั่วคราว (Bot Check) กรุณาเลือกไฟล์จากเครื่องหรืออัดเสียงแทน'
+                      ? t('uploadYoutubeTemporarilyBlockedTheAutomatic')
                       : ytError}
                   </Notice>
                   <Row wrap>
                     <Button
                       kind="soft"
-                      label="เลือกไฟล์แทน"
+                      label={t('uploadChooseAFileInstead')}
                       icon="file"
                       onPress={() => {
                         setYtBotCheck(false);
@@ -397,7 +438,7 @@ export default function NewTranscription() {
                     />
                     <Button
                       kind="soft"
-                      label="อัดเสียงแทน"
+                      label={t('uploadRecordAudioInstead')}
                       icon="mic"
                       onPress={() => {
                         setYtBotCheck(false);
@@ -409,7 +450,7 @@ export default function NewTranscription() {
                 </Stack>
               ) : null}
               <Button
-                label={audio && draft.source === 'youtube' ? 'ดึงเสียงจากลิงก์ใหม่' : 'ดึงตัวอย่างเสียง'}
+                label={audio && draft.source === 'youtube' ? t('uploadLoadAudioFromANew') : t('uploadLoadAudioPreview')}
                 icon="link"
                 kind="soft"
                 busy={ytLoading}
@@ -420,13 +461,11 @@ export default function NewTranscription() {
           ) : (
             <>
               <Notice tone="warn">
-                {serverBase
-                  ? 'ฟีเจอร์นำเข้าจาก YouTube (ทดลอง) ยังไม่เปิดใช้งานบนเซิร์ฟเวอร์นี้ กรุณาเลือกไฟล์จากเครื่องหรืออัดเสียงแทน'
-                  : 'กรุณาเชื่อมต่อเซิร์ฟเวอร์ Melodify ก่อนใช้งานนำเข้า YouTube หรือเลือกไฟล์/อัดเสียงแทน'}
+                {t('uploadConnectToAMelodifyServer')}
               </Notice>
               <Row wrap>
-                <Button kind="soft" label="เลือกไฟล์จากเครื่อง" icon="file" onPress={() => updateDraft({ source: 'file' })} />
-                <Button kind="soft" label="อัดเสียงจากไมค์" icon="mic" onPress={() => updateDraft({ source: 'record' })} />
+                <Button kind="soft" label={t('upPickFile')} icon="file" onPress={() => updateDraft({ source: 'file' })} />
+                <Button kind="soft" label={t('uploadRecordWithMicrophone')} icon="mic" onPress={() => updateDraft({ source: 'record' })} />
               </Row>
             </>
           )}
@@ -442,34 +481,34 @@ export default function NewTranscription() {
             ) : (
               <T v="small" muted center>
                 {Platform.OS === 'web'
-                  ? `ลากไฟล์มาวางที่นี่ หรือเลือกไฟล์ · ${sendsWholeFile ? 'ส่งทั้งไฟล์และถอดเฉพาะช่วงที่เลือก' : 'ส่งเฉพาะช่วงที่เลือก'}`
+                  ? t('uploadDropAFileHereOr', { v1: sendsWholeFile ? t('uploadSendWhole') : t('uploadSendSelection') })
                   : sendsWholeFile
-                    ? 'MP3, M4A, WAV, MP4 · เมื่อกดถอดจะส่งทั้งไฟล์และถอดเฉพาะช่วงที่เลือก'
-                    : 'MP3, M4A, WAV, MP4 · เมื่อกดถอดจะส่งเฉพาะช่วงที่เลือก'}
+                    ? t('uploadMpMAWavMp')
+                    : t('uploadMpMAWavMpDetail')}
               </T>
             )}
-            <Button label={audio ? 'เลือกไฟล์อื่น' : 'เลือกไฟล์เสียงหรือวิดีโอ'} kind={audio ? 'soft' : 'primary'} icon="file" busy={reading} disabled={reading} onPress={pickFile} />
+            <Button label={audio ? t('uploadChooseAnotherFile') : t('uploadChooseAnAudioOrVideo')} kind={audio ? 'soft' : 'primary'} icon="file" busy={reading} disabled={reading} onPress={pickFile} />
           </View>
           {fileError === 'unreadable' ? (
             <Notice tone="err">
               <T v="small" color={C.roseInk}>
-                <T v="smallBold" color={C.roseInk}>อ่านไฟล์นี้ไม่ได้</T>
-                {'\n'}ไฟล์อาจเสียหรือเป็นรูปแบบที่เครื่องนี้เปิดไม่ได้ ไม่ใช่ความผิดของคุณ ลองเลือกไฟล์อื่น หรืออัดเสียงแทนก็ได้
+                <T v="smallBold" color={C.roseInk}>{t('uploadCouldNotReadThisFile')}</T>
+                {'\n'}{t('uploadTheFileMayBeDamaged')}
               </T>
             </Notice>
           ) : null}
           {fileError === 'big' ? (
             <Notice tone="err">
               <T v="small" color={C.roseInk}>
-                <T v="smallBold" color={C.roseInk}>ไฟล์ใหญ่เกินไป</T>
-                {'\n'}ระบบรับไฟล์ได้ไม่เกิน 300 MB ลองเลือกไฟล์ที่เล็กกว่า หรืออัดเสียงช่วงที่ต้องการแทน
+                <T v="smallBold" color={C.roseInk}>{t('uploadFileIsTooLarge')}</T>
+                {'\n'}{t('uploadTheLimitIsMbChoose')}
               </T>
             </Notice>
           ) : null}
           {fileError ? (
             <Row wrap>
-              <Button kind="soft" label="อัดเสียงแทน" icon="mic" onPress={() => updateDraft({ source: 'record' })} />
-              <Button kind="ghost" label="เลือกไฟล์อื่น" icon="file" onPress={pickFile} />
+              <Button kind="soft" label={t('uploadRecordAudioInstead')} icon="mic" onPress={() => updateDraft({ source: 'record' })} />
+              <Button kind="ghost" label={t('uploadChooseAnotherFile')} icon="file" onPress={pickFile} />
             </Row>
           ) : null}
         </Stack>
@@ -477,55 +516,56 @@ export default function NewTranscription() {
 
       {draft.source === 'record' ? <RecordPanel onDone={onRecorded} /> : null}
 
-      {draft.source !== 'youtube' ? <T v="small" muted>รองรับไฟล์เสียง/วิดีโอ และการอัดเสียงจากไมค์</T> : null}
-    </Card>
+      {draft.source !== 'youtube' ? <T v="small" muted>{t('uploadAudioVideoAndMicrophoneRecordings')}</T> : null}
+    </GlassCard>
   );
 
   const rangeCard = audio ? (
-    <Card>
-      <T v="h3" accessibilityRole="header">เลือกช่วงที่จะถอด</T>
-      <T v="small"><T v="smallBold">{audio.name}</T>{` · ยาว ${fmtTime(audio.dur)}`}</T>
+    <GlassCard style={[styles.panel, { borderColor: V13_DARK.accentBorder }]}>
+      <T v="h3" accessibilityRole="header">{t('uploadSelectARangeToTranscribe')}</T>
+      <T v="small"><T v="smallBold">{audio.name}</T>{t('uploadDuration', { v1: fmtTime(audio.dur) })}</T>
       <T v="small" muted>{audio.video
-        ? 'ลากขอบกรอบสีม่วงตามเส้นเวลา ภาพจะเลื่อนตามจุดที่ลาก แล้วกด “ดูช่วงนี้” เพื่อตรวจก่อนส่ง'
-        : 'ลากขอบกรอบสีม่วงตามเส้นเวลา แล้วกด “ฟังช่วงนี้” เพื่อตรวจเสียงก่อนส่ง'}</T>
-      {audio.dur > MAX_SEL ? <Notice tone="warn">{`เพลงยาวเกิน ${MAX_SEL / 60} นาที เลือก ${MAX_SEL / 60} นาทีแรกให้แล้ว เลื่อนกรอบเพื่อเลือกช่วงอื่นได้`}</Notice> : null}
+        ? t('uploadDragTheRangeHandlesOn')
+        : t('uploadDragTheRangeHandlesOnDetail')}</T>
+      {audio.dur > MAX_SEL ? <Notice tone="warn">{t('uploadAudioExceedsMinutesTheFirst', { v1: MAX_SEL / 60, v2: MAX_SEL / 60 })}</Notice> : null}
       <RangePicker key={audio.uri} uri={audio.uri} duration={audio.dur} video={!!audio.video} sel={draft.sel} onChange={(sel) => updateDraft({ sel })} />
-    </Card>
+    </GlassCard>
   ) : null;
 
   return (
-    <>
-      <TopBar safeTop maxWidth={isExpanded ? MAX_W_WORK : MAX_W_READ} title="ถอดลายใหม่" overline={project ? project.name : undefined} />
+    <View role={Platform.OS === 'web' ? 'dialog' : undefined} aria-modal accessibilityLabel={t('btnUploadTop')}
+      style={[styles.modal, Platform.OS === 'web' && styles.webSheet]}>
+      <TopBar safeTop maxWidth={isExpanded ? MAX_W_WORK : MAX_W_READ} title={t('btnUploadTop')} overline={project ? project.name : undefined} />
       <Screen edges={['bottom']} maxWidth={isExpanded ? MAX_W_WORK : MAX_W_READ} footer={footer}>
         <Stepper current={current} />
         {audio || draft.audioHint ? (
           <Notice tone="info" icon="file">
             <Stack gap={S.sm}>
               <T v="small" color={C.primaryInk}>
-                <T v="smallBold" color={C.primaryInk}>มีร่างที่ทำค้างไว้</T>
+                <T v="smallBold" color={C.primaryInk}>{t('uploadDraftInProgress')}</T>
                 {draftSummary ? ` · ${draftSummary}` : ''}
               </T>
               <Row wrap>
                 <Button
                   kind="ghost"
-                  label="ล้างร่างและเริ่มใหม่"
+                  label={t('uploadClearDraftAndStartOver')}
                   disabled={reading || ytLoading}
                   onPress={() =>
-                    confirmAction('ล้างร่างนี้?', 'ช่วงเสียงและการตั้งค่าของร่างนี้จะถูกล้าง', 'ล้างร่าง', () => {
+                    confirmAction(t('uploadClearThisDraft'), t('uploadTheSelectedRangeAndSettings'), t('uploadClearDraft'), () => {
                       setFileError(null);
                       setYtError(null);
                       setYtBotCheck(false);
                       draftAudioKeyRef.current = null;
                       void clearPendingDraft().catch(() => undefined);
                       resetDraft(projectId ?? null);
-                    })
+                    }, 'warn')
                   }
                 />
               </Row>
             </Stack>
           </Notice>
         ) : null}
-        {project ? <Notice icon="folder">{`จะเพิ่มเป็นท่อนใหม่ใน ${project.name} (${instrName})`}</Notice> : null}
+        {project ? <Notice icon="folder">{t('uploadAddsANewSectionTo', { v1: project.name, v2: instrName })}</Notice> : null}
 
         {isExpanded ? (
           <View style={styles.columns}>
@@ -549,24 +589,28 @@ export default function NewTranscription() {
           </>
         )}
       </Screen>
-    </>
+    </View>
   );
 }
 
 const makeStyles = (C: Colors) => ({
+  modal: { flex: 1, backgroundColor: C.bg },
+  webSheet: { width: '100%' as const, maxWidth: MAX_W_WORK, alignSelf: 'center' as const, marginTop: S.lg, borderTopLeftRadius: R.lg, borderTopRightRadius: R.lg, overflow: 'hidden' as const },
   stepper: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, gap: S.sm },
   step: { flex: 1, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, minWidth: 0 },
   stepN: {
     width: 24, height: 24, borderRadius: 12, backgroundColor: C.surface2, borderWidth: 1, borderColor: C.line,
     alignItems: 'center' as const, justifyContent: 'center' as const, flexShrink: 0,
   },
+  panel: { backgroundColor: V13_DARK.glassModal, gap: S.md },
+  tabs: { flexDirection: 'row' as const, gap: 4, padding: 3, backgroundColor: V13_DARK.bgDeep, borderWidth: 1, borderColor: V13_DARK.border, borderRadius: V13_RADIUS.pill },
   tab: {
-    flex: 1, minHeight: 72, borderRadius: R.md, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.surface,
-    alignItems: 'center' as const, justifyContent: 'center' as const, gap: 4, padding: S.sm,
+    flex: 1, minWidth: 0, minHeight: TOUCH, borderRadius: V13_RADIUS.pill,
+    alignItems: 'center' as const, justifyContent: 'center' as const, gap: 3, padding: 4,
   },
   drop: {
     alignItems: 'center' as const, gap: S.md, padding: S.lg, borderRadius: R.lg, borderWidth: 1.5, borderStyle: 'dashed' as const,
-    borderColor: C.lineStrong, backgroundColor: C.surface2, minHeight: TOUCH,
+    borderColor: V13_DARK.borderStrong, backgroundColor: V13_DARK.bgDeep, minHeight: TOUCH,
   },
   dropOver: { borderColor: C.primary, backgroundColor: C.primarySoft },
   urlInput: {

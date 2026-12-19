@@ -3,8 +3,8 @@
  *
  * Base URL: EXPO_PUBLIC_MELODIFY_API_BASE at build time, or set at runtime in บัญชี → เซิร์ฟเวอร์.
  * Empty base = demo mode (mock transcription, nothing leaves the device).
- * Auth: a Google ID token, or the development token "dev-login" when the server sets
- * MELODIFY_DEV_LOGIN_EMAIL (accepted only from this computer / the home network).
+ * Auth: a real Google Sign-In session only (web cookie session or Android native session), also when
+ * the server runs on localhost. The worker's old MELODIFY_DEV_LOGIN_EMAIL mock account is not used.
  */
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
@@ -141,15 +141,39 @@ export type CommunitySuggestion = {
 
 /** Must match the disclosure shown in the consent card; bump both when the wording changes. */
 export const CONSENT_VERSION = 'melodify-app-2026-11-27-v2';
-export const DEV_LOGIN_TOKEN = 'dev-login';
 
 const googleApiBase = (process.env.EXPO_PUBLIC_MELODIFY_API_BASE ?? '').trim().replace(/\/+$/, '');
 let base = googleApiBase;
 type GoogleSession = { email: string; session_id: string; name?: string; picture?: string };
 type NativeSession = { email: string; token: string; name?: string; picture?: string };
 const NATIVE_SESSION_KEY = 'melodify.native.session';
+/**
+ * Web only: set after a successful Google sign-in, cleared on sign-out or an expired session. The app
+ * probes GET /api/auth/me on start only when it is set, so signed-out visits do not log 401s.
+ */
+const SESSION_HINT_KEY = 'melodify.session.hint';
+
+function webStorage(): Storage | null {
+  try {
+    return Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function hasSessionHint(): boolean {
+  return webStorage()?.getItem(SESSION_HINT_KEY) === '1';
+}
+
+function setSessionHint(on: boolean) {
+  const store = webStorage();
+  if (!store) return;
+  if (on) store.setItem(SESSION_HINT_KEY, '1');
+  else store.removeItem(SESSION_HINT_KEY);
+}
 let token: string | { sessionId: string } | null = null;
 let sessionGeneration = 0;
+const sessionListeners = new Set<() => void>();
 let onSessionExpired: (() => void) | undefined;
 let onQueueJobStarted: ((queueId: string) => void) | undefined;
 
@@ -159,6 +183,16 @@ export function setSessionExpiredHandler(handler: () => void) {
 
 export function setQueueJobStartedHandler(handler: ((queueId: string) => void) | undefined) {
   onQueueJobStarted = handler;
+}
+
+function sessionChanged() {
+  sessionGeneration++;
+  sessionListeners.forEach((listener) => listener());
+}
+
+export function subscribeApiSession(listener: () => void) {
+  sessionListeners.add(listener);
+  return () => { sessionListeners.delete(listener); };
 }
 
 const LOCAL_HOST_RE = /^(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/i;
@@ -238,8 +272,9 @@ async function retryWhileWaking(
 
 export function setApiBase(url: string) {
   const normalized = normalizeBase(url);
-  if (normalized !== base) sessionGeneration++;
+  const changed = normalized !== base;
   base = normalized;
+  if (changed) sessionChanged();
 }
 export const getApiBase = () => base;
 export const getConfiguredApiBase = () => googleApiBase;
@@ -247,13 +282,20 @@ export const isDemoMode = () => !base;
 
 export function setToken(t: string | null) {
   token = t;
-  sessionGeneration++;
+  sessionChanged();
 }
 export function setWebSession(sessionId: string) {
   token = { sessionId };
-  sessionGeneration++;
+  sessionChanged();
 }
 export const hasToken = () => Boolean(token);
+export const hasStorageSession = () => Boolean(base && token && (typeof token === 'object' || token.startsWith('mn_')));
+/** Auth headers for direct fetch calls (queue upload, stem audio): the signed-in session, or none. */
+export function getAuthHeaders(): Record<string, string> {
+  if (!token) return {};
+  if (typeof token === 'object') return { 'X-Melodify-Session': token.sessionId };
+  return { Authorization: `Bearer ${token}` };
+}
 export const getSessionGeneration = () => sessionGeneration;
 export function forgetNativeSession() {
   if (Platform.OS === 'android') return SecureStore.deleteItemAsync(NATIVE_SESSION_KEY);
@@ -285,7 +327,8 @@ function authed(path: string, init: RequestInit = {}) {
   return fetch(`${activeBase}${path}`, { ...init, headers, credentials: cookieSession ? 'include' : 'omit' }).then((res) => {
     if (res.status === 401 && token === activeToken && base === activeBase) {
       token = null;
-      sessionGeneration++;
+      sessionChanged();
+      setSessionHint(false);
       onSessionExpired?.();
       throw new Error('กรุณาเข้าสู่ระบบใหม่ที่หน้าบัญชี');
     }
@@ -304,6 +347,14 @@ export function cloudStorageRequest(path: string, init: RequestInit = {}) {
   return authed(path, { ...init, redirect: 'error' });
 }
 
+export function projectApiRequest(path: string, init: RequestInit = {}) {
+  if (!/^\/api\/(?:projects\/(?:v13(?:\/[A-Za-z0-9_-]{1,80})?|[A-Za-z0-9_-]{1,80}\/shares)|shares\/[A-Za-z0-9_-]{1,80})$/.test(path)) {
+    throw new Error('Invalid project API path');
+  }
+  if (!hasStorageSession()) throw new Error('Project API requires a signed-in session');
+  return authed(path, { ...init, redirect: 'error' });
+}
+
 export async function verifyGoogleSession(credential: string, remember: boolean, signal: AbortSignal) {
   if (!googleApiBase || base !== googleApiBase) {
     throw new Error('กรุณาใช้ที่อยู่เซิร์ฟเวอร์ที่ตั้งไว้สำหรับ Google Sign-In');
@@ -319,15 +370,23 @@ export async function verifyGoogleSession(credential: string, remember: boolean,
     credentials: 'include',
     signal,
     redirect: 'error',
-  }), { signal, maxAttempts: 4 }).then(json<GoogleSession>);
+  }), { signal, maxAttempts: 4 }).then(json<GoogleSession>).then((session) => {
+    setSessionHint(true);
+    return session;
+  });
 }
 
 export async function restoreGoogleSession() {
   if (Platform.OS !== 'web' || !googleApiBase || base !== googleApiBase) return null;
+  if (!hasSessionHint()) return null; // never signed in on this browser: no 401 probe
   const res = await fetch(`${base}/api/auth/me`, {
     credentials: 'include', redirect: 'error', signal: AbortSignal.timeout(15000),
   });
-  return res.ok ? res.json() as Promise<GoogleSession> : null;
+  if (!res.ok) {
+    if (res.status === 401) setSessionHint(false);
+    return null;
+  }
+  return res.json() as Promise<GoogleSession>;
 }
 
 export async function revokeGoogleSession() {
@@ -339,6 +398,7 @@ export async function revokeGoogleSession() {
     await SecureStore.deleteItemAsync(NATIVE_SESSION_KEY);
     return;
   }
+  setSessionHint(false);
   if (token === null || typeof token !== 'object') return;
   const response = await fetch(`${base}/api/auth/session`, {
     method: 'DELETE', credentials: 'include', redirect: 'error', headers: { 'X-Melodify-Session': token.sessionId },
@@ -419,8 +479,52 @@ export function isYoutubeImportEnabled(health?: Health | null): boolean {
 }
 
 /** Fetch ad-free audio preview metadata & stream URL for a YouTube link (experimental). */
-export async function previewYoutube(url: string, signal?: AbortSignal): Promise<YoutubePreview> {
-  if (!base) throw new Error('กรุณาเชื่อมต่อเซิร์ฟเวอร์ก่อนใช้งานนำเข้า YouTube');
+type YoutubeJobResult = Partial<YoutubePreview> & { duration?: number; stream_url?: string };
+
+function youtubeError(status: number, code: string, msg: string): Error {
+  const isBotCheck = code === 'YOUTUBE_BOT_CHECK'
+    || /YOUTUBE_BOT_CHECK/i.test(msg)
+    || ((status === 422 || status === 503) && /bot.?check|confirm you.?re not a bot|sign in to confirm/i.test(msg));
+  return isBotCheck ? new YoutubeBotCheckError(msg, status) : new Error(msg);
+}
+
+async function youtubeFailure(res: Response): Promise<Error> {
+  let msg = `เซิร์ฟเวอร์ตอบกลับ ${res.status}`;
+  let code = '';
+  try {
+    const body = (await res.json()) as { detail?: unknown; message?: unknown; code?: unknown; error?: unknown };
+    if (typeof body.code === 'string') code = body.code;
+    else if (typeof body.error === 'string') code = body.error;
+    if (typeof body.detail === 'string') msg = body.detail;
+    else if (typeof body.message === 'string') msg = body.message;
+  } catch {
+    /* not JSON */
+  }
+  return youtubeError(res.status, code, msg);
+}
+
+/** The worker downloads media in the background; poll the job until it is ready or failed. */
+async function pollMediaJob(jobId: string, signal?: AbortSignal): Promise<YoutubeJobResult> {
+  const path = `/api/media/jobs/${jobId}`;
+  const deadline = Date.now() + 5 * 60_000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const init: RequestInit = { signal, redirect: 'error' };
+    const res = hasToken()
+      ? await authed(path, init)
+      : await fetch(`${base}${path}`, { ...init, credentials: 'include' });
+    if (!res.ok) throw await youtubeFailure(res);
+    const state = (await res.json()) as { status: string; result?: YoutubeJobResult; error?: string; message?: string };
+    if (state.status === 'done' && state.result) return state.result;
+    if (state.status === 'failed') throw youtubeError(422, state.error ?? '', state.message ?? 'ดึงไฟล์เสียงไม่สำเร็จ');
+  }
+  throw new Error('ดึงไฟล์เสียงนานเกินไป กรุณาลองใหม่');
+}
+
+/** Start a worker media job for url at path, then wait for its result. */
+async function runMediaJob(path: string, url: string, signal?: AbortSignal): Promise<YoutubeJobResult> {
+  if (!base) throw new Error('กรุณาเชื่อมต่อเซิร์ฟเวอร์ก่อนนำเข้าจากลิงก์');
   const init: RequestInit = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -429,36 +533,35 @@ export async function previewYoutube(url: string, signal?: AbortSignal): Promise
     redirect: 'error',
   };
   const res = hasToken()
-    ? await authed('/api/youtube/preview', init)
-    : await fetch(`${base}/api/youtube/preview`, { ...init, credentials: 'include' });
+    ? await authed(path, init)
+    : await fetch(`${base}${path}`, { ...init, credentials: 'include' });
+  if (!res.ok) throw await youtubeFailure(res);
+  const { job_id: jobId } = (await res.json()) as { job_id: string };
+  return pollMediaJob(jobId, signal);
+}
 
-  if (!res.ok) {
-    let msg = `เซิร์ฟเวอร์ตอบกลับ ${res.status}`;
-    let code = '';
-    try {
-      const body = (await res.json()) as { detail?: unknown; code?: unknown; error?: unknown };
-      if (typeof body.code === 'string') code = body.code;
-      else if (typeof body.error === 'string') code = body.error;
-      if (typeof body.detail === 'string') msg = body.detail;
-    } catch {
-      /* not JSON */
-    }
-    const isBotCheck = code === 'YOUTUBE_BOT_CHECK'
-      || /YOUTUBE_BOT_CHECK/i.test(msg)
-      || ((res.status === 422 || res.status === 503) && /bot.?check|confirm you.?re not a bot|sign in to confirm/i.test(msg));
-    if (isBotCheck) throw new YoutubeBotCheckError(msg, res.status);
-    throw new Error(msg);
-  }
+const resolveMediaUrl = (audioUrl: string) =>
+  /^https?:\/\//i.test(audioUrl) ? audioUrl : `${base}${audioUrl.startsWith('/') ? '' : '/'}${audioUrl}`;
 
-  const data = (await res.json()) as Partial<YoutubePreview> & { duration?: number; stream_url?: string };
+/** Have the worker download a direct audio/video file link; returns a short-lived URL the app can play and upload. */
+export async function fetchMediaLink(url: string, signal?: AbortSignal): Promise<{ audio_url: string; title: string }> {
+  const data = await runMediaJob('/api/media/fetch', url, signal);
+  if (!data.audio_url) throw new Error('ไม่พบไฟล์เสียงจากลิงก์นี้');
+  return { audio_url: resolveMediaUrl(data.audio_url), title: data.title || 'audio' };
+}
+
+export async function previewYoutube(url: string, signal?: AbortSignal): Promise<YoutubePreview> {
+  const data = await runMediaJob('/api/youtube/preview', url, signal);
+
   const audioUrl = data.audio_url ?? data.stream_url ?? '';
   const duration = typeof data.duration_s === 'number' ? data.duration_s : (typeof data.duration === 'number' ? data.duration : 0);
-  if (!audioUrl || duration <= 0) throw new Error('ไม่พบข้อมูลเสียงจากลิงก์ YouTube นี้');
-  const resolvedUrl = /^https?:\/\//i.test(audioUrl) ? audioUrl : `${base}${audioUrl.startsWith('/') ? '' : '/'}${audioUrl}`;
+  // duration 0 = the platform did not say; the caller measures the file.
+  if (!audioUrl) throw new Error('ไม่พบข้อมูลเสียงจากลิงก์นี้');
+  const resolvedUrl = resolveMediaUrl(audioUrl);
   return {
     url: data.url ?? url,
     video_id: data.video_id,
-    title: data.title || 'YouTube Audio',
+    title: data.title || 'Audio',
     duration_s: duration,
     audio_url: resolvedUrl,
     mime_type: data.mime_type,
@@ -482,8 +585,15 @@ export type SubmitInput = {
   storeAudio: boolean;
 };
 
-async function filePart(input: SubmitInput): Promise<Blob | { uri: string; name: string; type: string }> {
-  if (Platform.OS === 'web') return fetch(input.uri).then((r) => r.blob());
+export async function filePart(
+  input: Pick<SubmitInput, 'uri' | 'name' | 'mime'>,
+  init?: RequestInit,
+): Promise<Blob | { uri: string; name: string; type: string }> {
+  if (Platform.OS === 'web' || /^(?:blob:|data:|https?:\/\/)/i.test(input.uri)) {
+    const response = await fetch(input.uri, init);
+    if (!response.ok) throw new Error(`Media read failed (${response.status})`);
+    return response.blob();
+  }
   // React Native's FormData streams the file from the URI.
   return { uri: input.uri, name: input.name, type: input.mime };
 }
@@ -614,6 +724,7 @@ function communityFetch(path: string, init: RequestInit = {}): Promise<Response>
   }).then((res) => {
     if (res.status === 401 && activeToken && activeToken === token && activeBase === base) {
       token = null;
+      sessionChanged();
       onSessionExpired?.();
       throw new Error('กรุณาเข้าสู่ระบบใหม่ที่หน้าบัญชี');
     }

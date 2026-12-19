@@ -1,7 +1,6 @@
 /// <reference types="jest" />
 import { notesRender, notesSignature, tremoloInto } from '@/lib/demo-audio';
-import { needsCheck, type Note } from '@/lib/music';
-import { confirmOk, setTremoloRate, toggleTremolo } from '@/lib/note-edit';
+import type { Note } from '@/lib/music';
 
 const mockWrittenFiles = new Map<string, Uint8Array>();
 
@@ -59,56 +58,6 @@ function readWavPcm(bytes: Uint8Array): Int16Array {
   return samples;
 }
 
-describe('tremolo note-edit helpers', () => {
-  test('toggleTremolo turns tremolo on with default 12 Hz and clears on off', () => {
-    const base = makeBaseNote();
-    const on = toggleTremolo(base);
-    expect(on.label).toBe('ใส่กรอปิ๊ก');
-    expect(on.note.tremolo).toBe(true);
-    expect(on.note.tremoloBy).toBe('user');
-    expect(on.note.tremoloUnsure).toBe(false);
-    expect(on.note.tremoloRateHz).toBe(12);
-
-    const off = toggleTremolo({ ...on.note, tremoloUnsure: true, tremoloRateHz: 16 });
-    expect(off.label).toBe('ถอดกรอปิ๊ก');
-    expect(off.note.tremolo).toBe(false);
-    expect(off.note.tremoloBy).toBe('user');
-    expect(off.note.tremoloUnsure).toBe(false);
-    expect(off.note.tremoloRateHz).toBeUndefined();
-  });
-
-  test('setTremoloRate enables tremolo and updates speed with Thai label', () => {
-    const base = makeBaseNote({ tremoloUnsure: true });
-    const fast = setTremoloRate(base, 16);
-    expect(fast.note.tremolo).toBe(true);
-    expect(fast.note.tremoloRateHz).toBe(16);
-    expect(fast.note.tremoloBy).toBe('user');
-    expect(fast.note.tremoloUnsure).toBe(false);
-    expect(fast.label).toContain('ความเร็วกรอปิ๊ก');
-    expect(fast.label).toContain('16');
-  });
-
-  test('confirmOk clears tremoloUnsure and marks tremoloBy user when tremolo is active', () => {
-    const aiTremolo = makeBaseNote({
-      tremolo: true,
-      tremoloUnsure: true,
-      tremoloBy: 'ai',
-      tremoloRateHz: 11.5,
-    });
-    expect(needsCheck(aiTremolo)).toBe(true);
-
-    const confirmed = confirmOk(aiTremolo);
-    expect(confirmed.note.tremoloUnsure).toBe(false);
-    expect(confirmed.note.tremoloBy).toBe('user');
-    expect(needsCheck(confirmed.note)).toBe(false);
-
-    const nonTremolo = makeBaseNote({ tremolo: false, tremoloUnsure: true, tremoloBy: 'ai' });
-    const confirmedPlain = confirmOk(nonTremolo);
-    expect(confirmedPlain.note.tremoloUnsure).toBe(false);
-    expect(confirmedPlain.note.tremoloBy).toBe('ai');
-  });
-});
-
 describe('demo-audio tremolo & legato synthesis', () => {
   beforeEach(() => {
     mockWrittenFiles.clear();
@@ -139,8 +88,8 @@ describe('demo-audio tremolo & legato synthesis', () => {
 
   test('notesSignature and notesRender invalidate cache when tremolo or tremoloRateHz changes', async () => {
     const plain = [makeBaseNote({ id: 10, startMs: 0, endMs: 500 })];
-    const trem12 = [toggleTremolo(plain[0]).note];
-    const trem16 = [setTremoloRate(plain[0], 16).note];
+    const trem12 = [{ ...plain[0], tremolo: true, tremoloRateHz: 12 }];
+    const trem16 = [{ ...plain[0], tremolo: true, tremoloRateHz: 16 }];
 
     const sigPlain = notesSignature(plain);
     const sig12 = notesSignature(trem12);

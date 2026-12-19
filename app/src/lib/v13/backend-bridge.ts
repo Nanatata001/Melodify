@@ -1,0 +1,530 @@
+/**
+ * Melody Studio v1.3 — Backend Bridge for React Native / Expo Web
+ *
+ * Bridges v1.3 StudioProject / CompositionItem[] with the existing FastAPI worker (`app/src/lib/api.ts`):
+ * - D1 / Cookie session support (POST/DELETE /api/auth/session with credentials: 'include')
+ * - Real Google Sign-In sessions only, also on localhost (no mock dev-login account)
+ * - Queue job submission (strictly backend-supported instruments: 'phin' | 'guitar' & valid tuning keys)
+ * - Demucs separated stem URLs for multi-layer Studio loading
+ * - Share snapshot schema with `instrument`, `lai`, `tuning`, `bpm`, `edited_events`
+ * - FastAPI `CorrectionIn` serverPayload (`raw_events`, `edited_events`, `edit_ops`, `meta`)
+ * - Offline queue with `onJobComplete` callback
+ */
+import {
+  CONSENT_VERSION,
+  cloudStorageRequest,
+  filePart,
+  getApiBase,
+  getAuthHeaders,
+  getConfiguredApiBase,
+  getSessionGeneration,
+  hasToken,
+  isLocalServerUrl,
+  projectApiRequest,
+  revokeGoogleSession,
+  setToken,
+  setWebSession,
+  verifyGoogleSession,
+  type Health,
+  type PitchContourEvent,
+  type QueueStatus,
+} from '@/lib/api';
+import { SharedLinkError } from '@/lib/share-api';
+import { getV13State } from '@/state/v13-store';
+import { V13_LAYER_COLORS } from '@/theme/v13-tokens';
+import type {
+  BackendInstrument,
+  BackendTuningKey,
+  CompositionItem,
+  StudioInstrument,
+  StudioLayer,
+  StudioProject,
+} from '@/types/v13';
+
+export interface TranscribeClipRequest {
+  uri: string;
+  fileName: string;
+  mimeType?: string;
+  instrument: BackendInstrument;
+  lai?: 'auto' | 'yai' | 'noi';
+  tuning?: BackendTuningKey;
+  separation?: 'auto' | 'none' | 'htdemucs_6s:guitar+other';
+  consentAudio: boolean;
+  consentStoreAudio?: boolean;
+  useLocalOnnx?: boolean;
+  startSec?: number;
+  endSec?: number;
+}
+
+export interface TranscribeClipResult {
+  jobId: number;
+  bpm: number;
+  items: CompositionItem[];
+  separatedAudioUrl: string | null;
+  sourceAudioUrl: string | null;
+}
+
+export interface OfflineQueuedJob {
+  id: string;
+  req: TranscribeClipRequest;
+  queuedAt: number;
+}
+
+export interface ShareSnapshotPayload {
+  instrument: BackendInstrument;
+  lai: string;
+  tuning: string;
+  bpm: number;
+  edited_events: PitchContourEvent[];
+  studio: StudioProject;
+}
+
+export interface CorrectionBundleResult {
+  bundle: {
+    projectId: string;
+    title: string;
+    exportedAt: string;
+    events: PitchContourEvent[];
+  };
+  serverPayload: {
+    raw_events: PitchContourEvent[];
+    edited_events: PitchContourEvent[];
+    edit_ops: { op: string; index: number; detail?: string }[];
+    meta: { instrument: string; bpm: number; tuning?: string; source: string };
+  };
+}
+
+const offlineQueue: OfflineQueuedJob[] = [];
+
+export function getOfflineQueue(): OfflineQueuedJob[] {
+  return [...offlineQueue];
+}
+
+export function enqueueOfflineJob(req: TranscribeClipRequest): OfflineQueuedJob {
+  const entry: OfflineQueuedJob = {
+    id: `off_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    req,
+    queuedAt: Date.now(),
+  };
+  offlineQueue.push(entry);
+  return entry;
+}
+
+/** Auth headers for direct fetch calls: the signed-in Google session, never a mock token. */
+export function getV13AuthHeaders(): Record<string, string> {
+  return getAuthHeaders();
+}
+
+/** Why Google Sign-In cannot work against the current server, or null when it can. */
+export interface SignInReadiness {
+  ok: boolean;
+  /** Thai explanation shown on the sign-in / account screens. */
+  problems: string[];
+}
+
+const GOOGLE_CLIENT_ID = (process.env.EXPO_PUBLIC_MELODIFY_GOOGLE_CLIENT_ID ?? '').trim();
+
+/**
+ * Check what a local or remote run needs for real Google Sign-In: the app's client ID, the worker's
+ * MELODIFY_GOOGLE_CLIENT_ID (`auth_configured`), the configured API base, and the dev-login flag that
+ * the app no longer uses.
+ */
+export function describeSignInReadiness(health: Health | null, opts: { clientId?: string; base?: string; origin?: string } = {}): SignInReadiness {
+  const clientId = opts.clientId ?? GOOGLE_CLIENT_ID;
+  const base = opts.base ?? getApiBase();
+  const problems: string[] = [];
+  if (!clientId) {
+    problems.push('แอปยังไม่มี EXPO_PUBLIC_MELODIFY_GOOGLE_CLIENT_ID ใน app/.env.local (ใช้ค่าเดียวกับ app/.env.production) แล้วรีสตาร์ต npx expo start');
+  }
+  if (base && getConfiguredApiBase() && base !== getConfiguredApiBase()) {
+    problems.push(`Google Sign-In ใช้ได้กับเซิร์ฟเวอร์ที่ตั้งใน EXPO_PUBLIC_MELODIFY_API_BASE (${getConfiguredApiBase()}) เท่านั้น`);
+  }
+  if (health && health.auth_configured === false) {
+    problems.push('เซิร์ฟเวอร์ (worker) ยังไม่ได้ตั้ง MELODIFY_GOOGLE_CLIENT_ID ใน worker/.env ให้ตรงกับ Client ID ของแอป');
+  }
+  if (health?.dev_login) {
+    problems.push('worker ยังเปิด MELODIFY_DEV_LOGIN_EMAIL อยู่ แอปไม่ใช้บัญชีทดสอบแล้ว ให้ลบค่านี้ออกจาก worker/.env');
+  }
+  if (base && isLocalServerUrl(base)) {
+    const origin = opts.origin ?? 'http://localhost:8081';
+    problems.push(`ถ้าปุ่ม Google ขึ้น "origin_mismatch" ให้เพิ่ม ${origin} ใน Authorized JavaScript origins ของ OAuth Client ใน Google Cloud Console`);
+  }
+  const blocking = problems.filter((p) => !p.startsWith('ถ้าปุ่ม Google') && !p.startsWith('worker ยังเปิด'));
+  return { ok: blocking.length === 0, problems };
+}
+
+export async function signInWithGoogleCredential(
+  credential: string,
+  remember: boolean,
+  signal: AbortSignal,
+) {
+  const session = await verifyGoogleSession(credential, remember, signal);
+  setWebSession(session.session_id);
+  return session;
+}
+
+export async function signOutV13Backend(): Promise<void> {
+  await revokeGoogleSession();
+  setToken(null);
+}
+
+/** Convert v1.3 CompositionItem[] to PitchContourEvent[] for Share snapshots & Corrections. */
+export function compositionItemsToPitchEvents(
+  items: CompositionItem[],
+  bpm = 112,
+): PitchContourEvent[] {
+  const msPerBeat = bpm > 0 ? 60000 / bpm : 500;
+  let cursorMs = 0;
+  const out: PitchContourEvent[] = [];
+
+  for (const item of items) {
+    if (item.type === 'chord') continue; // Chords float above notes; never advance cursor
+    const durMs = Math.max(40, Math.round((item.dur || 1) * msPerBeat));
+    if (item.type === 'rest') {
+      cursorMs += durMs;
+      continue;
+    }
+    const startMs = item.startMs ?? cursorMs;
+    const endMs = item.endMs ?? startMs + durMs;
+    out.push({
+      start_ms: startMs,
+      end_ms: Math.max(startMs + 40, endMs),
+      midi_pitch: Math.round(item.midi),
+      confidence: item.unsure === 'pitch' ? 0.5 : 1,
+      legato_marker: item.tag ?? null,
+      legato_confidence: item.tag ? 1 : null,
+      legato_source: item.tag ? 'user' : null,
+      tremolo: item.tremolo ?? null,
+      tremolo_source: item.tremolo ? 'user' : null,
+    });
+    cursorMs = endMs;
+  }
+  return out;
+}
+
+const UNSURE_CONFIDENCE = 0.6;
+
+/** Convert backend PitchContourEvent[] into v1.3 CompositionItem[]. */
+export function pitchEventsToCompositionItems(
+  events: PitchContourEvent[],
+  bpm = 112,
+): CompositionItem[] {
+  const msPerBeat = bpm > 0 ? 60000 / bpm : 500;
+  return events.map((ev, idx) => {
+    const durBeats = Math.max(0.25, Math.round(((ev.end_ms - ev.start_ms) / msPerBeat) * 4) / 4);
+    const unsure = ev.confidence < UNSURE_CONFIDENCE
+      ? 'pitch'
+      : ev.legato_marker && ev.legato_confidence != null && ev.legato_confidence < UNSURE_CONFIDENCE
+        ? 'technique'
+        : ev.tremolo && ev.tremolo_confidence != null && ev.tremolo_confidence < UNSURE_CONFIDENCE
+          ? 'tremolo'
+          : undefined;
+    return {
+      id: `ai_${idx}_${Math.round(ev.start_ms)}`,
+      type: 'note',
+      midi: Math.round(ev.midi_pitch),
+      dur: durBeats,
+      tag: ev.legato_marker ?? null,
+      tremolo: Boolean(ev.tremolo),
+      ...(unsure ? { unsure } : {}),
+      startMs: ev.start_ms,
+      endMs: ev.end_ms,
+    };
+  });
+}
+
+/** Build a Share Snapshot payload compatible with both v1.3 Studio and share-view.ts. */
+export function buildShareSnapshot(project: StudioProject): ShareSnapshotPayload {
+  const inst: BackendInstrument = project.instrument === 'guitar' ? 'guitar' : 'phin';
+  return {
+    instrument: inst,
+    lai: project.lai ?? (inst === 'phin' ? 'yai' : 'standard'),
+    tuning: project.tuning ?? (inst === 'phin' ? 'yai' : 'standard'),
+    bpm: project.bpm || 112,
+    edited_events: compositionItemsToPitchEvents(project.compositionItems, project.bpm || 112),
+    studio: project,
+  };
+}
+
+export type V13ShareExpiry = 7 | 30 | null;
+
+export interface V13ShareLink {
+  id: string;
+  expires_at: number | null;
+  token?: string;
+}
+
+async function projectResponse<T>(res: Response): Promise<T> {
+  if (!res.ok) throw new Error(`Project API (${res.status})`);
+  return res.json() as Promise<T>;
+}
+
+export async function createV13Share(projectId: string, expiry: V13ShareExpiry = 7) {
+  const project = getV13State().projects.find(({ id }) => id === projectId);
+  if (!project) throw new Error('Project not found');
+  const session = getSessionGeneration();
+  // Resolve storage at call time because it uses the project API in this module.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { syncV13ProjectForShare } = require('@/lib/v13/storage') as typeof import('@/lib/v13/storage');
+  const id = await syncV13ProjectForShare(project.id);
+  if (!id || session !== getSessionGeneration()) throw new Error('Project API (404)');
+  return projectApiRequest(`/api/projects/${encodeURIComponent(id)}/shares`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expires_in_seconds: expiry === null ? null : expiry * 86_400 }),
+  }).then(projectResponse<V13ShareLink & { token: string }>);
+}
+
+export function listV13Shares(projectId: string) {
+  return projectApiRequest(`/api/projects/${encodeURIComponent(projectId)}/shares`)
+    .then(projectResponse<(V13ShareLink & { created_at: string })[]>);
+}
+
+export type V13SharedScore = Pick<StudioProject, 'title' | 'compositionItems'> &
+  Partial<Pick<StudioProject, 'instrument' | 'bpm' | 'tuning' | 'strings' | 'musicalKey'>>;
+
+export async function getV13SharedScore(token: string): Promise<V13SharedScore> {
+  if (!/^[A-Za-z0-9_-]{40,100}$/.test(token)) throw new SharedLinkError('Project API (404)', 404);
+  const res = await fetch(`${getApiBase()}/api/share/${encodeURIComponent(token)}`, {
+    credentials: 'omit', redirect: 'error',
+  });
+  if (!res.ok) throw new SharedLinkError(`Project API (${res.status})`, res.status);
+  const doc = await res.json() as { version?: string; snapshot?: V13SharedScore };
+  if (doc.version !== 'v13' || !doc.snapshot || !Array.isArray(doc.snapshot.compositionItems)) {
+    throw new SharedLinkError('Project API (404)', 404);
+  }
+  return doc.snapshot;
+}
+
+export async function revokeV13Share(shareId: string): Promise<void> {
+  const res = await projectApiRequest(`/api/shares/${encodeURIComponent(shareId)}`, { method: 'DELETE' });
+  if (!res.ok && res.status !== 404) throw new Error(`Project API (${res.status})`);
+}
+
+export interface V13CloudProject {
+  id: string | null;
+  revision: string;
+  snapshot: StudioProject | V13DeletedProject;
+}
+
+export type V13DeletedProject = { id: string; updatedAt: number; deleted: true };
+export type V13CloudWrite =
+  | { saved: V13CloudProject }
+  | { conflict: V13CloudProject | null };
+
+export function getV13SyncOwner() {
+  return cloudStorageRequest('/api/auth/storage-identity').then(projectResponse<{ owner: string }>);
+}
+
+export function listV13CloudProjects() {
+  return projectApiRequest('/api/projects/v13').then(projectResponse<V13CloudProject[]>);
+}
+
+export async function pushV13CloudProject(snapshot: V13CloudProject['snapshot'], baseRevision: string | null): Promise<V13CloudWrite> {
+  const base = getApiBase();
+  const cloudUri = (uri?: string | null) => uri?.startsWith(`${base}/api/`) ? uri : undefined;
+  const payload = !('layers' in snapshot) ? snapshot : {
+    ...snapshot,
+    sourceAudioUri: cloudUri(snapshot.sourceAudioUri),
+    separatedAudioUri: cloudUri(snapshot.separatedAudioUri),
+    refVideo: snapshot.refVideo?.type === 'local'
+      ? { ...snapshot.refVideo, uri: cloudUri(snapshot.refVideo.uri) } : snapshot.refVideo,
+    layers: snapshot.layers.map((layer) => {
+      const clips = layer.clips.map((clip) => ({ ...clip, uri: cloudUri(clip.uri) }));
+      return { ...layer, clips, missingMedia: clips.some((clip) => Boolean(clip.mediaId && !clip.uri && !clip.synthNotes)) };
+    }),
+  };
+  const response = await projectApiRequest(`/api/projects/v13/${encodeURIComponent(snapshot.id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...payload, baseRevision }),
+  });
+  if (response.status === 409) {
+    const { current, unchanged } = await response.json() as { current: V13CloudProject | null; unchanged: boolean };
+    return unchanged && current ? { saved: current } : { conflict: current };
+  }
+  return { saved: await projectResponse<V13CloudProject>(response) };
+}
+
+/** Build both downloadable JSON bundle and FastAPI CorrectionIn serverPayload (avoids 422). */
+export function buildTeamCorrectionPayload(
+  project: StudioProject,
+  rawEvents: PitchContourEvent[],
+  editOps: { op: string; index: number; detail?: string }[] = [],
+): CorrectionBundleResult {
+  const editedEvents = compositionItemsToPitchEvents(project.compositionItems, project.bpm || 112);
+  return {
+    bundle: {
+      projectId: project.id,
+      title: project.title,
+      exportedAt: new Date().toISOString(),
+      events: editedEvents,
+    },
+    serverPayload: {
+      raw_events: rawEvents,
+      edited_events: editedEvents,
+      edit_ops: editOps,
+      meta: {
+        instrument: project.instrument,
+        bpm: project.bpm || 112,
+        tuning: project.tuning,
+        source: 'melodify-rn-v13',
+      },
+    },
+  };
+}
+
+/** Validate request before uploading (ONNX bypasses server upload consent). */
+export function validateTranscribeRequest(req: TranscribeClipRequest): void {
+  if (req.useLocalOnnx) return;
+  if (!req.consentAudio) {
+    throw new Error('กรุณายืนยันการยินยอมส่งเสียงเพื่อถอดโน้ตก่อนดำเนินการ');
+  }
+  if (req.instrument !== 'phin' && req.instrument !== 'guitar') {
+    throw new Error('เซิร์ฟเวอร์รองรับเฉพาะพิณ (phin) และกีตาร์ (guitar)');
+  }
+}
+
+/** Submit clip to FastAPI /api/queue/jobs and poll until done. */
+export async function transcribeClipOnBackend(
+  req: TranscribeClipRequest,
+  onProgress?: (status: QueueStatus) => void,
+  signal?: AbortSignal,
+  onQueued?: (cancel: () => Promise<void>) => void,
+): Promise<TranscribeClipResult> {
+  validateTranscribeRequest(req);
+  const base = getApiBase();
+  const session = getSessionGeneration();
+  if (!base) throw new Error('ยังไม่ได้เชื่อมต่อเซิร์ฟเวอร์ถอดเสียง');
+  if (!hasToken()) throw new Error('กรุณาเข้าสู่ระบบด้วย Google ที่หน้าบัญชีก่อนส่งเสียง');
+
+  const form = new FormData();
+  form.append('instrument', req.instrument);
+  if (req.lai && req.lai !== 'auto') form.append('lai', req.lai);
+  if (req.tuning) form.append('tuning', req.tuning);
+  if (req.separation) form.append('separation', req.separation);
+  form.append('consent_audio', 'true');
+  form.append('consent_store_audio', req.consentStoreAudio ? 'true' : 'false');
+  form.append('consent_version', CONSENT_VERSION);
+  form.append('consent_at', new Date().toISOString());
+  if (req.startSec !== undefined) form.append('start', String(req.startSec));
+  if (req.endSec !== undefined) form.append('end', String(req.endSec));
+
+  const authHeaders = getV13AuthHeaders();
+  const name = req.fileName || 'clip.wav';
+  const authenticatedMedia = req.uri.startsWith(`${base}/api/`);
+  const part = await filePart({ uri: req.uri, name, mime: req.mimeType ?? 'application/octet-stream' }, {
+    signal,
+    ...(authenticatedMedia ? { headers: authHeaders, credentials: 'include', redirect: 'error' } : {}),
+  });
+  if (part instanceof Blob) form.append('file', part, name);
+  else form.append('file', part as unknown as Blob);
+  if (session !== getSessionGeneration()) throw new Error('Transcription session changed');
+  const submitRes = await fetch(`${base}/api/queue/jobs`, {
+    method: 'POST',
+    body: form,
+    credentials: 'include',
+    headers: authHeaders,
+    signal,
+  });
+  if (!submitRes.ok) {
+    throw new Error(`ส่งงานถอดเสียงไม่สำเร็จ (${submitRes.status})`);
+  }
+  const submitted = (await submitRes.json()) as Partial<QueueStatus> & { queue_id?: string };
+  if (!submitted.queue_id) throw new Error('Missing transcription queue ID');
+  const queueUrl = `${base}/api/queue/jobs/${encodeURIComponent(submitted.queue_id)}`;
+  const request = (method: 'GET' | 'DELETE') => {
+    if (session !== getSessionGeneration()) throw new Error('Transcription session changed');
+    return fetch(queueUrl, { method, credentials: 'include', headers: authHeaders, signal });
+  };
+  onQueued?.(async () => {
+    const res = await request('DELETE');
+    if (!res.ok) throw new Error(`Transcription cancellation (${res.status})`);
+  });
+  if (submitted.status) onProgress?.(submitted as QueueStatus);
+
+  for (;;) {
+    if (signal?.aborted) throw new Error('ยกเลิกการถอดเสียงแล้ว');
+    const pollRes = await request('GET');
+    if (!pollRes.ok) throw new Error(`ตรวจสถานะคิวไม่สำเร็จ (${pollRes.status})`);
+    const status = (await pollRes.json()) as QueueStatus;
+    if (session !== getSessionGeneration()) throw new Error('Transcription session changed');
+    onProgress?.(status);
+
+    if (status.status === 'error') {
+      if (status.step === 'cancelled') {
+        const cancelled = new Error('Transcription cancelled');
+        cancelled.name = 'AbortError';
+        throw cancelled;
+      }
+      throw new Error(status.error || 'ถอดโน้ตไม่สำเร็จ');
+    }
+    if (status.status === 'done' && status.result) {
+      const { job_id: jobId, sha, result } = status.result;
+      const bpm = Math.round(result.estimated_bpm || 112);
+      const items = pitchEventsToCompositionItems(result.events, bpm);
+      const sepUrl = req.consentStoreAudio ? `${base}/api/jobs/${jobId}/separated-audio` : null;
+      const srcUrl = req.consentStoreAudio && sha ? `${base}/api/audio/${sha}` : null;
+      return { jobId, bpm, items, separatedAudioUrl: sepUrl, sourceAudioUrl: srcUrl };
+    }
+    await new Promise((r) => setTimeout(r, 900));
+  }
+}
+
+/** Flush queued offline jobs when connectivity returns, forwarding results via onJobComplete. */
+export async function flushOfflineJobs(
+  onJobComplete?: (res: TranscribeClipResult, job: OfflineQueuedJob) => void,
+): Promise<number> {
+  let completed = 0;
+  while (offlineQueue.length > 0) {
+    const next = offlineQueue[0];
+    try {
+      const res = await transcribeClipOnBackend(next.req);
+      offlineQueue.shift();
+      completed++;
+      onJobComplete?.(res, next);
+    } catch {
+      break;
+    }
+  }
+  return completed;
+}
+
+/** Create a Demucs separated stem StudioLayer ready to append to a project. */
+export function buildDemucsStemLayer(
+  name: string,
+  uri: string,
+  durationSec: number,
+  colorIndex = 1,
+  instrument: StudioInstrument = 'phin',
+): StudioLayer {
+  return {
+    id: `stem_${Date.now().toString(36)}_${colorIndex}`,
+    name,
+    color: V13_LAYER_COLORS[colorIndex % V13_LAYER_COLORS.length],
+    instrument,
+    volume: 1,
+    muted: false,
+    solo: false,
+    channelMode: 'stereo',
+    waveMode: 'wave',
+    missingMedia: false,
+    clips: [
+      {
+        id: `clip_stem_${Date.now().toString(36)}`,
+        name,
+        startSec: 0,
+        duration: Math.max(1, durationSec),
+        trimStart: 0,
+        gain: 1,
+        stretchRate: 1,
+        fadeIn: false,
+        fadeOut: false,
+        mediaId: `stem_${colorIndex}`,
+        uri,
+        peaks: [],
+        synthNotes: null,
+      },
+    ],
+  };
+}

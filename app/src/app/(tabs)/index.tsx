@@ -1,174 +1,237 @@
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
-import { ProjectCard } from '@/components/project/card';
-import { CardGrid, Coach, MetaRow } from '@/components/project/common';
-import { Button } from '@/components/ui/button';
-import { Icon } from '@/components/ui/icon';
-import { Mascot } from '@/components/ui/mascot';
-import { Card, Row, Screen, Stack } from '@/components/ui/primitives';
-import { T } from '@/components/ui/text';
-import { useLayout } from '@/hooks/use-layout';
-import { speedLabel } from '@/lib/music';
-import { addProject, addSection, useStore, hideTip } from '@/state/store';
-import { listColumns } from '@/theme/layout';
-import { S } from '@/theme/tokens';
-import { useTheme } from '@/theme/use-theme';
+import { Icon, type IconName } from '@/components/ui/icon';
+import { GlassButton, GlassCard, GlassModal } from '@/components/v13/glass/primitives';
+import { HomeHero } from '@/components/v13/home/home-hero';
+import { PROJECT_KEY_LABELS } from '@/components/v13/home/project-key';
+import { v13AudioEngine } from '@/lib/v13/audio-engine';
+import { useI18n } from '@/lib/v13/i18n';
+import {
+  createV13Project,
+  deleteV13Project,
+  getActiveV13Project,
+  getV13State,
+  patchV13Transport,
+  selectV13Project,
+  setV13Projects,
+  setV13ActiveTab,
+  useV13Store,
+} from '@/state/v13-store';
+import { F } from '@/theme/tokens';
+import { V13_DARK as T } from '@/theme/v13-tokens';
+import type { StudioProject, WorkspaceTab } from '@/types/v13';
+
+const DEMO_PROJECT_ID = 'proj_home_phin_demo';
+
+function goTo(tab: Exclude<WorkspaceTab, 'home'>) {
+  setV13ActiveTab(tab);
+  router.push(`/${tab}`);
+}
 
 export default function Home() {
-  const { C } = useTheme();
-  const { isExpanded, contentWidth } = useLayout({ hasNav: true });
-  const cols = listColumns(contentWidth);
-  const user = useStore((s) => s.user);
-  const lastId = useStore((s) => s.lastSectionId);
-  const sections = useStore((s) => s.sections);
-  const projects = useStore((s) => s.projects);
-  const draft = useStore((s) => s.draft);
-  const tips = useStore((s) => s.tips);
-  const coachOff = useStore((s) => !!s.hiddenTips['home']);
-  const [now] = useState(() => Date.now());
-
-  const recent = useMemo(
-    () => Object.values(projects)
-      .filter((project) => !project.sectionIds.some((id) => sections[id]?.demo))
-      .sort((a, b) => b.updatedAt - a.updatedAt),
-    [projects, sections],
-  );
-  const ready = (id: string) => {
-    const section = sections[id];
-    return section && !section.demo && section.notes.length && projects[section.projectId] ? section : undefined;
+  const { t } = useI18n();
+  const { width } = useWindowDimensions();
+  const compact = width <= 768;
+  const stacked = width < 600;
+  const projectWidth = compact ? '100%' : width <= 960 ? '50%' : '33.3333%';
+  const projects = useV13Store((s) => s.projects);
+  const activeProjectId = useV13Store((s) => getActiveV13Project(s)?.id);
+  const [pendingDelete, setPendingDelete] = useState<StudioProject | null>(null);
+  const [undoable, setUndoable] = useState<{ project: StudioProject; index: number } | null>(null);
+  useEffect(() => {
+    if (!undoable) return;
+    const id = setTimeout(() => setUndoable(null), 6000);
+    return () => clearTimeout(id);
+  }, [undoable]);
+  const restoreDeleted = () => {
+    if (!undoable) return;
+    const list = getV13State().projects;
+    if (!list.some((p) => p.id === undoable.project.id)) {
+      // shortcut: if the last project was deleted, the auto-made starter stays beside the restored one.
+      const next = [...list];
+      next.splice(Math.min(undoable.index, next.length), 0, undoable.project);
+      setV13Projects(next);
+    }
+    setUndoable(null);
   };
-  const previous = lastId ? ready(lastId) : undefined;
-  const last = previous ?? recent.flatMap((project) => project.sectionIds).map(ready).find(Boolean);
-  const lastProject = last ? projects[last.projectId] : undefined;
-  const draftFile = draft.audio ?? draft.audioHint;
+  const recentProjects = useMemo(() => [...projects].sort((a, b) => b.updatedAt - a.updatedAt), [projects]);
 
-  const startNew = () => {
-    router.push('/new');
+  const createBlankScore = (instrument: 'phin' | 'guitar') => {
+    const guitar = instrument === 'guitar';
+    createV13Project({
+      title: t(guitar ? 'newGuitar' : 'newPhin'),
+      instrument,
+      strings: guitar ? 6 : 3,
+      tuning: guitar ? 'standard' : 'yai',
+      lai: guitar ? undefined : 'yai',
+      musicalKey: guitar ? 'C_major' : 'phin_pentatonic',
+      compositionItems: [],
+    });
+    goTo('score');
   };
-  const compose = () => {
-    const p = addProject('โน้ตใหม่', 'phin');
-    const sec = addSection(p.id, { name: 'ท่อนที่ 1', composed: true, bars: 4 });
-    router.push(`/section/${sec.id}?mode=edit`);
+
+  const openBlankDemoStudio = () => {
+    const demo = getV13State().projects.find((project) => project.id === DEMO_PROJECT_ID);
+    if (demo) selectV13Project(demo.id);
+    else createV13Project({ id: DEMO_PROJECT_ID, title: t('btnDemoPhin') });
+    goTo('studio');
   };
 
-  const greeting = (
-    <Row gap={S.md}>
-      <Mascot size={72} mood="happy" />
-      <View style={{ flex: 1 }}>
-        <T v="h2">สวัสดี{user ? ` ${user.name}` : ''} มาดีดพิณกัน</T>
-        <T v="small" muted>ถอดลายจากเสียง ฝึกช้าทีละท่อน แล้วแก้โน้ตให้ตรงกับที่เราเล่น</T>
-      </View>
-    </Row>
-  );
+  const starters: { key: 'phin' | 'guitar' | 'demo'; label: string; icon: IconName; onPress: () => void }[] = [
+    { key: 'phin', label: t('phinBlank', 'พิณ 3 สาย (เปล่า)'), icon: 'music', onPress: () => createBlankScore('phin') },
+    { key: 'guitar', label: t('guitarBlank', 'กีตาร์ 6 สาย (เปล่า)'), icon: 'music', onPress: () => createBlankScore('guitar') },
+    { key: 'demo', label: t('homeOpenDemo', 'เปิดตัวอย่างลายพิณ'), icon: 'play', onPress: openBlankDemoStudio },
+  ];
 
-  const continueCard = last && lastProject ? (
-    <Card style={{ borderColor: C.primary, borderWidth: 1.5 }}>
-      <T v="label" color={C.primaryInk}>{previous ? 'ฝึกต่อจากครั้งก่อน' : 'ท่อนพร้อมฝึก'}</T>
-      <View>
-        <T v="h2" numberOfLines={1}>{last.name}</T>
-        <T v="small" muted numberOfLines={1}>{lastProject.name}</T>
-      </View>
-      <MetaRow>
-        <Row gap={6}><Icon name="gauge" size={16} color={C.muted} /><T v="small" muted>{speedLabel(last.practice.speed)}</T></Row>
-        <Row gap={6}>
-          <Icon name="repeat" size={16} color={C.muted} />
-          <T v="small" muted>
-            {last.practice.loop.on
-              ? `วนซ้ำห้อง ${last.practice.loop.a + 1}–${last.practice.loop.b}`
-              : 'ไม่วนซ้ำ'}
-          </T>
-        </Row>
-      </MetaRow>
-      <Button big block icon="play" label={previous ? 'ฝึกต่อ' : 'เริ่มฝึก'} onPress={() => router.push(`/section/${last.id}?mode=practice`)} />
-    </Card>
-  ) : null;
-
-  const shortcuts = (
-    <Stack gap={S.sm}>
-      <Button big block icon="music" label="ถอดลายใหม่" kind={last ? 'soft' : 'primary'} onPress={startNew} />
-      {isExpanded || !last ? (
-        <Button block icon="headphones" kind="soft" label="ลองฝึกจากตัวอย่าง" onPress={() => router.navigate('/explore')} />
-      ) : null}
-      <Button block icon="pen" kind="ghost" label="เขียนโน้ตเอง" onPress={compose} />
-    </Stack>
-  );
+  const playDemo = () => {
+    const demo = getV13State().projects.find((project) => project.id === DEMO_PROJECT_ID);
+    if (demo) selectV13Project(demo.id);
+    else createV13Project({ id: DEMO_PROJECT_ID, title: t('btnDemoPhin') });
+    v13AudioEngine.stop();
+    patchV13Transport({ audioSource: 'synth', currentTimeSec: 0, loopOn: false, playing: true });
+    goTo('score');
+  };
 
   return (
-    <Screen hasNav widthPreset={cols > 1 ? 'list' : 'read'}>
-      {isExpanded ? (
-        continueCard ? (
-          <View style={{ flexDirection: 'row', gap: S.lg, alignItems: 'flex-start' }}>
-            <Stack gap={S.md} style={{ flex: 1.35, minWidth: 0 }}>
-              {greeting}
-              {continueCard}
-            </Stack>
-            <Stack gap={S.md} style={{ flex: 1, minWidth: 0 }}>
-              {shortcuts}
-            </Stack>
+    <View style={styles.scroll}>
+    <ScrollView style={styles.scroll}>
+      <View style={[styles.content, compact && styles.compactContent]}>
+        <HomeHero compact={compact} onDemo={playDemo} />
+        <Text accessibilityRole="header" style={styles.starterHeading}>{t('homeStartNew', 'เริ่มโปรเจกต์ใหม่')}</Text>
+        <View style={styles.starters}>
+          {starters.map(({ key, label, icon, onPress }) => (
+            <View key={key} style={[styles.starterCell, { width: stacked ? '100%' : '33.3333%' }]}>
+              <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
+                style={({ pressed }) => [styles.starterPressable, pressed && styles.pressed]}>
+                <GlassCard padding={12} radius={14} style={styles.starterCard}>
+                  <View style={styles.starterIcon}>
+                    <Icon name={icon} size={15} color={T.accent} />
+                  </View>
+                  <Text style={styles.starterLabel}>{label}</Text>
+                </GlassCard>
+              </Pressable>
+            </View>
+          ))}
+        </View>
+
+        <View style={styles.projectsHeader}>
+          <Text accessibilityRole="header" style={styles.featureTitle}>{t('recentProjects')}</Text>
+        </View>
+        {recentProjects.length === 0 ? (
+          <GlassCard>
+            <Text style={styles.featureTitle}>{t('homeNoProjects')}</Text>
+            <Text style={styles.featureDescription}>{t('homeEmptyHint')}</Text>
+          </GlassCard>
+        ) : (
+          <View style={styles.projects}>
+            {recentProjects.map((project) => {
+              const active = project.id === activeProjectId;
+              const notes = project.compositionItems.filter((item) => item.type === 'note').length;
+              const tempo = project.bpm > 0 ? `${project.bpm} BPM` : t('freeTime');
+              const key = t(PROJECT_KEY_LABELS[project.musicalKey], project.musicalKey);
+              return (
+                <View key={project.id} style={[styles.projectCell, { width: projectWidth }]}>
+                  <GlassCard padding={14} radius={14} tone={active ? 'accent' : 'neutral'}
+                    style={[styles.projectCard, active && styles.projectActive]}>
+                    <View style={styles.projectInfo}>
+                      <Text style={styles.projectTitle}>{project.title}</Text>
+                      <Text style={styles.projectMeta}>
+                        {`${t(project.instrument === 'guitar' ? 'guitar6' : 'phin3')} · ${t('projectSummary', { layers: project.layers.length, notes })} · ${tempo} · ${key}`}
+                      </Text>
+                    </View>
+                    <View style={styles.projectActions}>
+                      <GlassButton label={t('btnOpen')} size="sm"
+                        accessibilityLabel={`${t('btnOpen')} ${project.title}`}
+                        style={[styles.compactButton, active && styles.activeButton, compact && styles.touchTarget]}
+                        labelStyle={active ? styles.activeLabel : undefined}
+                        onPress={() => {
+                          if (!active) selectV13Project(project.id);
+                          goTo('studio');
+                        }} />
+                      <Pressable accessibilityRole="button" accessibilityLabel={`${t('btnDelete')} ${project.title}`}
+                        onPress={() => setPendingDelete(project)}
+                        style={({ pressed }) => [styles.deleteButton, compact && styles.deleteTouch, pressed && styles.pressed]}>
+                        <Icon name="trash" size={14} color={T.text2} />
+                      </Pressable>
+                    </View>
+                  </GlassCard>
+                </View>
+              );
+            })}
           </View>
-        ) : (
-          <Card style={{ gap: S.lg }}>
-            {greeting}
-            <Row gap={S.sm} wrap>
-              <View style={{ flex: 1.2, minWidth: 200 }}>
-                <Button big block icon="music" label="ถอดลายใหม่" kind="primary" onPress={startNew} />
-              </View>
-              <View style={{ flex: 1, minWidth: 180 }}>
-                <Button big block icon="headphones" kind="soft" label="ลองฝึกจากตัวอย่าง" onPress={() => router.navigate('/explore')} />
-              </View>
-              <View style={{ flex: 1, minWidth: 160 }}>
-                <Button big block icon="pen" kind="ghost" label="เขียนโน้ตเอง" onPress={compose} />
-              </View>
-            </Row>
-          </Card>
-        )
-      ) : (
-        <>
-          {greeting}
-          {continueCard}
-          {shortcuts}
-        </>
-      )}
-
-      {draftFile ? (
-        <Card style={{ borderColor: C.lineStrong }}>
-          <Row gap={S.md} style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-            <Row gap={S.sm} style={{ flex: 1, minWidth: 180 }}>
-              <Icon name="file" size={20} color={C.primaryInk} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <T v="smallBold">มีร่างที่ยังไม่ได้ถอด</T>
-                <T v="small" muted numberOfLines={1}>{draftFile.name}</T>
-              </View>
-            </Row>
-            <Button kind="soft" label="ทำร่างต่อ" iconRight="right" onPress={() => router.push('/new')} />
-          </Row>
-        </Card>
-      ) : null}
-
-      {tips && !coachOff ? (
-        <Coach onDismiss={() => hideTip('home')}>
-          <T v="smallBold">เริ่มครั้งแรก? </T>ใช้คลิปพิณเดี่ยวที่ไม่มีเสียงพูดทับ ถอดทั้งเพลงหรือเลือกเฉพาะช่วงก็ได้ ช่วงสั้นถอดเสร็จเร็วกว่า
-        </Coach>
-      ) : null}
-
-      <Stack gap={S.sm}>
-        <Row style={{ justifyContent: 'space-between' }}>
-          <T v="h3">โปรเจกต์ล่าสุด</T>
-          <Button kind="ghost" label="ดูทั้งหมด" iconRight="right" style={{ borderWidth: 0 }} onPress={() => router.navigate('/projects')} />
-        </Row>
-        {recent.length === 0 ? (
-          <T v="small" muted>ยังไม่มีโปรเจกต์ เริ่มจากถอดลายใหม่ได้เลย</T>
-        ) : (
-          <CardGrid
-            items={recent.slice(0, cols > 1 ? 6 : 3)}
-            cols={cols}
-            keyExtractor={(p) => p.id}
-            renderItem={(p) => <ProjectCard project={p} now={now} variant={cols > 1 ? 'tile' : 'row'} />}
-          />
         )}
-      </Stack>
-    </Screen>
+      </View>
+
+      <GlassModal title={t('homeDeleteTitle')} visible={Boolean(pendingDelete)} onClose={() => setPendingDelete(null)}>
+        {pendingDelete && (
+          <Text style={styles.featureDescription}>{`${pendingDelete.title} — ${t('homeDeleteBody')}`}</Text>
+        )}
+        <View style={styles.modalActions}>
+          <GlassButton label={t('btnCancel')} onPress={() => setPendingDelete(null)} />
+          <GlassButton label={t('btnDelete')} variant="danger" onPress={() => {
+            if (pendingDelete) {
+              setUndoable({ project: pendingDelete, index: getV13State().projects.findIndex((p) => p.id === pendingDelete.id) });
+              deleteV13Project(pendingDelete.id);
+            }
+            setPendingDelete(null);
+          }} />
+        </View>
+      </GlassModal>
+    </ScrollView>
+      {undoable && (
+        <View role="status" aria-live="polite" style={styles.toast}>
+          <Text style={styles.toastText}>{t('homeDeletedToast', 'ลบโปรเจกต์แล้ว')}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={t('homeUndoDelete', 'เลิกทำ')} onPress={restoreDeleted} style={styles.toastBtn}>
+            <Text style={styles.toastAction}>{t('homeUndoDelete', 'เลิกทำ')}</Text>
+          </Pressable>
+        </View>
+      )}
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  scroll: { flex: 1 },
+  content: { width: '100%', maxWidth: 1460, alignSelf: 'center', paddingTop: 14, paddingHorizontal: 18, paddingBottom: 60 },
+  compactContent: { paddingTop: 10, paddingHorizontal: 10, paddingBottom: 54 },
+  starterHeading: {
+    color: T.text, fontFamily: F.semibold, fontSize: 15, marginTop: 18, marginBottom: 8,
+  },
+  starters: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -5, rowGap: 8 },
+  starterCell: { paddingHorizontal: 5 },
+  starterPressable: { flex: 1, minHeight: 44 },
+  pressed: { opacity: 0.72 },
+  starterCard: { flex: 1, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  starterIcon: {
+    width: 30, height: 30, borderRadius: 9, borderWidth: 1, borderColor: T.border,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)', alignItems: 'center', justifyContent: 'center',
+  },
+  starterLabel: { flex: 1, color: T.text, fontFamily: F.semibold, fontSize: 13.5 },
+  featureTitle: { color: T.text, fontFamily: F.semibold, fontSize: 15, flexShrink: 1 },
+  featureDescription: { color: T.text2, fontFamily: F.regular, fontSize: 12.5, lineHeight: 18 },
+  projectsHeader: {
+    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
+    gap: 10, marginTop: 18, marginBottom: 10,
+  },
+  projects: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -5, rowGap: 10 },
+  projectCell: { paddingHorizontal: 5 },
+  projectCard: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  projectActive: { backgroundColor: 'rgba(212, 168, 87, 0.08)' },
+  projectInfo: { flex: 1, minWidth: 0, gap: 3 },
+  projectTitle: { color: T.text, fontFamily: F.semibold, fontSize: 14 },
+  projectMeta: { color: T.text2, fontFamily: F.regular, fontSize: 12, lineHeight: 17 },
+  projectActions: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  compactButton: { minHeight: 32, maxWidth: '100%', borderRadius: 10, paddingHorizontal: 10 },
+  activeButton: { borderColor: T.accentBorder, backgroundColor: T.accentSoft },
+  activeLabel: { color: T.accent },
+  touchTarget: { minHeight: 44 },
+  deleteButton: { minWidth: 32, minHeight: 32, alignItems: 'center', justifyContent: 'center' },
+  deleteTouch: { minWidth: 44, minHeight: 44 },
+  toast: { position: 'absolute', left: 16, right: 16, bottom: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingLeft: 16, borderRadius: 14, borderWidth: 1, borderColor: T.borderStrong, backgroundColor: T.glassModal },
+  toastText: { flex: 1, color: T.text, fontFamily: F.regular, fontSize: 13.5 },
+  toastBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
+  toastAction: { color: T.accent, fontFamily: F.bold, fontSize: 13.5 },
+  modalActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
+});

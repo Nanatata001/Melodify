@@ -2,8 +2,6 @@
 import {
   BREAKPOINT,
   MAX_FONT_SCALE,
-  RAIL_W,
-  SIDEBAR_W,
   computeLayout,
   listColumns,
   windowClassFor,
@@ -28,17 +26,12 @@ describe('windowClassFor', () => {
 });
 
 describe('computeLayout', () => {
-  test('content width subtracts the rail on medium screens inside tabs', () => {
-    const l = computeLayout({ width: 820, height: 1180, fontScale: 1 }, { hasNav: true });
-    expect(l.windowClass).toBe('medium');
-    expect(l.navWidth).toBe(RAIL_W);
-    expect(l.contentWidth).toBe(820 - RAIL_W);
-  });
-
-  test('content width subtracts the sidebar on expanded screens inside tabs', () => {
-    const l = computeLayout({ width: 1280, height: 800, fontScale: 1 }, { hasNav: true });
-    expect(l.navWidth).toBe(SIDEBAR_W);
-    expect(l.contentWidth).toBe(1280 - SIDEBAR_W);
+  test('tabs use a top bar, so content keeps the full width on every screen size', () => {
+    for (const width of [820, 1280]) {
+      const l = computeLayout({ width, height: 800, fontScale: 1 }, { hasNav: true });
+      expect(l.navWidth).toBe(0);
+      expect(l.contentWidth).toBe(width);
+    }
   });
 
   test('stack screens and phones have no navigation column', () => {

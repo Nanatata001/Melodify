@@ -7,17 +7,13 @@ import { useSyncExternalStore } from 'react';
 
 import { showAlert } from '@/lib/dialog-queue';
 
-import { checkHealth, checkLogin, deleteAccount, DEV_LOGIN_TOKEN, forgetNativeSession, getApiBase, getConfiguredApiBase, hasToken, isDemoMode, isUnreachable, restoreGoogleSession, restoreNativeGoogleSession, revokeGoogleSession, setApiBase, setSessionExpiredHandler, setToken, setWebSession, verifyGoogleSession, verifyNativeGoogleSession, type DeleteAccountResult } from '@/lib/api';
+import { deleteAccount, forgetNativeSession, getApiBase, getConfiguredApiBase, hasToken, isDemoMode, restoreGoogleSession, restoreNativeGoogleSession, revokeGoogleSession, setApiBase, setSessionExpiredHandler, setToken, setWebSession, verifyGoogleSession, verifyNativeGoogleSession, type DeleteAccountResult } from '@/lib/api';
+import { clearV13Workspace } from '@/lib/v13/storage';
 import { forgetAudio, keepAudio, restoreAudio } from '@/lib/audio-store';
 import { INSTR, reserveNoteIds, setScoreContext, type Instrument, type Note } from '@/lib/music';
-import type { ThemeMode } from '@/theme/tokens';
 import { seedState } from './mock';
 import { readSavedState, writeSavedState } from './persistence';
 
-export type { ThemeMode };
-
-const normalizeThemeMode = (value: unknown): ThemeMode =>
-  value === 'system' || value === 'light' || value === 'dark' ? value : 'system';
 
 export type SectionState = 'ok' | 'edit' | 'exp' | 'none';
 
@@ -141,11 +137,9 @@ export type AppState = {
   latencyMs: number | null;
   /** experimental: draw the vibrato (~) wave on the sheet */
   showVib: boolean;
-  /** app colour scheme preference */
-  themeMode?: ThemeMode;
 };
 
-let state: AppState = { ...seedState(), themeMode: 'system' };
+let state: AppState = seedState();
 const listeners = new Set<() => void>();
 let saveChain = Promise.resolve();
 let hydrated = false;
@@ -211,7 +205,6 @@ export async function hydrateState(): Promise<void> {
       serverBase: getApiBase(),
       user: null,
       legacyAvailable: Boolean(workspaces.legacy),
-      themeMode: normalizeThemeMode(saved.themeMode),
     };
     for (const workspace of Object.values(workspaces)) {
       for (const sec of Object.values(workspace.sections)) {
@@ -271,7 +264,7 @@ export function setState(update: Partial<AppState> | ((s: AppState) => Partial<A
   listeners.forEach((l) => l());
   if (hydrated) {
     saveWorkspace();
-    const { tips, hiddenTips, serverBase, latencyMs, showVib, themeMode } = state;
+    const { tips, hiddenTips, serverBase, latencyMs, showVib } = state;
     const data = JSON.stringify({
       projects: {},
       sections: {},
@@ -280,7 +273,6 @@ export function setState(update: Partial<AppState> | ((s: AppState) => Partial<A
       serverBase,
       latencyMs,
       showVib,
-      themeMode: normalizeThemeMode(themeMode),
       workspaces,
     });
     saveChain = saveChain.catch(() => undefined).then(() => writeSavedState(data)).catch((error) => {
@@ -476,9 +468,9 @@ function notify(title: string, body: string) {
 }
 
 /**
- * Sign in. Demo mode (no server set): a local demo user. With a server: the development login when
- * the server allows it (MELODIFY_DEV_LOGIN_EMAIL, home network only). Google Sign-In in the app
- * needs an OAuth client ID first, so until then this explains what is missing.
+ * Sign in without Google: only the offline demo mode (no server set, nothing leaves the device).
+ * With a server, sign-in is always a real Google account (GoogleButton), also on localhost: the old
+ * MELODIFY_DEV_LOGIN_EMAIL mock account is no longer used.
  */
 export async function signIn(): Promise<boolean> {
   if (isDemoMode()) {
@@ -487,25 +479,7 @@ export async function signIn(): Promise<boolean> {
     setState({ user });
     return true;
   }
-  try {
-    const h = await checkHealth();
-    if (h.dev_login) {
-      setToken(DEV_LOGIN_TOKEN);
-      await checkLogin();
-      const user = { name: 'ผู้ทดสอบ (เครื่องในบ้าน)', email: 'โหมดทดสอบ' };
-      switchWorkspace(user, getApiBase());
-      setState({ user });
-      return true;
-    }
-    notify('ยังเข้าสู่ระบบไม่ได้', h.auth_configured
-      ? 'แอปยังไม่ได้เชื่อม Google Sign-In ต้องตั้งค่า Google Client ID สำหรับแอปก่อน'
-      : 'เซิร์ฟเวอร์ยังไม่ได้ตั้งค่า Google OAuth หรือโหมดทดสอบ (MELODIFY_DEV_LOGIN_EMAIL)');
-  } catch (e) {
-    setToken(null);
-    notify('ติดต่อเซิร์ฟเวอร์ไม่ได้', isUnreachable(e)
-      ? `ไม่พบเซิร์ฟเวอร์ที่ ${getApiBase()} ตรวจว่าเปิดเครื่องประมวลผลอยู่ และอยู่ Wi-Fi เดียวกัน`
-      : e instanceof Error ? e.message : 'ลองอีกครั้ง');
-  }
+  notify('เข้าสู่ระบบด้วย Google', 'ใช้ปุ่ม "ดำเนินการต่อด้วย Google" ที่หน้าเข้าสู่ระบบ บัญชีทดสอบ (Dev Login) ถูกปิดแล้ว');
   return false;
 }
 
@@ -534,6 +508,7 @@ export async function wipeLocalData(): Promise<void> {
     await forgetAudio(sec.audioKey, sec.audioUri).catch(() => undefined);
   }
   setState({ projects: {}, sections: {}, lastSectionId: null, activeJob: null });
+  await clearV13Workspace().catch(() => undefined);
 }
 
 /** Permanently delete the server account (when signed in to a server) and wipe all local data & session. */
@@ -555,6 +530,7 @@ export async function deleteAccountAndData(): Promise<DeleteAccountResult> {
   setToken(null);
   switchWorkspace(null, getApiBase());
   setState({ projects: {}, sections: {}, lastSectionId: null, activeJob: null, user: null });
+  await clearV13Workspace().catch(() => undefined);
   return result;
 }
 
@@ -571,6 +547,7 @@ export async function wipeEverything(): Promise<void> {
   await revokeGoogleSession().catch(() => undefined);
   setToken(null);
   setState({ projects: {}, sections: {}, lastSectionId: null, activeJob: null, user: null });
+  await clearV13Workspace().catch(() => undefined);
 }
 
 export async function signOut() {

@@ -27,11 +27,13 @@ from contextlib import asynccontextmanager
 from collections import OrderedDict, deque
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from typing import Callable
+
+from fastapi import BackgroundTasks, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from .audio import sha256_file, to_wav
@@ -59,10 +61,12 @@ from .youtube_import import (
     download_youtube_audio,
     preview_youtube,
 )
+from .url_fetch import MediaFetchError, fetch_url_to_file, filename_from_url
 
 ROOT = Path(__file__).resolve().parents[2]
 PIPELINE_VERSION = "p2.6"  # bump when pipeline output changes, to invalidate the cache
 MAX_UPLOAD = 120 * 1024 * 1024
+MAX_CLIENT_ERROR = 8 * 1024
 MAX_SEGMENT_S = 600.0
 DEV_LOGIN_TOKEN = "dev-login"
 
@@ -121,6 +125,28 @@ class _RateLimiter:
                 for stale in [k for k, v in self._hits.items() if not v or v[-1] <= cutoff]:
                     del self._hits[stale]
             return True
+
+
+class ClientErrorIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    message: str = Field(min_length=1)
+    stack: str | None = None
+    route: str = Field(min_length=1, max_length=200)
+    appVersion: str = Field(pattern=r"^(unknown|[0-9]+(?:\.[0-9]+){1,3})$", max_length=32)
+    platform: str = Field(pattern=r"^(web|android|ios|windows|macos)$")
+
+
+_CLIENT_ERROR_SECRETS = re.compile(
+    r"""\b(?:authorization|(?:set-)?cookie)\s*[:=][^\r\n]+"""
+    r"""|\b(?:bearer\s+|(?:[\w-]*token|secret|password|credential|api[-_]?key|session(?:[-_]?id)?)["']?\s*[:=]\s*["']?)[^\s"'&,;]+"""
+    r"""|[?&#][^\s)'"]+(?=\s|[)'"]|$)"""
+    r"""|\b[A-Z0-9._%+-]+(?:@|%40)[A-Z0-9.-]+\.[A-Z]{2,}\b"""
+    r"""|(?<=/s/)(?!\[token\](?=$|[ /]))[^/\s]+|(?<=/api/share/)[^/\s]+"""
+    r"""|\b(?:mn_[\w-]+|ya29\.[\w.-]+|eyJ[\w-]+\.[\w-]+\.[\w-]+|[A-Z0-9_-]{32,})\b"""
+    r"""|\b(?:\d{1,3}\.){3}\d{1,3}\b|(?:[A-Z]:[\\/])?(?:/home/|/Users/|Users\\)[^\\/\s]+""",
+    re.IGNORECASE,
+)
 
 
 class Store:
@@ -411,6 +437,19 @@ class Store:
             db.execute("update jobs set edited=? where id=?", (json.dumps(edited, ensure_ascii=False), job_id))
 
 
+def _separated_wav_path(store: Store, j: dict) -> Path | None:
+    """Cached demucs wav for a finished job, if it was separated and the file is still on disk."""
+    result = store.cached_result(j)
+    method = (result or {}).get("separation")
+    if not method or method == "none":
+        return None
+    # Same naming as separate.isolate(): seg from the requested window, tag from the method name.
+    seg = f"_{j['start_s'] or 0:.2f}_{j['end_s']:.2f}" if j.get("end_s") is not None else ""
+    tag = hashlib.sha1(str(method).encode()).hexdigest()[:8]
+    path = store.data / "wav" / f"{j['sha']}{seg}_sep{tag}.wav"
+    return path if path.is_file() else None
+
+
 class CorrectionIn(BaseModel):
     raw_events: list[dict]
     edited_events: list[dict]
@@ -480,7 +519,16 @@ class WebLoginIn(BaseModel):
     remember: bool = False
 
 
+YOUTUBE_MAX_PREVIEW_S = 15 * 60
+MEDIA_LINK_TTL_S = 60 * 60
+MEDIA_JOB_TTL_S = 2 * 60 * 60
+
+
 class YoutubePreviewIn(BaseModel):
+    url: str
+
+
+class MediaFetchIn(BaseModel):
     url: str
 
 
@@ -524,6 +572,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
     max_upload_bytes = cfg.max_upload_mb * 1024 * 1024
     max_segment_s = cfg.max_segment_s
     rate_limiter = _RateLimiter(cfg.rate_limit_per_min, window_s=60.0)
+    client_error_limiter = _RateLimiter(cfg.rate_limit_per_min or 12, window_s=60.0)
+    client_error_ip_key = secrets.token_bytes(32)
 
     def _sep_meta(job: dict) -> dict:
         """Keep the separation choice with the answer key so the eval runs the clip the same way."""
@@ -575,6 +625,25 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                                community=community, queue=lambda: app.state.queue)
     app.state.account_deletion = deletion
 
+    @app.post("/api/client-errors", status_code=204)
+    async def report_client_error(request: Request):
+        ip = request.client.host if request.client else "unknown"
+        if not client_error_limiter.check_and_record(hmac.digest(client_error_ip_key, ip.encode(), "sha256").hex()):
+            raise HTTPException(429, "Too many client error reports", headers={"Retry-After": "60"})
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > MAX_CLIENT_ERROR:
+                raise HTTPException(413, "Client error report exceeds 8 KB")
+            body.extend(chunk)
+        try:
+            report = ClientErrorIn.model_validate_json(body)
+        except ValidationError:
+            raise HTTPException(422, "Invalid client error report") from None
+        safe = {key: _CLIENT_ERROR_SECRETS.sub("[redacted]", value)
+                for key, value in report.model_dump(exclude_none=True).items()}
+        log.warning("Client error: %s", json.dumps(safe, ensure_ascii=True))
+        return Response(status_code=204)
+
     def auth_error(request: Request, detail: str, status_code: int) -> JSONResponse:
         response = JSONResponse({"detail": detail}, status_code=status_code, headers={"Cache-Control": "no-store"})
         origin = request.headers.get("origin")
@@ -624,7 +693,9 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         optional_community_auth = public_community and (
             request.headers.get("authorization") or request.cookies.get(COOKIE)
         )
-        if path.startswith("/api/") and path not in ("/api/health", "/api/auth/session") and not (path == "/api/auth/native/session" and request.method == "POST") and request.method != "OPTIONS" and not guest_share and (not public_community or optional_community_auth):
+        youtube_audio_link = request.method in ("GET", "HEAD") and re.fullmatch(r"/api/youtube/audio/[A-Za-z0-9_-]{32}", path) is not None
+        public_post = request.method == "POST" and path in ("/api/auth/native/session", "/api/client-errors")
+        if path.startswith("/api/") and path not in ("/api/health", "/api/auth/session") and not public_post and request.method != "OPTIONS" and not guest_share and not youtube_audio_link and (not public_community or optional_community_auth):
             authorization = request.headers.get("authorization", "")
             scheme, _, token = authorization.partition(" ")
             if not durable_sessions and cfg.dev_login_email and scheme.lower() == "bearer" and token.strip() == DEV_LOGIN_TOKEN:
@@ -862,6 +933,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                                    consent_audio=p["consent_audio"], consent_store_audio=p["consent_store_audio"],
                                    consent_version=p["consent_version"], consent_at=p["consent_at"],
                                    cancelled=lambda: job.cancel_requested)
+            job.result_committed = True
         store.sweep_expired_audio(app.state.queue.active_uploads(exclude_job_id=job.id))
         response = {"job_id": job_id, "sha": p["sha"], "cached": cached, "result": result_for_lai(result, p["lai"])}
         if result.get("alternate_phin_result"):
@@ -1062,6 +1134,16 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             raise HTTPException(404, "ไม่พบงานในคิวนี้")
         return status
 
+    @app.delete("/api/queue/jobs/{queue_id}", status_code=204)
+    def api_cancel_queue_job(queue_id: str, request: Request):
+        with store._lock:
+            cancelled = app.state.queue.cancel(queue_id, request.state.user_email)
+        if cancelled is None:
+            raise HTTPException(404, "Queue job not found")
+        if not cancelled:
+            raise HTTPException(409, "Queue job already finished")
+        store.sweep_expired_audio(app.state.queue.active_uploads())
+
     def _youtube_error_response(exc: YoutubeImportError) -> JSONResponse:
         if isinstance(exc, YtdlpUnavailableError):
             return JSONResponse({"error": "YTDLP_UNAVAILABLE", "message": str(exc)}, status_code=501)
@@ -1071,17 +1153,101 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             return JSONResponse({"error": "INVALID_YOUTUBE_URL", "message": str(exc)}, status_code=422)
         return JSONResponse({"error": "YOUTUBE_IMPORT_FAILED", "message": str(exc)}, status_code=422)
 
-    @app.post("/api/youtube/preview")
-    async def api_youtube_preview(body: YoutubePreviewIn):
+    # Slow fetches run as background jobs: the client polls the job, then plays a short-lived,
+    # unguessable link (browsers cannot use YouTube's IP-bound stream URLs, and need no auth for audio).
+    media_jobs: dict[str, dict] = {}
+    media_links: dict[str, tuple[Path, float]] = {}
+    media_dir = store.data / "media-fetch"
+
+    def _media_error_code(exc: Exception) -> str:
+        if isinstance(exc, MediaFetchError):
+            return exc.code
+        if isinstance(exc, YtdlpUnavailableError):
+            return "YTDLP_UNAVAILABLE"
+        if isinstance(exc, YoutubeBotCheckError):
+            return "YOUTUBE_BOT_CHECK"
+        if isinstance(exc, YoutubeInvalidUrlError):
+            return "INVALID_YOUTUBE_URL"
+        return "YOUTUBE_IMPORT_FAILED"
+
+    def _prune_media() -> None:
+        now = time.time()
+        for token, (path, expires) in list(media_links.items()):
+            if expires < now:
+                media_links.pop(token, None)
+                shutil.rmtree(path.parent, ignore_errors=True)
+        for job_id, job in list(media_jobs.items()):
+            if job["created"] < now - MEDIA_JOB_TTL_S:
+                media_jobs.pop(job_id, None)
+
+    def _start_media_job(owner: str, work: Callable[[], tuple[Path, dict]], background: BackgroundTasks) -> str:
+        _prune_media()
+        job_id = uuid.uuid4().hex
+        job = {"owner": owner, "status": "pending", "created": time.time()}
+        media_jobs[job_id] = job
+
+        async def run() -> None:
+            try:
+                path, info = await run_in_threadpool(work)
+            except (YoutubeImportError, MediaFetchError) as exc:
+                job.update(status="failed", error=_media_error_code(exc), message=str(exc))
+                return
+            token = secrets.token_urlsafe(24)
+            media_links[token] = (path, time.time() + MEDIA_LINK_TTL_S)
+            job.update(status="done", result={**info, "audio_url": f"/api/youtube/audio/{token}"})
+
+        background.add_task(run)
+        return job_id
+
+    @app.post("/api/youtube/preview", status_code=202)
+    async def api_youtube_preview(body: YoutubePreviewIn, request: Request, background: BackgroundTasks):
         if not cfg.youtube_import_enabled:
             return JSONResponse(
                 {"error": "YOUTUBE_IMPORT_DISABLED", "message": "ฟีเจอร์นำเข้าจาก YouTube ยังปิดใช้งานอยู่"},
                 status_code=403,
             )
-        try:
-            return await run_in_threadpool(preview_youtube, body.url)
-        except YoutubeImportError as exc:
-            return _youtube_error_response(exc)
+        url = body.url
+
+        def work() -> tuple[Path, dict]:
+            info = preview_youtube(url)
+            # Some platforms (X, Instagram) omit the duration; the app then measures the file itself.
+            duration = info.get("duration_sec")
+            if duration is not None and duration > YOUTUBE_MAX_PREVIEW_S:
+                raise MediaFetchError(
+                    f"วิดีโอต้องยาวไม่เกิน {YOUTUBE_MAX_PREVIEW_S // 60} นาที", code="YOUTUBE_TOO_LONG"
+                )
+            path = download_youtube_audio(url, media_dir / uuid.uuid4().hex)
+            return path, {**info, "duration_s": duration}
+
+        return {"job_id": _start_media_job(request.state.user_email, work, background), "status": "pending"}
+
+    @app.post("/api/media/fetch", status_code=202)
+    async def api_media_fetch(body: MediaFetchIn, request: Request, background: BackgroundTasks):
+        owner = request.state.user_email
+        if not rate_limiter.check_and_record(owner):
+            raise HTTPException(429, "ส่งงานถี่เกินไป กรุณารอสักครู่แล้วลองใหม่")
+        url = body.url
+        name = filename_from_url(url)
+
+        def work() -> tuple[Path, dict]:
+            path = fetch_url_to_file(url, media_dir / uuid.uuid4().hex / name)
+            return path, {"title": name, "duration_s": None}
+
+        return {"job_id": _start_media_job(owner, work, background), "status": "pending"}
+
+    @app.get("/api/media/jobs/{job_id}")
+    async def api_media_job(job_id: str, request: Request):
+        job = media_jobs.get(job_id)
+        if not job or job["owner"] != request.state.user_email:
+            raise HTTPException(404, "ไม่พบงาน")
+        return {k: v for k, v in job.items() if k not in ("owner", "created")}
+
+    @app.get("/api/youtube/audio/{token}")
+    async def api_youtube_audio(token: str):
+        entry = media_links.get(token)
+        if not entry or entry[1] < time.time() or not entry[0].exists():
+            raise HTTPException(404, "ลิงก์เสียงหมดอายุแล้ว กรุณาโหลดใหม่")
+        return FileResponse(entry[0], media_type=mimetypes.guess_type(entry[0].name)[0] or "audio/webm")
 
     @app.post("/api/youtube/import")
     async def api_youtube_import(body: YoutubeImportIn, request: Request):
@@ -1182,9 +1348,22 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         result = store.cached_result(j)
         if result is not None:
             result = result_for_lai(result, j["lai"])
-        return {**{k: v for k, v in j.items() if k not in ("edited", "consent_log")}, "result": result,
-                "audio_available": store.job_audio_available(j),
-                "edited": json.loads(j["edited"]) if j["edited"] else None}
+        payload = {**{k: v for k, v in j.items() if k not in ("edited", "consent_log")}, "result": result,
+                   "audio_available": store.job_audio_available(j),
+                   "edited": json.loads(j["edited"]) if j["edited"] else None}
+        payload["separated_audio_available"] = bool(
+            store.has_owned_audio(request.state.user_email, j["sha"]) and _separated_wav_path(store, j) is not None)
+        return payload
+
+    @app.get("/api/jobs/{job_id}/separated-audio")
+    def api_separated_audio(job_id: int, request: Request):
+        j = store.job(job_id, request.state.user_email)
+        if not store.has_owned_audio(request.state.user_email, j["sha"]):
+            raise HTTPException(404, "เสียงไม่มีในงานของคุณหรือหมดอายุแล้ว")
+        wav_path = _separated_wav_path(store, j)
+        if wav_path is None or not wav_path.is_file():
+            raise HTTPException(404, "งานนี้ไม่มีไฟล์เสียงที่แยกไว้")
+        return FileResponse(wav_path, media_type="audio/wav", filename=f"separated_{job_id}.wav")
 
     @app.post("/api/jobs/{job_id}/phin-lai/{lai}")
     def api_choose_phin_lai(job_id: int, lai: PhinLai, request: Request):

@@ -14,15 +14,28 @@
    npm ci
    ```
 
-3. เปิด `worker\.env` ที่สคริปต์สร้างจาก `.env.example` แล้วตั้งค่าสำหรับทดสอบบนเครื่องเดียวกัน:
+3. เปิด `worker\.env` ที่สคริปต์สร้างจาก `.env.example` แล้วตั้งค่าให้เข้าสู่ระบบด้วยบัญชี Google จริง (ใช้แม้รันบนเครื่องตัวเอง บัญชีทดสอบ Dev Login ถูกปิดแล้ว):
 
    ```text
-   MELODIFY_DEV_LOGIN_EMAIL=developer@localhost.test
+   MELODIFY_DEV_LOGIN_EMAIL=
    MELODIFY_DEMO_ONLY=false
+   MELODIFY_ALLOWED_DOMAIN=*
+   MELODIFY_GOOGLE_CLIENT_ID=<Client ID เดียวกับ EXPO_PUBLIC_MELODIFY_GOOGLE_CLIENT_ID ใน app/.env.production>
    MELODIFY_CORS_ORIGINS=http://localhost:8081,http://127.0.0.1:8081
    ```
 
-   บัญชีทดสอบใช้ร่วมกันเพื่อพัฒนาเท่านั้น อย่าเปิดเป็นบริการสาธารณะ
+   `*` อนุญาตบัญชี Google ทุกโดเมน (รวม Gmail) ถ้าต้องจำกัดเฉพาะ Workspace ให้ใส่ชื่อโดเมนแทน
+
+4. สร้าง `app\.env.local` (git ไม่เก็บไฟล์นี้):
+
+   ```text
+   EXPO_PUBLIC_MELODIFY_API_BASE=http://localhost:8000
+   EXPO_PUBLIC_MELODIFY_GOOGLE_CLIENT_ID=<Client ID เดียวกับด้านบน>
+   ```
+
+   ใช้ `localhost` ไม่ใช่ `127.0.0.1` เพราะคุกกี้เซสชันของ worker เป็น `SameSite=Lax` หน้าเว็บที่ `http://localhost:8081` จึงต้องเรียก worker ด้วยชื่อโฮสต์เดียวกัน
+
+5. ใน Google Cloud Console > APIs & Services > Credentials เปิด OAuth Client ID (Web application) แล้วเพิ่ม `http://localhost:8081` ใน **Authorized JavaScript origins** ถ้าไม่เพิ่ม ปุ่ม Google จะขึ้น `origin_mismatch`
 
 ## เปิดแอป Expo บนเว็บเครื่องเดียวกัน
 
@@ -39,9 +52,9 @@ cd app
 npx expo start --web --port 8081
 ```
 
-เปิด URL ที่ Expo แสดง ไปหน้า **บัญชี > เซิร์ฟเวอร์ถอดเสียง** ใส่ `http://127.0.0.1:8000` และกดเชื่อมต่อ ก่อนทดลองถอดไฟล์เสียงที่มีสิทธิใช้งาน หากเปลี่ยนพอร์ตเว็บให้แก้ `MELODIFY_CORS_ORIGINS` ให้ตรง แล้วเปิด worker ใหม่
+เปิด `http://localhost:8081` แล้วกดเข้าสู่ระบบ > **ดำเนินการต่อด้วย Google** ด้วยบัญชีจริง (แอปใช้เซิร์ฟเวอร์ `http://localhost:8000` จาก `app/.env.local` ให้อัตโนมัติ) ถ้ายังเข้าไม่ได้ หน้าเข้าสู่ระบบจะบอกว่าขาดค่าใด ก่อนทดลองถอดไฟล์เสียงที่มีสิทธิใช้งาน หากเปลี่ยนพอร์ตเว็บให้แก้ `MELODIFY_CORS_ORIGINS` ให้ตรง แล้วเปิด worker ใหม่
 
-ถ้าพอร์ต 8000 มีโปรแกรมอื่นใช้อยู่ worker จะแจ้งว่า "พอร์ต 8000 ถูกโปรแกรมอื่นใช้อยู่" แล้วหยุด ให้ใส่ `MELODIFY_PORT=8010` ใน `worker/.env` เปิด worker ใหม่ และใส่ `http://127.0.0.1:8010` ในแอปแทน
+ถ้าพอร์ต 8000 มีโปรแกรมอื่นใช้อยู่ worker จะแจ้งว่า "พอร์ต 8000 ถูกโปรแกรมอื่นใช้อยู่" แล้วหยุด ให้ใส่ `MELODIFY_PORT=8010` ใน `worker/.env` เปิด worker ใหม่ และแก้ `EXPO_PUBLIC_MELODIFY_API_BASE=http://localhost:8010` ใน `app/.env.local` แล้วเปิด Expo ใหม่
 
 `start-melodify.bat` เปิดเว็บเดิมใน `web/` ไม่ใช่แอป Expo ใหม่ ห้ามรัน `npm run reset-project` เพราะเป็นคำสั่งรีเซ็ตโครงสร้างแอป
 

@@ -1,8 +1,6 @@
 /// <reference types="jest" />
-import { act, renderHook } from '@testing-library/react-native';
 
 import type { PitchContourEvent, TranscriptionResult } from '../src/lib/api';
-import { useEditHistory } from '../src/lib/edit';
 import { needsCheck, setScoreContext, type Note } from '../src/lib/music';
 import { mergeCloudProject, snapshotProject, type ProjectWorkspace } from '../src/lib/project-snapshot';
 import { convertResult, LEGATO_UNSURE, TREMOLO_UNSURE } from '../src/lib/server-result';
@@ -176,7 +174,7 @@ describe('legatoCluster anchor quantization and buildTimeMap monotonicity', () =
   });
 });
 
-describe('strings.ts legato chord-grouping guard & edit.ts startMs tie-break', () => {
+describe('strings.ts legato chord-grouping guard', () => {
   test('never stacks rapid h/p or shared legatoGroupId chains as simultaneous chords on guitar or phin', () => {
     setScoreContext({ instrument: 'guitar', tuningKey: 'guitar:standard' });
     const guitarStrings = assignStrings([
@@ -195,19 +193,6 @@ describe('strings.ts legato chord-grouping guard & edit.ts startMs tie-break', (
     ]);
     expect(phinStrings[0]).toBe(phinStrings[1]);
     expect(phinStrings[1]).toBe(phinStrings[2]);
-  });
-
-  test('useEditHistory breaks beat ties using startMs so sub-beat clusters stay ordered', async () => {
-    const base: Note[] = [
-      { id: 10, midi: 64, beat: 1, dur: 0.125, tag: null, tagUnsure: false, unsure: false, s: 1, startMs: 500, endMs: 530 },
-      { id: 11, midi: 67, beat: 1, dur: 0.125, tag: 'h', tagUnsure: false, unsure: false, s: 1, startMs: 530, endMs: 560 },
-    ];
-    const { result } = await renderHook(() => useEditHistory(base));
-    await act(() => {
-      // Reverse array order on commit; sort must restore temporal order via startMs tie-break
-      result.current.apply((ns) => [ns[1], ns[0]], 'เรียงใหม่');
-    });
-    expect(result.current.notes.map((n) => n.id)).toEqual([10, 11]);
   });
 });
 

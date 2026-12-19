@@ -42,5 +42,6 @@ def resolve(instrument: str, lai: str | None, tuning: str | None) -> dict:
         "do_pc": pitch_class(lai_def["do"]) if lai_def["do"] else None,
         "scale_pcs": {pitch_class(s) for s in lai_def["scale"]} if lai_def["scale"] else None,
         "range": tuple(prof["range_midi"]),
-        "max_fret": prof["max_fret"],
+        # Reach in semitones above the open string (phin frets follow the scale, so fret 15 = 24 semitones).
+        "max_fret": prof.get("fret_steps", list(range(prof["max_fret"] + 1)))[prof["max_fret"]],
     }

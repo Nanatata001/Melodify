@@ -1,0 +1,47 @@
+import { exportSheetToMidi } from '@/lib/v13/export-midi';
+import { compositionItemsToSheet } from '@/lib/v13/score-bridge';
+
+test('writes a format-0 SMF with tempo, note pairs and a rest as delta time', () => {
+  const sheet = compositionItemsToSheet([
+    { id: '1', type: 'note', midi: 60, dur: 1 },
+    { id: '2', type: 'rest', dur: 0.5 },
+    { id: '3', type: 'note', midi: 67, dur: 0.5 },
+  ], { bpm: 120 });
+  const bytes = exportSheetToMidi(sheet);
+  const view = new DataView(bytes.buffer);
+  expect(view.getUint32(0)).toBe(0x4d546864);
+  expect(view.getUint32(4)).toBe(6);
+  expect(view.getUint16(8)).toBe(0);
+  expect(view.getUint16(10)).toBe(1);
+  expect(view.getUint16(12)).toBe(480);
+  expect(view.getUint32(14)).toBe(0x4d54726b);
+  expect(view.getUint32(18)).toBe(bytes.length - 22);
+
+  const events: number[][] = [];
+  let tick = 0;
+  let pos = 22;
+  while (pos < bytes.length) {
+    let delta = 0;
+    let byte: number;
+    do {
+      byte = bytes[pos++];
+      delta = (delta << 7) | (byte & 0x7f);
+    } while (byte & 0x80);
+    tick += delta;
+    const status = bytes[pos++];
+    if (status === 0xff) {
+      const type = bytes[pos++];
+      const length = bytes[pos++];
+      events.push([tick, status, type, ...bytes.slice(pos, pos + length)]);
+      pos += length;
+    } else {
+      events.push([tick, status, bytes[pos++], bytes[pos++]]);
+    }
+  }
+  expect(events).toEqual([
+    [0, 0xff, 0x51, 0x07, 0xa1, 0x20],
+    [0, 0x90, 60, 96], [480, 0x80, 60, 0],
+    [720, 0x90, 67, 96], [960, 0x80, 67, 0],
+    [960, 0xff, 0x2f],
+  ]);
+});

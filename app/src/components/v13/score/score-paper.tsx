@@ -1,0 +1,227 @@
+import { memo, useMemo, useState, type ReactNode } from 'react';
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+
+import { useI18n } from '@/lib/v13/i18n';
+import { resolveTuning } from '@/lib/v13/score-bridge';
+import { F } from '@/theme/tokens';
+import { V13_DARK as T } from '@/theme/v13-tokens';
+import type { StudioProject } from '@/types/v13';
+
+import { ScoreButton, scoreStyles } from './score-controls';
+import { buildTextTab, pitchName, scoreKeys, thaiPitch, type ScoreEntry, type scoreSections } from './score-model';
+import { ScoreStaff } from './score-staff';
+import { scoreStrings } from './strings';
+
+export const scorePaperId = 'v13-score-paper';
+
+type ScoreSections = ReturnType<typeof scoreSections>;
+
+export function ScoreSection({ id, number, label, paper, children }: {
+  id: ScoreSections[number];
+  number: number;
+  label: string;
+  paper: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <View nativeID={`score-section-${id}`} style={{ gap: 10, minWidth: 0 }}>
+      <Text accessibilityRole="header" style={[styles.section, paper && styles.paperSection]}>
+        {`${number}. ${label.replace(/^\d+\.\s*/, '')}`}
+      </Text>
+      {children}
+    </View>
+  );
+}
+
+function itemLabel({ item }: ScoreEntry) {
+  if (item.type === 'chord') return item.chord;
+  if (item.type === 'rest') return '–';
+  return `${thaiPitch(item.midi)} (${pitchName(item.midi)})`;
+}
+
+export const ScorePaper = memo(function ScorePaper({
+  project, entries, paper, zoom, sections, compact, activeId, selectedId, onMetadataChange,
+  onAdd, onFirstNote, onSelect, onRemove, onHoverPitch, children,
+}: {
+  project: StudioProject;
+  entries: ScoreEntry[];
+  paper: boolean;
+  zoom: number;
+  sections: ScoreSections;
+  compact: boolean;
+  activeId?: string;
+  selectedId: string | null;
+  onMetadataChange: (field: 'title' | 'composer' | 'lyrics', value: string) => void;
+  onAdd: (midi: number) => void;
+  onFirstNote: () => void;
+  onSelect: (entry: ScoreEntry) => void;
+  onRemove: (id: string) => void;
+  onHoverPitch?: (midi: number | null) => void;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  const [width, setWidth] = useState(0);
+  const staffNumber = sections.indexOf('staff') + 1;
+  const thaiBarsNumber = sections.indexOf('thai-bars') + 1;
+  const stampsNumber = sections.indexOf('stamps') + 1;
+  const textTabNumber = sections.indexOf('text-tab') + 1;
+  const textTab = useMemo(() => {
+    if (!textTabNumber) return [];
+    const { open } = resolveTuning(project.instrument, project.tuning);
+    return buildTextTab(entries, Object.values(open), !paper);
+  }, [entries, textTabNumber, paper, project.instrument, project.tuning]);
+  const metaFields = [['title', 'scoreTitlePlaceholder'], ['composer', 'scoreComposerPlaceholder']] as const;
+  const keyLabel = scoreKeys.find(([id]) => id === project.musicalKey)?.[1] ?? 'keyPhinOpt';
+  const thaiNotes = thaiBarsNumber ? entries.filter(({ item }) => item.type !== 'chord').slice(0, 16) : [];
+  const inputColors = paper ? styles.paperInput : null;
+  const insetColors = paper ? styles.paperInset : null;
+  const ink = paper ? styles.paperInk : null;
+  const renderStamp = (entry: ScoreEntry, i: number) => {
+    const { item } = entry;
+    const chord = item.type === 'chord';
+    const active = !paper && (item.id === activeId || item.id === selectedId);
+    const label = itemLabel(entry);
+    const labelStyle = [scoreStyles.title, ink, chord && { color: paper ? '#4c3810' : T.accent }];
+    return (
+      <View key={item.id} style={[scoreStyles.inset, insetColors, styles.stamp,
+        chord && (paper ? styles.paperChord : styles.chord), active && { borderColor: T.accent }]}>
+        {paper ? <Text style={[labelStyle, { paddingHorizontal: 10 }]}>{label}</Text> : (
+          <>
+            <Pressable accessibilityRole="button" accessibilityLabel={item.type === 'rest' ? t('scoreAddRest') : `${i + 1}. ${label}`}
+              onPress={() => onSelect(entry)} style={styles.stampAction}>
+              <Text style={labelStyle}>{label}</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={`${t('btnDelete')} ${label}`}
+              onPress={() => onRemove(item.id)} style={[styles.stampAction, { minWidth: 44, paddingHorizontal: 0 }]}>
+              <Text style={scoreStyles.muted}>×</Text>
+            </Pressable>
+          </>
+        )}
+      </View>
+    );
+  };
+
+  return (
+    <View nativeID={scorePaperId} style={[scoreStyles.card, styles.paperShell, paper && styles.paper,
+      paper && (compact ? styles.compactPaper : styles.widePaper)]}>
+      <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={{ gap: 16, minWidth: 0 }}>
+        {paper && (
+          <View style={[scoreStyles.row, styles.banner]}>
+            <Text style={[scoreStyles.muted, ink]}>{t('scorePaperMeta')}</Text>
+            <Text style={[scoreStyles.mono, ink]}>{t(keyLabel)} · {project.bpm || '—'} BPM</Text>
+          </View>
+        )}
+        <View nativeID="score-meta" style={{ flexDirection: compact ? 'column' : 'row', gap: 10 }}>
+          {metaFields.map(([field, label]) => (
+            <TextInput key={field} value={project[field]} accessibilityLabel={t(label)}
+              placeholder={t(label)} placeholderTextColor={paper ? '#6b7280' : T.text3}
+              onChangeText={(text) => onMetadataChange(field, text)}
+              style={[scoreStyles.inset, styles.input, inputColors, !compact && { flex: field === 'title' ? 1.4 : 1 },
+                field === 'title' && { fontSize: 18, fontFamily: F.bold }]} />
+          ))}
+        </View>
+        {staffNumber > 0 && (
+          <ScoreSection id="staff" number={staffNumber} label={t('secStaff')} paper={paper}>
+            <ScoreStaff entries={entries} bpm={project.bpm} paper={paper} width={width} zoom={zoom}
+              activeId={activeId} selectedId={selectedId} onAdd={onAdd} onHoverPitch={onHoverPitch} />
+          </ScoreSection>
+        )}
+        {thaiBarsNumber > 0 && (
+          <ScoreSection id="thai-bars" number={thaiBarsNumber} label={t('secThai')} paper={paper}>
+            <View nativeID="score-thai-bars" style={{ flexDirection: compact ? 'column' : 'row', gap: 8 }}>
+              {Array.from({ length: 4 }, (_, bar) => (
+                <View key={bar} style={[scoreStyles.inset, insetColors, styles.bar, !compact && { flex: 1 }]}>
+                  <Text style={[styles.barLabel, ink]}>BAR {bar + 1}</Text>
+                  <View style={{ flexDirection: 'row', gap: 4 }}>
+                    {Array.from({ length: 4 }, (_, cell) => {
+                      const entry = thaiNotes[bar * 4 + cell];
+                      const content = entry?.item.type === 'note' ? thaiPitch(entry.item.midi) : '–';
+                      const active = !paper && entry?.item.id !== undefined && entry.item.id === activeId;
+                      const cellStyle = [styles.cell, paper && styles.paperCell, active && styles.active];
+                      const cellText = <Text style={[scoreStyles.title, ink, !entry && { opacity: 0.45 }, active && { color: T.accentInk }]}>{content}</Text>;
+                      return entry?.note && !paper ? (
+                        <Pressable key={cell} accessibilityRole="button" accessibilityLabel={`BAR ${bar + 1} · ${itemLabel(entry)}`}
+                          onPress={() => onSelect(entry)} style={cellStyle}>{cellText}</Pressable>
+                      ) : <View key={cell} style={cellStyle}>{cellText}</View>;
+                    })}
+                  </View>
+                </View>
+              ))}
+            </View>
+          </ScoreSection>
+        )}
+        {stampsNumber > 0 && (
+          <ScoreSection id="stamps" number={stampsNumber} label={t('secStamps')} paper={paper}>
+            {entries.length ? (
+              !paper && entries.length > 40 ? (
+                <FlatList horizontal data={entries} keyExtractor={({ item }) => item.id}
+                  contentContainerStyle={styles.stampList} keyboardShouldPersistTaps="handled"
+                  renderItem={({ item, index }) => renderStamp(item, index)} />
+              ) : paper ? (
+                <View style={[scoreStyles.row, styles.stampList]}>{entries.map(renderStamp)}</View>
+              ) : (
+                <ScrollView style={{ maxHeight: 196 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">
+                  <View style={[scoreStyles.row, styles.stampList]}>{entries.map(renderStamp)}</View>
+                </ScrollView>
+              )
+            ) : !paper ? (
+              <View style={scoreStyles.row}>
+                <Text style={[scoreStyles.muted, { flexShrink: 1 }]}>{t('scoreNoItems')}</Text>
+                <ScoreButton label={t('addFirstNote')} tone="goldSoft" onPress={onFirstNote} />
+              </View>
+            ) : <Text style={[scoreStyles.muted, ink]}>–</Text>}
+          </ScoreSection>
+        )}
+        {textTabNumber > 0 && (
+          <ScoreSection id="text-tab" number={textTabNumber} label={project.instrument === 'guitar' ? t(scoreStrings.guitarTab) : t('secTab')} paper={paper}>
+            {paper ? (
+              <View style={[scoreStyles.inset, insetColors, styles.tab]}>{textTab.map((block, i) => (
+                <Text key={i} style={[scoreStyles.mono, ink, styles.tabText, { fontSize: compact ? 9 : 12 }]}>{block}</Text>
+              ))}</View>
+            ) : (
+              <ScrollView horizontal style={[scoreStyles.inset, styles.tab]} keyboardShouldPersistTaps="handled">
+                <View style={{ gap: 10 }}>
+                  {textTab.map((block, i) => <Text key={i} style={[scoreStyles.mono, styles.tabText]}>{block}</Text>)}
+                </View>
+              </ScrollView>
+            )}
+          </ScoreSection>
+        )}
+        {children}
+        <ScoreSection id="lyrics" number={sections.indexOf('lyrics') + 1} label={t('secLyrics')} paper={paper}>
+          <TextInput value={project.lyrics} onChangeText={(text) => onMetadataChange('lyrics', text)}
+            accessibilityLabel={t('scoreLyricsPlaceholder')} placeholder={t('scoreLyricsPlaceholder')}
+            placeholderTextColor={paper ? '#6b7280' : T.text3} multiline
+            style={[scoreStyles.inset, styles.input, styles.lyrics, inputColors]} />
+        </ScoreSection>
+      </View>
+    </View>
+  );
+});
+
+const styles = StyleSheet.create({
+  paperShell: { padding: 18 },
+  paper: { width: '100%', maxWidth: 880, alignSelf: 'center', backgroundColor: '#faf9f5', borderColor: '#d7d2c6' },
+  compactPaper: { paddingHorizontal: 14 },
+  widePaper: { paddingHorizontal: 40, paddingVertical: 36 },
+  banner: { justifyContent: 'space-between', borderBottomWidth: 1.5, borderColor: '#2b2f3a', paddingBottom: 10 },
+  section: { ...scoreStyles.muted, fontFamily: F.semibold, borderBottomWidth: 1, borderColor: T.border, paddingBottom: 6 },
+  paperSection: { color: '#4b5263', borderColor: '#dfd9cc' },
+  input: { minHeight: 48, minWidth: 0, color: T.text, fontSize: 14, fontFamily: F.regular, paddingHorizontal: 11, paddingVertical: 9 },
+  paperInput: { color: '#161922', backgroundColor: 'transparent', borderColor: '#d7d2c6' },
+  paperInk: { color: '#161922' },
+  paperInset: { backgroundColor: '#f3f1ea', borderColor: '#d7d2c6' },
+  lyrics: { minHeight: 84, textAlignVertical: 'top' },
+  bar: { padding: 10, gap: 6 },
+  barLabel: { color: T.text3, fontFamily: F.num, fontSize: 11 },
+  cell: { flex: 1, minHeight: 44, borderRadius: 7, borderWidth: 1, borderColor: T.border, backgroundColor: 'rgba(255,255,255,0.05)', alignItems: 'center', justifyContent: 'center' },
+  paperCell: { backgroundColor: '#fff', borderColor: '#d7d2c6' },
+  active: { backgroundColor: T.accent, borderColor: T.accent },
+  stamp: { minHeight: 44, flexDirection: 'row', alignItems: 'center' },
+  stampList: { gap: 6 },
+  stampAction: { minHeight: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 10 },
+  chord: { backgroundColor: T.accentSoft, borderColor: T.accentBorder },
+  paperChord: { backgroundColor: '#ece3cf', borderColor: '#bfa060' },
+  tab: { padding: 12 },
+  tabText: { lineHeight: 21 },
+});

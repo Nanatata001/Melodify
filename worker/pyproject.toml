@@ -21,6 +21,7 @@ dependencies = [
   "uvicorn[standard]",
   "python-multipart",
   "google-auth[requests]>=2.20",
+  "yt-dlp",  # experimental YouTube import (MELODIFY_YOUTUBE_IMPORT_ENABLED=1)
 ]
 
 [project.optional-dependencies]

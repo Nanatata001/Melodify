@@ -3,7 +3,6 @@
  * Use `useTheme()` in components for reactive light/dark colours; static `C` remains
  * exported as `LIGHT_C` for backward compatibility.
  */
-export type ThemeMode = 'system' | 'light' | 'dark';
 
 export const LIGHT_C = {
   bg: '#f6f6fb',
@@ -39,34 +38,35 @@ export const LIGHT_C = {
 export type Colors = { [K in keyof typeof LIGHT_C]: string };
 
 export const DARK_C: Colors = {
-  bg: '#0f101a',
-  surface: '#181a28',
-  surface2: '#222538',
-  line: '#2c3047',
-  lineStrong: '#3f4463',
-  lineInput: '#6c7293',
-  ink: '#f1f2fa',
-  muted: '#9ca0bd',
-  primary: '#6556f2',
-  primaryHover: '#6d5ff5',
-  primaryInk: '#b8b1ff',
-  primarySoft: '#262350',
-  onPrimary: '#ffffff',
-  blue: '#6ea0ff',
-  mint: '#34d399',
-  mintInk: '#6ee7b7',
-  mintSoft: '#12352c',
-  amberInk: '#fcd34d',
-  amberSoft: '#362a12',
-  roseInk: '#fda4af',
-  roseSoft: '#3b1925',
-  focus: '#7ca8ff',
-  playBg: '#0d4a3a',
-  playBorder: '#34d399',
-  playInk: '#ecfdf5',
-  playFretBg: '#10b981',
-  playFretInk: '#022c22',
-  scrim: 'rgba(4, 5, 12, 0.68)',
+  // Melody Studio v1.3 "Apple Glass": obsidian + matte champagne gold (friend's reference design)
+  bg: '#0a0c11',
+  surface: '#13161e',
+  surface2: '#1b1f2a',
+  line: 'rgba(255, 255, 255, 0.10)',
+  lineStrong: 'rgba(255, 255, 255, 0.18)',
+  lineInput: 'rgba(255, 255, 255, 0.26)',
+  ink: '#f1f4f9',
+  muted: '#a8b2c4',
+  primary: '#d4a857',
+  primaryHover: '#e3bc72',
+  primaryInk: '#d4a857',
+  primarySoft: 'rgba(212, 168, 87, 0.16)',
+  onPrimary: '#111318',
+  blue: '#7c94c4',
+  mint: '#6bc28c',
+  mintInk: '#6bc28c',
+  mintSoft: 'rgba(107, 194, 140, 0.15)',
+  amberInk: '#dda358',
+  amberSoft: 'rgba(221, 163, 88, 0.16)',
+  roseInk: '#d66f6f',
+  roseSoft: 'rgba(214, 111, 111, 0.16)',
+  focus: '#e3bc72',
+  playBg: 'rgba(212, 168, 87, 0.24)',
+  playBorder: '#d4a857',
+  playInk: '#f1f4f9',
+  playFretBg: '#d4a857',
+  playFretInk: '#111318',
+  scrim: 'rgba(4, 5, 9, 0.72)',
 };
 
 export const C: Colors = LIGHT_C;
@@ -76,13 +76,13 @@ export const R = { sm: 10, md: 14, lg: 20, xl: 28, pill: 999 } as const;
 /** 4-pt spacing scale. */
 export const S = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
 
-/** Thai body font per weight (custom fonts need one family per weight on Android). */
+/** Thai body font per weight (IBM Plex Sans Thai; numbers in JetBrains Mono) (custom fonts need one family per weight on Android). */
 export const F = {
-  regular: 'NotoSansThaiLooped_400Regular',
-  semibold: 'NotoSansThaiLooped_600SemiBold',
-  bold: 'NotoSansThaiLooped_700Bold',
-  num: 'Inter_600SemiBold',
-  numBold: 'Inter_700Bold',
+  regular: 'IBMPlexSansThai_400Regular',
+  semibold: 'IBMPlexSansThai_600SemiBold',
+  bold: 'IBMPlexSansThai_700Bold',
+  num: 'JetBrainsMono_600SemiBold',
+  numBold: 'JetBrainsMono_700Bold',
 } as const;
 
 /** Minimum touch target (project target, above WCAG 2.2 AA 24px). */

@@ -95,10 +95,18 @@ export function docHeadLines(d: ExportDoc): string[] {
  * Document-style sheet (title block, Thai notes over a TAB staff, rhythm), used by the PDF export
  * and by the "แผ่นโน้ตแบบเอกสาร" view.
  */
-export function renderDoc(root: HTMLElement, d: ExportDoc, opts: { print?: boolean; selected?: number | null; barsPerRow?: number; firstRowLabel?: string } = {}) {
+export function renderDoc(root: HTMLElement, d: ExportDoc, opts: { print?: boolean; selected?: number | null; barsPerRow?: number; firstRowLabel?: string; tabOnly?: boolean } = {}) {
   root.replaceChildren();
   root.classList.add("tabdoc");
-  const tabOpts = { strings: d.strings, staff: d.pos !== "none", print: opts.print, selected: opts.selected, barsPerRow: opts.barsPerRow, firstRowLabel: d.instrument };
+  const tabOpts = {
+    strings: d.strings,
+    staff: d.pos !== "none",
+    tabOnly: opts.tabOnly,
+    print: opts.print,
+    selected: opts.selected,
+    barsPerRow: opts.barsPerRow,
+    firstRowLabel: opts.firstRowLabel ?? d.instrument,
+  };
   const rows = renderTabSheet(d.sheet, tabOpts as Parameters<typeof renderTabSheet>[1]);
   const body = document.createElement("div");
   body.className = "tabrows";
