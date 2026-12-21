@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { PitchContourEvent } from "../events";
-import { isLegatoUnsure, needsReview, noteFlag } from "../sheetview";
 import { fitGuitarChords } from "../../../profiles/guitar-chords";
 import { assignStrings, BASE_HAND, detectDoPc, LEGATO_STRING_PENALTY, mapSheet, moveCost, PHIN_HAND, sheetToText } from "./mapper";
 import type { InstrumentProfile } from "./profile";
@@ -40,7 +39,7 @@ describe("mapSheet: solfege", () => {
     expect(s.notes.map((n) => n.text)).toEqual(["ด", "ร(h)", "ม(~)"]);
   });
 
-  it("propagates legato confidence/source and flags uncertain AI tags for review", () => {
+  it("propagates legato confidence/source and keeps AI tags with their confidence", () => {
     const events: PitchContourEvent[] = [
       { ...ev(60, 0, 250, null) },
       { ...ev(62, 300, 250, "h"), legato_confidence: 0.3, legato_source: "ai" },
@@ -51,14 +50,6 @@ describe("mapSheet: solfege", () => {
     expect(s.notes[0].legatoConfidence).toBeNull();
     expect(s.notes[0].legatoSource).toBeNull();
     expect(s.notes[1]).toMatchObject({ legatoConfidence: 0.3, legatoSource: "ai" });
-
-    expect(isLegatoUnsure(s.notes[0])).toBe(false);
-    expect(isLegatoUnsure(s.notes[1])).toBe(true);
-    expect(needsReview(s.notes[1])).toBe(true);
-    expect(noteFlag(s.notes[1])).toBe("unsure");
-
-    expect(isLegatoUnsure(s.notes[2])).toBe(false);
-    expect(isLegatoUnsure(s.notes[3])).toBe(false);
   });
 
   it("detects ด automatically for guitar auto key", () => {

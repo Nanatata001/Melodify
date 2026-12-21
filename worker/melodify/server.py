@@ -35,6 +35,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .audio import sha256_file, to_wav
 from . import separate
@@ -64,6 +65,7 @@ from .youtube_import import (
 from .url_fetch import MediaFetchError, fetch_url_to_file, filename_from_url
 
 ROOT = Path(__file__).resolve().parents[2]
+WEB_DIST = ROOT / "app" / "dist"  # Expo web export: cd app; npm run export:web
 PIPELINE_VERSION = "p2.6"  # bump when pipeline output changes, to invalidate the cache
 MAX_CLIENT_ERROR = 8 * 1024
 DEV_LOGIN_TOKEN = "dev-login"
@@ -562,6 +564,18 @@ def _consent_values(consent_audio: bool, consent_store_audio: bool, consent_vers
         raise HTTPException(422, "Future consent timestamp")
     return {"consent_audio": True, "consent_store_audio": bool(consent_store_audio),
             "consent_version": version, "consent_at": accepted_at.astimezone(dt.timezone.utc).isoformat(timespec="seconds")}
+
+
+class SpaFiles(StaticFiles):
+    """Expo web is a single-page app: a route such as /studio gets index.html so a reload still works."""
+
+    async def get_response(self, path: str, scope):
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code != 404 or path.startswith("api") or "." in path.rsplit("/", 1)[-1]:
+                raise
+            return await super().get_response("index.html", scope)
 
 
 def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_dir: Path | None = None) -> FastAPI:
@@ -1461,9 +1475,9 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         log.exception("unhandled error")
         return JSONResponse({"detail": f"เกิดข้อผิดพลาด: {exc}"}, status_code=500)
 
-    dist = web_dist or ROOT / "web" / "dist"
+    dist = web_dist or WEB_DIST
     if dist.exists():
-        app.mount("/", StaticFiles(directory=dist, html=True), name="web")
+        app.mount("/", SpaFiles(directory=dist, html=True), name="web")
     return app
 
 
@@ -1533,8 +1547,8 @@ def main() -> None:
         if open_browser:
             _open_browser_when_ready(url, port)
         return
-    if not (ROOT / "web" / "dist" / "index.html").exists():
-        log.warning("ยังไม่มีหน้าเว็บ (web/dist) ให้รัน: cd web; npm run build")
+    if not (WEB_DIST / "index.html").exists():
+        log.warning("ยังไม่มีหน้าเว็บ (app/dist) ให้รัน: cd app; npm run export:web")
     log.warning("กำลังเปิด Melodify ที่ %s (ปิดหน้าต่างนี้เพื่อหยุด)", url)
     threading.Thread(target=warm_up, daemon=True).start()
     if open_browser:

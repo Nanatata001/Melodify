@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { Editor } from "../editor";
 import { mapSheet } from "./mapper";
 import { noteNameToMidi } from "./pitch";
 import { openStrings, positionMidi, positionsOf, solfegeMidi } from "./positions";
@@ -34,15 +33,5 @@ describe("positions", () => {
     expect(solfegeMidi(60, 0, 0)).toBe(60);
     expect(solfegeMidi(60, 9, -1)).toBe(57); // ล, = A3
     expect(solfegeMidi(60, 2, 1)).toBe(74); // ร' = D5
-  });
-
-  it("a fret chosen in the editor comes back out of the mapper on that string and fret", () => {
-    const ed = new Editor();
-    ed.load([{ start_ms: 0, end_ms: 300, midi_pitch: 64, confidence: 0.4, legato_marker: null }]);
-    ed.select(0);
-    // E4 would sit on string 1 open; move it to string 2, fret 7 (G4)
-    ed.setPosition(2, positionMidi(PROFILES.phin, "yai", 2, 7));
-    const s = mapSheet(ed.events, { profile: PROFILES.phin, lai: "yai" });
-    expect(s.notes[0]).toMatchObject({ string: 2, fret: 7, midi: noteNameToMidi("G4"), syllable: "ซ" });
   });
 });

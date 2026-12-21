@@ -56,7 +56,7 @@ npx expo start --web --port 8081
 
 ถ้าพอร์ต 8000 มีโปรแกรมอื่นใช้อยู่ worker จะแจ้งว่า "พอร์ต 8000 ถูกโปรแกรมอื่นใช้อยู่" แล้วหยุด ให้ใส่ `MELODIFY_PORT=8010` ใน `worker/.env` เปิด worker ใหม่ และแก้ `EXPO_PUBLIC_MELODIFY_API_BASE=http://localhost:8010` ใน `app/.env.local` แล้วเปิด Expo ใหม่
 
-`start-melodify.bat` เปิดเว็บเดิมใน `web/` ไม่ใช่แอป Expo ใหม่ ห้ามรัน `npm run reset-project` เพราะเป็นคำสั่งรีเซ็ตโครงสร้างแอป
+`start-melodify.bat` เปิดแอป Expo (เว็บเดิมใน `web/` เลิกใช้แล้ว) ถ้าจะให้ worker เปิดหน้าเว็บที่ `http://localhost:8000` เองให้รัน `cd app; npm run export:web` ก่อน ห้ามรัน `npm run reset-project` เพราะเป็นคำสั่งรีเซ็ตโครงสร้างแอป
 
 ## สิ่งที่ไม่ได้รวมและข้อจำกัด
 

@@ -35,6 +35,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # web/ now holds only the on-device pipeline that eval runs; the web app is app/ (Expo web).
   web:
     runs-on: ubuntu-latest
     defaults:
@@ -49,18 +50,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
       - run: npm test
-      - run: npm run build
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
-      - run: npm ci --prefix ../app
-      - run: npm run test:e2e:expo
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: playwright-results
-          path: web/test-results/
-          retention-days: 7
-          if-no-files-found: ignore
+      - run: npm run typecheck
 
   worker:
     runs-on: ubuntu-latest

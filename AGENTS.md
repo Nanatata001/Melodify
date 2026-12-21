@@ -34,14 +34,14 @@ Take the first option that fully works:
   - `src/components/v13/{home,studio,score,publish,shell,glass}/`: v1.3 "Apple Glass" UI (dark obsidian + gold).
   - `src/lib/v13/`: `score-bridge.ts`, `fingering.ts` (Smart Fingering Viterbi), `audio-engine.ts`, `storage.ts`, `backend-bridge.ts`, `export-*.ts`, `i18n.ts` + `lang/*.json` (th, en, zh, yue, nan, ja).
   - `src/state/v13-store.ts`, `src/types/v13.ts`, `src/theme/v13-tokens.ts` (colours), `src/theme/tokens.ts` (fonts `F`).
-- `web/`: older vanilla TS + Vite web app. `web/src/notemapper/mapper.ts` mirrors `app/src/lib/strings.ts`.
+- `web/`: only the on-device transcription pipeline (`src/ondevice`, `src/notemapper`) that `eval --system web` runs. The old web UI is retired; the web app is `app/` (`npm run export:web` → `app/dist`, served by the worker and Cloudflare). `web/src/notemapper/mapper.ts` mirrors `app/src/lib/strings.ts`.
 - `worker/`: Python FastAPI API (transcription, Google auth). Local config in `worker/.env` (never commit).
 - UI reference design: friend's static prototype "melody page v.1.3" (Google Drive). Match it.
 - Plan of open work: `docs/PLAN-40-TH.md`.
 
 ## Commands
 - app: `cd app && npx tsc --noEmit && npm run lint && npx jest && npm run test:e2e`
-- web: `cd web && npm test && npm run build`
+- web: `cd web && npm test && npm run typecheck`
 - worker: `cd worker && .venv/Scripts/python -m pytest -q`
 
 ## Rules
