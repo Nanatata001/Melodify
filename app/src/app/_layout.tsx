@@ -9,7 +9,7 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider, router, useSegments, typ
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -68,12 +68,14 @@ export default function RootLayout() {
     };
   }, [C, isDark]);
 
+  const { t } = useI18n();
+  const reportRestoreFailure = useEffectEvent(() => {
+    showAlert({ title: t('workspaceUnreadableTitle'), message: t('errOpenDetail'), tone: 'danger' });
+  });
+
   useEffect(() => {
     warmUpServer();
-    hydrateState().then(migrateLegacyProjects).catch(() => {
-      const message = 'อ่านงานที่บันทึกไว้ไม่ได้ กรุณาตรวจพื้นที่จัดเก็บก่อนใช้งานต่อ';
-      showAlert({ title: 'เปิดงานไม่สำเร็จ', message, tone: 'danger' });
-    }).finally(() => setRestored(true));
+    hydrateState().then(migrateLegacyProjects).catch(() => reportRestoreFailure()).finally(() => setRestored(true));
   }, []);
 
   useEffect(() => {

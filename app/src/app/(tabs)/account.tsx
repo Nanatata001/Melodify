@@ -122,7 +122,7 @@ export default function Account() {
           resetDraft(null);
           setNote({ tone: 'ok', text: t('accountLocalDataCleared') });
         });
-    }, 'warn');
+    }, 'danger');
 
   const wipeAccount = () =>
     confirmAction(t('deleteAccountConfirmTitle'), t('accountYourAccountProjectsSectionsNotes'), t('accountDeleteAccountPermanently'), () => {

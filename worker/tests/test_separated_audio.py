@@ -77,7 +77,7 @@ def test_separated_audio_404_when_not_separated(env):
 
     r = owner.get(f"/api/jobs/{body['job_id']}/separated-audio")
     assert r.status_code == 404
-    assert "แยก" in r.json()["detail"]
+    assert r.json()["detail"] == "Separated audio unavailable"
     assert owner.get(f"/api/jobs/{body['job_id']}").json()["separated_audio_available"] is False
 
 

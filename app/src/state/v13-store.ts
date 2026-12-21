@@ -2,6 +2,7 @@
  * Melody Studio v1.3 — External Store (useSyncExternalStore)
  * Shared state contract for OpenCode (Home/Score/Publish) and Freebuff CLI (Audio/Studio/Account).
  */
+import { translate, DEFAULT_LANG } from '@/lib/v13/dictionaries';
 import { useSyncExternalStore } from 'react';
 
 import { V13_LAYER_COLORS, V13_MAX_PLAYBACK_RATE, V13_MIN_PLAYBACK_RATE } from '@/theme/v13-tokens';
@@ -36,12 +37,12 @@ export function clampMasterVolume(vol: number): number {
   return Math.min(1, Math.max(0, n));
 }
 
-export function createStarterProject(title = 'ลายพิณใหม่ (Demo)'): StudioProject {
+export function createStarterProject(title?: string, lang = state.prefs.lang): StudioProject {
   const now = Date.now();
   const layerId = makeId('layer');
   return {
     id: makeId('proj'),
-    title,
+    title: title ?? translate(lang, 'starterTitle'),
     composer: '',
     lyrics: '',
     bpm: 112,
@@ -56,7 +57,7 @@ export function createStarterProject(title = 'ลายพิณใหม่ (De
     layers: [
       {
         id: layerId,
-        name: 'พิณนำ (Lead Phin)',
+        name: translate(lang, 'leadPhin'),
         color: V13_LAYER_COLORS[0],
         instrument: 'phin',
         volume: 1,
@@ -83,7 +84,7 @@ export function createStarterProject(title = 'ลายพิณใหม่ (De
   };
 }
 
-const initialProject = createStarterProject();
+const initialProject = createStarterProject(undefined, DEFAULT_LANG);
 
 function initialV13State(project: StudioProject): V13StoreState {
   return {
@@ -142,7 +143,7 @@ export function hasInitialV13Projects(): boolean {
  * wipes local data or deletes the account, so no v1.3 project outlives the wipe in memory.
  */
 export function resetV13Store(): void {
-  state = initialV13State(createStarterProject());
+  state = initialV13State(createStarterProject(undefined, DEFAULT_LANG));
   emit();
 }
 
@@ -231,7 +232,7 @@ export function createV13Project(partial?: Partial<StudioProject>): StudioProjec
   const inst = partial?.instrument ?? base.instrument;
   const defaultLayers = partial?.layers ?? base.layers.map((l, idx) => (
     idx === 0 && inst === 'guitar'
-      ? { ...l, name: 'กีตาร์นำ (Lead Guitar)', instrument: 'guitar' as const }
+      ? { ...l, name: translate(state.prefs.lang, 'leadGuitar'), instrument: 'guitar' as const }
       : { ...l, instrument: inst }
   ));
   const proj: StudioProject = { ...base, ...partial, layers: defaultLayers };
@@ -278,7 +279,7 @@ export function addV13Layer(layer?: Partial<StudioLayer>): StudioLayer | null {
   if (!current) return null;
   const created: StudioLayer = {
     id: makeId('layer'),
-    name: layer?.name ?? `แทร็ก ${current.layers.length + 1}`,
+    name: layer?.name ?? translate(state.prefs.lang, 'trackNumber').replace('{n}', String(current.layers.length + 1)),
     color: layer?.color ?? V13_LAYER_COLORS[current.layers.length % V13_LAYER_COLORS.length],
     instrument: layer?.instrument ?? current.instrument,
     volume: 1,

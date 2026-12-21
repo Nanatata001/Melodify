@@ -6,6 +6,8 @@
  * Auth: a real Google Sign-In session only (web cookie session or Android native session), also when
  * the server runs on localhost. The worker's old MELODIFY_DEV_LOGIN_EMAIL mock account is not used.
  */
+import { friendlyError } from '@/lib/v13/friendly-error';
+import { currentText } from '@/lib/v13/i18n';
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 
@@ -140,7 +142,7 @@ export type CommunitySuggestion = {
 };
 
 /** Must match the disclosure shown in the consent card; bump both when the wording changes. */
-export const CONSENT_VERSION = 'melodify-app-2026-11-27-v2';
+export const CONSENT_VERSION = 'melodify-app-2026-12-21-v3';
 
 const googleApiBase = (process.env.EXPO_PUBLIC_MELODIFY_API_BASE ?? '').trim().replace(/\/+$/, '');
 let base = googleApiBase;
@@ -210,10 +212,10 @@ export function normalizeBase(url: string): string {
   const t = url.trim().replace(/\/+$/, '');
   if (!t) return '';
   const m = t.match(/^(https?):\/\/([^/:?#]+)(:\d+)?(\/[^?#]*)?$/i);
-  if (!m) throw new Error('ที่อยู่เซิร์ฟเวอร์ต้องขึ้นต้นด้วย http:// หรือ https://');
+  if (!m) throw new Error(currentText('errUrl'));
   const [, scheme, host] = m;
   const local = LOCAL_HOST_RE.test(host);
-  if (scheme.toLowerCase() === 'http' && !local) throw new Error('ถ้าไม่ใช่เครื่องในบ้าน ต้องใช้ https://');
+  if (scheme.toLowerCase() === 'http' && !local) throw new Error(currentText('errHttps'));
   return t;
 }
 
@@ -304,14 +306,14 @@ export function forgetNativeSession() {
 
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
-    let msg = `เซิร์ฟเวอร์ตอบกลับ ${res.status}`;
+    let msg = '';
     try {
       const body = (await res.json()) as { detail?: unknown };
       if (typeof body.detail === 'string') msg = body.detail;
     } catch {
       /* not JSON */
     }
-    throw new Error(msg);
+    throw new Error(friendlyError({ status: res.status, message: msg }, currentText));
   }
   return res.json() as Promise<T>;
 }
@@ -319,7 +321,7 @@ async function json<T>(res: Response): Promise<T> {
 function authed(path: string, init: RequestInit = {}) {
   const activeToken = token;
   const activeBase = base;
-  if (!activeToken) throw new Error('กรุณาเข้าสู่ระบบที่หน้าบัญชีก่อนส่งเสียง');
+  if (!activeToken) throw new Error(currentText('errSendLogin'));
   const headers = new Headers(init.headers);
   const cookieSession = typeof activeToken === 'object';
   if (cookieSession) headers.set('X-Melodify-Session', activeToken.sessionId);
@@ -330,7 +332,7 @@ function authed(path: string, init: RequestInit = {}) {
       sessionChanged();
       setSessionHint(false);
       onSessionExpired?.();
-      throw new Error('กรุณาเข้าสู่ระบบใหม่ที่หน้าบัญชี');
+      throw new Error(currentText('errSignAgain'));
     }
     return res;
   });
@@ -342,7 +344,7 @@ export function cloudStorageRequest(path: string, init: RequestInit = {}) {
     throw new Error('Invalid storage API path');
   }
   if (!token || (typeof token === 'string' && !token.startsWith('mn_'))) {
-    throw new Error('กรุณาเข้าสู่ระบบ Google ก่อน');
+    throw new Error(currentText('accountSignInWithGoogleTo'));
   }
   return authed(path, { ...init, redirect: 'error' });
 }
@@ -357,11 +359,11 @@ export function projectApiRequest(path: string, init: RequestInit = {}) {
 
 export async function verifyGoogleSession(credential: string, remember: boolean, signal: AbortSignal) {
   if (!googleApiBase || base !== googleApiBase) {
-    throw new Error('กรุณาใช้ที่อยู่เซิร์ฟเวอร์ที่ตั้งไว้สำหรับ Google Sign-In');
+    throw new Error(currentText('errGoogleServer'));
   }
   const server = new URL(base);
   if (server.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(server.hostname)) {
-    throw new Error('Google Sign-In ต้องใช้เซิร์ฟเวอร์ HTTPS หรือ localhost');
+    throw new Error(currentText('errGoogleHttps'));
   }
   return retryWhileWaking(() => fetch(`${base}/api/auth/session`, {
     method: 'POST',
@@ -394,7 +396,7 @@ export async function revokeGoogleSession() {
     const response = await fetch(`${base}/api/auth/native/session`, {
       method: 'DELETE', headers: { Authorization: `Bearer ${token}` }, redirect: 'error',
     });
-    if (!response.ok && response.status !== 401) throw new Error('ออกจากระบบไม่สำเร็จ ลองอีกครั้ง');
+    if (!response.ok && response.status !== 401) throw new Error(currentText('accountCouldNotSignOutTry'));
     await SecureStore.deleteItemAsync(NATIVE_SESSION_KEY);
     return;
   }
@@ -404,12 +406,12 @@ export async function revokeGoogleSession() {
     method: 'DELETE', credentials: 'include', redirect: 'error', headers: { 'X-Melodify-Session': token.sessionId },
   });
   if (response.status === 401) return; // Another tab already changed this browser's session.
-  if (!response.ok) throw new Error('ออกจากระบบไม่สำเร็จ ลองอีกครั้ง');
+  if (!response.ok) throw new Error(currentText('accountCouldNotSignOutTry'));
 }
 
 function requireNativeServer() {
   if (!googleApiBase || base !== googleApiBase || new URL(base).protocol !== 'https:') {
-    throw new Error('Google Sign-In ต้องใช้เซิร์ฟเวอร์ HTTPS ที่กำหนดไว้สำหรับแอป');
+    throw new Error(currentText('errGoogleServer'));
   }
 }
 
@@ -420,12 +422,12 @@ export async function verifyNativeGoogleSession(credential: string, remember: bo
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ credential, remember }), redirect: 'error',
   }).then(json<NativeSession>);
-  if (base !== server || !session.token?.startsWith('mn_')) throw new Error('เซิร์ฟเวอร์หรือข้อมูลเข้าสู่ระบบเปลี่ยนไป');
+  if (base !== server || !session.token?.startsWith('mn_')) throw new Error(currentText('errSessionChange'));
   if (remember) await SecureStore.setItemAsync(NATIVE_SESSION_KEY, JSON.stringify({ server, token: session.token }));
   else await SecureStore.deleteItemAsync(NATIVE_SESSION_KEY);
   if (base !== server) {
     await SecureStore.deleteItemAsync(NATIVE_SESSION_KEY);
-    throw new Error('ที่อยู่เซิร์ฟเวอร์เปลี่ยนไป กรุณาเข้าสู่ระบบอีกครั้ง');
+    throw new Error(currentText('errServerChange'));
   }
   return session;
 }
@@ -485,11 +487,12 @@ function youtubeError(status: number, code: string, msg: string): Error {
   const isBotCheck = code === 'YOUTUBE_BOT_CHECK'
     || /YOUTUBE_BOT_CHECK/i.test(msg)
     || ((status === 422 || status === 503) && /bot.?check|confirm you.?re not a bot|sign in to confirm/i.test(msg));
-  return isBotCheck ? new YoutubeBotCheckError(msg, status) : new Error(msg);
+  return isBotCheck ? new YoutubeBotCheckError(currentText('uploadYoutubeTemporarilyBlockedTheAutomatic'), status)
+    : new Error(friendlyError({ status, message: msg }, currentText, currentText('errFetchAudio')));
 }
 
 async function youtubeFailure(res: Response): Promise<Error> {
-  let msg = `เซิร์ฟเวอร์ตอบกลับ ${res.status}`;
+  let msg = '';
   let code = '';
   try {
     const body = (await res.json()) as { detail?: unknown; message?: unknown; code?: unknown; error?: unknown };
@@ -517,14 +520,14 @@ async function pollMediaJob(jobId: string, signal?: AbortSignal): Promise<Youtub
     if (!res.ok) throw await youtubeFailure(res);
     const state = (await res.json()) as { status: string; result?: YoutubeJobResult; error?: string; message?: string };
     if (state.status === 'done' && state.result) return state.result;
-    if (state.status === 'failed') throw youtubeError(422, state.error ?? '', state.message ?? 'ดึงไฟล์เสียงไม่สำเร็จ');
+    if (state.status === 'failed') throw youtubeError(422, state.error ?? '', state.message ?? '');
   }
-  throw new Error('ดึงไฟล์เสียงนานเกินไป กรุณาลองใหม่');
+  throw new Error(currentText('errTimeout'));
 }
 
 /** Start a worker media job for url at path, then wait for its result. */
 async function runMediaJob(path: string, url: string, signal?: AbortSignal): Promise<YoutubeJobResult> {
-  if (!base) throw new Error('กรุณาเชื่อมต่อเซิร์ฟเวอร์ก่อนนำเข้าจากลิงก์');
+  if (!base) throw new Error(currentText('errConnect'));
   const init: RequestInit = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -546,7 +549,7 @@ const resolveMediaUrl = (audioUrl: string) =>
 /** Have the worker download a direct audio/video file link; returns a short-lived URL the app can play and upload. */
 export async function fetchMediaLink(url: string, signal?: AbortSignal): Promise<{ audio_url: string; title: string }> {
   const data = await runMediaJob('/api/media/fetch', url, signal);
-  if (!data.audio_url) throw new Error('ไม่พบไฟล์เสียงจากลิงก์นี้');
+  if (!data.audio_url) throw new Error(currentText('errLinkAudio'));
   return { audio_url: resolveMediaUrl(data.audio_url), title: data.title || 'audio' };
 }
 
@@ -556,7 +559,7 @@ export async function previewYoutube(url: string, signal?: AbortSignal): Promise
   const audioUrl = data.audio_url ?? data.stream_url ?? '';
   const duration = typeof data.duration_s === 'number' ? data.duration_s : (typeof data.duration === 'number' ? data.duration : 0);
   // duration 0 = the platform did not say; the caller measures the file.
-  if (!audioUrl) throw new Error('ไม่พบข้อมูลเสียงจากลิงก์นี้');
+  if (!audioUrl) throw new Error(currentText('errLinkAudio'));
   const resolvedUrl = resolveMediaUrl(audioUrl);
   return {
     url: data.url ?? url,
@@ -591,7 +594,7 @@ export async function filePart(
 ): Promise<Blob | { uri: string; name: string; type: string }> {
   if (Platform.OS === 'web' || /^(?:blob:|data:|https?:\/\/)/i.test(input.uri)) {
     const response = await fetch(input.uri, init);
-    if (!response.ok) throw new Error(`Media read failed (${response.status})`);
+    if (!response.ok) throw new Error(currentText('uploadTheFileMayBeDamaged'));
     return response.blob();
   }
   // React Native's FormData streams the file from the URI.
@@ -600,12 +603,12 @@ export async function filePart(
 
 /** Validate the response before using it to poll or update the UI. */
 function queueStatus(value: unknown, requireId = false): QueueStatus & { queue_id?: string } {
-  if (!value || typeof value !== 'object') throw new Error('ข้อมูลสถานะงานไม่ถูกต้อง');
+  if (!value || typeof value !== 'object') throw new Error(currentText('errJobStatus'));
   const status = value as Partial<QueueStatus> & { queue_id?: unknown };
   if (!['queued', 'running', 'done', 'error'].includes(status.status ?? '')
     || typeof status.step !== 'string' || typeof status.step_th !== 'string'
     || (requireId && (typeof status.queue_id !== 'string' || !status.queue_id))) {
-    throw new Error('ข้อมูลสถานะงานไม่ถูกต้อง');
+    throw new Error(currentText('errJobStatus'));
   }
   return status as QueueStatus & { queue_id?: string };
 }
@@ -615,7 +618,7 @@ export async function transcribe(input: SubmitInput, onProgress: (s: QueueStatus
   const jobToken = token;
   const jobBase = base;
   const request = (path: string, options: RequestInit) => {
-    if (jobToken !== token || jobBase !== base) throw new Error('บัญชีหรือเซิร์ฟเวอร์เปลี่ยนระหว่างถอดเสียง');
+    if (jobToken !== token || jobBase !== base) throw new Error(currentText('errJobChange'));
     return authed(path, options);
   };
   const fd = new FormData();
@@ -642,7 +645,7 @@ export async function transcribe(input: SubmitInput, onProgress: (s: QueueStatus
   const notifyWaking = () => onProgress({
     status: 'queued',
     step: 'queued',
-    step_th: 'ปลุกเซิร์ฟเวอร์ (อาจรอ 30–60 วินาที)',
+    step_th: currentText('accountConnectingAndWakingTheServer'),
     position: null,
     eta_s: null,
   });
@@ -669,7 +672,7 @@ export async function pollQueueJob(
   const jobBase = base;
   const initial = queueStatus(
     await retryWhileWaking(() => {
-      if (jobToken !== token || jobBase !== base) throw new Error('บัญชีหรือเซิร์ฟเวอร์เปลี่ยนระหว่างถอดเสียง');
+      if (jobToken !== token || jobBase !== base) throw new Error(currentText('errJobChange'));
       return authed(`/api/queue/jobs/${encodeURIComponent(queueId)}`, { signal });
     }, {
       signal,
@@ -688,18 +691,18 @@ async function pollQueueStatus(
   jobBase: string,
 ) {
   const request = (path: string, options: RequestInit) => {
-    if (jobToken !== token || jobBase !== base) throw new Error('บัญชีหรือเซิร์ฟเวอร์เปลี่ยนระหว่างถอดเสียง');
+    if (jobToken !== token || jobBase !== base) throw new Error(currentText('errJobChange'));
     return authed(path, options);
   };
   let last: QueueStatus = initial;
   for (;;) {
-    if (jobToken !== token || jobBase !== base) throw new Error('บัญชีหรือเซิร์ฟเวอร์เปลี่ยนระหว่างถอดเสียง');
+    if (jobToken !== token || jobBase !== base) throw new Error(currentText('errJobChange'));
     onProgress(last);
     if (last.status === 'done') {
-      if (!last.result) throw new Error('งานเสร็จแล้วแต่ไม่มีผลถอดกลับมา');
+      if (!last.result) throw new Error(currentText('errNoResult'));
       return last.result;
     }
-    if (last.status === 'error') throw new Error(last.error || 'ถอดเสียงไม่สำเร็จ');
+    if (last.status === 'error') throw new Error(friendlyError({ message: last.error }, currentText, currentText('transcribeFailed')));
     await waitDelay(1200, signal);
     last = queueStatus(
       await retryWhileWaking(() => request(`/api/queue/jobs/${encodeURIComponent(queueId)}`, { signal }), {
@@ -713,7 +716,7 @@ async function pollQueueStatus(
 function communityFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const activeBase = base;
   const activeToken = token;
-  if (!activeBase) throw new Error('ตั้งค่าเซิร์ฟเวอร์ก่อนใช้คลังชุมชน');
+  if (!activeBase) throw new Error(currentText('errConnect'));
   const headers = new Headers(init.headers);
   const cookieSession = typeof activeToken === 'object' && activeToken !== null;
   if (cookieSession) headers.set('X-Melodify-Session', activeToken.sessionId);
@@ -726,7 +729,7 @@ function communityFetch(path: string, init: RequestInit = {}): Promise<Response>
       token = null;
       sessionChanged();
       onSessionExpired?.();
-      throw new Error('กรุณาเข้าสู่ระบบใหม่ที่หน้าบัญชี');
+      throw new Error(currentText('errSignAgain'));
     }
     return res;
   });

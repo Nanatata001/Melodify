@@ -1,3 +1,4 @@
+import { currentText } from '@/lib/v13/i18n';
 import { Platform } from 'react-native';
 
 import { cloudStorageRequest, getApiBase, type CommunitySection } from './api';
@@ -33,17 +34,6 @@ export class SharedLinkError extends Error {
   }
 }
 
-async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
-  try {
-    const body = (await res.json()) as { detail?: unknown; error?: unknown };
-    if (typeof body.detail === 'string' && body.detail) return body.detail;
-    if (typeof body.error === 'string' && body.error) return body.error;
-  } catch {
-    /* non-JSON response */
-  }
-  return fallback;
-}
-
 export async function createSharedLink(input: CreateSharedLinkInput): Promise<SharedLinkRecord> {
   const res = await cloudStorageRequest('/api/shared-links', {
     method: 'POST',
@@ -51,7 +41,7 @@ export async function createSharedLink(input: CreateSharedLinkInput): Promise<Sh
     body: JSON.stringify(input),
   });
   if (!res.ok) {
-    const msg = await parseErrorMessage(res, `สร้างลิงก์แชร์ไม่สำเร็จ (${res.status})`);
+    const msg = currentText('createShareFailed');
     throw new SharedLinkError(msg, res.status);
   }
   return res.json() as Promise<SharedLinkRecord>;
@@ -59,21 +49,21 @@ export async function createSharedLink(input: CreateSharedLinkInput): Promise<Sh
 
 export async function getSharedLink(token: string): Promise<SharedLinkRecord> {
   const clean = token.trim();
-  if (!clean) throw new SharedLinkError('ไม่พบรหัสลิงก์แชร์', 404);
+  if (!clean) throw new SharedLinkError(currentText('sharingShareTokenMissing'), 404);
   const base = getApiBase();
   if (!base && Platform.OS !== 'web') {
-    throw new SharedLinkError('ยังไม่ได้เชื่อมต่อเซิร์ฟเวอร์');
+    throw new SharedLinkError(currentText('errConnect'));
   }
   const url = `${base}/api/shared-links/${encodeURIComponent(clean)}`;
   const res = await fetch(url, { method: 'GET', redirect: 'error' });
   if (res.status === 410) {
-    throw new SharedLinkError('ลิงก์นี้ถูกยกเลิกแล้ว', 410);
+    throw new SharedLinkError(currentText('sharingTheOwnerRevokedThisLink'), 410);
   }
   if (res.status === 404) {
-    throw new SharedLinkError('ไม่พบลิงก์นี้ หรือถูกยกเลิกแล้ว', 404);
+    throw new SharedLinkError(currentText('sharingTheLinkMayHaveBeen'), 404);
   }
   if (!res.ok) {
-    const msg = await parseErrorMessage(res, `โหลดลิงก์แชร์ไม่สำเร็จ (${res.status})`);
+    const msg = currentText('sharingCouldNotLoadShareLink');
     throw new SharedLinkError(msg, res.status);
   }
   return res.json() as Promise<SharedLinkRecord>;
@@ -86,7 +76,7 @@ export async function revokeSharedLink(token: string): Promise<void> {
     method: 'DELETE',
   });
   if (!res.ok && res.status !== 404 && res.status !== 410) {
-    const msg = await parseErrorMessage(res, `ยกเลิกลิงก์ไม่สำเร็จ (${res.status})`);
+    const msg = currentText('sharingCouldNotRevokeTheLink');
     throw new SharedLinkError(msg, res.status);
   }
 }

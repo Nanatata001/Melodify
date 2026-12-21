@@ -558,7 +558,7 @@ export default function NewTranscription() {
                       draftAudioKeyRef.current = null;
                       void clearPendingDraft().catch(() => undefined);
                       resetDraft(projectId ?? null);
-                    }, 'warn')
+                    }, 'danger')
                   }
                 />
               </Row>

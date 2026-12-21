@@ -1,4 +1,7 @@
 /// <reference types="jest" />
+import { queueProgress } from '../src/lib/transcribe';
+import { setLang } from '../src/lib/v13/i18n';
+import { createStarterProject } from '../src/state/v13-store';
 import { Platform } from 'react-native';
 import { hasToken, setApiBase, setToken, transcribe, type QueueStatus } from '../src/lib/api';
 
@@ -87,5 +90,16 @@ test('reports a queue failure from the server', async () => {
   jest.spyOn(globalThis, 'fetch').mockResolvedValue(response({
     ...status('error'), queue_id: 'q', error: 'ประมวลผลล้มเหลว',
   }) as Response);
-  await expect(transcribe(input, () => {})).rejects.toThrow('ประมวลผลล้มเหลว');
+  await expect(transcribe(input, () => {})).rejects.toThrow('ถอดโน้ตไม่สำเร็จ');
+});
+
+test('queue progress and new projects follow the active language', () => {
+  setLang('en');
+  try {
+    const queued = { ...status('queued'), step: 'queued', position: 2, eta_s: 120 };
+    expect(queueProgress(queued, ['queued']).message).toBe('Queue position 2 · About 2 minutes');
+    expect(createStarterProject().title).toBe('New phin score (Demo)');
+  } finally {
+    setLang('th');
+  }
 });
