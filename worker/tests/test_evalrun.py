@@ -33,7 +33,7 @@ def test_baseline_end_to_end_clean(tmp_path):
     ev = make_eval(tmp_path)
     assert run(["--eval-dir", str(ev), "--system", "baseline"]) == 0
     assert (ev / "reports" / "latest.html").exists()
-    rows = list(csv.DictReader(open(ev / "history.csv", encoding="utf-8")))
+    rows = list(csv.DictReader((ev / "history.csv").read_text(encoding="utf-8").splitlines()))
     assert rows[0]["instrument"] == "guitar" and rows[0]["split"] == "dev"
     # A clean synthetic monophonic melody should be easy; this guards the pipeline, not the model.
     assert float(rows[0]["recall"]) >= 0.8
@@ -43,7 +43,7 @@ def test_baseline_end_to_end_clean(tmp_path):
 def test_drone_shows_up_as_extra_notes(tmp_path):
     ev = make_eval(tmp_path, drone=[52])  # E3 drone
     run(["--eval-dir", str(ev), "--system", "baseline"])
-    row = next(csv.DictReader(open(ev / "history.csv", encoding="utf-8")))
+    row = next(csv.DictReader((ev / "history.csv").read_text(encoding="utf-8").splitlines()))
     # Raw basic-pitch transcribes the drone as notes: this is the failure P2 must fix.
     assert int(row["drone_extra"]) > 0
     assert float(row["precision"]) < 0.85
