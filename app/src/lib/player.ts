@@ -12,6 +12,7 @@
  * the startMs of the latest started note (no smooth motion); when paused it is the exact position.
  * Beats are only for drawing on the sheet/timeline (ms → beat through the time map).
  */
+import { useI18n } from '@/lib/v13/i18n';
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer, type AudioStatus } from 'expo-audio';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
@@ -173,6 +174,7 @@ export function useSectionPlayer(cfg: SectionPlayerConfig) {
   const [playing, setPlaying] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loopCount, setLoopCount] = useState(0);
+  const { t } = useI18n();
   const [error, setError] = useState<string | null>(null);
 
   const cfgRef = useRef(cfg);
@@ -243,7 +245,7 @@ export function useSectionPlayer(cfg: SectionPlayerConfig) {
         setLoading(false);
       } catch {
         if (my !== r.run) return;
-        setError('เล่นเสียงไม่ได้ ลองกดเล่นอีกครั้ง');
+        setError('errPlay');
         halt(fromMs);
       }
     };
@@ -287,7 +289,7 @@ export function useSectionPlayer(cfg: SectionPlayerConfig) {
       if (s.didJustFinish) r.ended = true;
       if (r.playing) tickRef.current();
       if (s.error && r.playing && !r.pending) {
-        setError('เล่นเสียงไม่ได้ ลองกดเล่นอีกครั้ง');
+        setError('errPlay');
         halt(head.get().ms);
       }
     });
@@ -392,7 +394,7 @@ export function useSectionPlayer(cfg: SectionPlayerConfig) {
     return () => clearTimeout(t);
   }, [resolveSource, head]);
 
-  return { head, playing, loading, loopCount, error, play, pause, toggle, seek, seekMs, resetLoops, previewMidi };
+  return { head, playing, loading, loopCount, error: error && t(error), play, pause, toggle, seek, seekMs, resetLoops, previewMidi };
 }
 
 export type SectionPlayer = ReturnType<typeof useSectionPlayer>;

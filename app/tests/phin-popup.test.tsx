@@ -12,7 +12,7 @@ jest.mock('@/state/store', () => ({
 jest.mock('@/lib/transcribe', () => ({
   transcribeSection: (...args: unknown[]) => mockTranscribe(...args),
   applyPhinLai: (...args: unknown[]) => mockApply(...args),
-  isAbort: () => false, stepsFor: () => ['queued'], STEP_LABEL: { queued: 'รอคิว' },
+  isAbort: () => false, stepsFor: () => ['queued'], STEP_KEYS: { queued: 'processingQueued' },
 }));
 jest.mock('@/components/ui/motion', () => ({
   Bob: ({ children }: { children: React.ReactNode }) => children,

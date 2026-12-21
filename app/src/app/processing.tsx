@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useI18n, type I18n, type Lang } from '@/lib/v13/i18n';
+import { useI18n, type I18n } from '@/lib/v13/i18n';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { AccessibilityInfo, Modal, Platform, ScrollView, View } from 'react-native';
 
@@ -14,33 +14,14 @@ import { useLayout } from '@/hooks/use-layout';
 import { needsCheck } from '@/lib/music';
 import { getApiBase, getConfiguredApiBase, hasToken, isDemoMode, isLocalServerUrl, isUnreachable, pollQueueJob, setQueueJobStartedHandler, type PhinLai, type QueueStatus } from '@/lib/api';
 import { convertResult } from '@/lib/server-result';
-import { applyPhinLai, isAbort, stepsFor, transcribeSection, type PhinLaiSuggestion, type Progress, type StepKey } from '@/lib/transcribe';
+import { applyPhinLai, isAbort, queueProgress, STEP_KEYS, stepsFor, transcribeSection, type PhinLaiSuggestion, type Progress } from '@/lib/transcribe';
 import { importTranscribedSection } from '@/lib/v13/transcription-import';
 import { clearActiveJob, getState, resetDraft, setActiveJob, setServer, updateSection, useStore, useSectionContext } from '@/state/store';
 import { R, S, shadowsFor } from '@/theme/tokens';
 import { V13_DARK, V13_RADIUS } from '@/theme/v13-tokens';
 import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
-const fmtEta = (sec: number, t: I18n['t']): string => (sec < 90 ? t('processingSeconds', { v1: Math.round(sec / 10) * 10 }) : t('processingMinutes', { v1: Math.round(sec / 60) }));
-
-const STEP_KEYS: Record<StepKey, string> = {
-  queued: 'processingQueued',
-  check: 'processingCheckAudio',
-  separate: 'processingSeparateAudio',
-  transcribe: 'uploadTranscribeNotes',
-  arrange: 'processingArrangeNotes',
-};
-
-type ScreenProgress = Progress & { localized?: boolean };
-
-function progressText(progress: ScreenProgress, lang: Lang, t: I18n['t']): string {
-  if (lang === 'th' || progress.localized) return progress.message;
-  if (progress.queuePos) return t('processingQueuePosition', { v1: progress.queuePos, v2: '' });
-  return t(STEP_KEYS[progress.step]);
-}
-
 type Status = 'running' | 'done' | 'error';
-const STEP_OF: Record<string, StepKey> = { queued: 'queued', decode: 'check', check: 'check', separate: 'separate', transcribe: 'transcribe', done: 'arrange' };
 
 export default function Processing() {
   const { t } = useI18n();
@@ -62,7 +43,7 @@ export default function Processing() {
 }
 
 function ProcessingJob({ sectionId }: { sectionId?: string }) {
-  const { lang, t } = useI18n();
+  const { t } = useI18n();
   const { C } = useTheme();
   const styles = useThemedStyles((colors, isDark) => ({
     row: { flexDirection: 'row', alignItems: 'center', gap: S.md, minHeight: 32 },
@@ -83,7 +64,7 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
   const [attempt, setAttempt] = useState(0);
   const [importAttempt, setImportAttempt] = useState(0);
   const [importError, setImportError] = useState(false);
-  const [prog, setProg] = useState<ScreenProgress | null>(null);
+  const [prog, setProg] = useState<Progress | null>(null);
   const [errMsg, setErrMsg] = useState('');
   const [suggestion, setSuggestion] = useState<PhinLaiSuggestion>();
   const [changingLai, setChangingLai] = useState(false);
@@ -91,7 +72,6 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
   const laiRequest = useRef<AbortController | null>(null);
 
   const jobText = useEffectEvent((...args: Parameters<I18n['t']>) => t(...args));
-  const jobAnnouncement = useEffectEvent((progress: ScreenProgress) => progressText(progress, lang, t));
   const exists = !!section;
   useEffect(() => {
     if (!exists) return;
@@ -121,20 +101,14 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
     if (resumable) {
       const steps = stepsFor(resumable.separation);
       queueMicrotask(() => {
-        if (!ctrl.signal.aborted) setProg({ step: 'queued', queuePos: null, fraction: 0, localized: true, message: jobText('processingReconnectingToThePreviousJob') });
+        if (!ctrl.signal.aborted) setProg({ step: 'queued', queuePos: null, fraction: 0, message: jobText('processingReconnectingToThePreviousJob') });
       });
       pollQueueJob(
         resumable.jobId,
         (st: QueueStatus) => {
-          const step = STEP_OF[st.step] ?? 'transcribe';
-          const i = Math.max(0, steps.indexOf(step));
-          const wait = st.eta_s != null && st.eta_s >= 2 ? jobText('processingAbout', { v1: fmtEta(st.eta_s, jobText) }) : '';
-          const message = st.status === 'queued'
-            ? (st.position ? jobText('processingQueuePosition', { v1: st.position, v2: wait }) : (step !== 'queued' ? jobText('processingWorking', { v1: jobText(STEP_KEYS[step]) }) : jobText('processingQueuedDetail', { v1: wait })))
-            : jobText('processingWorkingDetail', { v1: jobText(STEP_KEYS[step]), v2: wait });
-          const p: ScreenProgress = { step, localized: true, queuePos: st.status === 'queued' ? st.position : null, fraction: i / steps.length, message };
+          const p = queueProgress(st, steps);
           setProg(p);
-          AccessibilityInfo.announceForAccessibility(jobAnnouncement(p));
+          AccessibilityInfo.announceForAccessibility(p.message);
         },
         ctrl.signal,
       )
@@ -190,7 +164,7 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
         id,
         (p) => {
           setProg(p);
-          AccessibilityInfo.announceForAccessibility(jobAnnouncement(p));
+          AccessibilityInfo.announceForAccessibility(p.message);
         },
         ctrl.signal,
       )
@@ -294,7 +268,7 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
             ? t('processingTranscriptionCompleteNotesToReview', { v1: section.notes.length, v2: flagged })
             : status === 'error'
               ? t('processingYourAudioAndSettingsAre', { v1: errMsg ? `${errMsg} · ` : '' })
-              : (prog ? progressText(prog, lang, t) : t('processingSubmittingJobToQueue'))}
+              : (prog ? prog.message : t('processingSubmittingJobToQueue'))}
         </T>
 
         {status !== 'error' ? (

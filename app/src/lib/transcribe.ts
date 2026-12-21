@@ -5,23 +5,23 @@
  * (POST /api/queue/jobs) and the result is converted to notes.
  * Cancelling stops waiting; a job already in the server queue still finishes there.
  */
+import { currentText } from '@/lib/v13/i18n';
 import { Platform } from 'react-native';
 
 import { choosePhinLai, getApiBase, hasToken, isDemoMode, transcribe as submitJob, type PhinLai, type QueueStatus } from '@/lib/api';
 import { needsCheck, type Instrument } from '@/lib/music';
 import { selectedRangeWav } from '@/lib/segment';
 import { convertResult } from '@/lib/server-result';
-import { fmtEta } from '@/components/source/source-utils';
 import { getState, updateSection, type Draft, type Section } from '@/state/store';
 
 export type StepKey = 'queued' | 'check' | 'separate' | 'transcribe' | 'arrange';
 
-export const STEP_LABEL: Record<StepKey, string> = {
-  queued: 'รอคิว',
-  check: 'ตรวจเสียง',
-  separate: 'แยกเสียง',
-  transcribe: 'ถอดโน้ต',
-  arrange: 'จัดโน้ต',
+export const STEP_KEYS: Record<StepKey, string> = {
+  queued: 'processingQueued',
+  check: 'processingCheckAudio',
+  separate: 'processingSeparateAudio',
+  transcribe: 'uploadTranscribeNotes',
+  arrange: 'processingArrangeNotes',
 };
 
 /** Steps shown for a job; separation is skipped when the user switched it off. */
@@ -45,13 +45,13 @@ export async function applyPhinLai(sectionId: string, lai: PhinLai, signal: Abor
   const { sections, projects } = getState();
   const section = sections[sectionId];
   if (section?.serverJobId == null || projects[section.projectId]?.instrument !== 'phin' || section.state !== 'ok') {
-    throw new Error('เปลี่ยนลายของท่อนนี้ไม่ได้แล้ว');
+    throw new Error(currentText('processingCouldNotChangeTuningTry'));
   }
   const result = await choosePhinLai(section.serverJobId, lai, signal);
   const current = getState().sections[sectionId];
   if (signal.aborted) throw abortError();
   if (current?.serverJobId !== section.serverJobId || current.state !== 'ok' || current.notes !== section.notes) {
-    throw new Error('ท่อนนี้เปลี่ยนไปแล้ว กรุณาเปิดท่อนอีกครั้ง');
+    throw new Error(currentText('errSectionChange'));
   }
   const c = convertResult(result, 'phin', lai, lai);
   updateSection(sectionId, { ...c, origNotes: c.notes.map((n) => ({ ...n })) });
@@ -77,12 +77,27 @@ export async function transcribeSection(
 ): Promise<TranscribeResult> {
   if (!getState().sections[sectionId]) throw new Error('section not found');
   if (signal?.aborted) throw abortError();
-  if (isDemoMode()) throw new Error('ยังไม่ได้เชื่อมเซิร์ฟเวอร์ถอดเสียง จึงยังถอดไฟล์นี้ไม่ได้');
+  if (isDemoMode()) throw new Error(currentText('errConnect'));
   return transcribeOnServer(sectionId, onStep, signal);
 }
 
 const SEPARATION: Record<Draft['separation'], string> = { auto: 'auto', off: 'none', on: 'htdemucs_6s:guitar+other' };
 const STEP_OF: Record<string, StepKey> = { queued: 'queued', decode: 'check', check: 'check', separate: 'separate', transcribe: 'transcribe', done: 'arrange' };
+
+export function queueProgress(st: QueueStatus, steps: StepKey[]): Progress {
+  const step = STEP_OF[st.step] ?? 'transcribe';
+  const i = Math.max(0, steps.indexOf(step));
+  const sec = st.eta_s;
+  const wait = sec != null && sec >= 2 ? currentText('processingAbout', {
+    v1: sec < 90 ? currentText('processingSeconds', { v1: Math.round(sec / 10) * 10 })
+      : currentText('processingMinutes', { v1: Math.round(sec / 60) }),
+  }) : '';
+  const queuePos = st.status === 'queued' ? st.position : null;
+  const message = queuePos ? currentText('processingQueuePosition', { v1: queuePos, v2: wait })
+    : step === 'queued' ? currentText('processingQueuedDetail', { v1: wait })
+    : currentText('processingWorkingDetail', { v1: currentText(STEP_KEYS[step]), v2: wait });
+  return { step, queuePos, fraction: i / steps.length, message };
+}
 
 function mimeOf(name: string) {
   const ext = name.toLowerCase().split('.').pop() ?? '';
@@ -104,17 +119,17 @@ async function transcribeOnServer(sectionId: string, onStep: (p: Progress) => vo
   const { sections, projects, draft } = getState();
   const sec = sections[sectionId];
   const project = projects[sec.projectId];
-  if (!sec.audioUri) throw new Error('ท่อนนี้ไม่มีไฟล์เสียงให้ส่ง เลือกไฟล์หรืออัดเสียงใหม่');
+  if (!sec.audioUri) throw new Error(currentText('clipNoFile'));
   const instrument: Instrument = project?.instrument ?? draft.instrument;
   const pinned = sec.pinned ?? pinSettings(sectionId, draft);
   const steps = stepsFor(pinned.separation);
   const name = pinned.fileName ?? `${sec.name}.m4a`;
 
-  onStep({ step: 'queued', queuePos: null, fraction: 0, message: `กำลังส่งเสียงไปที่ ${getApiBase().replace(/^https?:\/\//, '')}` });
-  if (!hasToken()) throw new Error('กรุณาเข้าสู่ระบบที่หน้าบัญชีก่อนส่งเสียง');
+  onStep({ step: 'queued', queuePos: null, fraction: 0, message: currentText('uploadSendingTo', { server: getApiBase().replace(/^https?:\/\//, '') }) });
+  if (!hasToken()) throw new Error(currentText('errSendLogin'));
   const cut = await selectedRangeWav(sec.audioUri, sec.a, sec.b);
   if (Platform.OS === 'web' && !cut) {
-    throw new Error('เบราว์เซอร์นี้ตัดช่วงเสียงที่เลือกไม่ได้ ลองใช้เบราว์เซอร์อื่น');
+    throw new Error(currentText('errClipCut'));
   }
   const blobUri = cut ? URL.createObjectURL(cut.blob) : null;
   try {
@@ -127,13 +142,7 @@ async function transcribeOnServer(sectionId: string, onStep: (p: Progress) => vo
       instrument, lai: pinned.lai, tuning: pinned.tuning, capo: pinned.capo ?? 0,
       separation: SEPARATION[pinned.separation], storeAudio: sec.stored,
     }, (st: QueueStatus) => {
-      const step = STEP_OF[st.step] ?? 'transcribe';
-      const i = Math.max(0, steps.indexOf(step));
-      const wait = st.eta_s != null && st.eta_s >= 2 ? ` · ประมาณ ${fmtEta(st.eta_s)}` : '';
-      const message = st.status === 'queued'
-        ? (st.position ? `อยู่ในคิวลำดับที่ ${st.position}${wait}` : (st.step_th && st.step_th !== 'รอคิว' ? `กำลัง${st.step_th}` : `รอคิว${wait}`))
-        : `กำลัง${st.step_th}${wait}`;
-      onStep({ step, queuePos: st.status === 'queued' ? st.position : null, fraction: i / steps.length, message });
+      onStep(queueProgress(st, steps));
     }, signal);
     if (signal?.aborted || !getState().sections[sectionId]) throw abortError();
     const c = convertResult(res.result, instrument, pinned.lai, pinned.tuning, pinned.capo ?? 0);

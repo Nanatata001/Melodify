@@ -12,6 +12,13 @@ function statusOf(err: unknown): number | null {
 export function friendlyError(err: unknown, t: T, fallback?: string): string {
   const e = err as { name?: unknown; message?: unknown } | null;
   const msg = typeof e?.message === 'string' ? e.message : '';
+  const segment = /^Segment exceeds (\d+(?:\.\d+)?) s$/.exec(msg);
+  if (segment) return t('errSegment').replace('{seconds}', segment[1]);
+  if (msg === 'Audio unavailable') return t('errAudioGone');
+  if (msg === 'Separated audio unavailable') return t('errNoStem');
+  if (msg === 'Audio consent required') return t('clipConsentNeeded');
+  if (msg === 'Unreadable audio') return t('uploadTheFileMayBeDamaged');
+  if (msg.startsWith('File exceeds ')) return t('errTooLarge');
   const status = statusOf(err);
   if (status === 401) return t('errSignIn', 'กรุณาเข้าสู่ระบบอีกครั้ง');
   if (status === 403) return t('errForbidden', 'คุณไม่มีสิทธิ์ทำรายการนี้');
@@ -21,7 +28,5 @@ export function friendlyError(err: unknown, t: T, fallback?: string): string {
   if (status !== null && status >= 500) return t('errServer', 'ระบบขัดข้องชั่วคราว ลองใหม่อีกครั้ง');
   if (e?.name === 'TimeoutError' || /timeout|timed out/i.test(msg)) return t('errTimeout', 'ใช้เวลานานเกินไป ลองใหม่อีกครั้ง');
   if (/network|failed to fetch|load failed|offline/i.test(msg)) return t('errNetwork', 'เชื่อมต่ออินเทอร์เน็ตไม่ได้ ตรวจสอบสัญญาณแล้วลองใหม่');
-  // Our own thrown messages are already localized (Thai/CJK); raw library/HTTP errors are ASCII.
-  if (/[^\x00-\x7F]/.test(msg)) return msg;
   return fallback ?? t('errUnknown', 'เกิดข้อผิดพลาด ลองใหม่อีกครั้ง');
 }

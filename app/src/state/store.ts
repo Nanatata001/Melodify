@@ -3,6 +3,7 @@
  * A tiny external store (no extra dependency). Read with useStore(selector); write with the
  * actions below. Data is mock until the API client is wired (see docs/UX-REQUIREMENTS.md).
  */
+import { currentText } from '@/lib/v13/i18n';
 import { useSyncExternalStore } from 'react';
 
 import { showAlert } from '@/lib/dialog-queue';
@@ -277,7 +278,7 @@ export function setState(update: Partial<AppState> | ((s: AppState) => Partial<A
     });
     saveChain = saveChain.catch(() => undefined).then(() => writeSavedState(data)).catch((error) => {
       console.error('Melodify: saving local work failed', error);
-      notify('บันทึกงานในเครื่องไม่สำเร็จ', 'ตรวจพื้นที่ว่างและสิทธิ์จัดเก็บข้อมูล งานล่าสุดอาจหายเมื่อปิดแอป');
+      notify(currentText('errSaveLocal'), currentText('errSaveDetail'));
     });
   }
 }
@@ -445,7 +446,7 @@ export function resetDraft(projectId: string | null) {
   if (project) {
     const cfg = INSTR[project.instrument];
     const tuning = (cfg.lai as Record<string, readonly [string, string]>)[cfg.defLai][1];
-    Object.assign(draft, { instrument: project.instrument, lai: cfg.defLai, tuning, sectionName: `ท่อนที่ ${project.sectionIds.length + 1}` });
+    Object.assign(draft, { instrument: project.instrument, lai: cfg.defLai, tuning, sectionName: currentText('sectionNumber', { n: project.sectionIds.length + 1 }) });
   }
   setState({ draft: { ...draft, projectId } });
 }
@@ -479,7 +480,7 @@ export async function signIn(): Promise<boolean> {
     setState({ user });
     return true;
   }
-  notify('เข้าสู่ระบบด้วย Google', 'ใช้ปุ่ม "ดำเนินการต่อด้วย Google" ที่หน้าเข้าสู่ระบบ บัญชีทดสอบ (Dev Login) ถูกปิดแล้ว');
+  notify(currentText('accountSignInToMelodify'), currentText('accountSignInWithGoogleTo'));
   return false;
 }
 
