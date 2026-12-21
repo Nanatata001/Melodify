@@ -15,8 +15,8 @@
 | 3 ✅ | ย้ายโปรเจกต์ใน store เก่าเข้า v13 ครั้งเดียวตอนเปิดแอป (มีเทสต์) แล้วเลิกใช้ส่วนโปรเจกต์ของ `state/store.ts` | 2 ที่เก็บข้อมูล = ข้อมูลหาย/งง | Codex | 2 |
 | 4 ✅ | เลิกใช้หน้าเก่า `section/[id]`, `project/[id]`, `community/[id]` ให้ลิงก์เก่าพาไปหน้าใหม่ | โค้ดซ้ำ ~1,700 บรรทัด | Codex | 3 |
 | 5 ✅ | ซิงก์คลาวด์: ถ้าแก้ 2 เครื่องชนกัน ให้เตือนและเลือกได้ (ไม่ทับเงียบ) | ผู้ใช้ทำงานหลายเครื่อง | Codex | 3 |
-| 6 ⏸️ รอผู้ใช้ตัดสินใจ | ตัดสินใจเรื่อง `web/` (แอป Vite รุ่นเก่า): หยุดพัฒนา/ลบ หรือเก็บ | 2 หน้าเว็บ 2 ชุดเทสต์ 2 ชุด `.env` | ผู้ใช้ตัดสิน | 1 |
-| 7 ⏸️ รอ log Cloudflare | CI เขียว: เทสต์ `web/tests/expo` ตาม UI ใหม่, Cloudflare Workers Build | merge ไม่ได้ถ้า CI แดง | Claude + ผู้ใช้ส่ง log Cloudflare | 1 |
+| 6 ✅ | เลิกใช้ UI ใน `web/` แล้ว เหลือแค่ pipeline ถอดเสียงในเครื่องที่ eval ใช้ worker เปิดหน้าเว็บจาก `app/dist` แทน | 2 หน้าเว็บ 2 ชุดเทสต์ 2 ชุด `.env` | ผู้ใช้ตัดสิน | 1 |
+| 7 ⏸️ รอ log Cloudflare | CI เขียว: GitHub Actions เขียวแล้ว เหลือ Cloudflare Workers Build ที่พังเฉพาะ branch ที่ไม่ใช่ `main` มาตั้งแต่ PR #1 (build ของ `main` ผ่าน และ `wrangler deploy` กับ `versions upload` แบบ dry-run ผ่าน) ต้องดู log หรือการตั้งค่า build ของ branch อื่นใน dashboard | merge ไม่ได้ถ้า CI แดง | Claude + ผู้ใช้ส่ง log Cloudflare | 1 |
 
 ## ข. มือถือ: เห็นเพลงก่อนปุ่ม
 

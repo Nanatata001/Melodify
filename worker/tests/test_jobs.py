@@ -3,7 +3,7 @@ import time
 
 from melodify import config
 from melodify.config import Settings
-from melodify.jobs import JobQueue
+from melodify.jobs import Job, JobQueue
 
 
 def test_priority_jumps_the_queue():
@@ -116,7 +116,8 @@ def test_job_timeout_scales_with_selected_length():
     long = q.wait(q.submit({"start": 10, "end": 160}).id, timeout=5)
     assert short.status == "error"
     assert long.status == "done"
-    assert q._job_timeout(q.submit({"start": "x", "end": None})) == 0.03
+    # A bare Job, not q.submit(): a queued job would time out after the test and log into the next one.
+    assert q._job_timeout(Job(id="x", priority=0, owner=None, params={"start": "x", "end": None})) == 0.03
 
 
 def test_settings_limits_and_hmac_env(monkeypatch):
