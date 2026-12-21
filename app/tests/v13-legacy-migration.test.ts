@@ -10,6 +10,8 @@ import { loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
 import { getState, type AppState, type Section } from '@/state/store';
 import { createV13Project, deleteV13Project, getV13State, resetV13Store } from '@/state/v13-store';
 
+import { memoryIndexedDb } from './mocks/memory-indexeddb';
+
 jest.mock('@/state/store', () => ({ getState: jest.fn() }));
 jest.mock('@/lib/api', () => ({ hasStorageSession: () => false, subscribeApiSession: jest.fn() }));
 jest.mock('expo-router', () => ({
@@ -22,19 +24,19 @@ let mockRouteId: string;
 test('migrates local sections with notes once, including across a restart and after deletion', async () => {
   const originalPlatform = Platform.OS;
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  const saved = new Map<string, string>();
+  const originalIndexedDb = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
   let failMigrationSave = true;
-  const setItem = (key: string, value: string) => {
-    if (failMigrationSave && JSON.parse(value).migratedLegacySections?.length) {
+  const memoryDb = memoryIndexedDb(new Map(), (value) => {
+    if (failMigrationSave && typeof value === 'string' && JSON.parse(value).migratedLegacySections?.length) {
       failMigrationSave = false;
       throw new Error('disk full');
     }
-    saved.set(key, value);
-  };
+  });
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: memoryDb });
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
     value: {
-      localStorage: { getItem: (key: string) => saved.get(key) ?? null, setItem },
+      localStorage: { getItem: () => null, setItem: jest.fn(), removeItem: jest.fn() },
       addEventListener: jest.fn(),
     },
   });
@@ -107,6 +109,8 @@ test('migrates local sections with notes once, including across a restart and af
     Platform.OS = originalPlatform;
     if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
     else Reflect.deleteProperty(globalThis, 'window');
+    if (originalIndexedDb) Object.defineProperty(globalThis, 'indexedDB', originalIndexedDb);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
     resetV13Store();
   }
 });

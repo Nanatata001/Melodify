@@ -14,54 +14,9 @@ import {
   updateActiveV13Project,
 } from '@/state/v13-store';
 
-const workspaceKey = 'melodify.v13.workspace.v1';
+import { memoryIndexedDb } from './mocks/memory-indexeddb';
 
-function memoryIndexedDb(files: Map<IDBValidKey, Blob>) {
-  const request = <T,>(run: () => T) => {
-    const req = {} as IDBRequest<T>;
-    void Promise.resolve().then(() => {
-      Object.defineProperty(req, 'result', { value: run(), configurable: true });
-      req.onsuccess?.(new Event('success'));
-    });
-    return req;
-  };
-  const db = {
-    close() {},
-    transaction() {
-      const tx = {
-        oncomplete: () => {},
-        objectStore: () => ({
-          put: (blob: Blob, key: IDBValidKey) => {
-            const req = request(() => files.set(key, blob));
-            void Promise.resolve().then(() => tx.oncomplete());
-            return req;
-          },
-          get: (key: IDBValidKey) => request(() => files.get(key)),
-          openCursor() {
-            const keys = [...files.keys()];
-            let index = 0;
-            const advance = (): void => {
-              const key = keys[index++];
-              Object.defineProperty(cursor, 'result', {
-                value: key === undefined ? null : { key, delete: () => files.delete(key), continue: advance },
-                configurable: true,
-              });
-              void Promise.resolve().then(() => {
-                cursor.onsuccess?.(new Event('success'));
-                if (key === undefined) tx.oncomplete();
-              });
-            };
-            const cursor = {} as IDBRequest;
-            advance();
-            return cursor;
-          },
-        }),
-      };
-      return tx;
-    },
-  };
-  return { open: () => request(() => db) };
-}
+const workspaceKey = 'melodify.v13.workspace.v1';
 
 test('moves old data URL clips and video into IndexedDB and clears only Studio media', async () => {
   const originalPlatform = Platform.OS;
@@ -71,7 +26,7 @@ test('moves old data URL clips and video into IndexedDB and clears only Studio m
   let urlCount = 0;
   Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: () => `blob:restored-${++urlCount}` });
   Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: jest.fn() });
-  const files = new Map<IDBValidKey, Blob>([['legacy-section', new Blob(['other'])]]);
+  const files = new Map<IDBValidKey, unknown>([['legacy-section', new Blob(['other'])]]);
   const json = new Map<string, string>();
   const globals = {
     indexedDB: memoryIndexedDb(files),
@@ -104,9 +59,10 @@ test('moves old data URL clips and video into IndexedDB and clears only Studio m
   json.set(workspaceKey, JSON.stringify({ projects: [legacy] }));
   try {
     expect(await loadV13Workspace()).toBe(true);
-    expect([...files.keys()]).toEqual(['legacy-section', 'med_audio', 'med_video']);
-    expect(json.get(workspaceKey)).toContain('idb:med_video');
-    expect(json.get(workspaceKey)).not.toContain('data:');
+    expect([...files.keys()]).toEqual(['legacy-section', 'med_audio', 'med_video', workspaceKey]);
+    expect(json.has(workspaceKey)).toBe(false);
+    expect(files.get(workspaceKey)).toContain('idb:med_video');
+    expect(files.get(workspaceKey)).not.toContain('data:');
     resetV13Store();
     expect(await loadV13Workspace()).toBe(true);
     const restored = getActiveV13Project();
@@ -143,6 +99,9 @@ test('pulls on sign-in, sends the base revision, and preserves edits made during
   const project = getActiveV13Project()!;
   const remote = { ...project, title: 'Server project', updatedAt: project.updatedAt + 1 };
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const originalIndexedDb = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  const files = new Map<IDBValidKey, unknown>();
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: memoryIndexedDb(files) });
   let stored: string | null = JSON.stringify({
     projects: [project], activeProjectId: project.id,
     syncOwners: { [project.id]: JSON.stringify(['https://sync.example.com', 'alice']) },
@@ -207,7 +166,8 @@ test('pulls on sign-in, sends the base revision, and preserves edits made during
     expect(copy.id).not.toBe(project.id);
     expect(copy).toMatchObject({ title: 'Edited during upload (สำเนาจากเครื่องนี้)', sourceAudioUri: 'file:///keep.wav' });
     expect(getV13State().projects).toContainEqual(current);
-    expect(JSON.parse(stored!).projects).toEqual(getV13State().projects);
+    expect(stored).toBeNull();
+    expect(JSON.parse(String(files.get(workspaceKey))).projects).toEqual(getV13State().projects);
 
     const both = getV13State().projects;
     deleteV13Project(project.id);
@@ -226,6 +186,8 @@ test('pulls on sign-in, sends the base revision, and preserves edits made during
     globalThis.fetch = originalFetch;
     if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
     else Reflect.deleteProperty(globalThis, 'window');
+    if (originalIndexedDb) Object.defineProperty(globalThis, 'indexedDB', originalIndexedDb);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
     jest.useRealTimers();
   }
 });
@@ -235,15 +197,12 @@ test('keeps a damaged workspace aside and never saves over one it could not read
   const damaged = '{"projects":[{"id":';
   const backupKey = `${workspaceKey}.unreadable`;
   const json = new Map([[workspaceKey, damaged]]);
-  let readFails = false;
+  const files = new Map<IDBValidKey, unknown>();
   const globals = {
-    indexedDB: memoryIndexedDb(new Map()),
+    indexedDB: memoryIndexedDb(files),
     window: {
       localStorage: {
-        getItem: (key: string) => {
-          if (readFails) throw new Error('storage unavailable');
-          return json.get(key) ?? null;
-        },
+        getItem: (key: string) => json.get(key) ?? null,
         setItem: (key: string, value: string) => json.set(key, value),
         removeItem: (key: string) => json.delete(key),
       },
@@ -259,24 +218,27 @@ test('keeps a damaged workspace aside and never saves over one it could not read
   try {
     resetV13Store();
     expect(await loadV13Workspace()).toBe(false);
-    expect(json.get(backupKey)).toBe(damaged);
-    expect(json.has(workspaceKey)).toBe(false);
+    expect(files.get(backupKey)).toBe(damaged);
+    expect(json.has(workspaceKey) || files.has(workspaceKey)).toBe(false);
     expect(currentDialog()).toMatchObject({ title: 'เปิดงานที่บันทึกไว้ไม่ได้', tone: 'danger' });
     dismissCurrent();
     await saveV13Workspace();
-    const fresh = json.get(workspaceKey);
-    expect(JSON.parse(fresh ?? '')).toHaveProperty('projects');
+    const fresh = files.get(workspaceKey);
+    expect(JSON.parse(String(fresh))).toHaveProperty('projects');
 
-    readFails = true;
+    Object.defineProperty(globalThis, 'indexedDB', {
+      configurable: true,
+      value: { open: () => { throw new Error('IndexedDB unavailable'); } },
+    });
     expect(await loadV13Workspace()).toBe(false);
-    readFails = false;
+    Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: globals.indexedDB });
     await expect(saveV13Workspace()).rejects.toThrow('not overwritten');
-    expect(json.get(workspaceKey)).toBe(fresh);
+    expect(files.get(workspaceKey)).toBe(fresh);
 
     expect(await loadV13Workspace()).toBe(true);
     await saveV13Workspace();
     await clearV13Workspace();
-    expect(json.has(workspaceKey) || json.has(backupKey)).toBe(false);
+    expect([...files.keys()]).toEqual([]);
   } finally {
     Platform.OS = originalPlatform;
     for (const key of Object.keys(globals)) {
@@ -286,3 +248,4 @@ test('keeps a damaged workspace aside and never saves over one it could not read
     }
   }
 });
+

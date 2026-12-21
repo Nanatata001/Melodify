@@ -166,7 +166,9 @@ async function clearWebMedia() {
       request.onsuccess = () => {
         const cursor = request.result;
         if (!cursor) return;
-        if (typeof cursor.key === 'string' && /^(med_|v13-)/.test(cursor.key)) cursor.delete();
+        if (typeof cursor.key === 'string' && (/^(med_|v13-)/.test(cursor.key) || cursor.key.startsWith(STORAGE_KEY))) {
+          cursor.delete();
+        }
         cursor.continue();
       };
     });
@@ -226,10 +228,12 @@ async function writeWorkspace(migrated = migratedLegacySections): Promise<void> 
   };
 
   if (Platform.OS === 'web') {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      payload.projects = await encodeWebProjects(payload.projects);
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    }
+    payload.projects = await encodeWebProjects(payload.projects);
+    const json = JSON.stringify(payload);
+    // IndexedDB, not localStorage: localStorage holds only ~5 MB and long transcriptions outgrow it.
+    // shortcut: no localStorage fallback when IndexedDB is missing (saves show as failed); add one if a supported browser lacks it.
+    await mutateWebMedia((store) => { store.put(json, STORAGE_KEY); });
+    window.localStorage?.removeItem(STORAGE_KEY);
     return;
   }
 
@@ -248,9 +252,13 @@ async function readWorkspace(strict: boolean): Promise<boolean> {
   try {
     let raw: string | null = null;
     if (Platform.OS === 'web') {
-      raw = typeof window !== 'undefined' && window.localStorage
-        ? window.localStorage.getItem(STORAGE_KEY)
-        : null;
+      let stored: unknown;
+      await mutateWebMedia((store) => {
+        const request = store.get(STORAGE_KEY);
+        request.onsuccess = () => { stored = request.result; };
+      });
+      // Older builds kept it in localStorage; the save that follows a good read moves it into IndexedDB.
+      raw = typeof stored === 'string' ? stored : window.localStorage?.getItem(STORAGE_KEY) ?? null;
     } else {
       const path = nativeStorePath();
       if (path) {
@@ -302,8 +310,11 @@ async function readWorkspace(strict: boolean): Promise<boolean> {
 /** Move a damaged workspace aside (kept until local data is wiped) so the app starts fresh, and tell the user. */
 async function keepUnreadableWorkspace(raw: string): Promise<void> {
   if (Platform.OS === 'web') {
-    window.localStorage.setItem(`${STORAGE_KEY}.unreadable`, raw);
-    window.localStorage.removeItem(STORAGE_KEY);
+    await mutateWebMedia((store) => {
+      store.put(raw, `${STORAGE_KEY}.unreadable`);
+      store.delete(STORAGE_KEY);
+    });
+    window.localStorage?.removeItem(STORAGE_KEY);
   } else {
     const path = nativeStorePath();
     if (path) await FileSystem.moveAsync({ from: path, to: `${path}.unreadable` });
@@ -330,7 +341,6 @@ async function clearWorkspace(): Promise<void> {
     await clearWebMedia();
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.removeItem(STORAGE_KEY);
-      window.localStorage.removeItem(`${STORAGE_KEY}.unreadable`);
     }
   } else {
     const path = nativeStorePath();
