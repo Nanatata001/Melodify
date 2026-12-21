@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 
 import { setApiBase, setToken, setWebSession } from '@/lib/api';
 import { currentDialog, dismissCurrent } from '@/lib/dialog-queue';
-import { clearV13Workspace, loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
+import { clearV13Workspace, keepRemoteMedia, loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
 import {
   createStarterProject,
   deleteV13Project,
@@ -249,3 +249,28 @@ test('keeps a damaged workspace aside and never saves over one it could not read
   }
 });
 
+
+test('keeps server audio in IndexedDB, or keeps the server URL when the download fails', async () => {
+  const originalPlatform = Platform.OS;
+  const files = new Map<IDBValidKey, unknown>();
+  const objectUrl = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: () => 'blob:stem' });
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: memoryIndexedDb(files) });
+  const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+    String(input).includes('gone') ? new Response(null, { status: 404 }) : new Response(new Blob(['wav'])));
+  Platform.OS = 'web';
+  try {
+    expect(await keepRemoteMedia('https://api.example.com/api/jobs/7/separated-audio', 'stem_a')).toBe('blob:stem');
+    expect(files.has('v13-stem_a')).toBe(true);
+    expect(await keepRemoteMedia('https://api.example.com/gone', 'stem_b')).toBe('https://api.example.com/gone');
+    expect(files.has('v13-stem_b')).toBe(false);
+  } finally {
+    Platform.OS = originalPlatform;
+    fetch.mockRestore();
+    if (objectUrl) Object.defineProperty(URL, 'createObjectURL', objectUrl);
+    else Reflect.deleteProperty(URL, 'createObjectURL');
+    if (before) Object.defineProperty(globalThis, 'indexedDB', before);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  }
+});

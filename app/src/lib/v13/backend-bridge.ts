@@ -457,8 +457,10 @@ export function buildDemucsStemLayer(
   colorIndex = 1,
   instrument: StudioInstrument = 'phin',
 ): StudioLayer {
+  // Unique per call: two stems built in the same millisecond, or in other projects, must not share media.
+  const id = `stem_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   return {
-    id: `stem_${Date.now().toString(36)}_${colorIndex}`,
+    id,
     name,
     color: V13_LAYER_COLORS[colorIndex % V13_LAYER_COLORS.length],
     instrument,
@@ -470,7 +472,7 @@ export function buildDemucsStemLayer(
     missingMedia: false,
     clips: [
       {
-        id: `clip_stem_${Date.now().toString(36)}`,
+        id: `clip_${id}`,
         name,
         startSec: 0,
         duration: Math.max(1, durationSec),
@@ -479,7 +481,7 @@ export function buildDemucsStemLayer(
         stretchRate: 1,
         fadeIn: false,
         fadeOut: false,
-        mediaId: `stem_${colorIndex}`,
+        mediaId: id,
         uri,
         peaks: [],
         synthNotes: null,

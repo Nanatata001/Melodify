@@ -23,6 +23,7 @@ import {
   buildDemucsStemLayer,
   transcribeClipOnBackend,
 } from '@/lib/v13/backend-bridge';
+import { keepRemoteMedia } from '@/lib/v13/storage';
 import {
   addV13Layer,
   getActiveV13Project,
@@ -125,6 +126,17 @@ export function TranscribeClipModal({
         }),
       );
 
+      const stemLayer = res.separatedAudioUrl
+        ? buildDemucsStemLayer(
+          `${t(instrument === 'guitar' ? 'separatedGuitar' : 'separatedPhin')} (Demucs)`,
+          res.separatedAudioUrl,
+          clip.duration || 30,
+          1,
+        )
+        : null;
+      const stemClip = stemLayer?.clips[0];
+      if (stemClip?.uri && stemClip.mediaId) stemClip.uri = await keepRemoteMedia(stemClip.uri, stemClip.mediaId);
+
       if (getActiveV13Project()?.id !== projectId) {
         onClose();
         return;
@@ -136,22 +148,15 @@ export function TranscribeClipModal({
         tuning: tuning || p.tuning,
         strings: instrument === 'guitar' ? 6 : 3,
         lastJobId: res.jobId,
-        sourceAudioUri: res.sourceAudioUrl ?? clip.uri ?? p.sourceAudioUri,
-        separatedAudioUri: res.separatedAudioUrl ?? p.separatedAudioUri,
+        // The local file first: the server copy needs a signed-in owner and expires after 180 days.
+        sourceAudioUri: clip.uri ?? res.sourceAudioUrl ?? p.sourceAudioUri,
+        separatedAudioUri: stemClip?.uri ?? p.separatedAudioUri,
         compositionItems: res.items,
         rawEvents,
         editOps: [],
       }));
 
-      if (res.separatedAudioUrl) {
-        const stemLayer = buildDemucsStemLayer(
-          `${t(instrument === 'guitar' ? 'separatedGuitar' : 'separatedPhin')} (Demucs)`,
-          res.separatedAudioUrl,
-          clip.duration || 30,
-          1,
-        );
-        addV13Layer(stemLayer);
-      }
+      if (stemLayer) addV13Layer(stemLayer);
 
       onCompleted?.();
       onClose();

@@ -13,6 +13,7 @@ import { getApiBase, getSessionGeneration, hasStorageSession, subscribeApiSessio
 import { restoreAudio } from '@/lib/audio-store';
 import { showAlert } from '@/lib/dialog-queue';
 import {
+  getV13AuthHeaders,
   getV13SyncOwner,
   listV13CloudProjects,
   pushV13CloudProject,
@@ -71,7 +72,7 @@ function mapProjectMedia(project: StudioProject, map: (uri: MediaUri, key: strin
   return {
     ...project,
     sourceAudioUri: map(project.sourceAudioUri, sourceKey),
-    separatedAudioUri: map(project.separatedAudioUri, `v13-${project.id}-stem`),
+    separatedAudioUri: map(project.separatedAudioUri, keysByUri.get(project.separatedAudioUri ?? '') ?? `v13-${project.id}-stem`),
     refVideo: video?.type === 'local' ? { ...video, uri: map(video.uri, video.mediaId) ?? undefined } : video,
     layers: project.layers.map((layer) => {
       const clips = layer.clips.map((clip) => ({
@@ -393,6 +394,26 @@ export async function persistV13Media(
     await FileSystem.copyAsync({ from: sourceUri, to: target });
   }
   return target;
+}
+
+/**
+ * Download server audio (the Demucs stem) into app storage, so it still plays offline, signed out and after the
+ * server's audio expiry. Falls back to the server URL, which keeps working while it lasts.
+ */
+export async function keepRemoteMedia(url: string, mediaId: string): Promise<string> {
+  try {
+    if (Platform.OS === 'web') {
+      const res = await fetch(url, { credentials: 'include', headers: getV13AuthHeaders() });
+      if (!res.ok) return url;
+      return await persistV13Media(mediaId, URL.createObjectURL(await res.blob()), 'stem.wav');
+    }
+    const cache = (FileSystem as unknown as { cacheDirectory?: string | null }).cacheDirectory;
+    if (!cache) return url;
+    const download = await FileSystem.downloadAsync(url, `${cache}${mediaId}.wav`, { headers: getV13AuthHeaders() });
+    return download.status === 200 ? await persistV13Media(mediaId, download.uri, 'stem.wav') : url;
+  } catch {
+    return url;
+  }
 }
 
 export async function deleteV13Media(uri: string | null | undefined): Promise<void> {
