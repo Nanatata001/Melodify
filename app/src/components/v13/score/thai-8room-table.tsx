@@ -69,7 +69,8 @@ export function Thai8RoomTable({
             <Text style={[styles.colHeaderText, ink]}>{t('tableRow')}</Text>
           </View>
           {grid.map((_, index) => (
-            <View key={index} style={[styles.rowNumCell, styles.row, heading, border]}>
+            // A row is 8 one-beat rooms: two 4/4 bars. The id lets playback follow this table too.
+            <View key={index} nativeID={`score-thai-bar-${(index * THAI_ROOMS_PER_ROW) / 4}`} style={[styles.rowNumCell, styles.row, heading, border]}>
               <Text style={[styles.rowNumText, ink]}>{index + 1}</Text>
             </View>
           ))}

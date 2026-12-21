@@ -1,24 +1,28 @@
 import { useI18n } from '@/lib/v13/i18n';
 import { memo, useMemo } from 'react';
-import { Platform, Pressable, ScrollView, View } from 'react-native';
-import Svg, { Ellipse, G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
+import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import Svg, { Circle, Ellipse, G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 
 import { mod12 } from '@/lib/v13/score-bridge';
 import { F } from '@/theme/tokens';
 import { V13_DARK as T } from '@/theme/v13-tokens';
 
 import { scoreStyles } from './score-controls';
-import { thaiPitch, type ScoreEntry } from './score-model';
+import { pitchName, thaiPitch, type ScoreEntry } from './score-model';
+import { beamGroups, layoutStaffSystems, type PlacedColumn, type StaffSystemLayout } from './staff-layout';
 import { scoreStrings } from './strings';
 
-const staffWidth = 1100;
+const PAPER_WIDTH = 1100;
+const MIN_WIDTH = 320;
+const MAX_WIDTH = 1600;
 const staffLines = [68, 82, 96, 110, 124];
-const STAFF_LEFT = 96;
-const STAFF_RIGHT = 1075;
-const MIN_STEP = 30; // narrowest gap between onsets before noteheads and Thai labels collide
-const MIN_BAR = 170;
+const MIDDLE = 96;
+const STEM = 34;
 const diatonicSteps = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6];
 const naturalPitches = [0, 2, 4, 5, 7, 9, 11];
+const CLEF = 'M49 115 C38 117 31 112 32 104 C33 92 55 85 54 75 C54 67 47 68 45 77 C42 89 47 108 50 121 C53 136 45 139 40 131 M39 107 C35 99 44 93 52 98 C64 106 54 118 44 115';
+const QUARTER_REST = 'M-4 83 L7 96 L1 102 L6 110 Q-4 107 1 116 Q-11 108-3 106 L-7 100 L0 94Z';
+const EIGHTH_REST = 'M-7 91 C-3 86 0 93 0 95 L8 91 L1 113 L-2 113 L4 96 Q-6 101-7 91Z';
 
 function staffY(midi: number) {
   return 138 - ((Math.floor(midi / 12) - 5) * 7 + diatonicSteps[mod12(midi)]) * 7;
@@ -29,145 +33,221 @@ function staffMidi(y: number) {
   return 60 + Math.floor(step / 7) * 12 + naturalPitches[((step % 7) + 7) % 7];
 }
 
-function layoutStaff(entries: ScoreEntry[], bpm: number) {
-  const measureMs = 240000 / (bpm || 108);
-  const measures = new Map<number, ScoreEntry[]>();
-  for (const entry of entries) {
-    const measure = Math.floor(entry.startMs / measureMs + 1e-7);
-    measures.set(measure, [...(measures.get(measure) ?? []), entry]);
+type Head = { entry: ScoreEntry; midi: number; y: number; dx: number };
+type Stem = { up: boolean; end: number; flags: number };
+
+/** Heads, stems and beams of one line; stems follow the beam group, or the column when unbeamed. */
+function engrave(system: StaffSystemLayout) {
+  const heads = new Map<PlacedColumn, Head[]>();
+  for (const column of system.columns) {
+    if (!column.notes.length) continue;
+    const seen = new Set<number>();
+    heads.set(column, column.notes.flatMap((entry) => {
+      const midi = entry.item.type === 'note' ? entry.item.midi : 0;
+      if (seen.has(midi)) return [];
+      seen.add(midi);
+      return [{ entry, midi, y: staffY(midi), dx: 0 }];
+    }));
   }
-  const onsetsOf = (items: ScoreEntry[]) => [...new Set(items.map(({ startMs }) => startMs))].sort((x, y) => x - y);
-  const need = (items: ScoreEntry[]) => Math.max(MIN_BAR, 60 + (onsetsOf(items).length - 1) * MIN_STEP);
-  // Pack bars into systems by the room their notes need (at most 4 per line) so dense bars never overlap.
-  const room = STAFF_RIGHT - STAFF_LEFT;
-  const systems: number[][] = [[]];
-  let used = 0;
-  for (let m = 0; m <= Math.max(0, ...measures.keys()); m++) {
-    const w = Math.min(room, need(measures.get(m) ?? []));
-    const current = systems[systems.length - 1];
-    if (current.length && (current.length >= 4 || used + w > room)) {
-      systems.push([]);
-      used = 0;
-    }
-    systems[systems.length - 1].push(m);
-    used += w;
+  const span = (column: PlacedColumn) => {
+    const ys = heads.get(column)!.map(({ y }) => y);
+    return [Math.min(...ys), Math.max(...ys)] as const;
+  };
+  const stemsUp = (columns: PlacedColumn[]) =>
+    columns.reduce((total, column) => total + (span(column)[0] + span(column)[1]) / 2, 0) / columns.length > MIDDLE;
+  const natural = (column: PlacedColumn, up: boolean) => (up ? span(column)[0] - STEM : span(column)[1] + STEM);
+  const stemX = (column: PlacedColumn, up: boolean) => column.x + (up ? 7 : -7);
+
+  const stems = new Map<PlacedColumn, Stem>();
+  const beams: { x1: number; y1: number; x2: number; y2: number }[] = [];
+  for (const group of beamGroups(system.columns)) {
+    const up = stemsUp(group);
+    const xs = group.map((column) => stemX(column, up));
+    const ends = group.map((column) => natural(column, up));
+    const run = xs[xs.length - 1] - xs[0] || 1;
+    const rise = Math.max(-8, Math.min(8, ends[ends.length - 1] - ends[0]));
+    const slope = (x: number) => (rise * (x - xs[0])) / run;
+    // Slide the beam until every stem is at least its natural length.
+    const offsets = ends.map((end, i) => end - slope(xs[i]));
+    const base = up ? Math.min(...offsets) : Math.max(...offsets);
+    const beamY = (x: number) => base + slope(x);
+    group.forEach((column, i) => stems.set(column, { up, end: beamY(xs[i]), flags: 0 }));
+    beams.push({ x1: xs[0], y1: beamY(xs[0]), x2: xs[xs.length - 1], y2: beamY(xs[xs.length - 1]) });
+    const inner = up ? 9 : -9;
+    group.forEach((column, i) => {
+      if (column.value !== 1) return;
+      if (group[i + 1]?.value === 1) {
+        beams.push({ x1: xs[i], y1: beamY(xs[i]) + inner, x2: xs[i + 1], y2: beamY(xs[i + 1]) + inner });
+      } else if (group[i - 1]?.value !== 1) {
+        const to = xs[i] + (i > 0 ? -10 : 10);
+        beams.push({ x1: xs[i], y1: beamY(xs[i]) + inner, x2: to, y2: beamY(to) + inner });
+      }
+    });
   }
-  return systems.map((bars, system) => {
-    const widths = bars.map((m) => Math.min(room, need(measures.get(m) ?? [])));
-    const total = widths.reduce((sum, w) => sum + w, 0);
-    // Fill the line, except a short last line keeps its natural spacing.
-    const stretch = system < systems.length - 1 || total > room * 0.7 ? room / total : 1;
-    let left = STAFF_LEFT;
-    const edges = widths.map((w) => {
-      const edge = { left, right: left + w * stretch };
-      left = edge.right;
-      return edge;
+  for (const column of heads.keys()) {
+    if (stems.has(column) || column.value >= 16) continue;
+    const up = stemsUp([column]);
+    stems.set(column, { up, end: natural(column, up), flags: column.value === 1 ? 2 : column.value <= 3 ? 1 : 0 });
+  }
+  // A second in a chord sits on the other side of the stem.
+  for (const [column, list] of heads) {
+    const up = stems.get(column)?.up ?? true;
+    list.sort((a, b) => (up ? b.y - a.y : a.y - b.y));
+    list.forEach((head, i) => {
+      const previous = list[i - 1];
+      if (previous && Math.abs(head.y - previous.y) === 7 && !previous.dx) head.dx = up ? 15 : -15;
     });
-    const positioned = bars.flatMap((m, bar) => {
-      const items = measures.get(m) ?? [];
-      const onsets = onsetsOf(items);
-      const distance = edges[bar].right - edges[bar].left - 36;
-      const step = Math.min(56, distance / Math.max(1, onsets.length - 1));
-      const chordRows = new Map<number, number>();
-      return items.map((entry) => {
-        const chordRow = chordRows.get(entry.startMs) ?? 0;
-        if (entry.item.type === 'chord') chordRows.set(entry.startMs, chordRow + 1);
-        return {
-          ...entry,
-          x: edges[bar].left + 24 + onsets.indexOf(entry.startMs) * step,
-          chordRow,
-        };
-      });
-    });
-    const yPositions = positioned.flatMap(({ item }) => item.type === 'note' ? [staffY(item.midi)] : []);
-    const chordSpace = positioned.reduce((max, entry) => entry.item.type === 'chord' ? Math.max(max, entry.chordRow * 25) : max, 0);
-    const top = yPositions.reduce((min, y) => Math.min(min, y - 54), 0) - chordSpace;
-    const labelY = yPositions.reduce((max, y) => Math.max(max, y + 53), 168);
-    return { system, positioned, barRight: edges.map((e) => e.right), labelY, top, height: labelY + 17 - top };
-  });
+  }
+
+  let high = 56;
+  let low = 136;
+  for (const [column] of heads) {
+    const [top, bottom] = span(column);
+    const stem = stems.get(column);
+    high = Math.min(high, top - 8, stem?.up ? stem.end : top);
+    low = Math.max(low, bottom + 8, stem && !stem.up ? stem.end : bottom);
+  }
+  const numberY = Math.min(60, high - 6);
+  const top = numberY - 14 - (system.chords.length ? 30 : 0);
+  const labelY = Math.max(162, low + 22);
+  return { heads, stems, beams, numberY, top, labelY, height: labelY + 8 - top, stemX };
 }
 
-interface StaffProps {
-  entries: ScoreEntry[];
-  bpm: number;
+interface SystemProps {
+  system: StaffSystemLayout;
   paper: boolean;
-  width: number;
-  zoom: number;
+  scale: number;
   activeId?: string;
-  selectedId: string | null;
-  onAdd: (midi: number) => void;
+  selectedId?: string;
+  /** bar under the playhead, -1 when it is on another line */
+  activeBar: number;
+  loopA: number;
+  loopB: number;
+  last: boolean;
+  onAdd?: (midi: number) => void;
   onHoverPitch?: (midi: number | null) => void;
+  onPressBar?: (bar: number) => void;
+  onSelect?: (entry: ScoreEntry) => void;
 }
 
-export const ScoreStaff = memo(function ScoreStaff({ entries, bpm, paper, width, zoom, activeId, selectedId, onAdd, onHoverPitch }: StaffProps) {
+const StaffSystem = memo(function StaffSystem({
+  system, paper, scale, activeId, selectedId, activeBar, loopA, loopB, last, onAdd, onHoverPitch, onPressBar, onSelect,
+}: SystemProps) {
   const { t } = useI18n();
-  const rows = useMemo(() => layoutStaff(entries, bpm), [entries, bpm]);
-  const drawWidth = paper ? Math.min(staffWidth, Math.max(1, width - 22)) : staffWidth * zoom / 100;
-  const scale = drawWidth / staffWidth;
+  const { heads, stems, beams, numberY, top, labelY, height, stemX } = useMemo(() => engrave(system), [system]);
   const line = paper ? '#4a5160' : '#3a4254';
   const ink = paper ? '#14171e' : T.text;
   const accent = paper ? '#8a621c' : T.accent;
   const muted = paper ? '#5b6374' : T.text2;
-  const notation = rows.map(({ system, positioned, barRight, top, height, labelY }) => (
-    <View key={system} nativeID={`score-staff-row-${system}`} style={{ width: drawWidth, height: height * scale }}>
+  const lastBar = system.bars[system.bars.length - 1];
+  const right = lastBar.right;
+  const bars = `${system.bars[0].index + 1}${system.bars.length > 1 ? `–${lastBar.index + 1}` : ''}`;
+  const chordRows = new Map<number, number>();
+
+  return (
+    <View nativeID={`score-staff-bar-${system.bars[0].index}`} style={{ width: system.width * scale, height: height * scale }}>
       <View pointerEvents="none" accessibilityElementsHidden={!paper} importantForAccessibility={paper ? 'auto' : 'no-hide-descendants'}>
-        <Svg accessibilityLabel={t(scoreStrings.staff)} width={drawWidth} height={height * scale} viewBox={`0 ${top} ${staffWidth} ${height}`}>
-          {staffLines.map((y) => <Line key={y} x1={20} x2={barRight.at(-1) ?? STAFF_RIGHT} y1={y} y2={y} stroke={line} strokeWidth={1.2} />)}
-          {barRight.map((x) => <Line key={x} x1={x} x2={x} y1={68} y2={124} stroke={line} strokeWidth={1.2} />)}
-          <Path d="M49 115 C38 117 31 112 32 104 C33 92 55 85 54 75 C54 67 47 68 45 77 C42 89 47 108 50 121 C53 136 45 139 40 131 M39 107 C35 99 44 93 52 98 C64 106 54 118 44 115"
-            stroke={accent} strokeWidth={3} strokeLinecap="round" fill="none" />
+        <Svg accessibilityLabel={t(scoreStrings.staff)} width={system.width * scale} height={height * scale}
+          viewBox={`0 ${top} ${system.width} ${height}`}>
+          {system.bars.map((bar) => bar.index === activeBar && (
+            <Rect key={`now-${bar.index}`} x={bar.left + 2} y={numberY - 12} width={bar.right - bar.left - 4} height={labelY - numberY + 20}
+              rx={8} fill={accent} opacity={0.1} />
+          ))}
+          {staffLines.map((y) => <Line key={y} x1={20} x2={right} y1={y} y2={y} stroke={line} strokeWidth={1.2} />)}
+          {system.bars.map((bar, i) => last && i === system.bars.length - 1 ? (
+            <G key={`bar-${bar.index}`}>
+              <Line x1={bar.right - 6} x2={bar.right - 6} y1={68} y2={124} stroke={line} strokeWidth={1.2} />
+              <Line x1={bar.right - 1.5} x2={bar.right - 1.5} y1={68} y2={124} stroke={ink} strokeWidth={3} />
+            </G>
+          ) : <Line key={`bar-${bar.index}`} x1={bar.right} x2={bar.right} y1={68} y2={124} stroke={line} strokeWidth={1.2} />)}
+          <Path d={CLEF} stroke={accent} strokeWidth={3} strokeLinecap="round" fill="none" />
           <Ellipse cx={40} cy={130} rx={3.5} ry={3.5} fill={accent} />
-          {[92, 116].map((y) => <SvgText key={y} x={72} y={y} fill={muted} fontSize={18} fontFamily={F.numBold}>4</SvgText>)}
-          {positioned.map(({ item, x, chordRow }) => {
-            const active = !paper && item.id === activeId;
-            const color = active || (!paper && item.id === selectedId) ? accent : ink;
-            if (item.type === 'chord') {
-              const badgeY = top + 14 + chordRow * 25;
-              return (
-                <G key={item.id}>
-                  <Rect x={x - 18} y={badgeY} width={44} height={22} rx={6} fill={paper ? '#ece3cf' : T.accentSoft} stroke={accent} />
-                  <SvgText x={x + 4} y={badgeY + 15} textAnchor="middle" fontFamily={F.bold} fontSize={12} fill={accent}>{item.chord}</SvgText>
-                </G>
-              );
-            }
-            if (item.type === 'rest') {
-              return (
-                <G key={item.id} x={x} fill={color}>
-                  {item.dur >= 2
-                    ? <Rect x={-8} y={item.dur >= 4 ? 82 : 90} width={16} height={6} />
-                    : item.dur <= 0.5
-                      ? <Path d="M-7 91 C-3 86 0 93 0 95 L8 91 L1 113 L-2 113 L4 96 Q-6 101-7 91Z" />
-                      : <Path d="M-4 83 L7 96 L1 102 L6 110 Q-4 107 1 116 Q-11 108-3 106 L-7 100 L0 94Z" />}
-                  <SvgText y={labelY} textAnchor="middle" fill={muted} fontSize={13}>-</SvgText>
-                </G>
-              );
-            }
-            const y = staffY(item.midi);
-            const up = y >= 96;
-            const stemX = x + (up ? 7 : -7);
-            const stemEnd = y + (up ? -34 : 34);
-            const ledgerCount = y >= 138 ? Math.floor((y - 138) / 14) + 1 : y <= 54 ? Math.floor((54 - y) / 14) + 1 : 0;
+          {system.index === 0 && [92, 116].map((y) => <SvgText key={y} x={72} y={y} fill={muted} fontSize={18} fontFamily={F.numBold}>4</SvgText>)}
+          {system.bars.map((bar) => {
+            const now = bar.index === activeBar;
             return (
-              <G key={item.id}>
-                {active && <Line x1={x} x2={x} y1={top + 40} y2={labelY + 6} stroke={accent} strokeDasharray="4 3" opacity={0.6} />}
-                {Array.from({ length: ledgerCount }, (_, index) => {
-                  const ly = y >= 138 ? 138 + index * 14 : 54 - index * 14;
-                  return <Line key={ly} x1={x - 13} x2={x + 13} y1={ly} y2={ly} stroke={line} />;
-                })}
-                {thaiPitch(item.midi).includes('#') && <SvgText x={x - 19} y={y + 5} fill={accent} fontSize={15}>♯</SvgText>}
-                <Ellipse cx={x} cy={y} rx={7.8} ry={5.6} transform={`rotate(-18 ${x} ${y})`}
-                  fill={item.dur >= 2 ? 'none' : color} stroke={color} strokeWidth={2} />
-                {item.dur < 4 && <Line x1={stemX} x2={stemX} y1={y} y2={stemEnd} stroke={color} strokeWidth={1.8} />}
-                {item.dur <= 0.5 && <Path d={`M${stemX} ${stemEnd} q10 ${up ? 6 : -6} 7 ${up ? 12 : -12}`}
-                  stroke={color} strokeWidth={2} fill="none" />}
-                <SvgText x={x} y={labelY} textAnchor="middle" fontFamily={F.semibold} fontSize={13} fill={accent}>{thaiPitch(item.midi)}</SvgText>
+              <SvgText key={`no-${bar.index}`} x={bar.left + 4} y={numberY} fill={now ? accent : muted}
+                fontSize={now ? 13 : 11} fontFamily={now ? F.numBold : F.num}>{bar.index + 1}</SvgText>
+            );
+          })}
+          {system.chords.map(({ entry, x }) => {
+            const row = chordRows.get(Math.round(x)) ?? 0;
+            chordRows.set(Math.round(x), row + 1);
+            const y = top + 4 + row * 26;
+            const on = !paper && (entry.item.id === activeId || entry.item.id === selectedId);
+            return entry.item.type === 'chord' && (
+              <G key={entry.item.id}>
+                <Rect x={x - 20} y={y} width={44} height={22} rx={6} fill={paper ? '#ece3cf' : T.accentSoft} stroke={accent}
+                  strokeWidth={on ? 2 : 1} />
+                <SvgText x={x + 2} y={y + 15} textAnchor="middle" fontFamily={F.bold} fontSize={12} fill={accent}>{entry.item.chord}</SvgText>
               </G>
             );
           })}
+          {system.columns.map((column) => {
+            const list = heads.get(column);
+            if (!list) {
+              const on = !paper && !!column.rest && (column.rest.item.id === activeId || column.rest.item.id === selectedId);
+              const v = column.value;
+              return (
+                <G key={`r-${column.slot}`} x={column.x} fill={on ? accent : ink} opacity={column.rest ? 1 : 0.75}>
+                  {v >= 8 ? <Rect x={-8} y={v >= 16 ? 82 : 90} width={16} height={6} />
+                    : v >= 4 ? <Path d={QUARTER_REST} />
+                      : v >= 2 ? <Path d={EIGHTH_REST} />
+                        : <G><Path d={EIGHTH_REST} /><Path d={EIGHTH_REST} transform="translate(-3 10)" /></G>}
+                  {(v === 12 || v === 6 || v === 3) && <Circle cx={12} cy={89} r={2.2} />}
+                </G>
+              );
+            }
+            const stem = stems.get(column);
+            const hollow = column.value >= 8;
+            const dotted = column.value === 12 || column.value === 6 || column.value === 3;
+            const active = !paper && list.some(({ entry }) => entry.item.id === activeId);
+            const selected = !paper && list.some(({ entry }) => entry.item.id === selectedId);
+            const label = thaiPitch(column.notes[0].item.type === 'note' ? column.notes[0].item.midi : 0);
+            const [highY, lowY] = [Math.min(...list.map(({ y }) => y)), Math.max(...list.map(({ y }) => y))];
+            const sx = stem ? stemX(column, stem.up) : column.x;
+            const dotX = column.x + 13 + (list.some(({ dx }) => dx > 0) ? 15 : 0);
+            return (
+              <G key={`c-${column.slot}`}>
+                {active && <Line x1={column.x} x2={column.x} y1={numberY + 4} y2={labelY - 16} stroke={accent} strokeDasharray="4 3" opacity={0.6} />}
+                {list.map(({ entry, midi, y, dx }) => {
+                  const color = !paper && (entry.item.id === activeId || entry.item.id === selectedId) ? accent : ink;
+                  const x = column.x + dx;
+                  const ledgers = y >= 138 ? Math.floor((y - 138) / 14) + 1 : y <= 54 ? Math.floor((54 - y) / 14) + 1 : 0;
+                  return (
+                    <G key={entry.item.id}>
+                      {Array.from({ length: ledgers }, (_, index) => {
+                        const ly = y >= 138 ? 138 + index * 14 : 54 - index * 14;
+                        return <Line key={ly} x1={x - 13} x2={x + 13} y1={ly} y2={ly} stroke={line} />;
+                      })}
+                      {thaiPitch(midi).includes('#') && <SvgText x={column.x - 19} y={y + 5} fill={accent} fontSize={15}>♯</SvgText>}
+                      <Ellipse cx={x} cy={y} rx={7.8} ry={5.6} transform={`rotate(-18 ${x} ${y})`}
+                        fill={hollow ? 'none' : color} stroke={color} strokeWidth={2} />
+                      {dotted && <Circle cx={dotX} cy={(y - 68) % 14 === 0 ? y - 4 : y} r={2.2} fill={color} />}
+                    </G>
+                  );
+                })}
+                {stem && (
+                  <Line x1={sx} x2={sx} y1={stem.up ? lowY : highY} y2={stem.end} stroke={active || selected ? accent : ink} strokeWidth={1.8} />
+                )}
+                {stem && Array.from({ length: stem.flags }, (_, i) => {
+                  const y = stem.end + (stem.up ? i * 8 : -i * 8);
+                  return <Path key={i} d={`M${sx} ${y} q10 ${stem.up ? 6 : -6} 7 ${stem.up ? 12 : -12}`}
+                    stroke={active || selected ? accent : ink} strokeWidth={2} fill="none" />;
+                })}
+                {active && <Rect x={column.x - 16} y={labelY - 14} width={32} height={19} rx={6} fill={accent} />}
+                <SvgText x={column.x} y={labelY} textAnchor="middle" fontFamily={F.semibold} fontSize={13}
+                  fill={active ? T.accentInk : accent}>{label}</SvgText>
+              </G>
+            );
+          })}
+          {beams.map((beam, i) => (
+            <Line key={`beam-${i}`} x1={beam.x1} y1={beam.y1} x2={beam.x2} y2={beam.y2} stroke={ink} strokeWidth={5} />
+          ))}
         </Svg>
       </View>
-      {!paper && (
-        <Pressable accessibilityRole="button" accessibilityLabel={t(scoreStrings.staffAdd)}
+      {onAdd && (
+        <Pressable accessibilityRole="button" accessibilityLabel={`${t(scoreStrings.staffAdd)} · ${t('tpBar', { n: bars })}`}
           onPress={({ nativeEvent }) => {
             // React Native Web dispatches a DOM click and native dispatches a responder event.
             const click = nativeEvent as unknown as MouseEvent;
@@ -179,13 +259,85 @@ export const ScoreStaff = memo(function ScoreStaff({ entries, bpm, paper, width,
             onHoverPitch(staffMidi(top + (event.nativeEvent.clientY - bounds.top) / scale));
           } : undefined}
           onHoverOut={onHoverPitch ? () => onHoverPitch(null) : undefined}
-          style={[
-            { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
-            Platform.OS === 'web' && { cursor: 'crosshair' },
-          ]} />
+          style={[StyleSheet.absoluteFill, Platform.OS === 'web' && { cursor: 'crosshair' }]} />
       )}
+      {onSelect && system.columns.map((column) => {
+        const list = heads.get(column);
+        if (!list) return null;
+        const entry = column.notes[0];
+        const midi = entry.item.type === 'note' ? entry.item.midi : 0;
+        const y = Math.min(...list.map((head) => head.y));
+        const beat = 1 + (column.slot % 16) / 4;
+        return (
+          <Pressable key={`pick-${column.slot}`} accessibilityRole="button" hitSlop={4}
+            accessibilityLabel={t('scoreStaffNote', { bar: column.bar + 1, beat, note: `${thaiPitch(midi)} (${pitchName(midi)})` })}
+            onPress={() => onSelect(entry)}
+            style={[styles.pick, { left: column.x * scale - 18, top: (y - top) * scale - 18 }]} />
+        );
+      })}
+      {onPressBar && system.bars.map((bar) => {
+        const inLoop = bar.index >= loopA && bar.index <= loopB;
+        return (
+          <Pressable key={`loop-${bar.index}`} accessibilityRole="button" accessibilityLabel={t('tpLoopBar', { bar: bar.index + 1 })}
+            accessibilityState={{ selected: inLoop }} onPress={() => onPressBar(bar.index)}
+            style={[styles.barButton, inLoop && styles.barButtonOn, {
+              left: bar.left * scale, width: (bar.right - bar.left) * scale, height: Math.max(36, (68 - top) * scale),
+            }]} />
+        );
+      })}
     </View>
-  ));
+  );
+});
+
+interface StaffProps {
+  entries: ScoreEntry[];
+  bpm: number;
+  paper: boolean;
+  width: number;
+  zoom: number;
+  activeId?: string;
+  activeBar?: number;
+  selectedId: string | null;
+  loopBars?: [number, number] | null;
+  onAdd?: (midi: number) => void;
+  onHoverPitch?: (midi: number | null) => void;
+  onPressBar?: (bar: number) => void;
+  /** tap a note (its top note in a chord) to select and hear it */
+  onSelect?: (entry: ScoreEntry) => void;
+}
+
+export const ScoreStaff = memo(function ScoreStaff({
+  entries, bpm, paper, width, zoom, activeId, activeBar = -1, selectedId, loopBars, onAdd, onHoverPitch, onPressBar, onSelect,
+}: StaffProps) {
+  const avail = Math.max(0, width - 22);
+  // On screen the lines reflow to the card at the chosen zoom; paper keeps the A4 layout and scales it down.
+  const units = paper || !avail ? PAPER_WIDTH : Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, avail / (zoom / 100))));
+  const scale = paper ? Math.min(PAPER_WIDTH, Math.max(1, avail)) / PAPER_WIDTH : zoom / 100;
+  const systems = useMemo(() => layoutStaffSystems(entries, bpm, units), [entries, bpm, units]);
+  const lineOf = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const system of systems) {
+      for (const column of system.columns) {
+        for (const entry of column.rest ? [column.rest] : column.notes) map.set(entry.item.id, system.index);
+      }
+      for (const { entry } of system.chords) map.set(entry.item.id, system.index);
+    }
+    return map;
+  }, [systems]);
+  const notation = systems.map((system) => {
+    const first = system.bars[0].index;
+    const last = system.bars[system.bars.length - 1].index;
+    const mine = (id?: string | null) => (id && lineOf.get(id) === system.index ? id : undefined);
+    const looped = loopBars && loopBars[1] >= first && loopBars[0] <= last;
+    return (
+      <StaffSystem key={system.index} system={system} paper={paper} scale={scale}
+        activeId={mine(activeId)} selectedId={mine(selectedId)}
+        activeBar={activeBar >= first && activeBar <= last ? activeBar : -1}
+        loopA={looped ? loopBars[0] : -1} loopB={looped ? loopBars[1] : -1} last={system.index === systems.length - 1}
+        onAdd={paper ? undefined : onAdd} onHoverPitch={onHoverPitch} onPressBar={paper ? undefined : onPressBar}
+        onSelect={paper ? undefined : onSelect} />
+    );
+  });
   return (
     <View style={[scoreStyles.inset, { overflow: 'hidden', backgroundColor: paper ? '#ffffff' : '#0d0f16', borderColor: paper ? '#ddd8cc' : T.border }]}>
       {paper ? <View style={{ padding: 10 }}>{notation}</View> : (
@@ -195,4 +347,10 @@ export const ScoreStaff = memo(function ScoreStaff({ entries, bpm, paper, width,
       )}
     </View>
   );
+});
+
+const styles = StyleSheet.create({
+  barButton: { position: 'absolute', top: 0, borderRadius: 8 },
+  pick: { position: 'absolute', width: 36, height: 36, borderRadius: 18 },
+  barButtonOn: { backgroundColor: 'rgba(212,175,55,0.18)' },
 });

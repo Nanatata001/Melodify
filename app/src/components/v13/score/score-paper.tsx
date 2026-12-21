@@ -40,8 +40,8 @@ function itemLabel({ item }: ScoreEntry) {
 }
 
 export const ScorePaper = memo(function ScorePaper({
-  project, entries, paper, zoom, sections, compact, activeId, selectedId, onMetadataChange,
-  onAdd, onFirstNote, onSelect, onRemove, onHoverPitch, children,
+  project, entries, paper, zoom, sections, compact, activeId, activeBar, selectedId, loopBars, onMetadataChange,
+  onAdd, onFirstNote, onSelect, onRemove, onHoverPitch, onPressBar, children,
 }: {
   project: StudioProject;
   entries: ScoreEntry[];
@@ -50,13 +50,18 @@ export const ScorePaper = memo(function ScorePaper({
   sections: ScoreSections;
   compact: boolean;
   activeId?: string;
+  activeBar?: number;
   selectedId: string | null;
+  loopBars?: [number, number] | null;
   onMetadataChange: (field: 'title' | 'composer' | 'lyrics', value: string) => void;
-  onAdd: (midi: number) => void;
+  /** edit mode only: a click on the staff places a note */
+  onAdd?: (midi: number) => void;
   onFirstNote: () => void;
   onSelect: (entry: ScoreEntry) => void;
   onRemove: (id: string) => void;
   onHoverPitch?: (midi: number | null) => void;
+  /** practice: tap a bar number to loop it */
+  onPressBar?: (bar: number) => void;
   children: ReactNode;
 }) {
   const { t } = useI18n();
@@ -123,7 +128,8 @@ export const ScorePaper = memo(function ScorePaper({
         {staffNumber > 0 && (
           <ScoreSection id="staff" number={staffNumber} label={t('secStaff')} paper={paper}>
             <ScoreStaff entries={entries} bpm={project.bpm} paper={paper} width={width} zoom={zoom}
-              activeId={activeId} selectedId={selectedId} onAdd={onAdd} onHoverPitch={onHoverPitch} />
+              activeId={activeId} activeBar={activeBar} selectedId={selectedId} loopBars={loopBars}
+              onAdd={onAdd} onHoverPitch={onHoverPitch} onPressBar={onPressBar} onSelect={onSelect} />
           </ScoreSection>
         )}
         {thaiBarsNumber > 0 && (

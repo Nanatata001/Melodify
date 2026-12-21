@@ -1,5 +1,5 @@
 import { deleteScoreItem } from '@/components/v13/score/editor-items';
-import { buildScoreItems, buildTextTab, createScoreDemo, scoreSections, scoreShortcut } from '@/components/v13/score/score-model';
+import { buildScoreItems, buildTextTab, createScoreDemo, scoreSections, scoreShortcut, scoreView } from '@/components/v13/score/score-model';
 import { compositionItemsToSheet, resolveTuning } from '@/lib/v13/score-bridge';
 import type { CompositionItem, StudioProject } from '@/types/v13';
 
@@ -17,12 +17,16 @@ test('deleting by id removes only that raw entry and records its original index'
   expect(deleteScoreItem(edited, 'late')).toBe(edited);
 });
 
-test('the recommended score keeps the editor and hides duplicate notation until requested', () => {
-  expect(scoreSections('all', false, false)).toEqual(['staff', 'stamps', 'engraving', 'thai-table', 'lyrics']);
+test('the screen shows one notation at a time; paper and "all" show every format', () => {
+  expect(scoreView('all', true)).toBe('tab');
+  expect(scoreView('all', false)).toBe('staff');
+  expect(scoreView('thai', true)).toBe('thai');
+  expect(scoreSections('staff', false, false, true)).toEqual(['staff', 'stamps', 'lyrics']);
+  expect(scoreSections('tab', false, false, false)).toEqual(['engraving', 'lyrics']);
+  expect(scoreSections('thai', false, false, true)).toEqual(['stamps', 'thai-table', 'lyrics']);
   const allFormats = ['staff', 'thai-bars', 'stamps', 'text-tab', 'engraving', 'thai-table', 'lyrics'];
-  expect(scoreSections('all', true, false)).toEqual(allFormats);
-  expect(scoreSections('thai', false, true)).toEqual(allFormats);
-  expect(scoreSections('tab', false, false)).toEqual(['thai-bars', 'stamps', 'text-tab', 'engraving', 'thai-table', 'lyrics']);
+  expect(scoreSections('staff', true, false, false)).toEqual(allFormats);
+  expect(scoreSections('thai', false, true, false)).toEqual(allFormats);
 });
 
 test('score entries keep their ids when the bridge sorts timed notes around chords and rests', () => {
