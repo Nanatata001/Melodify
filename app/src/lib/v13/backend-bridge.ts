@@ -421,8 +421,12 @@ export async function transcribeClipOnBackend(
   });
   if (submitted.status) onProgress?.(submitted as QueueStatus);
 
+  // Back off from 0.9 s to 5 s between polls, and give up after 30 min so a stuck job cannot poll forever.
+  let wait = 900;
+  const deadline = Date.now() + 30 * 60_000;
   for (;;) {
     if (signal?.aborted) throw new Error('ยกเลิกการถอดเสียงแล้ว');
+    if (Date.now() > deadline) throw Object.assign(new Error('Transcription timed out'), { name: 'TimeoutError' });
     const pollRes = await request('GET');
     if (!pollRes.ok) throw new Error(`ตรวจสถานะคิวไม่สำเร็จ (${pollRes.status})`);
     const status = (await pollRes.json()) as QueueStatus;
@@ -445,7 +449,8 @@ export async function transcribeClipOnBackend(
       const srcUrl = req.consentStoreAudio && sha ? `${base}/api/audio/${sha}` : null;
       return { jobId, bpm, items, separatedAudioUrl: sepUrl, sourceAudioUrl: srcUrl };
     }
-    await new Promise((r) => setTimeout(r, 900));
+    await new Promise((r) => setTimeout(r, wait));
+    wait = Math.min(wait * 1.5, 5000);
   }
 }
 

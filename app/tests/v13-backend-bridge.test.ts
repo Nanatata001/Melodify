@@ -523,3 +523,43 @@ describe('v13 audio-engine multi-layer & auth fetch', () => {
     expect(ready.ok).toBe(true);
   });
 });
+
+test('transcribeClipOnBackend backs off and gives up on a job that never finishes', async () => {
+  const origFetch = globalThis.fetch;
+  let now = Date.now();
+  const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+  const sleep = jest.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms = 0) => {
+    now += ms;
+    fn();
+    return 0;
+  }) as unknown as typeof setTimeout);
+  setApiBase('https://api.example.com');
+  setWebSession('sess_slow');
+  const polls: number[] = [];
+  globalThis.fetch = jest.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith('/api/health')) return Response.json({ ok: true, dev_login: false });
+    if (url.endsWith('/api/auth/me')) return Response.json({ email: 'u@example.com', session_id: 'sess_slow' });
+    if (url.startsWith('blob:')) return new Response(new Blob(['RIFF'], { type: 'audio/wav' }));
+    if (url.endsWith('/api/queue/jobs')) return Response.json({ queue_id: 'q_slow' });
+    if (url.endsWith('/api/queue/jobs/q_slow')) {
+      polls.push(now);
+      return Response.json({ status: 'running', step: 'transcribe' });
+    }
+    return new Response('Not found', { status: 404 });
+  }) as unknown as typeof fetch;
+  try {
+    const error = await transcribeClipOnBackend({
+      uri: 'blob:http://localhost/clip', fileName: 'long.wav', instrument: 'phin', tuning: '',
+      consentAudio: true, consentStoreAudio: false,
+    }).catch((e: Error) => e);
+    expect((error as Error).name).toBe('TimeoutError');
+    expect(polls.length).toBeLessThan(400);
+    expect(polls.at(-1)! - polls.at(-2)!).toBe(5000);
+  } finally {
+    globalThis.fetch = origFetch;
+    clock.mockRestore();
+    sleep.mockRestore();
+    setToken(null);
+  }
+});
