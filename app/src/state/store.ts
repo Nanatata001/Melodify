@@ -590,5 +590,3 @@ export function setServer(url: string) {
   switchWorkspace(null, getApiBase());
   setState({ serverBase: getApiBase() });
 }
-
-export const newShareToken = () => Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);

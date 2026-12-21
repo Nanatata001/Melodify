@@ -64,12 +64,6 @@ export interface TranscribeClipResult {
   sourceAudioUrl: string | null;
 }
 
-export interface OfflineQueuedJob {
-  id: string;
-  req: TranscribeClipRequest;
-  queuedAt: number;
-}
-
 export interface ShareSnapshotPayload {
   instrument: BackendInstrument;
   lai: string;
@@ -92,22 +86,6 @@ export interface CorrectionBundleResult {
     edit_ops: { op: string; index: number; detail?: string }[];
     meta: { instrument: string; bpm: number; tuning?: string; source: string };
   };
-}
-
-const offlineQueue: OfflineQueuedJob[] = [];
-
-export function getOfflineQueue(): OfflineQueuedJob[] {
-  return [...offlineQueue];
-}
-
-export function enqueueOfflineJob(req: TranscribeClipRequest): OfflineQueuedJob {
-  const entry: OfflineQueuedJob = {
-    id: `off_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-    req,
-    queuedAt: Date.now(),
-  };
-  offlineQueue.push(entry);
-  return entry;
 }
 
 /** Auth headers for direct fetch calls: the signed-in Google session, never a mock token. */
@@ -469,25 +447,6 @@ export async function transcribeClipOnBackend(
     }
     await new Promise((r) => setTimeout(r, 900));
   }
-}
-
-/** Flush queued offline jobs when connectivity returns, forwarding results via onJobComplete. */
-export async function flushOfflineJobs(
-  onJobComplete?: (res: TranscribeClipResult, job: OfflineQueuedJob) => void,
-): Promise<number> {
-  let completed = 0;
-  while (offlineQueue.length > 0) {
-    const next = offlineQueue[0];
-    try {
-      const res = await transcribeClipOnBackend(next.req);
-      offlineQueue.shift();
-      completed++;
-      onJobComplete?.(res, next);
-    } catch {
-      break;
-    }
-  }
-  return completed;
 }
 
 /** Create a Demucs separated stem StudioLayer ready to append to a project. */

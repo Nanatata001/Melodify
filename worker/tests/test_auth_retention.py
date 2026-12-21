@@ -273,8 +273,6 @@ def test_queue_segment_and_upload_size_caps(tmp_path, monkeypatch):
     monkeypatch.setenv("MELODIFY_MAX_UPLOAD_MB", "1")
     monkeypatch.setenv("MELODIFY_MAX_SEGMENT_S", "30")
     monkeypatch.setattr(server, "verify_google_id_token", lambda *_args: "teacher@msu.ac.th")
-    assert server.MAX_UPLOAD == 120 * 1024 * 1024
-    assert server.MAX_SEGMENT_S == 600.0
 
     client = TestClient(create_app(data_dir=tmp_path / "data", web_dist=tmp_path / "nodist"))
     headers = {"Authorization": "Bearer valid"}

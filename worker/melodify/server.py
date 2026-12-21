@@ -65,9 +65,7 @@ from .url_fetch import MediaFetchError, fetch_url_to_file, filename_from_url
 
 ROOT = Path(__file__).resolve().parents[2]
 PIPELINE_VERSION = "p2.6"  # bump when pipeline output changes, to invalidate the cache
-MAX_UPLOAD = 120 * 1024 * 1024
 MAX_CLIENT_ERROR = 8 * 1024
-MAX_SEGMENT_S = 600.0
 DEV_LOGIN_TOKEN = "dev-login"
 
 

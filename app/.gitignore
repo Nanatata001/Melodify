@@ -46,3 +46,6 @@ example
 
 # Local Wrangler/D1 state
 .wrangler/
+
+# local `expo export` checks
+.expo-android-verify/
