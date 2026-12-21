@@ -17,19 +17,11 @@ import {
   GlassModal,
   GlassPill,
 } from '@/components/v13/glass/primitives';
-import type { ProjectWithCorrectionHistory } from '@/components/v13/score/editor-items';
 import type { PitchContourEvent, QueueStatus } from '@/lib/api';
-import {
-  buildDemucsStemLayer,
-  transcribeClipOnBackend,
-} from '@/lib/v13/backend-bridge';
-import { keepRemoteMedia } from '@/lib/v13/storage';
-import {
-  addV13Layer,
-  getActiveV13Project,
-  removeV13Layer,
-  updateActiveV13Project,
-} from '@/state/v13-store';
+import { transcribeClipOnBackend } from '@/lib/v13/backend-bridge';
+import { applyClipTranscription } from '@/lib/v13/clip-transcription';
+import { setPendingTranscription, type PendingTranscription } from '@/lib/v13/storage';
+import { getActiveV13Project, removeV13Layer } from '@/state/v13-store';
 import { useI18n } from '@/lib/v13/i18n';
 import { F } from '@/theme/tokens';
 import { useTheme } from '@/theme/use-theme';
@@ -104,6 +96,7 @@ export function TranscribeClipModal({
 
     const projectId = getActiveV13Project()?.id;
     let rawEvents: PitchContourEvent[] | undefined;
+    let pending: PendingTranscription | null = null;
     try {
       const res = await transcribeClipOnBackend(
         {
@@ -120,43 +113,25 @@ export function TranscribeClipModal({
           setProgress(st);
         },
         controller.signal,
-        (cancel) => setCancelJob(() => async () => {
-          await cancel();
-          controller.abort();
-        }),
+        (cancel, queueId) => {
+          setCancelJob(() => async () => {
+            await cancel();
+            controller.abort();
+          });
+          if (!projectId) return;
+          pending = {
+            queueId, projectId, instrument, tuning, consentStoreAudio,
+            clipUri: clip.uri ?? '', clipDuration: clip.duration || 30,
+          };
+          // Remembered so a reload mid-job resumes it instead of losing the result.
+          void setPendingTranscription(queueId, pending).catch(() => undefined);
+        },
       );
 
-      const stemLayer = res.separatedAudioUrl
-        ? buildDemucsStemLayer(
-          `${t(instrument === 'guitar' ? 'separatedGuitar' : 'separatedPhin')} (Demucs)`,
-          res.separatedAudioUrl,
-          clip.duration || 30,
-          1,
-        )
-        : null;
-      const stemClip = stemLayer?.clips[0];
-      if (stemClip?.uri && stemClip.mediaId) stemClip.uri = await keepRemoteMedia(stemClip.uri, stemClip.mediaId);
-
-      if (getActiveV13Project()?.id !== projectId) {
+      if (!pending || !(await applyClipTranscription(pending, res, rawEvents))) {
         onClose();
         return;
       }
-      updateActiveV13Project((p): ProjectWithCorrectionHistory => ({
-        ...p,
-        bpm: res.bpm,
-        instrument,
-        tuning: tuning || p.tuning,
-        strings: instrument === 'guitar' ? 6 : 3,
-        lastJobId: res.jobId,
-        // The local file first: the server copy needs a signed-in owner and expires after 180 days.
-        sourceAudioUri: clip.uri ?? res.sourceAudioUrl ?? p.sourceAudioUri,
-        separatedAudioUri: stemClip?.uri ?? p.separatedAudioUri,
-        compositionItems: res.items,
-        rawEvents,
-        editOps: [],
-      }));
-
-      if (stemLayer) addV13Layer(stemLayer);
 
       onCompleted?.();
       onClose();
@@ -168,6 +143,7 @@ export function TranscribeClipModal({
       if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) onClose();
       else setErrorText(friendlyError(err, t, t('transcribeFailed')));
     } finally {
+      if (pending) void setPendingTranscription((pending as PendingTranscription).queueId, null).catch(() => undefined);
       setBusy(false);
       setProgress(null);
       setCancelJob(null);

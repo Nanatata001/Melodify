@@ -368,7 +368,7 @@ export async function transcribeClipOnBackend(
   req: TranscribeClipRequest,
   onProgress?: (status: QueueStatus) => void,
   signal?: AbortSignal,
-  onQueued?: (cancel: () => Promise<void>) => void,
+  onQueued?: (cancel: () => Promise<void>, queueId: string) => void,
 ): Promise<TranscribeClipResult> {
   validateTranscribeRequest(req);
   const base = getApiBase();
@@ -410,7 +410,23 @@ export async function transcribeClipOnBackend(
   }
   const submitted = (await submitRes.json()) as Partial<QueueStatus> & { queue_id?: string };
   if (!submitted.queue_id) throw new Error('Missing transcription queue ID');
-  const queueUrl = `${base}/api/queue/jobs/${encodeURIComponent(submitted.queue_id)}`;
+  if (submitted.status) onProgress?.(submitted as QueueStatus);
+  return pollTranscription(submitted.queue_id, !!req.consentStoreAudio, onProgress, signal, onQueued, session);
+}
+
+/** Poll a submitted job until done; also resumes a job after an app reload. */
+export async function pollTranscription(
+  queueId: string,
+  consentStoreAudio: boolean,
+  onProgress?: (status: QueueStatus) => void,
+  signal?: AbortSignal,
+  onQueued?: (cancel: () => Promise<void>, queueId: string) => void,
+  session = getSessionGeneration(),
+): Promise<TranscribeClipResult> {
+  const base = getApiBase();
+  if (!base) throw new Error('ยังไม่ได้เชื่อมต่อเซิร์ฟเวอร์ถอดเสียง');
+  const authHeaders = getV13AuthHeaders();
+  const queueUrl = `${base}/api/queue/jobs/${encodeURIComponent(queueId)}`;
   const request = (method: 'GET' | 'DELETE') => {
     if (session !== getSessionGeneration()) throw new Error('Transcription session changed');
     return fetch(queueUrl, { method, credentials: 'include', headers: authHeaders, signal });
@@ -418,8 +434,7 @@ export async function transcribeClipOnBackend(
   onQueued?.(async () => {
     const res = await request('DELETE');
     if (!res.ok) throw new Error(`Transcription cancellation (${res.status})`);
-  });
-  if (submitted.status) onProgress?.(submitted as QueueStatus);
+  }, queueId);
 
   // Back off from 0.9 s to 5 s between polls, and give up after 30 min so a stuck job cannot poll forever.
   let wait = 900;
@@ -445,8 +460,8 @@ export async function transcribeClipOnBackend(
       const { job_id: jobId, sha, result } = status.result;
       const bpm = Math.round(result.estimated_bpm || 112);
       const items = pitchEventsToCompositionItems(result.events, bpm);
-      const sepUrl = req.consentStoreAudio ? `${base}/api/jobs/${jobId}/separated-audio` : null;
-      const srcUrl = req.consentStoreAudio && sha ? `${base}/api/audio/${sha}` : null;
+      const sepUrl = consentStoreAudio ? `${base}/api/jobs/${jobId}/separated-audio` : null;
+      const srcUrl = consentStoreAudio && sha ? `${base}/api/audio/${sha}` : null;
       return { jobId, bpm, items, separatedAudioUrl: sepUrl, sourceAudioUrl: srcUrl };
     }
     await new Promise((r) => setTimeout(r, wait));

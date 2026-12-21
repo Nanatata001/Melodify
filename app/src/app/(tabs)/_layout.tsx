@@ -10,6 +10,8 @@ import { MelodyLogo } from '@/components/v13/shell/melody-logo';
 import { openV13Upload } from '@/components/v13/shell/upload-bus';
 import { useLayout } from '@/hooks/use-layout';
 import { panicStopV13, useV13Shortcuts } from '@/hooks/use-v13-shortcuts';
+import { subscribeApiSession } from '@/lib/api';
+import { resumePendingTranscriptions } from '@/lib/v13/clip-transcription';
 import { LANG_LABELS, SUPPORTED_LANGS, useI18n } from '@/lib/v13/i18n';
 import { loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
 import { subscribeV13 } from '@/state/v13-store';
@@ -233,7 +235,8 @@ export default function TabLayout() {
 
   useEffect(() => {
     // Sessions are restored by the app store (real Google Sign-In only); no dev-login auto sign-in.
-    void loadV13Workspace();
+    void loadV13Workspace().then(resumePendingTranscriptions, () => undefined);
+    const unsubSession = subscribeApiSession(resumePendingTranscriptions);
     let saveTimer: ReturnType<typeof setTimeout> | null = null;
     const unsub = subscribeV13(() => {
       if (saveTimer) clearTimeout(saveTimer);
@@ -241,6 +244,7 @@ export default function TabLayout() {
     });
     return () => {
       unsub();
+      unsubSession();
       if (saveTimer) clearTimeout(saveTimer);
     };
   }, []);

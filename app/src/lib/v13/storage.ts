@@ -34,7 +34,7 @@ import {
   subscribeV13,
 } from '@/state/v13-store';
 import { V13_DARK } from '@/theme/v13-tokens';
-import type { EqSettings, StudioProject, V13Prefs } from '@/types/v13';
+import type { BackendInstrument, BackendTuningKey, EqSettings, StudioProject, V13Prefs } from '@/types/v13';
 
 const STORAGE_KEY = 'melodify.v13.workspace.v1';
 const MEDIA_REF = 'idb:';
@@ -43,6 +43,17 @@ const liveMedia = new Map<string, string>();
 const restoredUrls = new Set<string>();
 const webMediaKey = (key: string) => /^(med_|v13-)/.test(key) ? key : `v13-${key}`;
 const migratedLegacySections = new Set<string>();
+/** A queued server transcription, kept on this device only so it can resume after a reload. */
+export type PendingTranscription = {
+  queueId: string;
+  projectId: string;
+  instrument: BackendInstrument;
+  tuning: BackendTuningKey;
+  consentStoreAudio: boolean;
+  clipUri: string;
+  clipDuration: number;
+};
+let pendingTranscriptions: PendingTranscription[] = [];
 // Set while a saved workspace exists but could not be read, so autosave cannot replace it with the starter state.
 let writesBlocked = false;
 
@@ -56,6 +67,7 @@ interface PersistedWorkspace {
   syncDeletes?: V13DeletedProject[];
   syncBases?: Record<string, SyncBase>;
   migratedLegacySections?: string[];
+  pendingTranscriptions?: PendingTranscription[];
 }
 
 type MediaUri = string | null | undefined;
@@ -201,6 +213,17 @@ export function saveV13Workspace(): Promise<void> {
   return serializeStorage(() => writeWorkspace());
 }
 
+export function getPendingTranscriptions(): PendingTranscription[] {
+  return pendingTranscriptions;
+}
+
+/** Remember a queued job, or forget it when job is null; saved at once so a reload can find it. */
+export function setPendingTranscription(queueId: string, job: PendingTranscription | null): Promise<void> {
+  pendingTranscriptions = pendingTranscriptions.filter((p) => p.queueId !== queueId);
+  if (job) pendingTranscriptions.push(job);
+  return saveV13Workspace();
+}
+
 export function hasMigratedLegacySection(id: string): boolean {
   return migratedLegacySections.has(id);
 }
@@ -226,6 +249,7 @@ async function writeWorkspace(migrated = migratedLegacySections): Promise<void> 
     syncDeletes: [...syncDeletes.values()],
     syncBases: Object.fromEntries(syncBases),
     migratedLegacySections: [...migrated],
+    pendingTranscriptions,
   };
 
   if (Platform.OS === 'web') {
@@ -278,6 +302,7 @@ async function readWorkspace(strict: boolean): Promise<boolean> {
     }
     migratedLegacySections.clear();
     for (const id of parsed.migratedLegacySections ?? []) migratedLegacySections.add(id);
+    pendingTranscriptions = Array.isArray(parsed.pendingTranscriptions) ? parsed.pendingTranscriptions : [];
     syncOwners = new Map(Object.entries(parsed.syncOwners ?? {}));
     syncDeletes = new Map((parsed.syncDeletes ?? []).map((snapshot) => [snapshot.id, snapshot]));
     syncBases = new Map(Object.entries(parsed.syncBases ?? {}));
@@ -359,6 +384,7 @@ async function clearWorkspace(): Promise<void> {
   syncDeletes.clear();
   syncBases.clear();
   migratedLegacySections.clear();
+  pendingTranscriptions = [];
   writesBlocked = false;
   invalidateSync();
   projectsSeen = undefined;
