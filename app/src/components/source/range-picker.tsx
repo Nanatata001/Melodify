@@ -1,3 +1,4 @@
+import { useI18n } from '@/lib/v13/i18n';
 import { useEvent, useEventListener } from 'expo';
 import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { useVideoPlayer, type VideoPlayer } from 'expo-video';
@@ -147,6 +148,7 @@ class LiveBag {
 export function RangePicker({ uri, duration, sel, onChange, video = false }: {
   uri: string; duration: number; sel: Sel; onChange: (s: Sel) => void; video?: boolean;
 }) {
+  const { t } = useI18n();
   const { C } = useTheme();
   const styles = useThemedStyles(makeStyles);
   const [w, setW] = useState(0);
@@ -269,23 +271,23 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
     const parsed = parseTimeInput(draftText);
     setEditing(null);
     if (parsed === null) {
-      setTimeError('รูปแบบเวลาไม่ถูกต้อง ใช้ mm:ss เช่น 01:30');
+      setTimeError('rangeFormat');
       return;
     }
     if (parsed < 0 || parsed > duration) {
-      setTimeError('เวลาต้องอยู่ภายในความยาวคลิป');
+      setTimeError('rangeBounds');
       return;
     }
     if (edge === 'start') {
       if (parsed >= b) {
-        setTimeError('เวลาเริ่มต้องน้อยกว่าเวลาจบ');
+        setTimeError('rangeOrder');
         return;
       }
       setTimeError(null);
       change(clampSel(parsed, b, duration, 'a'));
     } else {
       if (parsed <= a) {
-        setTimeError('เวลาจบต้องมากกว่าเวลาเริ่ม');
+        setTimeError('rangeOrder');
         return;
       }
       setTimeError(null);
@@ -325,14 +327,14 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
   const accessibleHandle = (kind: 'a' | 'b') => ({
     accessible: true,
     accessibilityRole: 'adjustable' as const,
-    accessibilityLabel: kind === 'a' ? 'จุดเริ่ม' : 'จุดจบ',
-    accessibilityValue: { text: `${kind === 'a' ? 'เริ่ม' : 'จบ'} ${fmtTime(kind === 'a' ? a : b)}` },
+    accessibilityLabel: kind === 'a' ? t('rangeStart') : t('rangeEnd'),
+    accessibilityValue: { text: `${kind === 'a' ? t('rangeStart') : t('rangeEnd')} ${fmtTime(kind === 'a' ? a : b)}` },
     accessibilityActions: [{ name: 'increment' as const }, { name: 'decrement' as const }],
     onAccessibilityAction: (e: { nativeEvent: { actionName: string } }) =>
       step(kind, e.nativeEvent.actionName === 'increment' ? 1 : -1),
   });
 
-  const listenLabel = showVideo ? (playing ? 'หยุดวิดีโอ' : 'ดูช่วงนี้') : (playing ? 'หยุดฟัง' : 'ฟังช่วงนี้');
+  const listenLabel = showVideo ? (playing ? t('videoStop') : t('rangeWatch')) : (playing ? t('rangeStop') : t('rangeListen'));
   const listenIcon = playing ? 'pause' : showVideo ? 'play' : 'headphones';
 
   return (
@@ -341,7 +343,7 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
         <VideoPreview player={vp} aspect={aspect} status={status} playing={playing} now={now} sel={sel} onToggle={listen} />
       ) : null}
       {video && !showVideo ? (
-        <T v="small" muted>เปิดภาพวิดีโอนี้ไม่ได้ ยังฟังเสียงและถอดโน้ตได้ตามปกติ</T>
+        <T v="small" muted>{t('videoUnavailable')}</T>
       ) : null}
       <View style={{ paddingHorizontal: PAD }}>
         <View style={styles.wave} onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)}>
@@ -369,8 +371,8 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
                 {...pans.w.panHandlers}
                 accessible
                 accessibilityRole="adjustable"
-                accessibilityLabel="ย้ายช่วงที่เลือก"
-                accessibilityValue={{ text: `${fmtTime(a)} ถึง ${fmtTime(b)}` }}
+                accessibilityLabel={t('rangeMove')}
+                accessibilityValue={{ text: t('rangeTimes', { a: fmtTime(a), b: fmtTime(b) }) }}
                 accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
                 onAccessibilityAction={(e) => nudge(e.nativeEvent.actionName === 'increment' ? NUDGE : -NUDGE)}
                 style={[styles.win, { left: x(a), width: Math.max(2, x(b) - x(a)) }]}
@@ -387,18 +389,18 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
         </View>
       </View>
       <Row wrap style={{ justifyContent: 'space-between' }}>
-        <T v="num" accessibilityLiveRegion="polite">{`${fmtTime(a)}–${fmtTime(b)} · ${Math.round(b - a)} วินาที`}</T>
-        <T v="small" muted>{`ทั้งหมด ${fmtTime(duration)}`}</T>
+        <T v="num" accessibilityLiveRegion="polite">{`${fmtTime(a)}–${fmtTime(b)} · ${t('processingSeconds', { v1: Math.round(b - a) })}`}</T>
+        <T v="small" muted>{t('rangeTotal', { time: fmtTime(duration) })}</T>
       </Row>
       <Row wrap style={{ gap: S.md }}>
         <Row gap={S.xs}>
-          <T v="label" muted>เริ่ม</T>
+          <T v="label" muted>{t('rangeStart')}</T>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="ลดเวลาเริ่ม 1 วินาที"
+            accessibilityLabel={t('rangeEarlier', { edge: t('rangeStart') })}
             onPress={() => nudgePrecise('start', -1)}
             style={({ pressed }) => [styles.stepBtn, pressed && { opacity: 0.7 }]}>
-            <T v="smallBold" color={C.ink}>−1 วิ</T>
+            <T v="smallBold" color={C.ink}>{t('rangeSeconds', { n: '−1' })}</T>
           </Pressable>
           <TextInput
             value={editing === 'start' ? draftText : formatPreciseTime(a)}
@@ -409,25 +411,25 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
             keyboardType="numbers-and-punctuation"
             returnKeyType="done"
             placeholderTextColor={C.muted}
-            accessibilityLabel="เวลาเริ่ม (mm:ss)"
+            accessibilityLabel={`${t('rangeStart')} (mm:ss)`}
             style={styles.timeInput}
           />
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="เพิ่มเวลาเริ่ม 1 วินาที"
+            accessibilityLabel={t('rangeLater', { edge: t('rangeStart') })}
             onPress={() => nudgePrecise('start', 1)}
             style={({ pressed }) => [styles.stepBtn, pressed && { opacity: 0.7 }]}>
-            <T v="smallBold" color={C.ink}>+1 วิ</T>
+            <T v="smallBold" color={C.ink}>{t('rangeSeconds', { n: '+1' })}</T>
           </Pressable>
         </Row>
         <Row gap={S.xs}>
-          <T v="label" muted>จบ</T>
+          <T v="label" muted>{t('rangeEnd')}</T>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="ลดเวลาจบ 1 วินาที"
+            accessibilityLabel={t('rangeEarlier', { edge: t('rangeEnd') })}
             onPress={() => nudgePrecise('end', -1)}
             style={({ pressed }) => [styles.stepBtn, pressed && { opacity: 0.7 }]}>
-            <T v="smallBold" color={C.ink}>−1 วิ</T>
+            <T v="smallBold" color={C.ink}>{t('rangeSeconds', { n: '−1' })}</T>
           </Pressable>
           <TextInput
             value={editing === 'end' ? draftText : formatPreciseTime(b)}
@@ -438,23 +440,23 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
             keyboardType="numbers-and-punctuation"
             returnKeyType="done"
             placeholderTextColor={C.muted}
-            accessibilityLabel="เวลาจบ (mm:ss)"
+            accessibilityLabel={`${t('rangeEnd')} (mm:ss)`}
             style={styles.timeInput}
           />
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="เพิ่มเวลาจบ 1 วินาที"
+            accessibilityLabel={t('rangeLater', { edge: t('rangeEnd') })}
             onPress={() => nudgePrecise('end', 1)}
             style={({ pressed }) => [styles.stepBtn, pressed && { opacity: 0.7 }]}>
-            <T v="smallBold" color={C.ink}>+1 วิ</T>
+            <T v="smallBold" color={C.ink}>{t('rangeSeconds', { n: '+1' })}</T>
           </Pressable>
         </Row>
       </Row>
-      {timeError ? <T v="small" color={C.roseInk} accessibilityRole="alert">{timeError}</T> : null}
+      {timeError ? <T v="small" color={C.roseInk} accessibilityRole="alert">{t(timeError)}</T> : null}
       <Row wrap>
-        <Button kind="ghost" label="−5 วิ" icon="left" onPress={() => nudge(-NUDGE)} accessibilityLabel="เลื่อนช่วงย้อนกลับ 5 วินาที" />
-        <Button kind="ghost" label="+5 วิ" iconRight="right" onPress={() => nudge(NUDGE)} accessibilityLabel="เลื่อนช่วงไปข้างหน้า 5 วินาที" />
-        <Button kind="ghost" label={duration > MAX_SEL ? 'เลือกช่วงสูงสุด 10 นาที' : 'ทั้งเพลง'} disabled={atDefaultRange} onPress={() => change(defaultSel(duration))} />
+        <Button kind="ghost" label={t('rangeSeconds', { n: '−5' })} icon="left" onPress={() => nudge(-NUDGE)} accessibilityLabel={t('rangeBack')} />
+        <Button kind="ghost" label={t('rangeSeconds', { n: '+5' })} iconRight="right" onPress={() => nudge(NUDGE)} accessibilityLabel={t('rangeForward')} />
+        <Button kind="ghost" label={duration > MAX_SEL ? t('rangeMax') : t('rangeAll')} disabled={atDefaultRange} onPress={() => change(defaultSel(duration))} />
         <Button kind="soft" label={listenLabel} icon={listenIcon} onPress={listen} />
       </Row>
     </View>

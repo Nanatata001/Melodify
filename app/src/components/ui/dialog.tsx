@@ -90,7 +90,7 @@ export function DialogHost() {
       <View style={styles.backdrop}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="ปิดหน้าต่าง"
+          accessibilityLabel={t('btnClose')}
           style={StyleSheet.absoluteFill}
           onPress={handleCancel}
         />
@@ -122,7 +122,7 @@ export function DialogHost() {
                     <Button
                       block
                       kind={confirmKind}
-                      label={item.confirmLabel ?? 'ยืนยัน'}
+                      label={item.confirmLabel ?? t('btnConfirm')}
                       onPress={handleConfirm}
                     />
                   </View>

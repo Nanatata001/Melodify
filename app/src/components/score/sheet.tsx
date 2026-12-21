@@ -11,6 +11,7 @@
  * Bars and notes are memoised; during playback only the notes whose "playing" flag flips
  * re-render (they subscribe to the playhead store themselves).
  */
+import { useI18n, type I18n } from '@/lib/v13/i18n';
 import { createContext, memo, useContext, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Path, Text as SvgText } from 'react-native-svg';
@@ -18,7 +19,7 @@ import Svg, { Path, Text as SvgText } from 'react-native-svg';
 import { Icon } from '@/components/ui/icon';
 import { T } from '@/components/ui/text';
 import { useLayout } from '@/hooks/use-layout';
-import { fretLabel, openStrings, needsCheck, noteName, oct, outOfScale, sylOf, TAG_TH, type Note } from '@/lib/music';
+import { fretLabel, openStrings, needsCheck, noteName, oct, outOfScale, sylOf, type Note } from '@/lib/music';
 import { useHead, type HeadStore, type Loop } from '@/lib/player';
 import { SIMULTANEOUS_MS } from '@/lib/strings';
 import { useStore } from '@/state/store';
@@ -244,6 +245,7 @@ function buildArcs(notes: Note[], legato: Legato, at: Map<number, Place>, bars: 
 }
 
 export function ScoreSheet({ notes, bars, strings = DEFAULT_STRINGS, tabOnly = false, head, mode, selId, loop, onNotePress, onAddAt, onBarLoop, onBarLayout }: SheetProps) {
+  const { t } = useI18n();
   const [width, setWidth] = useState(0);
   const { C } = useTheme();
   const styles = useThemedStyles(makeStyles);
@@ -280,7 +282,7 @@ export function ScoreSheet({ notes, bars, strings = DEFAULT_STRINGS, tabOnly = f
       <View
         style={styles.sheet}
         onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}
-        accessibilityLabel={`แผ่นโน้ต ${bars} ห้อง`}>
+        accessibilityLabel={t('sheetBars', { bars })}>
         {cellsByBar.map((cells, b) => {
           const inLoop = loop.on && b * 4 >= loop.a - 1e-6 && (b + 1) * 4 <= loop.b + 1e-6;
           const sel = selId != null && cells.some((c) => c.notes.some((n) => n.id === selId)) ? selId : null;
@@ -314,6 +316,7 @@ type BarProps = {
 };
 
 const BarView = memo(function BarView({ index, cells, arcs, legato, showVib, widthPct, inLoop, selId, mode, head, onNotePress, onAddAt, onBarLoop, onBarLayout }: BarProps) {
+  const { t } = useI18n();
   const [w, setW] = useState(0);
   const { strings, tabOnly, fontScale, isCompact, sylH, strH, C, styles } = useContext(MetricsContext);
   const topOff = topOffsetFor(tabOnly, sylH, fontScale);
@@ -377,7 +380,7 @@ const BarView = memo(function BarView({ index, cells, arcs, legato, showVib, wid
       <View style={[styles.barHead, { minHeight: Math.round(26 * fontScale) }]}>
         <T v="num" style={styles.barNo}>{index + 1}</T>
         {mode === 'practice' ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={`วนห้อง ${index + 1}`} accessibilityState={{ selected: inLoop }}
+          <Pressable accessibilityRole="button" accessibilityLabel={t('sheetLoop', { bar: index + 1 })} accessibilityState={{ selected: inLoop }}
             onPress={() => onBarLoop(index)} hitSlop={8}
             style={({ pressed }) => [styles.barLoop, isCompact && styles.barLoopCompact, inLoop && { backgroundColor: C.mintSoft }, pressed && { opacity: 0.6 }]}>
             <Icon name="repeat" size={16} color={inLoop ? C.mintInk : C.muted} />
@@ -518,6 +521,7 @@ function ArcLayer({ arcs, width }: { arcs: ArcPiece[]; width: number }) {
 }
 
 function HoldCell({ beat, bar, k, covered, tremoloCovered, edit, noteScale, onAddAt }: { beat: number; bar: number; k: number; covered: boolean; tremoloCovered: boolean; edit: boolean; noteScale: number; onAddAt: (b: number) => void }) {
+  const { t } = useI18n();
   const { strings, tabOnly, fontScale, sylH, strH, C, styles } = useContext(MetricsContext);
   const topOff = topOffsetFor(tabOnly, sylH, fontScale);
   const tabTopOff = topOffsetFor(true, sylH, fontScale);
@@ -541,7 +545,7 @@ function HoldCell({ beat, bar, k, covered, tremoloCovered, edit, noteScale, onAd
     );
   }
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`เพิ่มโน้ตที่ห้อง ${bar + 1} จังหวะ ${k + 1}`} onPress={() => onAddAt(beat)}
+    <Pressable accessibilityRole="button" accessibilityLabel={t('sheetAdd', { position: t('sheetBeat', { bar: bar + 1, beat: k + 1 }) })} onPress={() => onAddAt(beat)}
       style={({ pressed }) => [styles.cell, cellMin, pressed && { backgroundColor: C.surface2 }]}>
       <View style={[styles.sylBox, { height: sylH }, tabOnly && { height: strH, marginTop: topOffsetFor(true, sylH, fontScale) + strH * 2 }]}>
         <View style={styles.addDot}><Icon name="plus" size={16} color={C.primaryInk} /></View>
@@ -602,15 +606,21 @@ type NoteCellProps = {
 };
 
 /** Screen-reader text for the marks: "ตีขึ้นจาก ล", "ดึงลงจาก ด", "สั่นสาย", "กรอปิ๊ก" (+ "AI เดา"). */
-function marksLabel(n: Note, from: Note | null, showVib: boolean, tabOnly: boolean): string {
+function marksLabel(t: I18n['t'], n: Note, from: Note | null, showVib: boolean, tabOnly: boolean): string {
   const out: string[] = [];
-  if (n.tag) out.push(`${TAG_TH[n.tag]}${from ? `จาก ${tabOnly ? `สาย ${from.s} ช่อง ${fretLabel(from.midi, from.s)}` : sylOf(from.midi)}` : ''}${isGuess(n) ? ' AI เดา' : ''}`);
-  if (n.vib && showVib) out.push(`สั่นสาย${isVibGuess(n) ? ' AI เดา' : ''}`);
-  if (n.tremolo) out.push(`กรอปิ๊ก${isTremoloGuess(n) ? ' AI เดา' : ''}`);
+  const guess = (value: boolean) => value ? ' ' + t('sheetGuess') : '';
+  if (n.tag) {
+    const technique = t(n.tag === 'h' ? 'hammerOn' : 'pullOff');
+    const note = from && (tabOnly ? t('sheetPosition', { string: from.s, fret: fretLabel(from.midi, from.s) }) : sylOf(from.midi));
+    out.push((note ? t('sheetFrom', { technique, note }) : technique) + guess(isGuess(n)));
+  }
+  if (n.vib && showVib) out.push(t('vibrato') + guess(isVibGuess(n)));
+  if (n.tremolo) out.push(t('sheetTremolo') + guess(isTremoloGuess(n)));
   return out.join(' ');
 }
 
 const NoteCell = memo(function NoteCell({ note: n, stacked, from, showVib, bar, k, selected, noteScale, head, onPress, inCluster, clusterFollower, joinedLeft, joinedRight }: NoteCellProps) {
+  const { t } = useI18n();
   const { strings, tabOnly, fontScale, sylH, strH, C, styles } = useContext(MetricsContext);
   const topOff = topOffsetFor(tabOnly, sylH, fontScale);
   const tabTopOff = topOffsetFor(true, sylH, fontScale);
@@ -620,13 +630,14 @@ const NoteCell = memo(function NoteCell({ note: n, stacked, from, showVib, bar, 
   const fret = fretLabel(n.midi, n.s);
   const check = needsCheck(n);
   const out = outOfScale(n);
-  const half = n.beat % 1 > 1e-6 ? ' ครึ่งหลัง' : '';
+  const half = n.beat % 1 > 1e-6 ? ' ' + t('sheetHalf') : '';
   const label = [
-    tabOnly ? (fret === '–' ? 'ไม่มีตำแหน่งที่เล่นได้' : `สาย ${n.s} ช่อง ${fret}`) : fret === '–' ? `${noteName(n)} เล่นบนสายนี้ไม่ได้` : `${noteName(n)} สาย ${n.s} ช่อง ${fret}`,
-    marksLabel(n, from, showVib, tabOnly),
-    check ? 'ควรตรวจ' : '',
-    tabOnly && n.guitarTechnique ? (n.guitarTechnique === 'slide' ? 'สไลด์' : 'ดันสาย') : '',
-  ].filter(Boolean).join(' ') + `, ห้อง ${bar + 1} จังหวะ ${k + 1}${half}`;
+    tabOnly ? '' : noteName(n),
+    fret === '–' ? t(tabOnly ? 'sheetImpossible' : 'sheetWrongString') : t('sheetPosition', { string: n.s, fret }),
+    marksLabel(t, n, from, showVib, tabOnly),
+    check ? t('sheetReview') : '',
+    tabOnly && n.guitarTechnique ? (n.guitarTechnique === 'slide' ? t('sheetSlide') : t('sheetBend')) : '',
+  ].filter(Boolean).join(' ') + `, ${t('sheetBeat', { bar: bar + 1, beat: k + 1 })}${half}`;
   const bg = playing ? C.playBg : selected ? C.primarySoft : check ? C.amberSoft : 'transparent';
   const fretBg = playing ? C.playFretBg : bg === 'transparent' ? C.surface : bg;
   const fretInk = playing ? C.playFretInk : C.ink;
