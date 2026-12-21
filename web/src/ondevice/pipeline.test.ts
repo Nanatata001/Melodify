@@ -8,11 +8,11 @@ describe("same-string legato (pipeline.same_string / tag_legato)", () => {
   const phin = resolveProfile("phin", "yai");
   it("resolves the tuning's open strings and max fret", () => {
     expect(phin.strings).toEqual([64, 57, 52]);
-    expect(phin.maxFret).toBe(17);
+    expect(phin.maxFret).toBe(24); // fret 15 on scale frets = 24 semitones
   });
   it("checks one string can play both pitches", () => {
     expect(sameString(64, 66, phin.strings, phin.maxFret)).toBe(true);
-    expect(sameString(80, 83, phin.strings, phin.maxFret)).toBe(false);
+    expect(sameString(88, 90, phin.strings, phin.maxFret)).toBe(false);
     expect(sameString(50, 52, phin.strings, phin.maxFret)).toBe(false);
   });
   it("skips impossible pairs, keeps playable ones", () => {
@@ -20,7 +20,7 @@ describe("same-string legato (pipeline.same_string / tag_legato)", () => {
     tagLegato(ok, [], DEFAULT_CONFIG, null, phin.strings, phin.maxFret);
     expect(ok[1].tag).toBe("h");
     expect(ok[1].legatoConf).toBeGreaterThanOrEqual(0.6);
-    const high = [note(0, 10, 81), note(10, 20, 83)];
+    const high = [note(0, 10, 88), note(10, 20, 90)];
     tagLegato(high, [], DEFAULT_CONFIG, null, phin.strings, phin.maxFret);
     expect(high[1].tag).toBeNull();
   });

@@ -1,162 +1,311 @@
-import { router, Tabs } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import { router, Tabs, usePathname } from 'expo-router';
+import { useIsFocused } from 'expo-router/react-navigation';
 import type { ComponentProps } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ProfileAvatar } from '@/components/account/profile-avatar';
 import { Icon, type IconName } from '@/components/ui/icon';
-import { T } from '@/components/ui/text';
+import { MelodyLogo } from '@/components/v13/shell/melody-logo';
+import { openV13Upload } from '@/components/v13/shell/upload-bus';
 import { useLayout } from '@/hooks/use-layout';
+import { panicStopV13, useV13Shortcuts } from '@/hooks/use-v13-shortcuts';
+import { subscribeApiSession } from '@/lib/api';
+import { resumePendingTranscriptions } from '@/lib/v13/clip-transcription';
+import { LANG_LABELS, SUPPORTED_LANGS, useI18n } from '@/lib/v13/i18n';
+import { loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
+import { subscribeV13 } from '@/state/v13-store';
 import { useStore } from '@/state/store';
-import { RAIL_W, SIDEBAR_W } from '@/theme/layout';
-import { F, R, S, TOUCH } from '@/theme/tokens';
-import { useTheme, useThemedStyles, type Colors } from '@/theme/use-theme';
+import { F } from '@/theme/tokens';
+import { V13_DARK as G } from '@/theme/v13-tokens';
 
-/** Pressable state; `hovered` is provided by react-native-web (undefined on native). */
-type TabPressState = { pressed: boolean; hovered?: boolean };
-
-const TABS: { name: string; title: string; icon: IconName }[] = [
-  { name: 'index', title: 'หน้าหลัก', icon: 'home' },
-  { name: 'projects', title: 'โปรเจกต์', icon: 'folder' },
-  { name: 'explore', title: 'ชุมชน', icon: 'compass' },
-  { name: 'account', title: 'การตั้งค่า', icon: 'settings' },
+/** Friend's v1.3 "Apple Glass" shell: top bar with 4 workspace tabs + bottom status bar. Settings lives behind the gear. */
+const TABS: { name: string; key: string; icon: IconName }[] = [
+  { name: 'index', key: 'navHome', icon: 'home' },
+  { name: 'studio', key: 'navStudio', icon: 'headphones' },
+  { name: 'score', key: 'navScore', icon: 'music' },
+  { name: 'publish', key: 'navPublish', icon: 'download' },
 ];
 
-type SidebarProps = Parameters<NonNullable<ComponentProps<typeof Tabs>['tabBar']>>[0];
+type BarProps = Parameters<NonNullable<ComponentProps<typeof Tabs>['tabBar']>>[0];
+type PressState = { pressed: boolean; hovered?: boolean };
 
-function IconRail({ state, emitter, navigateToTab, insets, fontScale }: SidebarProps & { fontScale: number }) {
-  const { C } = useTheme();
-  const styles = useThemedStyles(makeStyles);
+/** Phones (< 768) get the workspace tabs in a bottom bar; wider windows keep them in the top bar. */
+const PHONE_MAX = 768;
+
+const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+
+function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
+  const { t, lang, setLang } = useI18n();
+  const { isCompact, width } = useLayout();
+  // Tabs share the first row only when everything fits (friend's desktop layout); otherwise they get their own row.
+  const inline = width >= 1200;
+  const phone = width < PHONE_MAX;
   const user = useStore((s) => s.user);
-  const tabMinH = Math.max(56, Math.round(56 * fontScale));
+  const [langOpen, setLangOpen] = useState(false);
+  const save = useSaveState();
+
+  const nav = (
+    <View role="tablist" style={[s.nav, !inline && s.navCompact]}>
+      {state.routes.map((route, index) => {
+        const tab = TABS.find((x) => x.name === route.name);
+        if (!tab) return null;
+        const selected = index === state.index;
+        return (
+          <Pressable key={route.key} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
+            style={({ hovered }: PressState) => [s.tab, isCompact && s.tabCompact, selected ? s.tabOn : hovered && s.tabHover]}
+            onPress={() => {
+              const e = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+              if (!selected && !e.defaultPrevented) navigateToTab(route.key);
+            }}>
+            {!isCompact && <Icon name={tab.icon} size={15} color={selected ? G.text : G.text2} />}
+            <Text numberOfLines={1} style={[s.tabText, selected && s.tabTextOn]}>{tab.key === 'navScore' ? t('navScoreShort', 'โน้ต') : t(tab.key)}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
 
   return (
-    <View style={[styles.rail, {
-      paddingTop: insets.top + S.lg,
-      paddingBottom: insets.bottom + S.sm,
-      paddingLeft: insets.left + S.xs,
-    }]}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={user ? 'จัดการบัญชี' : 'เข้าสู่ระบบ'}
-        onPress={() => router.push('/sign-in')}
-        style={({ pressed }) => [styles.railAvatar, pressed && styles.selected]}>
-        <ProfileAvatar user={user} size={32} />
-      </Pressable>
-      <View role="tablist" style={styles.railTabs}>
-        {state.routes.map((route, index) => {
-          const tab = TABS.find((item) => item.name === route.name);
-          if (!tab) return null;
-          const selected = index === state.index;
-          const color = selected ? C.primaryInk : C.muted;
-          return (
-            <Pressable
-              key={route.key}
-              accessibilityRole="tab"
-              accessibilityState={{ selected }}
-              aria-selected={selected}
-              style={({ pressed, hovered }: TabPressState) => [styles.railTab, { minHeight: tabMinH }, selected ? styles.selected : (pressed || hovered) && styles.feedback]}
-              onPress={() => {
-                const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-                if (!selected && !event.defaultPrevented) navigateToTab(route.key);
-              }}
-              onLongPress={() => emitter.emit({ type: 'tabLongPress', target: route.key })}>
-              <Icon name={tab.icon} color={color} />
-              <T v="label" color={color} style={styles.railLabel} numberOfLines={1}>{tab.title}</T>
-            </Pressable>
-          );
-        })}
+    <View style={[s.bar, { paddingTop: insets.top + 8, paddingLeft: insets.left + (isCompact ? 12 : 16), paddingRight: insets.right + (isCompact ? 12 : 16) }]}>
+      <View style={[s.row, isCompact && { gap: 8 }]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Melody Studio" onPress={() => router.navigate('/')} style={s.brand}>
+          <MelodyLogo size={34} />
+          <View>
+            {width >= 400 && <Text style={s.brandName}>Melody</Text>}
+            {!isCompact && <Text style={s.brandSub}>{t('brandSub')}</Text>}
+          </View>
+        </Pressable>
+        {inline && nav}
+        <View style={[s.right, isCompact && { gap: 5 }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t('btnUploadTop')} onPress={openV13Upload} style={({ hovered }: PressState) => [s.cta, isCompact && { paddingHorizontal: 10, minWidth: 40, minHeight: 40, justifyContent: 'center' }, hovered && { backgroundColor: G.accentHover }]}>
+            <Icon name="upload" size={15} color={G.accentInk} />
+            {width >= 360 && <Text style={[s.ctaText, isCompact && { fontSize: 12 }]}>{t('btnUploadTop')}</Text>}
+          </Pressable>
+          {save && (inline || !save.ok) && (
+            <View accessibilityRole="text" aria-live="polite" style={[s.savePill, !save.ok && s.savePillBad]}>
+              <Text style={[s.saveText, !save.ok && { color: G.danger }]}>
+                {save.ok ? `✓ ${t('footerSaved')} ` : `! ${t('footerSaveFailed')}`}{save.ok && <Text style={s.mono}>{save.at}</Text>}
+              </Text>
+            </View>
+          )}
+          <IconBtn label={t('btnPanicStop')} onPress={panicStopV13} danger>
+            <View style={s.stopGlyph} />
+            {inline && <Text style={s.iconBtnText}>{t('btnPanicShort', 'หยุด')}</Text>}
+          </IconBtn>
+          <IconBtn label="Language" onPress={() => setLangOpen(true)}>
+            <Text style={s.iconBtnText}>{lang.toUpperCase()}</Text>
+          </IconBtn>
+          <IconBtn label={user ? user.name : t('btnLogin')} onPress={() => router.push('/sign-in')}>
+            <Icon name="user" size={15} color={G.text2} />
+            {inline && <Text numberOfLines={1} style={[s.iconBtnText, { maxWidth: 120 }]}>{user ? user.name : t('btnLogin')}</Text>}
+          </IconBtn>
+          <IconBtn label={t('btnSettings')} onPress={() => router.navigate('/account')}>
+            <Icon name="settings" size={15} color={G.text2} />
+          </IconBtn>
+        </View>
       </View>
+      {!inline && !phone && nav}
+
+      <Modal visible={langOpen} transparent animationType="fade" onRequestClose={() => setLangOpen(false)}>
+        <Pressable style={s.scrim} onPress={() => setLangOpen(false)} accessibilityLabel="Close">
+          <View role="menu" style={[s.menu, { top: insets.top + 60 }]}>
+            {SUPPORTED_LANGS.map((code) => (
+              <Pressable key={code} accessibilityRole="radio" accessibilityState={{ checked: code === lang }}
+                onPress={() => { setLang(code); setLangOpen(false); }}
+                style={({ hovered }: PressState) => [s.menuItem, (code === lang || hovered) && { backgroundColor: G.accentSoft }]}>
+                <Text style={[s.menuText, code === lang && { color: G.accent }]}>{LANG_LABELS[code].label.replace(/ \(.*\)$/, '')}</Text>
+                <Text style={[s.mono, s.menuCode]}>{code.toUpperCase()}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
 
-function Sidebar({ state, emitter, navigateToTab, insets }: SidebarProps) {
-  const { C } = useTheme();
-  const styles = useThemedStyles(makeStyles);
-  const user = useStore((s) => s.user);
-
+function BottomTabs() {
+  const { t } = useI18n();
+  const path = usePathname();
+  const { left, right } = useSafeAreaInsets();
+  const current = path === '/' ? 'index' : path.replace(/^\//, '');
   return (
-    <View style={[styles.sidebar, {
-      paddingTop: insets.top + S.lg, paddingBottom: insets.bottom + S.sm, paddingLeft: insets.left + S.sm,
-    }]}>
-      <View style={styles.brand}>
-        <Icon name="music" size={20} color={C.primaryInk} />
-        <T v="h3">Melodify</T>
-      </View>
-      <Pressable accessibilityRole="button" accessibilityLabel={user ? `จัดการบัญชี ${user.name}` : 'เข้าสู่ระบบ'}
-        onPress={() => router.push('/sign-in')} style={({ pressed }) => [styles.profile, pressed && styles.selected]}>
-        <ProfileAvatar user={user} size={36} />
-        <View style={styles.profileText}>
-          <T v="bodyBold" numberOfLines={1}>{user?.name ?? 'เข้าสู่ระบบ'}</T>
-          <T v="small" muted numberOfLines={1}>{user ? 'จัดการบัญชี' : 'ด้วยบัญชี Google'}</T>
-        </View>
-        <Icon name="right" size={15} color={C.muted} />
-      </Pressable>
-      <View role="tablist" style={styles.tabs}>
-        {state.routes.map((route, index) => {
-          const tab = TABS.find((item) => item.name === route.name);
-          if (!tab) return null;
-          const selected = index === state.index;
-          const color = selected ? C.primaryInk : C.muted;
-          return (
-            <Pressable key={route.key} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
-              style={({ pressed, hovered }: TabPressState) => [styles.tab, selected ? styles.selected : (pressed || hovered) && styles.feedback]}
-              onPress={() => {
-                const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-                if (!selected && !event.defaultPrevented) navigateToTab(route.key);
-              }}
-              onLongPress={() => emitter.emit({ type: 'tabLongPress', target: route.key })}>
-              <Icon name={tab.icon} color={color} />
-              <T v="bodyBold" color={color}>{tab.title}</T>
-            </Pressable>
-          );
-        })}
-      </View>
+    <View role="tablist" style={[s.bottom, { paddingLeft: left, paddingRight: right }]}>
+      {TABS.map((tab) => {
+        const selected = tab.name === current;
+        const color = selected ? G.accent : G.text2;
+        return (
+          <Pressable key={tab.name} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
+            onPress={() => { if (!selected) router.navigate(tab.name === 'index' ? '/' : (`/${tab.name}` as '/studio')); }}
+            style={s.bottomTab}>
+            <Icon name={tab.icon} size={20} color={color} />
+            <Text numberOfLines={1} style={[s.bottomText, { color }]}>{tab.key === 'navScore' ? t('navScoreShort', 'โน้ต') : t(tab.key)}</Text>
+          </Pressable>
+        );
+      })}
     </View>
   );
+}
+
+function IconBtn({ label, onPress, danger, children }: { label: string; onPress: () => void; danger?: boolean; children: React.ReactNode }) {
+  const { isCompact } = useLayout();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={isCompact ? 5 : 4}
+      style={({ hovered }: PressState) => [s.iconBtn, isCompact && { minWidth: 40, minHeight: 40, paddingHorizontal: 0 }, hovered && { borderColor: danger ? G.danger : G.borderStrong }]}>
+      {children}
+    </Pressable>
+  );
+}
+
+/** Result of the last autosave (below), shown in the top bar and status bar. A failure (e.g. storage full) stays red until a save succeeds. */
+let saveState: { at: string; ok: boolean } | null = null;
+const saveListeners = new Set<() => void>();
+function markSave(ok: boolean) {
+  saveState = { at: hhmm(new Date()), ok };
+  saveListeners.forEach((l) => l());
+}
+function useSaveState() {
+  const [, force] = useState(0);
+  useEffect(() => {
+    const l = () => force((n) => n + 1);
+    saveListeners.add(l);
+    return () => { saveListeners.delete(l); };
+  }, []);
+  return saveState;
+}
+
+function StatusBar({ onShortcuts }: { onShortcuts: () => void }) {
+  const { t } = useI18n();
+  const { bottom } = useSafeAreaInsets();
+  const save = useSaveState();
+  const wide = useWindowDimensions().width >= 600; // phones have no keyboard for shortcuts
+  return (
+    <View style={[s.status, { paddingBottom: bottom + 6 }]}>
+      <Text numberOfLines={1} style={[s.statusText, save && !save.ok && { color: G.danger }]}>
+        {t('footerReady')}{save && !save.ok ? ` · ${t('footerSaveFailed')}` : ''}
+      </Text>
+      {Platform.OS === 'web' && wide && (
+        <Pressable accessibilityRole="button" onPress={onShortcuts} hitSlop={8}>
+          <Text style={s.statusLink}>{t('btnShortcuts')}</Text>
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
+// Only shortcuts the app really handles (see use-v13-shortcuts.ts); Esc closes any modal via onRequestClose.
+const SHORTCUTS: [string, string][] = [
+  ['scSpace', 'Space'], ['scUndo', 'Ctrl + Z'], ['scRedo', 'Ctrl + Y'], ['scEsc', 'Esc'], ['scPanic', 'Shift + Esc'], ['scHelp', '?'],
+];
+
+function ShortcutsModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const { t } = useI18n();
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={s.modalScrim}>
+        <View role="dialog" aria-modal accessibilityLabel={t('shortcutsTitle')} style={s.modal}>
+          <Text style={s.modalTitle}>{t('shortcutsTitle')}</Text>
+          <Text style={s.modalSub}>{t('shortcutsSub')}</Text>
+          {SHORTCUTS.map(([key, combo]) => (
+            <View key={key} style={s.scRow}>
+              <Text style={s.scLabel}>{t(key)}</Text>
+              <Text style={[s.mono, s.scKey]}>{combo}</Text>
+            </View>
+          ))}
+          <Pressable accessibilityRole="button" onPress={onClose} style={[s.cta, { alignSelf: 'flex-end', marginTop: 16 }]}>
+            <Text style={s.ctaText}>{t('btnClose')}</Text>
+          </Pressable>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+// Without react-native-screens on web, inactive tabs stay in the DOM and a11y tree; hide them.
+function HideWhenBlurred({ children }: { children: React.ReactNode }) {
+  return <View style={{ flex: 1, display: useIsFocused() ? 'flex' : 'none' }}>{children}</View>;
 }
 
 export default function TabLayout() {
-  const { C } = useTheme();
-  const styles = useThemedStyles(makeStyles);
-  const { isCompact, isMedium, fontScale } = useLayout();
-  const { bottom } = useSafeAreaInsets();
+  const [helpOpen, setHelpOpen] = useState(false);
+  const toggleHelp = useCallback(() => setHelpOpen((v) => !v), []);
+  useV13Shortcuts(true, toggleHelp);
+  const phone = useWindowDimensions().width < PHONE_MAX;
+
+  useEffect(() => {
+    // Sessions are restored by the app store (real Google Sign-In only); no dev-login auto sign-in.
+    void loadV13Workspace().then(resumePendingTranscriptions, () => undefined);
+    const unsubSession = subscribeApiSession(resumePendingTranscriptions);
+    let saveTimer: ReturnType<typeof setTimeout> | null = null;
+    const unsub = subscribeV13(() => {
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => void saveV13Workspace().then(() => markSave(true), () => markSave(false)), 600);
+    });
+    return () => {
+      unsub();
+      unsubSession();
+      if (saveTimer) clearTimeout(saveTimer);
+    };
+  }, []);
 
   return (
-    <Tabs
-      tabBar={isCompact ? undefined : (props) => isMedium ? <IconRail {...props} fontScale={fontScale} /> : <Sidebar {...props} />}
-      screenOptions={{
-        headerShown: false,
-        tabBarActiveTintColor: C.primaryInk,
-        tabBarInactiveTintColor: C.muted,
-        tabBarPosition: isCompact ? 'bottom' : 'left',
-        tabBarStyle: isCompact ? [styles.bottomBar, { minHeight: 64 + bottom }] : undefined,
-        tabBarLabelStyle: styles.bottomLabel,
-        sceneStyle: { backgroundColor: C.bg },
-      }}>
-      {TABS.map((t) => (
-        <Tabs.Screen key={t.name} name={t.name}
-          options={{ title: t.title, tabBarIcon: ({ color }) => <Icon name={t.icon} color={String(color)} /> }} />
-      ))}
-    </Tabs>
+    <View style={s.root}>
+      <Tabs
+        tabBar={(props) => <TopBar {...props} />}
+        screenOptions={{ headerShown: false, tabBarPosition: 'top', sceneStyle: { backgroundColor: G.bg } }}
+        screenLayout={({ children }) => <HideWhenBlurred>{children}</HideWhenBlurred>}>
+        {TABS.map((tab) => <Tabs.Screen key={tab.name} name={tab.name} />)}
+        <Tabs.Screen name="account" />
+      </Tabs>
+      {phone && <BottomTabs />}
+      <StatusBar onShortcuts={toggleHelp} />
+      <ShortcutsModal visible={helpOpen} onClose={() => setHelpOpen(false)} />
+    </View>
   );
 }
 
-const makeStyles = (C: Colors) => ({
-  rail: { width: RAIL_W, flexShrink: 0, backgroundColor: C.surface, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: C.line, paddingRight: S.xs, alignItems: 'center' as const },
-  railAvatar: { width: TOUCH, height: TOUCH, borderRadius: R.pill, alignItems: 'center' as const, justifyContent: 'center' as const },
-  railTabs: { marginTop: S.lg, gap: S.xs, alignSelf: 'stretch' as const },
-  railTab: { paddingVertical: S.xs, paddingHorizontal: S.xs, alignItems: 'center' as const, justifyContent: 'center' as const, gap: 2, borderRadius: R.md },
-  railLabel: { fontSize: 12, lineHeight: 16, textAlign: 'center' as const },
-  sidebar: { width: SIDEBAR_W, flexShrink: 0, backgroundColor: C.surface, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: C.line, paddingRight: S.sm },
-  brand: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: S.sm, paddingHorizontal: S.sm, marginBottom: S.md },
-  profile: { minHeight: 64, flexDirection: 'row' as const, alignItems: 'center' as const, gap: S.sm, padding: S.sm, borderRadius: R.md, backgroundColor: C.bg },
-  profileText: { flex: 1, minWidth: 0 },
-  tabs: { marginTop: S.lg, gap: S.xs },
-  tab: { minHeight: 48, paddingHorizontal: S.md, flexDirection: 'row' as const, alignItems: 'center' as const, gap: S.sm, borderRadius: R.md },
-  selected: { backgroundColor: C.primarySoft },
-  feedback: { backgroundColor: C.surface2 },
-  bottomBar: { backgroundColor: C.surface, borderTopColor: C.line, paddingTop: 6 },
-  bottomLabel: { fontFamily: F.semibold, fontSize: 12 },
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: G.bg },
+  bar: { backgroundColor: G.glassBar, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: G.border, paddingBottom: 8, gap: 8 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 42 },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 10, marginRight: 'auto', minHeight: 44 },
+  brandName: { color: G.text, fontFamily: F.bold, fontSize: 15, lineHeight: 18 },
+  brandSub: { color: G.text3, fontFamily: F.regular, fontSize: 11, lineHeight: 14 },
+  nav: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: 999, backgroundColor: G.glass1, borderWidth: StyleSheet.hairlineWidth, borderColor: G.border },
+  navCompact: { alignSelf: 'stretch', justifyContent: 'space-between' },
+  tab: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 34, borderRadius: 999 },
+  tabCompact: { flex: 1, justifyContent: 'center', paddingHorizontal: 6, minHeight: 44 },
+  tabOn: { backgroundColor: G.glass3, borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong },
+  tabHover: { backgroundColor: G.glass2 },
+  tabText: { color: G.text2, fontFamily: F.semibold, fontSize: 13 },
+  tabTextOn: { color: G.text, fontFamily: F.bold },
+  bottom: { flexDirection: 'row', backgroundColor: G.glassBar, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: G.border },
+  bottomTab: { flex: 1, minHeight: 56, alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 6 },
+  bottomText: { fontFamily: F.semibold, fontSize: 11 },
+  right: { flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 'auto' },
+  cta: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 36, borderRadius: 999, backgroundColor: G.accent },
+  ctaText: { color: G.accentInk, fontFamily: F.bold, fontSize: 13 },
+  savePillBad: { backgroundColor: G.dangerSoft, borderColor: G.danger },
+  savePill: { paddingHorizontal: 10, minHeight: 32, justifyContent: 'center', borderRadius: 999, backgroundColor: G.okSoft, borderWidth: StyleSheet.hairlineWidth, borderColor: G.ok },
+  saveText: { color: G.ok, fontFamily: F.semibold, fontSize: 12 },
+  mono: { fontFamily: F.num },
+  iconBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 36, minHeight: 36, paddingHorizontal: 10, justifyContent: 'center', borderRadius: 999, backgroundColor: G.glass1, borderWidth: StyleSheet.hairlineWidth, borderColor: G.border },
+  iconBtnText: { color: G.text2, fontFamily: F.semibold, fontSize: 13 },
+  stopGlyph: { width: 10, height: 10, borderRadius: 2, borderWidth: 1.6, borderColor: G.text2 },
+  scrim: { flex: 1 },
+  menu: { position: 'absolute', right: 16, minWidth: 180, padding: 6, borderRadius: 14, backgroundColor: G.glassModal, borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong },
+  menuItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 16, paddingHorizontal: 12, minHeight: 40, borderRadius: 10 },
+  menuText: { color: G.text, fontFamily: F.semibold, fontSize: 14 },
+  menuCode: { color: G.text3, fontSize: 11 },
+  status: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 6, backgroundColor: G.glassBar, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: G.border },
+  statusText: { flex: 1, color: G.text3, fontFamily: F.regular, fontSize: 12 },
+  statusLink: { color: G.text2, fontFamily: F.semibold, fontSize: 12 },
+  modalScrim: { flex: 1, backgroundColor: 'rgba(4, 5, 9, 0.72)', alignItems: 'center', justifyContent: 'center', padding: 16 },
+  modal: { width: '100%', maxWidth: 520, padding: 20, borderRadius: 20, backgroundColor: G.glassModal, borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong },
+  modalTitle: { color: G.text, fontFamily: F.bold, fontSize: 18 },
+  modalSub: { color: G.text2, fontFamily: F.regular, fontSize: 13, marginTop: 4, marginBottom: 12 },
+  scRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: G.border },
+  scLabel: { flex: 1, color: G.text2, fontFamily: F.regular, fontSize: 14 },
+  scKey: { color: G.text, fontSize: 12 },
 });

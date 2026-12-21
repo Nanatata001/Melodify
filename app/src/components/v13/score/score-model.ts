@@ -1,0 +1,125 @@
+import { mod12, noteToThai, type BridgeSheet } from '@/lib/v13/score-bridge';
+import type { CompositionItem, MusicalKeyId, ScaleLockId, ScoreViewFilter } from '@/types/v13';
+
+import { timeEditorItems } from './editor-items';
+
+export const scoreKeys = [
+  ['phin_pentatonic', 'keyPhinOpt'], ['C_major', 'keyCmaj'], ['D_major', 'keyDmaj'],
+  ['E_major', 'keyEmaj'], ['F_major', 'keyFmaj'], ['G_major', 'keyGmaj'],
+  ['A_major', 'keyAmaj'], ['A_minor', 'keyAmin'], ['D_minor', 'keyDmin'],
+] as const satisfies readonly (readonly [MusicalKeyId, string])[];
+
+export const scoreDurations = [
+  [1, 'scoreDurQuarter'], [0.5, 'scoreDurEighth'], [2, 'scoreDurHalf'], [4, 'scoreDurWhole'],
+] as const;
+
+export const scoreFilters = [
+  ['staff', 'viewStaff'], ['tab', 'viewTab'], ['thai', 'viewThai'],
+] as const satisfies readonly (readonly [ScoreViewFilter, string])[];
+
+export function scoreSections(filter: ScoreViewFilter, allFormats: boolean, paper: boolean) {
+  const full = paper || allFormats;
+  const sections = [
+    ['staff', full || filter === 'all' || filter === 'staff'],
+    ['thai-bars', full || filter !== 'all'],
+    ['stamps', full || filter !== 'thai'],
+    ['text-tab', full || filter === 'tab'],
+    ['engraving', full || filter === 'all' || filter === 'tab'],
+    ['thai-table', true],
+    ['lyrics', true],
+  ] as const;
+  return sections.filter(([, visible]) => visible).map(([id]) => id);
+}
+
+export const scaleOptions = [
+  ['free', 'scoreScaleFree'], ['am_phin', 'scoreScaleAm'],
+  ['gm_phin', 'scoreScaleGm'], ['c_major', 'scoreScaleCmaj'],
+] as const satisfies readonly (readonly [ScaleLockId, string])[];
+
+export const scaleLocks = {
+  free: null,
+  am_phin: { root: 9, pitches: [9, 0, 2, 4, 7] },
+  gm_phin: { root: 7, pitches: [7, 10, 0, 2, 5] },
+  c_major: { root: 0, pitches: [0, 2, 4, 5, 7, 9, 11] },
+};
+
+const pitches = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+export const pitchName = (midi: number) => `${pitches[mod12(midi)]}${Math.floor(midi / 12) - 1}`;
+// The reference input tools and basic paper sections use fixed-do labels.
+export const thaiPitch = (midi: number) => noteToThai(midi, 60, 'thai');
+
+export const pianoKeys = [
+  ['A', 60], ['W', 61], ['S', 62], ['E', 63], ['D', 64], ['F', 65], ['T', 66], ['G', 67],
+  ['Y', 68], ['H', 69], ['U', 70], ['J', 71], ['K', 72], ['O', 73], ['L', 74], [';', 76],
+] as const;
+export const thaiPad = [
+  ['1', 57], ['2', 60], ['3', 62], ['4', 64], ['5', 65],
+  ['6', 67], ['7', 69], ['8', 71], ['9', 72], ['0', 74],
+] as const;
+export const chordPad = [
+  ['Q', 'Am'], ['W', 'C'], ['E', 'Dm'], ['R', 'Em'], ['T', 'G'], ['Y', 'F'],
+] as const;
+
+export function scoreShortcut(code: string, shifted: boolean) {
+  const key = code === 'Semicolon' ? ';' : code.replace(/^(Key|Digit)(?=.$)/, '');
+  const note = thaiPad.find(([letter]) => letter === key);
+  if (note) return { midi: note[1] };
+  const chord = shifted ? chordPad.find(([letter]) => letter === key) : undefined;
+  if (chord) return { chord: chord[1] };
+  const piano = pianoKeys.find(([letter]) => letter === key);
+  if (piano) return { midi: piano[1] };
+}
+
+export function chordPitches(chord: string): number[] {
+  const match = /^([A-G])([#b]?)(m?)/.exec(chord);
+  if (!match) return [];
+  const [, name, accidental, minor] = match;
+  const root = 48 + mod12(pitches.indexOf(name) + (accidental === '#' ? 1 : accidental === 'b' ? -1 : 0));
+  return [root, root + (minor ? 3 : 4), root + 7];
+}
+
+export function createScoreDemo(makeId: () => string): CompositionItem[] {
+  const phrase = ['Am', [69, 1], [72, 0.5], [74, 0.5], [76, 1], [74, 1], 'G',
+    [72, 1], [69, 0.5], [67, 0.5], [64, 1], 'Em', [67, 1], [69, 2]] as const;
+  return phrase.map((item) => typeof item === 'string'
+    ? { id: makeId(), type: 'chord', chord: item, dur: 1 }
+    : { id: makeId(), type: 'note', midi: item[0], dur: item[1] });
+}
+
+export function buildScoreItems(items: CompositionItem[], sheet: BridgeSheet) {
+  const timed = timeEditorItems(items, sheet.bpm);
+  // Match the bridge's sort, including equal-time notes and legacy untimed items.
+  const noteIndices = new Map(timed.filter(({ item }) => item.type === 'note')
+    .sort((a, b) => a.item.startMs - b.item.startMs || a.index - b.index)
+    .map(({ index }, noteIndex) => [index, noteIndex]));
+  const timing = new Map(timed.map(({ index, item }) => [index, item]));
+  const chords = new Map(sheet.chords.map((chord) => [chord.id, chord]));
+  return items.map((item, index) => {
+    const noteIndex = noteIndices.get(index);
+    const timedItem = timing.get(index);
+    const startMs = timedItem?.startMs ?? chords.get(item.id)?.startMs ?? 0;
+    return {
+      item,
+      startMs,
+      endMs: timedItem?.endMs ?? startMs + item.dur * 60000 / (sheet.bpm || 108),
+      note: noteIndex === undefined ? undefined : sheet.notes[noteIndex],
+    };
+  });
+}
+
+export type ScoreEntry = ReturnType<typeof buildScoreItems>[number];
+
+export function buildTextTab(entries: ScoreEntry[], strings: number[], showFingers = false) {
+  const timed = entries.filter(({ item }) => item.type !== 'chord');
+  const notesPerBlock = 12;
+  return Array.from({ length: Math.max(1, Math.ceil(timed.length / notesPerBlock)) }, (_, block) =>
+    strings.map((midi, i) => {
+      const cells = timed.slice(block * notesPerBlock, (block + 1) * notesPerBlock).map(({ note }, column) => {
+        const onString = note?.string === i + 1 && note.fret !== null && note.fret >= 0;
+        const finger = showFingers && onString && note.finger ? ' ¹²³⁴'[note.finger] : '';
+        const value = onString ? `${note.fret}${finger}` : '-';
+        return value.padEnd(3, '-') + (column % 4 === 3 ? '|' : '');
+      });
+      return `S${i + 1} (${pitchName(midi).padEnd(3)}) |${cells.join('') || '----------------|'}`;
+    }).join('\n'));
+}

@@ -6,6 +6,8 @@ import { useLayout } from '@/hooks/use-layout';
 import { MAX_W_READ, MAX_W_WORK } from '@/theme/layout';
 import { LIGHT_C, R, S, TOUCH, shadowsFor, type Colors } from '@/theme/tokens';
 import { useTheme, useThemedStyles } from '@/theme/use-theme';
+import { GlassCard } from '@/components/v13/glass/primitives';
+import { V13_DARK, V13_RADIUS } from '@/theme/v13-tokens';
 import { Icon, type IconName } from './icon';
 import { T } from './text';
 
@@ -34,7 +36,7 @@ export function webFocusStyle(focused: boolean, focusColor: string = LIGHT_C.foc
   return undefined;
 }
 
-/** Page wrapper: safe area, purple-tinted background, centred column on wide screens. */
+/** Page wrapper: safe area, obsidian background, centred column on wide screens. */
 export function Screen({
   children,
   scroll = true,
@@ -90,7 +92,7 @@ export function Card({ children, style, onPress, label }: { children: ReactNode;
       </Pressable>
     );
   }
-  return <View style={[styles.card, style]}>{children}</View>;
+  return <GlassCard style={[{ gap: S.md }, style]}>{children}</GlassCard>;
 }
 
 export function Row({ children, gap = S.sm, style, wrap }: { children: ReactNode; gap?: number; style?: StyleProp<ViewStyle>; wrap?: boolean }) {
@@ -203,19 +205,19 @@ export function Divider() {
 const makeStyles = (C: Colors, isDark: boolean) => {
   const { shadow1 } = shadowsFor(isDark);
   return {
-    screen: { flex: 1, backgroundColor: C.bg },
+    screen: { flex: 1, backgroundColor: V13_DARK.bg },
     scroll: { paddingBottom: S.xxl * 2 },
     col: { width: '100%' as const, alignSelf: 'center' as const, paddingVertical: S.lg, gap: S.lg },
-    footer: { borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.surface },
+    footer: { borderTopWidth: 1, borderTopColor: V13_DARK.border, backgroundColor: V13_DARK.glassBar },
     colFooter: { width: '100%' as const, alignSelf: 'center' as const, padding: S.md, gap: S.sm },
-    card: { backgroundColor: C.surface, borderRadius: R.lg, padding: S.lg, gap: S.md, borderWidth: 1, borderColor: C.line, ...shadow1 },
+    card: { backgroundColor: V13_DARK.glass1, borderRadius: V13_RADIUS.lg, padding: S.lg, gap: S.md, borderWidth: 1, borderColor: V13_DARK.border, ...shadow1 },
     chip: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, minHeight: TOUCH, paddingHorizontal: S.lg, borderRadius: R.pill, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.surface },
     chipOn: { borderColor: C.primary, backgroundColor: C.primarySoft },
-    seg: { flexDirection: 'row' as const, padding: 4, gap: 2, backgroundColor: C.surface2, borderRadius: R.pill, alignSelf: 'flex-start' as const },
+    seg: { flexDirection: 'row' as const, padding: 4, gap: 2, backgroundColor: V13_DARK.bgDeep, borderWidth: 1, borderColor: V13_DARK.border, borderRadius: R.pill, alignSelf: 'flex-start' as const },
     segStacked: { flexDirection: 'column' as const, alignSelf: 'stretch' as const, borderRadius: R.lg },
     segBtn: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, minHeight: TOUCH, paddingHorizontal: S.lg, borderRadius: R.pill },
     segBtnStacked: { alignSelf: 'stretch' as const, justifyContent: 'center' as const },
-    segOn: { backgroundColor: C.surface, ...shadow1 },
+    segOn: { backgroundColor: V13_DARK.glass3 },
     notice: { flexDirection: 'row' as const, gap: S.sm, padding: S.md, borderRadius: R.md, alignItems: 'flex-start' as const },
     badge: { paddingHorizontal: 10, paddingVertical: 2, borderRadius: R.pill, alignSelf: 'flex-start' as const },
   };

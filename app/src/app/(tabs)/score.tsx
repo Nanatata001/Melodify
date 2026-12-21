@@ -1,0 +1,655 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+
+import { Icon } from '@/components/ui/icon';
+import { GlassIconButton, GlassMoreMenu, GlassSegmented } from '@/components/v13/glass/controls';
+import { GlassButton, GlassModal } from '@/components/v13/glass/primitives';
+import { deleteScoreItem, recordScoreEdit } from '@/components/v13/score/editor-items';
+import { useScoreAudition } from '@/components/v13/score/score-audition';
+import { ScoreButton, ScoreSelect, scoreStyles } from '@/components/v13/score/score-controls';
+import { ScoreEditorPanel, useNoteMutations } from '@/components/v13/score/score-editor-panel';
+import { useFollowPlayhead } from '@/components/v13/score/score-follow';
+import { ScoreShortcutsModal } from '@/components/v13/score/score-shortcuts-modal';
+import { loopBar, ScoreTransport } from '@/components/v13/score/score-transport';
+import { ScoreInputs } from '@/components/v13/score/score-inputs';
+import {
+  buildScoreItems, chordPitches, createScoreDemo, scoreSections,
+  scoreDurations, scoreFilters, scoreKeys, scoreShortcut, type ScoreEntry,
+} from '@/components/v13/score/score-model';
+import { ScorePaper, ScoreSection } from '@/components/v13/score/score-paper';
+import { ScorePlaybackSettings, seekScorePlayback, stopScorePlayback, useScorePlayback } from '@/components/v13/score/score-playback-bar';
+import { printScorePaper } from '@/components/v13/score/score-print';
+import { scoreStrings } from '@/components/v13/score/strings';
+import { TabEngraving } from '@/components/v13/score/tab-engraving';
+import { TabGuideModal } from '@/components/v13/score/tab-guide-modal';
+import { Thai8RoomTable } from '@/components/v13/score/thai-8room-table';
+import { useI18n } from '@/lib/v13/i18n';
+import { fretForSemitones } from '@/lib/music';
+import { applySmartFingering, compositionItemsToSheet, resolveTuning } from '@/lib/v13/score-bridge';
+import { getActiveV13Project, getV13State, patchV13Ui, redoV13, undoV13, updateActiveV13Project, useV13Store } from '@/state/v13-store';
+import { V13_DARK as T } from '@/theme/v13-tokens';
+import type { CompositionItem, StudioProject } from '@/types/v13';
+
+const preferences = [
+  ['auto', 'scoreFingerAuto'], ['open', 'scoreFingerOpen'], ['mid', 'scoreFingerMid'], ['high', 'scoreFingerHigh'],
+] as const;
+const scoreModes = [['practice', 'modePractice'], ['edit', 'modeEdit'], ['paper', 'modePaper']] as const;
+/** from this width the note editor sits beside the score instead of in a bottom sheet */
+const SIDE_PANEL_MIN = 1100;
+
+function newItemId() {
+  return `score_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+export default function ScoreScreen() {
+  const project = useV13Store(getActiveV13Project);
+  const { t } = useI18n();
+  if (project) return <ScoreWorkspace key={project.id} project={project} />;
+  return (
+    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+      <View style={scoreStyles.card}><Text style={scoreStyles.title}>{t('selectProject')}</Text></View>
+    </ScrollView>
+  );
+}
+
+function ScoreWorkspace({ project }: { project: StudioProject }) {
+  const { t } = useI18n();
+  const viewport = useWindowDimensions();
+  const mobile = viewport.width < 768;
+  const ui = useV13Store((s) => s.ui);
+  const undoTop = useV13Store((s) => s.undoStack.at(-1));
+  const canRedo = useV13Store((s) => s.redoStack.length > 0);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [showTools, setToolsOpen] = useState(false);
+  const toolsOpen = mobile && showTools;
+  const [confirmReplace, setConfirmReplace] = useState<'clear' | 'demo' | null>(null);
+  const [deletedSnapshot, setDeletedSnapshot] = useState<StudioProject>();
+  const [toastText, setToastText] = useState('');
+  const [allFormats, setAllFormats] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [sheetExpanded, setSheetExpanded] = useState(false);
+  const [status, setStatus] = useState('');
+  const [duration, setDuration] = useState<number>(1);
+  const [zoom, setZoom] = useState(100);
+  const [width, setWidth] = useState(0);
+  const pendingPrint = useRef<Window | null>(null);
+  const [printRequest, setPrintRequest] = useState(0);
+  const paper = ui.scoreMode === 'paper';
+  const practice = ui.scoreMode === 'practice';
+  const sidePanel = viewport.width >= SIDE_PANEL_MIN;
+  const guitar = project.instrument === 'guitar';
+  const compact = width < 740;
+  const preference = ui.fingeringPref ?? 'auto';
+
+  const sheet = useMemo(() => compositionItemsToSheet(project.compositionItems, {
+    bpm: project.bpm, instrument: project.instrument, tuning: project.tuning,
+    strings: project.strings, musicalKey: project.musicalKey, fingeringPref: preference,
+  }), [project, preference]);
+  const tuning = useMemo(() => resolveTuning(project.instrument, project.tuning), [project.instrument, project.tuning]);
+  const strings = useMemo(() => Object.values(tuning.open), [tuning]);
+  const entries = useMemo(() => buildScoreItems(project.compositionItems, sheet), [project.compositionItems, sheet]);
+  const selected = entries.find(({ item }) => item.id === selectedId);
+  const canEdit = ui.scoreMode === 'edit';
+  const { play: audition, stop: stopAudition } = useScoreAudition(project.instrument);
+  const { playing, togglePlayback, canPlay } = useScorePlayback(project, entries, audition, () => setStatus(t('clipLoadFailed')));
+  useEffect(() => {
+    if (!playing) stopAudition();
+  }, [playing, stopAudition]);
+  const noteEntries = useMemo(() => entries.filter(({ item }) => item.type === 'note'), [entries]);
+  const unsureEntries = useMemo(() => noteEntries.filter(({ item }) => item.type === 'note' && item.unsure), [noteEntries]);
+  const selectedNoteIndex = selected?.note?.index ?? null;
+  const mutations = useNoteMutations(project, canEdit ? selectedNoteIndex : null);
+  const clip = project.layers.flatMap((layer) => layer.clips).find((c) => c.peaks?.length);
+  const durationSec = Math.max(entries.reduce((end, e) => Math.max(end, e.endMs), 0) / 1000, clip?.duration ?? 0);
+
+  const appendItem = useCallback((item: CompositionItem) => {
+    updateActiveV13Project((p) => recordScoreEdit(p, [...p.compositionItems, item], { op: 'insert', index: p.compositionItems.length }));
+    setSelectedId(item.id);
+    setStatus('');
+  }, []);
+
+  const addNote = useCallback((midi: number, position?: { stringIdx: number; fret: number }) => {
+    appendItem({ id: newItemId(), type: 'note', midi, dur: duration, ...position, fingerLocked: position ? true : undefined });
+    audition([midi]);
+  }, [appendItem, audition, duration]);
+
+  const addChord = useCallback((chord: string) => {
+    appendItem({ id: newItemId(), type: 'chord', chord, dur: duration });
+    audition(chordPitches(chord));
+  }, [appendItem, audition, duration]);
+
+  const selectEntry = useCallback((entry: ScoreEntry) => {
+    setSelectedId(entry.item.id);
+    // like the old practice page: tapping a note moves the playhead there, so ▶ starts from it
+    if (!getV13State().transport.playing) seekScorePlayback(entry.startMs / 1000);
+    if (entry.item.type === 'note') audition([entry.item.midi]);
+    if (entry.item.type === 'chord') audition(chordPitches(entry.item.chord));
+  }, [audition]);
+
+  /** Next note the AI was unsure of after the selection (wrapping), or the first one. */
+  const nextUnsure = useCallback((afterId?: string) => {
+    if (!unsureEntries.length) return;
+    const from = noteEntries.findIndex(({ item }) => item.id === (afterId ?? selectedId));
+    const next = unsureEntries.find((e) => noteEntries.indexOf(e) > from && e.item.id !== afterId) ?? unsureEntries[0];
+    if (getV13State().ui.scoreMode !== 'edit') patchV13Ui({ scoreMode: 'edit' });
+    selectEntry(next);
+  }, [noteEntries, selectEntry, selectedId, unsureEntries]);
+  const unsureAt = unsureEntries.findIndex(({ item }) => item.id === selectedId);
+  const review = unsureEntries.length ? {
+    index: Math.max(0, unsureAt), total: unsureEntries.length, onNext: () => nextUnsure(selectedId ?? undefined),
+  } : undefined;
+
+  const removeItem = useCallback((id: string) => {
+    const current = getActiveV13Project();
+    if (current?.id !== project.id || !current.compositionItems.some((item) => item.id === id)) return;
+    updateActiveV13Project((p) => deleteScoreItem(p, id));
+    setDeletedSnapshot(getV13State().undoStack.at(-1));
+    setToastText(t('sectionNoteDeleted'));
+    setSelectedId((current) => current === id ? null : current);
+    setStatus('');
+  }, [project.id, t]);
+
+  useEffect(() => {
+    if (!deletedSnapshot) return;
+    const timer = setTimeout(() => setDeletedSnapshot(undefined), 5000);
+    return () => clearTimeout(timer);
+  }, [deletedSnapshot]);
+
+  const undo = () => {
+    undoV13();
+    setDeletedSnapshot(undefined);
+    setStatus('');
+  };
+
+  const setMetadata = useCallback((field: 'title' | 'composer' | 'lyrics', value: string) => {
+    updateActiveV13Project((p) => ({ ...p, [field]: value }), { recordUndo: false });
+  }, []);
+
+  const setTuning = useCallback((id: string) => {
+    if (id === tuning.id) return;
+    const next = resolveTuning(project.instrument, id);
+    updateActiveV13Project((p) => ({
+      ...p,
+      tuning: id,
+      lai: id === 'Gm' ? 'noi' : id === 'Am' ? 'yai' : p.lai,
+      // Preserve pitch and keep the chosen string wherever that string still has the pitch.
+      compositionItems: p.compositionItems.map((item) => {
+        if (item.type !== 'note' || item.stringIdx === undefined) return item;
+        const fret = fretForSemitones(item.midi - next.open[item.stringIdx + 1], p.instrument === 'phin');
+        return fret >= 0 && fret <= next.maxFret
+          ? { ...item, fret }
+          : { ...item, stringIdx: undefined, fret: undefined, fingerLocked: undefined };
+      }),
+    }));
+  }, [project.instrument, tuning.id]);
+
+  const smartFingering = () => {
+    const before = project.compositionItems;
+    const after = applySmartFingering(before, { instrument: project.instrument, tuning: project.tuning, preference });
+    const changed = after.filter((item, i) => item !== before[i]).length;
+    const locked = before.filter((item) => item.type === 'note' && item.fingerLocked).length;
+    if (changed) updateActiveV13Project((p) => ({ ...p, compositionItems: after }));
+    setStatus(changed
+      ? `${t('scoreFingerDone')} ${changed} ${t('scoreNotesUnit')}${locked ? ` · ${t('scoreFingerKeptLocked')} ${locked}` : ''}`
+      : t('scoreFingerNoChange'));
+  };
+
+  const replaceItems = (action: 'clear' | 'demo') => {
+    if (getV13State().transport.playing) stopScorePlayback();
+    const demo = action === 'demo';
+    const items = demo ? createScoreDemo(newItemId) : [];
+    updateActiveV13Project((p) => recordScoreEdit(p, items, { op: action, index: 0 }));
+    setSelectedId(null);
+    setConfirmReplace(null);
+    setStatus(demo ? t('scoreDemoLoaded') : '');
+  };
+
+  const print = () => {
+    patchV13Ui({ scoreMode: 'paper' });
+    if (Platform.OS === 'web') {
+      const popup = window.open('', '_blank', 'width=900,height=760');
+      if (popup) {
+        popup.opener = null;
+        pendingPrint.current = popup;
+        setPrintRequest((request) => request + 1);
+        return;
+      }
+    }
+    router.push('/publish');
+  };
+
+  useEffect(() => {
+    if (!printRequest || !paper) return;
+    const popup = pendingPrint.current;
+    pendingPrint.current = null;
+    if (!popup) return;
+    const showExport = () => {
+      popup.close();
+      router.push('/publish');
+    };
+    void printScorePaper(popup).then((printed) => {
+      if (!printed && !popup.closed) showExport();
+    }, showExport);
+  }, [paper, printRequest]);
+
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== 'web') return;
+    const keydown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.isComposing) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable
+        || target.closest('input, textarea, select, [role="textbox"], [role="menuitem"]'))) return;
+      const help = event.key === '?';
+      if (shortcutsOpen) {
+        if (help || event.key === 'Escape') { event.preventDefault(); setShortcutsOpen(false); }
+        return;
+      }
+      if (guideOpen || confirmReplace || toolsOpen) return;
+      const mod = event.ctrlKey || event.metaKey;
+      if (mod) {
+        if (!canEdit || (event.code !== 'KeyZ' && !(event.ctrlKey && event.code === 'KeyY'))) return;
+        event.preventDefault();
+        if (event.code === 'KeyY' || event.shiftKey) { redoV13(); } else { undoV13(); setDeletedSnapshot(undefined); }
+        return;
+      }
+      if (help) { event.preventDefault(); setShortcutsOpen(true); return; }
+      if (event.code === 'Space') {
+        event.stopPropagation();
+        if (target instanceof HTMLElement && target.closest('button, a, [role="button"], [role="tab"], [role="radio"]')) return;
+        event.preventDefault();
+        if (!event.repeat) togglePlayback();
+        return;
+      }
+      if (event.code === 'Escape' && selected) { event.preventDefault(); setSelectedId(null); return; }
+      if (event.code === 'KeyN' && unsureEntries.length) { event.preventDefault(); if (!event.repeat) nextUnsure(); return; }
+      if (!canEdit) return;
+      // With a note selected the keys edit it (old purple editor); buttons and radios keep their own arrows.
+      if (selected?.item.type === 'note' && !(target instanceof HTMLElement && target.closest('[role="radio"], [role="tab"], [role="slider"]'))) {
+        const item = selected.item;
+        const at = noteEntries.findIndex((e) => e.item.id === item.id);
+        const code = event.code;
+        const handled = (fn: () => void) => { event.preventDefault(); fn(); };
+        if (code === 'ArrowLeft' || code === 'ArrowRight') {
+          const next = noteEntries[at + (code === 'ArrowLeft' ? -1 : 1)];
+          return handled(() => { if (next) selectEntry(next); });
+        }
+        if (code === 'ArrowUp' || code === 'ArrowDown') {
+          return handled(() => mutations.mutate({ midi: Math.max(36, Math.min(96, item.midi + (code === 'ArrowUp' ? 1 : -1))) }));
+        }
+        if ((code === 'Delete' || code === 'Backspace') && !event.repeat) {
+          const after = noteEntries[at + 1] ?? noteEntries[at - 1];
+          return handled(() => {
+            removeItem(item.id);
+            if (after) setSelectedId(after.item.id); // keep editing where the deleted note was
+          });
+        }
+        if (event.repeat) return;
+        const digit = /^Digit([1-6])$/.exec(code);
+        if (digit && Number(digit[1]) <= strings.length) {
+          const s = Number(digit[1]);
+          const fret = fretForSemitones(item.midi - tuning.open[s], !guitar);
+          // only strings that can sound this pitch
+          if (Number.isFinite(fret) && fret >= 0 && fret <= tuning.maxFret) return handled(() => mutations.mutate({ stringIdx: s - 1 }));
+        }
+        const tag = code === 'KeyH' ? 'h' : code === 'KeyP' ? 'p' : code === 'KeyV' ? '~' : null;
+        if (tag) return handled(() => mutations.mutate({ tag: item.tag === tag ? null : tag }));
+        if (code === 'KeyT') return handled(() => mutations.mutate({ tremolo: !item.tremolo }));
+        if (code === 'BracketLeft' || code === 'BracketRight') return handled(() => mutations.move(code === 'BracketLeft' ? -1 : 1));
+        if (code === 'Enter' || code === 'NumpadEnter') {
+          if (target instanceof HTMLElement && target.closest('button, a, [role="button"]')) return;
+          return handled(() => {
+            if (item.unsure) mutations.confirm();
+            if (unsureEntries.length) nextUnsure(item.id);
+            else if (noteEntries[at + 1]) selectEntry(noteEntries[at + 1]);
+          });
+        }
+        return; // a selected note owns the letter keys: never insert a stray note while editing
+      }
+      if (event.repeat) return;
+      const shortcut = scoreShortcut(event.code, event.shiftKey);
+      if (!shortcut) return;
+      event.preventDefault();
+      if ('midi' in shortcut && shortcut.midi !== undefined) addNote(shortcut.midi);
+      else if (shortcut.chord) addChord(shortcut.chord);
+    };
+    document.addEventListener('keydown', keydown);
+    return () => document.removeEventListener('keydown', keydown);
+  }, [addChord, addNote, canEdit, confirmReplace, guideOpen, guitar, mutations, nextUnsure, noteEntries, removeItem,
+    selectEntry, selected, shortcutsOpen, strings.length, togglePlayback, toolsOpen, tuning, unsureEntries.length]));
+
+  const lastItem = project.compositionItems.at(-1);
+  const toolsLabel = t('scoreToolsTitle', 'เครื่องมือ');
+  const modeOptions = scoreModes.map(([key, label]) => ({ key, label: t(label) }));
+  const fingerOptions = preferences.map(([key, label]) => ({ key, label: t(label) }));
+  const setPreference = (fingeringPref: typeof preference) => {
+    patchV13Ui({ fingeringPref });
+    setStatus('');
+  };
+  const addOpenNote = () => addNote(strings[0] ?? 64);
+  const removeLast = () => { if (lastItem) removeItem(lastItem.id); };
+  const redo = () => { redoV13(); setStatus(''); };
+  const undoRedo = (
+    <>
+      <GlassIconButton style={styles.touch} icon={<Icon name="undo" size={17} color={T.text} />} label={t('btnUndo')}
+        disabled={!undoTop} onPress={undo} />
+      <GlassIconButton style={styles.touch} icon={<Icon name="redo" size={17} color={T.text} />} label={t('btnRedo')}
+        disabled={!canRedo} onPress={redo} />
+    </>
+  );
+  const noteTools = (
+    <>
+      <ScoreSelect label={t(scoreStrings.key)} value={project.musicalKey} options={scoreKeys.map(([id, key]) => [id, t(key)] as const)}
+        onChange={(musicalKey) => updateActiveV13Project((p) => ({ ...p, musicalKey }))} />
+      <ScoreSelect label={t(scoreStrings.duration)} value={duration} options={scoreDurations.map(([id, key]) => [id, t(key)] as const)} onChange={setDuration} />
+      <GlassButton label={t('scoreAddRest')} variant="ghost" onPress={() => appendItem({ id: newItemId(), type: 'rest', dur: duration })} />
+    </>
+  );
+  const viewTools = (
+    <>
+      <ScoreSelect label={t(scoreStrings.layers)} value={allFormats ? 'allFormats' : ui.scoreViewFilter}
+        options={[
+          ['all', t('scoreViewRecommended', 'มุมมองแนะนำ')],
+          ...scoreFilters.map(([id, key]) => [id, t(key)] as const),
+          ['allFormats', t('viewAll')],
+        ]}
+        onChange={(filter) => {
+          setAllFormats(filter === 'allFormats');
+          patchV13Ui({ scoreViewFilter: filter === 'allFormats' ? 'all' : filter });
+        }} />
+      <View style={scoreStyles.row}>
+        <ScoreButton label="−" accessibilityLabel={t(scoreStrings.zoomOut)} disabled={zoom <= 80} onPress={() => setZoom((value) => value - 10)} />
+        <Text style={scoreStyles.mono}>{zoom}%</Text>
+        <ScoreButton label="+" accessibilityLabel={t(scoreStrings.zoomIn)} disabled={zoom >= 140} onPress={() => setZoom((value) => value + 10)} />
+      </View>
+    </>
+  );
+  const fingering = <GlassButton label={t('scoreSmartFingering')} variant="primary" disabled={!sheet.notes.length} onPress={smartFingering} />;
+  const more = (
+    <GlassMoreMenu style={styles.touch} label={t('btnMoreTools')} items={[
+      { label: t('btnDemoPhin'), onPress: () => {
+        setToolsOpen(false);
+        if (lastItem) setConfirmReplace('demo');
+        else replaceItems('demo');
+      } },
+      { label: t('scoreTabGuide'), onPress: () => { setToolsOpen(false); setGuideOpen(true); } },
+      { label: t('btnClearNotes'), onPress: () => { setToolsOpen(false); setConfirmReplace('clear'); }, danger: true, disabled: !lastItem },
+    ]} />
+  );
+  const editorProps = {
+    project, selectedNoteIndex, onChangeSelected: setSelectedId, onRemove: removeItem, review,
+    onMerged: () => {
+      setDeletedSnapshot(getV13State().undoStack.at(-1));
+      setToastText(t('scoreMergedTremolo', 'รวมเป็นกรอปิ๊กแล้ว'));
+    },
+  };
+  const editing = canEdit && !!sheet.notes.length;
+  const sheetEditor = editing && !sidePanel && selected?.item.type === 'note';
+  const loopBars = useV13Store((s) => {
+    const barSec = project.bpm > 0 ? 240 / project.bpm : 2;
+    const { loopOn, loopA, loopB } = s.transport;
+    return loopOn ? `${Math.floor(loopA / barSec + 1e-6)}:${Math.max(0, Math.ceil(loopB / barSec - 1e-6) - 1)}` : '';
+  });
+  const unsureButton = unsureEntries.length > 0 && !paper && (
+    <GlassButton variant="secondary" label={t('scoreNextUnsure', { count: unsureEntries.length })} onPress={() => nextUnsure()} />
+  );
+  return (
+    <View style={styles.screen}>
+      {mobile && (
+        <View style={styles.mobileToolbar}>
+          <GlassSegmented label={t('navScore')} value={ui.scoreMode} style={styles.mobileSegment}
+            options={modeOptions} onChange={(scoreMode) => patchV13Ui({ scoreMode })} />
+          {canEdit && undoRedo}
+          {canEdit && (
+            <>
+              <GlassIconButton style={styles.touch} label={t('scoreAddNote', 'เพิ่มโน้ต')} onPress={addOpenNote}
+                icon={<Text style={scoreStyles.title}>+</Text>} />
+              <GlassIconButton style={styles.touch} label={t('scoreDelLast')} disabled={!lastItem} onPress={removeLast}
+                icon={<Text style={scoreStyles.title}>−</Text>} />
+            </>
+          )}
+          <ScoreButton label={toolsLabel} tone="goldSoft" style={styles.toolsButton} onPress={() => setToolsOpen(true)} />
+        </View>
+      )}
+      <FollowPlayhead bpm={project.bpm} enabled={!paper} />
+      <View style={styles.body}>
+        <ScrollView style={styles.screen} contentContainerStyle={[styles.content, mobile && styles.mobileContent]} keyboardShouldPersistTaps="handled">
+          <View style={styles.workspace} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+            {!mobile && (
+              <View style={[scoreStyles.card, scoreStyles.row, styles.header]}>
+                <GlassSegmented label={t('navScore')} value={ui.scoreMode} style={styles.segment}
+                  options={modeOptions}
+                  onChange={(scoreMode) => patchV13Ui({ scoreMode })} />
+                <View style={scoreStyles.row}>
+                  {canEdit && undoRedo}
+                  <ScoreButton label={toolsLabel} tone="goldSoft" onPress={() => setToolsOpen(true)} />
+                  <GlassButton label={t('btnPrintA4')} onPress={print} />
+                </View>
+              </View>
+            )}
+
+            {!mobile && canEdit && (
+              <View style={[scoreStyles.card, scoreStyles.row, styles.toolbar]}>
+                {noteTools}
+                {fingering}
+                <GlassButton label={t('scoreDelLast')} variant="ghost" disabled={!lastItem} onPress={removeLast} />
+                {more}
+              </View>
+            )}
+
+            {(practice || unsureButton) && (
+              <View style={[scoreStyles.row, styles.hint]}>
+                <Text style={[scoreStyles.muted, { flex: 1 }]}>
+                  {practice ? t('scorePracticeHint') : selected ? '' : t('scorePickNote')}
+                </Text>
+                {unsureButton}
+              </View>
+            )}
+
+            {!!status && !toolsOpen && <Text accessibilityLiveRegion="polite" style={scoreStyles.muted}>{status}</Text>}
+            <ScoreDocument
+              project={project} sheet={sheet} entries={entries} paper={paper} compact={compact}
+              zoom={zoom} selectedId={selectedId} selectedIndex={selectedNoteIndex}
+              sections={scoreSections(ui.scoreViewFilter, allFormats, paper)} displayMode={ui.tabDisplayMode}
+              onMetadataChange={setMetadata} onAdd={addNote} onFirstNote={addOpenNote}
+              onSelect={selectEntry} onRemove={removeItem}
+              onPressBar={practice ? (bar) => loopBar(bar, project.bpm) : undefined}
+              loopBars={practice && loopBars ? loopBars.split(':').map(Number) as [number, number] : null}
+            />
+            {canEdit && (
+              <ScoreInputs guitar={guitar} tuning={tuning.id} strings={strings} scaleLock={ui.scaleLock} root={sheet.doPc}
+                onTune={setTuning} onScale={(scaleLock) => patchV13Ui({ scaleLock })} onNote={addNote} onChord={addChord} />
+            )}
+          </View>
+        </ScrollView>
+        {editing && sidePanel && (
+          <View testID="edit-panel" style={styles.sidePanel}>
+            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sidePanelContent}>
+              <ScoreEditorPanel {...editorProps} onClose={selected ? () => setSelectedId(null) : undefined} />
+            </ScrollView>
+          </View>
+        )}
+      </View>
+      {!paper && (
+        <View testID="score-footer" style={styles.footer}>
+          {sheetEditor ? (
+            <View style={styles.sheet}>
+              <Pressable accessibilityRole="button" accessibilityState={{ expanded: sheetExpanded }}
+                accessibilityLabel={t(sheetExpanded ? 'scoreSheetCollapse' : 'scoreSheetExpand')}
+                onPress={() => setSheetExpanded((open) => !open)} style={styles.grip}>
+                <View style={styles.gripBar} />
+              </Pressable>
+              {sheetExpanded ? (
+                <ScrollView style={{ maxHeight: viewport.height * 0.55 }} keyboardShouldPersistTaps="handled">
+                  <ScoreEditorPanel {...editorProps} onClose={() => setSelectedId(null)} />
+                </ScrollView>
+              ) : (
+                <ScoreEditorPanel {...editorProps} variant="compact" onClose={() => setSelectedId(null)} />
+              )}
+            </View>
+          ) : (
+            <ScoreTransport bpm={project.bpm} durationSec={durationSec} playing={playing} canPlay={canPlay}
+              onToggle={togglePlayback} practice={practice} guitar={guitar} compact={mobile} peaks={clip?.peaks} />
+          )}
+        </View>
+      )}
+      <ScoreShortcutsModal visible={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      {deletedSnapshot && deletedSnapshot === undoTop && (
+        <View pointerEvents="box-none" style={styles.toastPosition}>
+          <View style={[scoreStyles.row, styles.toast]}>
+            <Text accessibilityLiveRegion="polite" style={scoreStyles.title}>{toastText}</Text>
+            <ScoreButton label={t('sectionUndo')} tone="goldSoft" onPress={() => {
+              if (getV13State().undoStack.at(-1) === deletedSnapshot) undo();
+            }} />
+          </View>
+        </View>
+      )}
+      {toolsOpen && (
+        <GlassModal visible title={toolsLabel} onClose={() => setToolsOpen(false)}>
+          <ScrollView style={{ maxHeight: viewport.height * 0.65 }} contentContainerStyle={styles.workspace}
+            keyboardShouldPersistTaps="handled">
+            {canEdit && (
+              <>
+                <Text accessibilityRole="header" style={scoreStyles.title}>{t('scoreToolsNotes', 'โน้ต')}</Text>
+                <View style={scoreStyles.row}>
+                  {noteTools}
+                  <GlassButton label={t('scoreDelLast')} variant="ghost" disabled={!lastItem} onPress={removeLast} />
+                </View>
+              </>
+            )}
+            <Text accessibilityRole="header" style={scoreStyles.title}>{t('scoreToolsView', 'มุมมอง')}</Text>
+            <View style={scoreStyles.row}>
+              <ScoreSelect label={t('navScore')} value={ui.scoreMode} options={modeOptions.map(({ key, label }) => [key, label] as const)}
+                onChange={(scoreMode) => patchV13Ui({ scoreMode })} />
+              <GlassButton label={t('btnPrintA4')} onPress={() => { setToolsOpen(false); print(); }} />
+              {canEdit && viewTools}
+            </View>
+            {canEdit && (
+              <>
+                <Text accessibilityRole="header" style={scoreStyles.title}>Smart Fingering</Text>
+                <View style={scoreStyles.row}>
+                  {fingering}
+                  <ScoreSelect label={t('scoreFingerPosition')} value={preference}
+                    options={fingerOptions.map(({ key, label }) => [key, label] as const)} onChange={setPreference} />
+                </View>
+              </>
+            )}
+            <Text accessibilityRole="header" style={scoreStyles.title}>{t('scoreToolsPlayback', 'การเล่น')}</Text>
+            <View style={scoreStyles.row}><ScorePlaybackSettings guitar={guitar} mobile /></View>
+            {canEdit && more}
+            {!!status && <Text accessibilityLiveRegion="polite" style={scoreStyles.muted}>{status}</Text>}
+          </ScrollView>
+        </GlassModal>
+      )}
+      <TabGuideModal visible={guideOpen} onClose={() => setGuideOpen(false)} stringsCount={strings.length} />
+      {confirmReplace && (
+        <GlassModal visible title={confirmReplace === 'clear' ? t('confirmClearTitle') : t('scoreConfirmDemo', 'แทนที่โน้ตทั้งหมดด้วยเพลงตัวอย่างหรือไม่?')}
+          onClose={() => setConfirmReplace(null)} footer={
+            <View style={scoreStyles.row}>
+              <ScoreButton label={t('btnCancel')} onPress={() => setConfirmReplace(null)} />
+              <ScoreButton label={t(confirmReplace === 'clear' ? 'btnClearNotes' : 'btnDemoPhin')}
+                tone="danger" onPress={() => replaceItems(confirmReplace)} />
+            </View>
+          }>
+          {confirmReplace === 'clear' && <Text style={scoreStyles.muted}>{t(scoreStrings.clearConfirm)}</Text>}
+        </GlassModal>
+      )}
+    </View>
+  );
+}
+
+type ScoreDocumentProps = Omit<React.ComponentProps<typeof ScorePaper>, 'activeId' | 'children'> & {
+  sheet: ReturnType<typeof compositionItemsToSheet>;
+  selectedIndex: number | null;
+  displayMode: 'tab_only' | 'tab_thai';
+  onPressBar?: (barIndex: number) => void;
+  loopBars?: [number, number] | null;
+};
+
+/** Own subscriber so the 60 fps playhead does not re-render the whole workspace. */
+function FollowPlayhead({ bpm, enabled }: { bpm: number; enabled: boolean }) {
+  const playing = useV13Store((s) => s.transport.playing);
+  const sec = useV13Store((s) => s.transport.currentTimeSec);
+  useFollowPlayhead(enabled && playing, sec, bpm);
+  return null;
+}
+
+function ScoreDocument({ sheet, selectedIndex, displayMode, onPressBar, loopBars, ...props }: ScoreDocumentProps) {
+  const { t } = useI18n();
+  const transport = useV13Store((s) => s.transport);
+  const { paper, project, entries, sections, onSelect } = props;
+  const playhead = transport.currentTimeSec * 1000 + transport.offsetMs;
+  const active = !paper && transport.playing ? entries.find(({ item, startMs, endMs }) =>
+    item.type !== 'chord' && startMs <= playhead && endMs > playhead) : undefined;
+  const selectNote = (index: number | null) => {
+    const entry = index === null ? undefined : entries.find(({ note }) => note?.index === index);
+    if (entry) onSelect(entry);
+  };
+  const tabNumber = sections.indexOf('engraving') + 1;
+  const time = !paper && transport.playing ? transport.currentTimeSec : -1;
+  const offset = !paper && transport.playing ? transport.offsetMs : 0;
+  return (
+    <ScorePaper {...props} activeId={active?.item.id}>
+      {tabNumber > 0 && (
+        <ScoreSection id="engraving" number={tabNumber} label={t('tabOnly')} paper={paper}>
+          {!paper && (
+            <View style={scoreStyles.row}>
+              {(['tab_only', 'tab_thai'] as const).map((tabDisplayMode) => (
+                <ScoreButton key={tabDisplayMode} label={t(tabDisplayMode === 'tab_only' ? 'tabOnly' : 'tabThai')}
+                  selected={displayMode === tabDisplayMode} tone={displayMode === tabDisplayMode ? 'goldSoft' : 'plain'}
+                  onPress={() => patchV13Ui({ tabDisplayMode })} />
+              ))}
+            </View>
+          )}
+          <TabEngraving sheet={sheet} paper={paper} items={project.compositionItems} openMidi={Object.values(resolveTuning(project.instrument, project.tuning).open)} displayMode={displayMode}
+            currentTimeSec={time} offsetMs={offset} selectedNoteIndex={paper ? null : selectedIndex}
+            onSelectNote={paper ? undefined : selectNote} onPressBar={paper ? undefined : onPressBar} loopBars={loopBars} />
+        </ScoreSection>
+      )}
+      <ScoreSection id="thai-table" number={sections.indexOf('thai-table') + 1} label={t('thaiTable')} paper={paper}>
+        <Thai8RoomTable sheet={sheet} paper={paper} currentTimeSec={time} offsetMs={offset}
+          selectedNoteIndex={paper ? null : selectedIndex} onPressCell={paper ? undefined : selectNote} />
+      </ScoreSection>
+    </ScorePaper>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: T.bg },
+  content: { paddingTop: 12, paddingBottom: 54, paddingHorizontal: 18 },
+  mobileContent: { paddingTop: 8, paddingHorizontal: 10 },
+  mobileToolbar: {
+    ...scoreStyles.row, flexWrap: 'wrap', justifyContent: 'space-between', gap: 4, paddingHorizontal: 8, paddingVertical: 4,
+    backgroundColor: T.bg, borderBottomWidth: 1, borderBottomColor: T.border,
+  },
+  touch: { width: 44, height: 44 },
+  toolsButton: { paddingHorizontal: 7, flexShrink: 1 },
+  toastPosition: { position: 'absolute', left: 10, right: 10, bottom: 150, alignItems: 'center' },
+  toast: {
+    backgroundColor: T.glassModal, borderWidth: 1, borderColor: T.borderStrong, borderRadius: 14,
+    gap: 12, paddingVertical: 6, paddingHorizontal: 10,
+  },
+  workspace: { width: '100%', gap: 12 },
+  header: { justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 11 },
+  segment: { flexWrap: 'wrap', maxWidth: '100%' },
+  toolbar: { padding: 10, borderRadius: 14 },
+  body: { flex: 1, flexDirection: 'row' },
+  mobileSegment: { flexBasis: '100%', flexWrap: 'wrap' },
+  sidePanel: {
+    width: 380, marginVertical: 12, marginRight: 12, borderRadius: 16, borderWidth: 1,
+    borderColor: T.border, backgroundColor: T.glassModal,
+  },
+  sidePanelContent: { padding: 12 },
+  footer: {
+    borderTopWidth: 1, borderTopColor: T.border, backgroundColor: T.bg,
+    paddingHorizontal: 10, paddingVertical: 8,
+  },
+  sheet: { gap: 4 },
+  grip: { height: 28, alignItems: 'center', justifyContent: 'center' },
+  gripBar: { width: 40, height: 4, borderRadius: 2, backgroundColor: T.borderStrong },
+  hint: {
+    ...scoreStyles.row, minHeight: 44, paddingHorizontal: 12, paddingVertical: 8,
+    borderWidth: 1, borderColor: T.border, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.04)',
+  },
+});

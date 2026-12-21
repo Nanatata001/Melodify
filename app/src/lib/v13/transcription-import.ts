@@ -1,0 +1,80 @@
+import type { Instrument } from '@/lib/music';
+import { selectedRangeWav } from '@/lib/segment';
+import { tuningKeyFor } from '@/lib/server-result';
+import { buildDemucsStemLayer, pitchEventsToCompositionItems } from '@/lib/v13/backend-bridge';
+import { loadV13Workspace, persistV13Media, saveV13LegacyMigration } from '@/lib/v13/storage';
+import type { Section } from '@/state/store';
+import { createV13Project, getV13State, hasInitialV13Projects, patchV13Transport, selectV13Project } from '@/state/v13-store';
+import type { StudioProject } from '@/types/v13';
+
+export function transcriptionProjectFields(section: Section, instrument: Instrument) {
+  const settings = section.pinned;
+  const tuningKey = section.tuningKey ?? tuningKeyFor(instrument, settings?.lai ?? (instrument === 'phin' ? 'yai' : 'auto'), settings?.tuning);
+  const tuning = tuningKey.split(':')[1];
+  const bpm = Number.isFinite(section.bpm) && section.bpm > 0 ? section.bpm : 112;
+  const beatMs = 60000 / bpm;
+  const compositionItems = pitchEventsToCompositionItems(section.notes.map((note) => ({
+    midi_pitch: note.midi,
+    start_ms: note.startMs ?? note.beat * beatMs,
+    end_ms: note.endMs ?? (note.beat + note.dur) * beatMs,
+    legato_marker: note.vib ? '~' : note.tag,
+    confidence: note.unsure ? 0 : 1,
+    tremolo: note.tremolo,
+  })), bpm);
+
+  return {
+    id: `proj_transcription_${section.id}`, title: section.name, instrument, tuning, bpm, compositionItems,
+    strings: instrument === 'guitar' ? 6 : 3,
+    lai: instrument === 'phin' ? tuning : settings?.lai ?? 'auto',
+    musicalKey: instrument === 'guitar' ? 'C_major' : 'phin_pentatonic',
+    lastJobId: section.serverJobId,
+  } satisfies Partial<StudioProject>;
+}
+
+export async function importTranscribedSection(section: Section, instrument: Instrument, signal: AbortSignal): Promise<void> {
+  if (hasInitialV13Projects()) await loadV13Workspace();
+  if (signal.aborted) return;
+
+  const fields = transcriptionProjectFields(section, instrument);
+  const { id } = fields;
+  const exists = () => getV13State().projects.some((project) => project.id === id);
+  if (!exists()) {
+    let sourceAudioUri: string | null = null;
+    let cutUri: string | undefined;
+    let duration = section.b - section.a;
+    let trimStart = section.audioStart ?? section.a;
+    if (section.audioUri) {
+      const cut = await selectedRangeWav(section.audioUri, trimStart, trimStart + duration);
+      if (signal.aborted) return;
+      if (cut) {
+        cutUri = URL.createObjectURL(cut.blob);
+        duration = cut.duration;
+        trimStart = 0;
+      }
+      const extension = section.pinned?.fileName?.match(/\.[a-z0-9]{1,5}$/i)?.[0] ?? '.m4a';
+      try {
+        sourceAudioUri = await persistV13Media(`${id}-source`, cutUri ?? section.audioUri, cut ? 'section.wav' : `audio${extension}`);
+      } catch (err) {
+        if (cutUri) URL.revokeObjectURL(cutUri);
+        throw err;
+      }
+    }
+    if (signal.aborted || exists()) {
+      if (cutUri) URL.revokeObjectURL(cutUri);
+      if (signal.aborted) return;
+    } else {
+      if (sourceAudioUri && duration > 0) {
+        const layer = buildDemucsStemLayer(section.name, sourceAudioUri, duration, 0, instrument);
+        Object.assign(layer.clips[0], { duration, trimStart, mediaId: `${id}-source` });
+        createV13Project({ ...fields, sourceAudioUri, layers: [layer] });
+      } else {
+        createV13Project({ ...fields, sourceAudioUri });
+      }
+    }
+  }
+  if (getV13State().activeProjectId !== id) selectV13Project(id);
+  // The source mode is global; the home demo leaves it on synth, so a fresh transcription would play only the synth.
+  const hasOriginal = Boolean(getV13State().projects.find((project) => project.id === id)?.sourceAudioUri);
+  patchV13Transport({ audioSource: hasOriginal ? 'original' : 'synth', currentTimeSec: 0, playing: false });
+  await saveV13LegacyMigration([section.id]);
+}

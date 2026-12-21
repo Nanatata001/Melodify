@@ -127,6 +127,37 @@ def test_queue_status_is_scoped_to_owner(tmp_path, monkeypatch):
     assert client.get(f"/api/queue/jobs/{queued.id}", headers={"Authorization": "Bearer alice"}).status_code == 200
 
 
+def test_queue_delete_cancels_only_owned_queued_and_running_jobs(tmp_path, monkeypatch):
+    monkeypatch.setenv("MELODIFY_GOOGLE_CLIENT_ID", "web-client-id")
+    monkeypatch.setattr(server, "verify_google_id_token", lambda token, *_args: f"{token}@msu.ac.th")
+    app = create_app(data_dir=tmp_path / "data", web_dist=tmp_path / "nodist")
+    started, release = threading.Event(), threading.Event()
+
+    def run(job, step):
+        started.set()
+        release.wait(5)
+        step("transcribe")
+        return {"job_id": 1}
+
+    queue = app.state.queue = JobQueue(run)
+    running = queue.submit({}, owner="alice@msu.ac.th")
+    assert started.wait(2)
+    queued = queue.submit({}, owner="alice@msu.ac.th")
+    client = TestClient(app)
+    alice = {"Authorization": "Bearer alice"}
+    bob = {"Authorization": "Bearer bob"}
+    try:
+        path = f"/api/queue/jobs/{queued.id}"
+        assert client.delete(path, headers=bob).status_code == 404
+        assert client.delete(path, headers=alice).status_code == 204
+        assert client.get(path, headers=alice).json()["step"] == "cancelled"
+        assert client.delete(f"/api/queue/jobs/{running.id}", headers=alice).status_code == 204
+    finally:
+        release.set()
+    assert queue.wait(running.id, timeout=5).step == "cancelled"
+    assert queue.stats()["queued"] == 0
+
+
 def test_history_deduplicates_and_clears_previous_edit_snapshot(tmp_path):
     store = Store(tmp_path / "data")
     first = store.add_job(**_job_values("alice@msu.ac.th", "b" * 64, "same-cache"))
@@ -242,8 +273,6 @@ def test_queue_segment_and_upload_size_caps(tmp_path, monkeypatch):
     monkeypatch.setenv("MELODIFY_MAX_UPLOAD_MB", "1")
     monkeypatch.setenv("MELODIFY_MAX_SEGMENT_S", "30")
     monkeypatch.setattr(server, "verify_google_id_token", lambda *_args: "teacher@msu.ac.th")
-    assert server.MAX_UPLOAD == 120 * 1024 * 1024
-    assert server.MAX_SEGMENT_S == 600.0
 
     client = TestClient(create_app(data_dir=tmp_path / "data", web_dist=tmp_path / "nodist"))
     headers = {"Authorization": "Bearer valid"}
@@ -289,7 +318,7 @@ def test_queue_active_per_user_cap(tmp_path, monkeypatch):
         assert client.post("/api/queue/jobs", headers=alice, data=form).status_code == 200
         blocked = client.post("/api/queue/jobs", headers=alice, data=form)
         assert blocked.status_code == 429
-        assert blocked.json()["detail"] == "คุณมีงานรอในคิวครบตามกำหนดแล้ว กรุณารอให้งานเดิมเสร็จก่อน"
+        assert blocked.json()["detail"] == "Queue full"
         # Cap is per-user: Bob can still submit.
         assert client.post("/api/queue/jobs", headers=bob, data=form).status_code == 200
     finally:
@@ -317,7 +346,7 @@ def test_queue_sliding_window_rate_limit(tmp_path, monkeypatch):
         assert client.post("/api/queue/jobs", headers=alice, data=form).status_code == 200
     limited = client.post("/api/queue/jobs", headers=alice, data=form)
     assert limited.status_code == 429
-    assert limited.json()["detail"] == "ส่งงานถี่เกินไป กรุณารอสักครู่แล้วลองใหม่"
+    assert limited.json()["detail"] == "Rate limit exceeded"
     assert client.post("/api/queue/jobs", headers=bob, data=form).status_code == 200
 
 

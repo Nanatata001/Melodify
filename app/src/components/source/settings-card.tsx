@@ -1,3 +1,4 @@
+import { useI18n } from '@/lib/v13/i18n';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 
@@ -14,13 +15,14 @@ type Cfg = { name: string; defLai: string; lai: Record<string, readonly [string,
 const cfgOf = (i: Instrument): Cfg => INSTR[i];
 
 const SEPARATION: { key: Draft['separation']; label: string }[] = [
-  { key: 'auto', label: 'ตรวจให้อัตโนมัติ (แนะนำ)' },
-  { key: 'off', label: 'ปิด: เล่นเดี่ยว' },
-  { key: 'on', label: 'เปิด: มีดนตรีอื่นปน' },
+  { key: 'auto', label: 'sepAuto' },
+  { key: 'off', label: 'sepOff' },
+  { key: 'on', label: 'sepOn' },
 ];
 
 /** Section name, instrument, lai, and the collapsed "ตั้งค่าเพิ่มเติม" (tuning, separation). */
 export function SettingsCard() {
+  const { t } = useI18n();
   const { C } = useTheme();
   const d = useStore((s) => s.draft);
   const [more, setMore] = useState(false);
@@ -32,40 +34,46 @@ export function SettingsCard() {
     updateDraft({ instrument: i, lai: c.defLai, tuning: c.lai[c.defLai][1] });
   };
   const pickLai = (k: string) => updateDraft({ lai: k, tuning: cfg.lai[k][1] });
-  const sepName = d.instrument === 'guitar' ? 'กีตาร์' : 'พิณ';
+  const laiName = (key: string) => t(key === 'yai' ? 'processingLaiYai' : 'processingLaiNoi');
+  const tuningName = (key: string, label: string) => {
+    if (key === 'drop_d' || key === 'eb') return label;
+    const name = key === 'standard' ? t('tuneStandard') : key === 'phin' ? t('tunePhin') : laiName(key);
+    return name + label.slice(label.indexOf(' ('));
+  };
+  const sepName = d.instrument === 'guitar' ? t('sharingGuitar') : t('sharingPhin');
 
   return (
     <Card>
-      <T v="h3" accessibilityRole="header">ตั้งค่า</T>
+      <T v="h3" accessibilityRole="header">{t('btnSettings')}</T>
       <Stack gap={S.sm}>
-        <T v="label" muted>เครื่องดนตรี</T>
+        <T v="label" muted>{t('upInstrumentLbl')}</T>
         <Row wrap>
           {(Object.keys(INSTR) as Instrument[]).map((k) => (
-            <Chip key={k} label={INSTR[k].name} selected={d.instrument === k} onPress={() => pickInstrument(k)} />
+            <Chip key={k} label={t(k === 'phin' ? 'phin3' : 'guitar6')} selected={d.instrument === k} onPress={() => pickInstrument(k)} />
           ))}
         </Row>
       </Stack>
       <Stack gap={S.sm}>
-        <T v="label" muted>{d.instrument === 'guitar' ? 'รูปแบบการเล่น' : 'ลาย'}</T>
+        <T v="label" muted>{d.instrument === 'guitar' ? t('playStyle') : t('laiStyle')}</T>
         <Row wrap>
-          {Object.entries(cfg.lai).map(([k, [label]]) => (
-            <Chip key={k} label={label} selected={d.lai === k} onPress={() => pickLai(k)} />
+          {Object.keys(cfg.lai).map((k) => (
+            <Chip key={k} label={k === 'auto' ? t('styleAuto') : laiName(k) + (d.instrument === 'guitar' ? (k === 'yai' ? ' (Am)' : ' (Gm)') : '')} selected={d.lai === k} onPress={() => pickLai(k)} />
           ))}
         </Row>
         <T v="small" muted>
           {d.instrument === 'phin'
-            ? 'ลายใหญ่ E–A–E (ด = C) · ลายเล็ก D–G–D (ด = B♭) เลือกให้ตรงกับการตั้งสายในคลิป'
-            : 'เล่นทั่วไปให้ระบบหาคีย์ หรือเลือกลายใหญ่และลายเล็กสำหรับกีตาร์ที่เล่นแบบพิณ'}
+            ? t('phinHint')
+            : t('guitarHint')}
         </T>
       </Stack>
       <Stack gap={S.sm}>
-        <T v="label" muted>ชื่อท่อน</T>
+        <T v="label" muted>{t('sectionName')}</T>
         <TextField
           value={d.sectionName}
           onChangeText={(t) => updateDraft({ sectionName: t })}
           maxLength={120}
-          placeholder="เช่น อินโทร ท่อนฮุก โซโล่"
-          accessibilityLabel="ชื่อท่อน"
+          placeholder={t('sectionExample')}
+          accessibilityLabel={t('sectionName')}
         />
       </Stack>
       <Pressable
@@ -73,39 +81,39 @@ export function SettingsCard() {
         accessibilityState={{ expanded: more }}
         onPress={() => setMore((v) => !v)}
         style={{ minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <T v="smallBold" color={C.primaryInk}>ตั้งค่าเพิ่มเติม (สำหรับผู้เล่นมีประสบการณ์)</T>
+        <T v="smallBold" color={C.primaryInk}>{t('accountAdvancedSettings')}</T>
         <Icon name={more ? 'up' : 'down'} size={20} color={C.primaryInk} />
       </Pressable>
       {more ? (
         <View style={{ gap: S.lg }}>
           <Stack gap={S.sm}>
-            <T v="label" muted>การตั้งสาย</T>
+            <T v="label" muted>{t('upTuningLbl')}</T>
             <Row wrap>
               {Object.entries(cfg.tunings).map(([k, label]) => (
-                <Chip key={k} label={label} selected={d.tuning === k} onPress={() => updateDraft({ tuning: k })} />
+                <Chip key={k} label={tuningName(k, label)} selected={d.tuning === k} onPress={() => updateDraft({ tuning: k })} />
               ))}
             </Row>
           </Stack>
           {d.instrument === 'guitar' ? (
             <Stack gap={S.sm}>
-              <T v="label" muted>คาโป้</T>
-              <T v="small" muted>เลือกช่องที่หนีบคาโป้ เลขแท็บนับจากคาโป้</T>
+              <T v="label" muted>{t('capoLabel')}</T>
+              <T v="small" muted>{t('capoHint')}</T>
               <Row wrap>
                 {Array.from({ length: 8 }, (_, fret) => (
-                  <Chip key={fret} label={fret === 0 ? 'ไม่ใช้' : `ช่อง ${fret}`}
+                  <Chip key={fret} label={fret === 0 ? t('capoNone') : t('capoFret', { fret })}
                     selected={(d.capo ?? 0) === fret} onPress={() => updateDraft({ capo: fret })} />
                 ))}
               </Row>
             </Stack>
           ) : null}
           <Stack gap={S.sm}>
-            <T v="label" muted>{`แยกเสียง${sepName}`}</T>
+            <T v="label" muted>{t('sepLabel', { instrument: sepName })}</T>
             <Row wrap>
               {SEPARATION.map((o) => (
-                <Chip key={o.key} label={o.label} selected={d.separation === o.key} onPress={() => updateDraft({ separation: o.key })} />
+                <Chip key={o.key} label={t(o.label)} selected={d.separation === o.key} onPress={() => updateDraft({ separation: o.key })} />
               ))}
             </Row>
-            <T v="small" muted>{`ถ้ามีดนตรีอื่นปน ระบบจะแยกเสียง${sepName}ก่อน ใช้เวลานานขึ้นและอาจแม่นน้อยลง`}</T>
+            <T v="small" muted>{t('sepHint', { instrument: sepName })}</T>
           </Stack>
         </View>
       ) : null}

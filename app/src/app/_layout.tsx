@@ -1,33 +1,55 @@
-import { Inter_600SemiBold } from '@expo-google-fonts/inter/600SemiBold';
-import { Inter_700Bold } from '@expo-google-fonts/inter/700Bold';
-import { NotoSansThaiLooped_400Regular } from '@expo-google-fonts/noto-sans-thai-looped/400Regular';
-import { NotoSansThaiLooped_600SemiBold } from '@expo-google-fonts/noto-sans-thai-looped/600SemiBold';
-import { NotoSansThaiLooped_700Bold } from '@expo-google-fonts/noto-sans-thai-looped/700Bold';
+import { IBMPlexSansThai_400Regular } from '@expo-google-fonts/ibm-plex-sans-thai/400Regular';
+import { useI18n } from '@/lib/v13/i18n';
+import { IBMPlexSansThai_600SemiBold } from '@expo-google-fonts/ibm-plex-sans-thai/600SemiBold';
+import { IBMPlexSansThai_700Bold } from '@expo-google-fonts/ibm-plex-sans-thai/700Bold';
+import { JetBrainsMono_600SemiBold } from '@expo-google-fonts/jetbrains-mono/600SemiBold';
+import { JetBrainsMono_700Bold } from '@expo-google-fonts/jetbrains-mono/700Bold';
 import { useFonts } from 'expo-font';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider, router, type ErrorBoundaryProps } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, router, useSegments, type ErrorBoundaryProps } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui/button';
 import { DialogHost, showAlert } from '@/components/ui/dialog';
-import { Card, Stack as VStack } from '@/components/ui/primitives';
+import { Stack as VStack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { warmUpServer } from '@/lib/api';
+import { listenForWebErrors, reportClientError } from '@/lib/v13/error-report';
+import { migrateLegacyProjects } from '@/lib/v13/legacy-migration';
 import { hydrateState } from '@/state/store';
 import { S } from '@/theme/tokens';
+import { GlassCard } from '@/components/v13/glass/primitives';
+import { V13_DARK } from '@/theme/v13-tokens';
 import { useTheme } from '@/theme/use-theme';
 
 SplashScreen.preventAutoHideAsync();
 
+export const unstable_settings = { anchor: '(tabs)' };
+
+const uploadModalOptions = Platform.select({
+  web: { presentation: 'transparentModal', animation: 'none' },
+  default: { presentation: 'modal', animation: 'default' },
+} as const);
+
+// Keyboard users need a visible focus ring; RN-web strips the browser default.
+if (Platform.OS === 'web' && typeof document !== 'undefined') {
+  const style = document.createElement('style');
+  style.textContent = `:focus-visible{outline:2px solid ${V13_DARK.accent} !important;outline-offset:2px}`;
+  document.head.appendChild(style);
+}
+
 export default function RootLayout() {
+  const route = `/${useSegments().join('/')}`;
+  useEffect(() => listenForWebErrors(route), [route]);
   const { C, isDark, scheme } = useTheme();
+  const uploadOptions = { ...uploadModalOptions, contentStyle: { backgroundColor: Platform.OS === 'web' ? C.scrim : C.bg } };
   const [restored, setRestored] = useState(false);
   const [loaded, error] = useFonts({
-    NotoSansThaiLooped_400Regular, NotoSansThaiLooped_600SemiBold, NotoSansThaiLooped_700Bold, Inter_600SemiBold, Inter_700Bold,
+    IBMPlexSansThai_400Regular, IBMPlexSansThai_600SemiBold, IBMPlexSansThai_700Bold, JetBrainsMono_600SemiBold, JetBrainsMono_700Bold,
   });
 
   const navTheme = useMemo(() => {
@@ -46,12 +68,14 @@ export default function RootLayout() {
     };
   }, [C, isDark]);
 
+  const { t } = useI18n();
+  const reportRestoreFailure = useEffectEvent(() => {
+    showAlert({ title: t('workspaceUnreadableTitle'), message: t('errOpenDetail'), tone: 'danger' });
+  });
+
   useEffect(() => {
     warmUpServer();
-    hydrateState().catch(() => {
-      const message = 'อ่านงานที่บันทึกไว้ไม่ได้ กรุณาตรวจพื้นที่จัดเก็บก่อนใช้งานต่อ';
-      showAlert({ title: 'เปิดงานไม่สำเร็จ', message, tone: 'danger' });
-    }).finally(() => setRestored(true));
+    hydrateState().then(migrateLegacyProjects).catch(() => reportRestoreFailure()).finally(() => setRestored(true));
   }, []);
 
   useEffect(() => {
@@ -86,7 +110,10 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <ThemeProvider value={navTheme}>
         <StatusBar style={isDark ? 'light' : 'dark'} />
-        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg }, animation: 'slide_from_right' }} />
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg }, animation: 'slide_from_right' }}>
+          <Stack.Screen name="new" options={uploadOptions} />
+          <Stack.Screen name="processing" options={{ ...uploadOptions, gestureEnabled: false }} />
+        </Stack>
         <DialogHost />
       </ThemeProvider>
     </SafeAreaProvider>
@@ -100,8 +127,14 @@ function isChunkError(err: Error): boolean {
 }
 
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
-  const { C } = useTheme();
+  const { t } = useI18n();
+  const route = `/${useSegments().join('/')}`;
   const chunk = isChunkError(error);
+
+  useEffect(() => {
+    void reportClientError(error, route);
+    return listenForWebErrors(route);
+  }, [error, route]);
 
   useEffect(() => {
     if (!chunk || Platform.OS !== 'web' || typeof window === 'undefined') return;
@@ -115,18 +148,18 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   }, [chunk]);
 
   return (
-    <View style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'center', alignItems: 'center', padding: S.lg }}>
-      <Card style={{ width: '100%', maxWidth: 420 }}>
+    <View style={{ flex: 1, backgroundColor: V13_DARK.bg, justifyContent: 'center', alignItems: 'center', padding: S.lg }}>
+      <GlassCard elevated style={{ width: '100%', maxWidth: 420, backgroundColor: V13_DARK.glassModal }}>
         <VStack gap={S.md}>
-          <T v="h3">{chunk ? 'หน้าเว็บอัปเดตหรือการเชื่อมต่อสะดุด' : 'เกิดข้อผิดพลาดระหว่างเปิดหน้า'}</T>
+          <T v="h3">{chunk ? t('rootChunkTitle') : t('rootErrorTitle')}</T>
           <T v="small" muted>
             {chunk
-              ? 'กำลังโหลดไฟล์หน้าใหม่ไม่สำเร็จ (อาจมีการอัปเดตเวอร์ชันใหม่หรือเน็ตสะดุดชั่วคราว) กดโหลดหน้านี้ใหม่ได้เลย'
-              : error.message || 'กรุณาลองโหลดหน้านี้อีกครั้ง'}
+              ? t('rootChunkDetail')
+              : error.message || t('rootErrorDetail')}
           </T>
           <VStack gap={S.sm}>
             <Button
-              label="โหลดหน้านี้ใหม่"
+              label={t('rootRetry')}
               icon="redo"
               onPress={() => {
                 if (chunk && Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -136,10 +169,10 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
                 void retry();
               }}
             />
-            <Button label="กลับหน้าหลัก" kind="ghost" icon="home" onPress={() => router.replace('/')} />
+            <Button label={t('processingBackToHome')} kind="ghost" icon="home" onPress={() => router.replace('/')} />
           </VStack>
         </VStack>
-      </Card>
+      </GlassCard>
     </View>
   );
 }

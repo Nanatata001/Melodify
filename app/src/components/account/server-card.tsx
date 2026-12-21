@@ -5,6 +5,7 @@
 import { useState } from 'react';
 import { TextInput, View } from 'react-native';
 
+import { useI18n } from '@/lib/v13/i18n';
 import { Button } from '@/components/ui/button';
 import { Card, Notice, Row, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
@@ -16,6 +17,7 @@ import { useTheme, useThemedStyles } from '@/theme/use-theme';
 type Check = { state: 'idle' } | { state: 'busy'; waking?: boolean } | { state: 'ok'; h: Health } | { state: 'err'; msg: string };
 
 export function ServerCard({ embedded = false }: { embedded?: boolean }) {
+  const { t } = useI18n();
   const { C } = useTheme();
   const styles = useThemedStyles((colors) => ({
     input: {
@@ -41,7 +43,7 @@ export function ServerCard({ embedded = false }: { embedded?: boolean }) {
     try {
       next = normalizeBase(address);
     } catch (e) {
-      setCheck({ state: 'err', msg: e instanceof Error ? e.message : 'ที่อยู่ไม่ถูกต้อง' });
+      setCheck({ state: 'err', msg: e instanceof Error ? e.message : t('accountInvalidAddress') });
       return;
     }
     if (!next) {
@@ -62,9 +64,9 @@ export function ServerCard({ embedded = false }: { embedded?: boolean }) {
         state: 'err',
         msg: isUnreachable(e)
           ? (isLocalServerUrl(next)
-            ? 'ติดต่อไม่ได้ ตรวจว่าเปิดเซิร์ฟเวอร์อยู่ ใช้เลข IP ของเครื่องในบ้าน (เช่น http://192.168.1.20:8000) และมือถืออยู่ Wi-Fi เดียวกัน'
-            : 'ติดต่อเซิร์ฟเวอร์ไม่ได้ อาจกำลังเริ่มทำงานอยู่ กรุณารอสักครู่แล้วกดเชื่อมต่ออีกครั้ง')
-          : e instanceof Error ? e.message : 'ติดต่อไม่ได้',
+            ? t('accountCouldNotConnectCheckThe')
+            : t('accountCouldNotReachTheServer'))
+          : e instanceof Error ? e.message : t('accountCouldNotConnect'),
       });
     } finally {
       setBusySource(null);
@@ -72,46 +74,48 @@ export function ServerCard({ embedded = false }: { embedded?: boolean }) {
   };
 
   const signInHow = (h: Health) =>
-    h.dev_login ? 'เซิร์ฟเวอร์อนุญาตบัญชีทดสอบ'
-      : h.auth_configured ? 'ต้องเข้าสู่ระบบด้วย Google'
-        : 'เซิร์ฟเวอร์ยังไม่ได้ตั้งค่าการเข้าสู่ระบบ';
+    h.auth_configured
+      ? h.dev_login
+        ? t('accountGoogleSignInIsRequired')
+        : t('accountSignInWithGoogleTo')
+      : t('accountGoogleSignInIsUnavailable');
 
   const body = (
     <Stack gap={S.md}>
-      {!embedded ? <T v="h3">เซิร์ฟเวอร์ถอดเสียง</T> : null}
+      {!embedded ? <T v="h3">{t('accountTranscriptionServer')}</T> : null}
       <T v="small" muted>
-        {base ? `ตอนนี้ส่งเสียงไปถอดที่ ${base}` : 'ตอนนี้เป็นโหมดสาธิต: ถอดโน้ตจำลองในเครื่อง ไม่มีเสียงออกจากเครื่อง'}
+        {base ? t('accountAudioIsSentToFor', { v1: base }) : t('accountDemoModeSimulatedTranscriptionRuns')}
       </T>
       <Stack gap={S.sm}>
-        <T v="label" muted nativeID="serverUrlLabel">ที่อยู่เซิร์ฟเวอร์ (เว้นว่าง = โหมดสาธิต)</T>
+        <T v="label" muted nativeID="serverUrlLabel">{t('accountServerAddressBlankForDemo')}</T>
         <TextInput
-          accessibilityLabelledBy="serverUrlLabel" accessibilityLabel="ที่อยู่เซิร์ฟเวอร์"
+          accessibilityLabelledBy="serverUrlLabel" accessibilityLabel={t('accountServerAddress')}
           value={url} onChangeText={setUrl} placeholder={configuredBase || 'http://192.168.1.20:8000'} placeholderTextColor={C.muted}
           autoCapitalize="none" autoCorrect={false} keyboardType="url" inputMode="url" onSubmitEditing={() => void connect(url, 'custom')}
           style={styles.input}
         />
         <Row gap={S.sm} wrap>
           {configuredBase && base !== configuredBase ? (
-            <Button label="ใช้เซิร์ฟเวอร์ Melodify" icon="link" kind={!url.trim() ? 'primary' : 'soft'} busy={busySource === 'configured'} disabled={check.state === 'busy'} onPress={() => {
+            <Button label={t('accountUseMelodifyServer')} icon="link" kind={!url.trim() ? 'primary' : 'soft'} busy={busySource === 'configured'} disabled={check.state === 'busy'} onPress={() => {
               setUrl(configuredBase);
               void connect(configuredBase, 'configured');
             }} />
           ) : null}
           {url.trim() || !configuredBase ? (
-            <Button label={url.trim() ? 'เชื่อมต่อ' : 'ใช้โหมดสาธิต'} icon="link" busy={busySource === 'custom'} disabled={check.state === 'busy'} onPress={() => void connect(url, 'custom')} />
+            <Button label={url.trim() ? t('accountConnect') : t('accountUseDemoMode')} icon="link" busy={busySource === 'custom'} disabled={check.state === 'busy'} onPress={() => void connect(url, 'custom')} />
           ) : null}
-          {base ? <Button label="กลับไปโหมดสาธิต" kind="ghost" disabled={check.state === 'busy'} onPress={() => { setUrl(''); setServer(''); setCheck({ state: 'idle' }); }} /> : null}
+          {base ? <Button label={t('accountReturnToDemoMode')} kind="ghost" disabled={check.state === 'busy'} onPress={() => { setUrl(''); setServer(''); setCheck({ state: 'idle' }); }} /> : null}
         </Row>
       </Stack>
       {check.state === 'busy' && check.waking ? (
-        <Notice tone="info">กำลังเชื่อมต่อและปลุกเซิร์ฟเวอร์ หากเพิ่งเปิดครั้งแรกอาจใช้เวลา 30–60 วินาที</Notice>
+        <Notice tone="info">{t('accountConnectingAndWakingTheServer')}</Notice>
       ) : null}
       {check.state === 'ok' ? (
         <Notice tone="ok">
           <View style={{ gap: 2 }}>
-            <T v="smallBold" color={C.mintInk}>เชื่อมต่อแล้ว</T>
+            <T v="smallBold" color={C.mintInk}>{t('accountConnected')}</T>
             <T v="small" color={C.mintInk}>
-              {`ประมวลผลด้วย ${check.h.device === 'cuda' ? 'การ์ดจอ (GPU)' : check.h.device === 'cpu' ? 'CPU' : (check.h.device ?? '–')} · ${signInHow(check.h)}`}
+              {t('accountProcessingWith', { v1: check.h.device === 'cuda' ? t('accountGpu') : check.h.device === 'cpu' ? 'CPU' : (check.h.device ?? '–'), v2: signInHow(check.h) })}
             </T>
           </View>
         </Notice>

@@ -6,6 +6,7 @@
 import { fitGuitarChords } from "../../../profiles/guitar-chords";
 import type { LegatoMarker, PitchContourEvent } from "../events";
 import { mod12, noteNameToMidi, pitchClass } from "./pitch";
+import { fretAt } from "./positions";
 import type { InstrumentProfile } from "./profile";
 
 /** Cost of an h/p pair changing strings: far above any fret-distance saving, so the same string wins when playable. */
@@ -21,10 +22,12 @@ export interface HandModel {
   scaledMove: boolean; // fret-distance move cost shrinks higher on the neck: x 1/(1 + meanFret/12)
   highFretFrom: number; // frets above this cost extra
   highFretCost: number; // per fret above highFretFrom
+  sameStringJump: number; // a non-legato same-string move longer than this many frets is a stretch players avoid
+  sameStringJumpCost: number; // flat cost of that stretch (plus 0.5 per extra fret): crossing strings wins
 }
-export const BASE_HAND: HandModel = { legatoPenalty: LEGATO_STRING_PENALTY, maxSpan: Infinity, scaledMove: false, highFretFrom: Infinity, highFretCost: 0 };
+export const BASE_HAND: HandModel = { legatoPenalty: LEGATO_STRING_PENALTY, maxSpan: Infinity, scaledMove: false, highFretFrom: Infinity, highFretCost: 0, sameStringJump: 4, sameStringJumpCost: 4 };
 /** Legato penalty large enough to act as a hard constraint; when no same-string option exists every path pays it equally. */
-export const PHIN_HAND: HandModel = { legatoPenalty: 1000, maxSpan: 4, scaledMove: true, highFretFrom: 7, highFretCost: 0.3 };
+export const PHIN_HAND: HandModel = { legatoPenalty: 1000, maxSpan: 4, scaledMove: true, highFretFrom: 7, highFretCost: 0.3, sameStringJump: 4, sameStringJumpCost: 4 };
 const handModelFor = (profile: InstrumentProfile): HandModel => (profile.id === "phin" ? PHIN_HAND : BASE_HAND);
 
 /** Cost of moving the hand from position a to position b (b carries the legato tag). */
@@ -32,7 +35,11 @@ export function moveCost(a: Pos, b: Pos, tag: LegatoMarker, hand: HandModel): nu
   let c = 0;
   if (a.string !== b.string) c += 0.6;
   if (a.fret > 0 && b.fret > 0) c += Math.abs(a.fret - b.fret) * 0.3 * (hand.scaledMove ? 1 / (1 + (a.fret + b.fret) / 24) : 1);
-  if ((tag === "h" || tag === "p") && a.string !== b.string) c += hand.legatoPenalty; // legato needs the same string
+  if ((tag === "h" || tag === "p") && a.string !== b.string) c += hand.legatoPenalty;
+  const jump = Math.abs(a.fret - b.fret);
+  if (a.string === b.string && a.fret > 0 && b.fret > 0 && tag !== "h" && tag !== "p" && jump > hand.sameStringJump) {
+    c += hand.sameStringJumpCost + (jump - hand.sameStringJump) * 0.5; // index/ring crowding: cross strings instead
+  } // legato needs the same string
   return c;
 }
 
@@ -192,7 +199,7 @@ function assignStringsCore(notes: StringInput[], profile: InstrumentProfile, tun
   const options: Pos[][] = notes.map(({ midi, stringHint }) => {
     const ps: Pos[] = [];
     open.forEach((o, i) => {
-      const fret = midi - o;
+      const fret = fretAt(profile, midi - o);
       if (fret >= 0 && fret <= profile.max_fret - capo) ps.push({ string: i + 1, fret });
     });
     // A user-chosen string wins when the note is playable there.

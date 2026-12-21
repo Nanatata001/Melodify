@@ -10,10 +10,6 @@ export type WindowClass = 'compact' | 'medium' | 'expanded';
 /** Window width (dp/px) where each class starts. */
 export const BREAKPOINT = { medium: 600, expanded: 1024 } as const;
 
-/** Icon rail beside content on medium windows (tabs only). */
-export const RAIL_W = 80;
-/** Full sidebar beside content on expanded windows (tabs only). */
-export const SIDEBAR_W = 208;
 
 /** Forms, settings, reading text. */
 export const MAX_W_READ = 760;
@@ -62,9 +58,8 @@ export function windowClassFor(width: number): WindowClass {
   return 'compact';
 }
 
-function navWidthFor(windowClass: WindowClass): number {
-  if (windowClass === 'expanded') return SIDEBAR_W;
-  if (windowClass === 'medium') return RAIL_W;
+// v1.3 shell puts navigation in a top bar, so tabs no longer lose a side column.
+function navWidthFor(_windowClass: WindowClass): number {
   return 0;
 }
 

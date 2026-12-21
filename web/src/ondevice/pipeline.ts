@@ -4,6 +4,7 @@
  */
 import type { PitchContourEvent, TranscriptionResult } from "../events";
 import { noteNameToMidi } from "../notemapper/pitch";
+import { semitonesAt } from "../notemapper/positions";
 import { PROFILES } from "../notemapper/profile";
 import { resample, stftMag, type Mat } from "./dsp";
 import { beatTempo, fluxOnsetsWithEnv } from "./librosa";
@@ -92,7 +93,7 @@ export function resolveProfile(instrument: string, lai?: string | null, tuning?:
     scalePcs: laiDef.scale ? new Set(laiDef.scale.map(pitchClass)) : null,
     range: prof.range_midi,
     strings: tun.strings.map(noteNameToMidi),
-    maxFret: prof.max_fret,
+    maxFret: semitonesAt(prof, prof.max_fret), // reach in semitones
   };
 }
 
@@ -380,14 +381,11 @@ export function tagLegato(
     if (cfg.legato_hfc && hfc && times && hfcHit(hfc, times, b.start, sr, cfg.legato_hfc_db, win / 2, hfcMax)) continue;
     const fluxHit = plucked(b.start, onsets, win);
     const envHit = useEnv && plucked(b.start, reattack, win / 2);
-    if (fluxHit && (envHit || !useEnv)) continue;
+    // Fail-closed OR-veto: any pick/re-attack cue vetoes H/P, matching the
+    // worker pipeline (pipeline.py `if flux_hit or env_hit`).
+    if (fluxHit || envHit) continue;
     const val = modelOnsetStrength(b, onset);
-    if (useEnv && fluxHit !== envHit) {
-      if (val < cfg.model_onset_thresh) {
-        b.tag = b.pitch > a.pitch ? "h" : "p";
-        b.legatoConf = 0.35;
-      }
-    } else if (val < cfg.model_onset_thresh) {
+    if (val < cfg.model_onset_thresh) {
       b.tag = b.pitch > a.pitch ? "h" : "p";
       const conf = Math.max(0.6, Math.min(0.98, 1 - 0.35 * (val / Math.max(cfg.model_onset_thresh, 0.01))));
       b.legatoConf = round3(useEnv ? Math.min(0.98, conf + 0.05) : conf);

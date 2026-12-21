@@ -2,16 +2,19 @@ import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { useState } from 'react';
 import { Platform, View } from 'react-native';
 
+import { useI18n } from '@/lib/v13/i18n';
 import { GoogleButton } from '@/components/account/google-button';
 import { ProfileAvatar } from '@/components/account/profile-avatar';
+import { SignInReadiness } from '@/components/account/sign-in-readiness';
 import { Button } from '@/components/ui/button';
 import { decorative, Icon } from '@/components/ui/icon';
-import { Card, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
+import { Notice, Row, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { TopBar } from '@/components/ui/top-bar';
-import { isLocalServerUrl } from '@/lib/api';
 import { signIn, signOut, useStore } from '@/state/store';
 import { R, S } from '@/theme/tokens';
+import { GlassCard } from '@/components/v13/glass/primitives';
+import { V13_DARK } from '@/theme/v13-tokens';
 import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
 function resolveReturnTarget(from?: string, projectId?: string): Href | null {
@@ -26,8 +29,10 @@ function resolveReturnTarget(from?: string, projectId?: string): Href | null {
 }
 
 export default function SignIn() {
+  const { t } = useI18n();
   const { C } = useTheme();
   const styles = useThemedStyles((colors) => ({
+    glass: { gap: S.md, backgroundColor: V13_DARK.glassModal, borderColor: V13_DARK.borderStrong },
     root: { flex: 1, backgroundColor: colors.bg },
     page: { paddingTop: S.xl, gap: S.lg },
     login: { padding: S.xl, gap: S.xl, borderRadius: R.lg },
@@ -58,12 +63,12 @@ export default function SignIn() {
     const isNew = from === 'new' || from === '/new';
     return (
       <View style={styles.root}>
-        <TopBar safeTop title="จัดการบัญชี" maxWidth={540} onBack={goBack} />
+        <TopBar safeTop title={t('accountManageAccount')} maxWidth={540} onBack={goBack} />
         <Screen edges={[]} maxWidth={540} contentStyle={styles.page}>
-          <Card>
-            <T v="h1" accessibilityRole="header">เข้าสู่ระบบแล้ว</T>
-            <Button label={isNew ? 'กลับไปถอดโน้ต' : 'กลับไปหน้าเดิม'} iconRight="right" onPress={goBack} />
-          </Card>
+          <GlassCard elevated style={styles.glass}>
+            <T v="h1" accessibilityRole="header">{t('accountSignedIn')}</T>
+            <Button label={isNew ? t('accountBackToTranscription') : t('accountReturnToPreviousScreen')} iconRight="right" onPress={goBack} />
+          </GlassCard>
         </Screen>
       </View>
     );
@@ -71,11 +76,11 @@ export default function SignIn() {
 
   return (
     <View style={styles.root}>
-      <TopBar safeTop title={user ? 'จัดการบัญชี' : 'เข้าสู่ระบบ'} maxWidth={440} onBack={goBack} />
+      <TopBar safeTop title={user ? t('accountManageAccount') : t('btnLogin')} maxWidth={440} onBack={goBack} />
       <Screen edges={[]} maxWidth={440} contentStyle={styles.page}>
-        {authError ? <Notice tone="err">ออกจากระบบไม่สำเร็จ กรุณาลองอีกครั้ง</Notice> : null}
+        {authError ? <Notice tone="err">{t('accountCouldNotSignOutTry')}</Notice> : null}
         {user ? (
-          <Card>
+          <GlassCard elevated style={styles.glass}>
             <Row gap={S.md}>
               <ProfileAvatar user={user} size={56} />
               <View style={{ flex: 1 }}>
@@ -83,29 +88,34 @@ export default function SignIn() {
                 <T v="small" muted>{user.email}</T>
               </View>
             </Row>
-            <Button label="ออกจากระบบ" kind="ghost" busy={signingOut} disabled={signingOut} onPress={async () => {
+            <Button label={t('authLogoutBtn')} kind="ghost" busy={signingOut} disabled={signingOut} onPress={async () => {
               setSigningOut(true);
               setAuthError(false);
               try { await signOut(); } catch { setAuthError(true); } finally { setSigningOut(false); }
             }} />
-            <T v="small" muted>ออกจากระบบไม่ลบงานของคุณ เข้าสู่ระบบใหม่เมื่อไรก็ได้</T>
-          </Card>
+            <T v="small" muted>{t('accountSigningOutKeepsYourWork')}</T>
+          </GlassCard>
         ) : (
-          <Card style={styles.login}>
+          <GlassCard elevated style={[styles.glass, styles.login]}>
             <Stack gap={S.sm}>
               <View style={styles.appIcon} {...decorative}><Icon name="music" color={C.primaryInk} size={21} /></View>
-              <T v="h1" accessibilityRole="header" style={styles.title}>เข้าสู่ระบบ Melodify</T>
-              <T v="small" muted>{serverBase && !isLocalServerUrl(serverBase) && (Platform.OS === 'web' || Platform.OS === 'android')
-                ? 'ใช้บัญชี Google เดิมเพื่อเข้าสู่ระบบหรือสมัครครั้งแรก'
-                : 'เลือกวิธีเข้าใช้งานเพื่อเริ่มถอดเสียงเป็นโน้ตไทย'}</T>
+              <T v="h1" accessibilityRole="header" style={styles.title}>{t('accountSignInToMelodify')}</T>
+              <T v="small" muted>{serverBase
+                ? t('accountUseYourGoogleAccountTo')
+                : t('accountNoServerIsConfiguredOffline')}</T>
             </Stack>
-            {serverBase && !isLocalServerUrl(serverBase) && (Platform.OS === 'web' || Platform.OS === 'android') ? <GoogleButton key={serverBase} /> : (
-              <Button label={serverBase ? 'เชื่อมต่อบัญชีทดสอบ' : 'เข้าโหมดสาธิต'} icon="user" block busy={signingIn} disabled={signingIn} onPress={async () => {
+            {serverBase ? (
+              <Stack gap={S.md}>
+                {Platform.OS === 'web' || Platform.OS === 'android' ? <GoogleButton key={serverBase} /> : null}
+                <SignInReadiness />
+              </Stack>
+            ) : (
+              <Button label={t('accountEnterDemoModeOffline')} icon="user" block busy={signingIn} disabled={signingIn} onPress={async () => {
                 setSigningIn(true);
                 try { await signIn(); } finally { setSigningIn(false); }
               }} />
             )}
-          </Card>
+          </GlassCard>
         )}
       </Screen>
     </View>

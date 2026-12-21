@@ -14,17 +14,17 @@ from melodify.pipeline import (
 )
 from melodify.profiles import resolve
 
-PHIN = resolve("phin", "yai", None)  # strings E4 A3 E3, max_fret 17
+PHIN = resolve("phin", "yai", None)  # strings E4 A3 E3, reach 24 semitones (fret 15)
 
 
 def test_same_string_helper():
     strings, mf = PHIN["strings"], PHIN["max_fret"]
-    assert strings == [64, 57, 52] and mf == 17
+    assert strings == [64, 57, 52] and mf == 24
     assert same_string(64, 66, strings, mf)
     assert same_string(66, 64, strings, mf)  # order does not matter
-    assert same_string(52, 69, strings, mf)  # E3 open .. fret 17
+    assert same_string(52, 69, strings, mf)  # E3 open .. A4
     assert not same_string(50, 52, strings, mf)  # below the lowest open string
-    assert not same_string(80, 83, strings, mf)  # E4 + 17 = A5 (81) is the top
+    assert not same_string(88, 90, strings, mf)  # E4 + 24 = E6 (88) is the top
     assert same_string(79, 81, strings, mf)
     assert not same_string(60, 62, [60], 1)  # fret 2 does not exist
 
@@ -40,8 +40,8 @@ def test_tag_legato_skips_impossible_pairs():
     ok = _no_pluck_pair(64, 66)
     tag_legato(ok, np.array([]), cfg, gram, PHIN["strings"], PHIN["max_fret"])
     assert ok[1].tag == "h" and ok[1].legato_conf is not None
-    # 81 -> 83: no phin string reaches 83, so no hammer-on.
-    high = _no_pluck_pair(81, 83)
+    # 88 -> 90: no phin string reaches 90 (E4 + 24 = 88 is the top), so no hammer-on.
+    high = _no_pluck_pair(88, 90)
     tag_legato(high, np.array([]), cfg, gram, PHIN["strings"], PHIN["max_fret"])
     assert high[1].tag is None and high[1].legato_conf is None
     # Without tuning info the old behaviour stays.
@@ -382,7 +382,7 @@ def test_valid_chain_strings_checks_single_string_and_ergonomic_reach():
     # Step > max_reach rejected
     assert valid_chain_strings([64, 71], strings, mf, max_reach=5) == []
     # Pitch outside fretboard rejected
-    assert valid_chain_strings([80, 82], strings, mf, max_reach=5) == []
+    assert valid_chain_strings([88, 90], strings, mf, max_reach=5) == []
 
 
 def test_is_slide_transition_distinguishes_glide_from_clean_hp():

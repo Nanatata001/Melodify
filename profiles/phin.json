@@ -2,7 +2,9 @@
   "id": "phin",
   "name_th": "พิณ 3 สาย",
   "_note": "Shared by worker (Python) and NoteMapper (TS). Strings listed high to low pitch; string 1 = melody string. Tunings and lai are starting values: confirm with a phin player and adjust here.",
-  "max_fret": 17,
+  "max_fret": 15,
+  "_fret_steps": "Phin frets follow the scale, not semitones: fret_steps[f] = semitones above the open string (Hamdan et al. 2025). The app mirrors this in app/src/lib/music.ts PHIN_FRET_STEPS.",
+  "fret_steps": [0, 1, 2, 3, 5, 7, 8, 10, 12, 13, 15, 17, 19, 20, 22, 24],
   "melody_strings": [1, 2],
   "range_midi": [52, 88],
   "tunings": {

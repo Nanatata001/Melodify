@@ -41,13 +41,18 @@ export default defineConfig({
     },
     ...RESPONSIVE_VIEWPORTS.map((v) => ({
       name: v.name,
-      testMatch: /responsive\.spec\.ts/,
+      testMatch: /(responsive|a11y)\.spec\.ts/,
       use: {
         ...devices['Desktop Chrome'],
         viewport: { width: v.width, height: v.height },
         isMobile: v.touch && v.width < 1024,
         hasTouch: v.touch,
       },
+    })),
+    ...RESPONSIVE_VIEWPORTS.filter((v) => v.name === 'phone-412x915' || v.name === 'desktop-1440x900').map((v) => ({
+      name: `visual-${v.name}`,
+      testMatch: /visual\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'], viewport: { width: v.width, height: v.height }, isMobile: v.touch, hasTouch: v.touch },
     })),
   ],
   webServer: {

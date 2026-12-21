@@ -46,6 +46,7 @@ class Job:
     error: str | None = None
     timings: dict = field(default_factory=dict)
     cancel_requested: bool = False
+    result_committed: bool = False
 
     def public(self, position: int | None, eta_s: float | None) -> dict:
         out = {
@@ -149,6 +150,25 @@ class JobQueue:
             self._log(job)
         return affected
 
+    def cancel(self, job_id: str, owner: str) -> bool | None:
+        with self._cv:
+            job = self._jobs.get(job_id)
+            if job is None or job.owner != owner:
+                return None
+            if job.cancel_requested:
+                return True
+            if job.status not in ("queued", "running") or job.result_committed:
+                return False
+            job.cancel_requested = True
+            if job.status == "running":
+                return True
+            self._heap = [entry for entry in self._heap if entry[2] != job_id]
+            heapq.heapify(self._heap)
+            job.status, job.step, job.finished = "error", "cancelled", time.time()
+            self._cv.notify_all()
+        self._log(job)
+        return True
+
     def forget_result_job(self, result_job_id: int, owner: str) -> int:
         """Forget completed queue records that point at a deleted persisted job."""
         with self._cv:
@@ -232,19 +252,24 @@ class JobQueue:
         def set_step(step: str) -> None:
             check_timeout()
             with self._cv:
+                if job.cancel_requested:
+                    raise RuntimeError("Job cancelled")
                 job.step = step
 
         try:
             result = self.runner(job, set_step)
-            if job.cancel_requested:
-                raise RuntimeError("งานถูกยกเลิกตามคำขอลบบัญชี")
             check_timeout()
             with self._cv:
+                if job.cancel_requested:
+                    raise RuntimeError("Job cancelled")
                 job.result, job.status, job.step = result, "done", "done"
         except Exception as e:  # noqa: BLE001 - reported to the client, logged here
-            log.exception("job %s failed", job.id)
             with self._cv:
-                job.error, job.status, job.step = _friendly(e), "error", "error"
+                job.status = "error"
+                job.step = "cancelled" if job.cancel_requested else "error"
+                job.error = None if job.cancel_requested else _friendly(e)
+            if not job.cancel_requested:
+                log.exception("job %s failed", job.id)
         finally:
             with self._cv:
                 job.finished = time.time()

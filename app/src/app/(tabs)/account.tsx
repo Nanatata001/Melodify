@@ -1,22 +1,28 @@
+import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Modal, Platform, Pressable, ScrollView, Switch, View } from 'react-native';
 
+import { LANG_LABELS, SUPPORTED_LANGS, useI18n } from '@/lib/v13/i18n';
 import { ServerCard } from '@/components/account/server-card';
+import { SignInReadiness } from '@/components/account/sign-in-readiness';
 import { LatencyControl } from '@/components/score/latency-control';
 import { confirmAction } from '@/components/share/confirm';
 import { getCommunityProfile, hasToken, type CommunityProfile } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
-import { Badge, Card, Divider, Notice, Row, Screen, Segmented, Stack } from '@/components/ui/primitives';
+import { Badge, Card, Divider, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { useLayout } from '@/hooks/use-layout';
 import { clearPendingDraft } from '@/state/persistence';
 import { deleteAccountAndData, getState, recoverLegacyWorkspace, resetDraft, setShowVib, setState, useStore, wipeLocalData } from '@/state/store';
-import { R, S, shadowsFor, TOUCH } from '@/theme/tokens';
+import { S, shadowsFor, TOUCH } from '@/theme/tokens';
+import { GlassCard } from '@/components/v13/glass/primitives';
+import { V13_DARK, V13_RADIUS } from '@/theme/v13-tokens';
 import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
 function CommunityRankCard() {
+  const { t } = useI18n();
   const { C } = useTheme();
   const user = useStore((s) => s.user);
   const serverBase = useStore((s) => s.serverBase);
@@ -35,54 +41,69 @@ function CommunityRankCard() {
       setLoadedFor(key);
     }).catch((e: unknown) => {
       if (!active) return;
-      setError(e instanceof Error ? e.message : 'โหลดแรงก์ไม่สำเร็จ');
+      setError(e instanceof Error ? e.message : t('accountCouldNotLoadRank'));
       setLoadedFor(key);
     });
     return () => { active = false; };
-  }, [key]);
+  }, [key, t]);
 
   if (!user || !serverBase) return null;
   if (!hasToken()) return (
     <Card>
-      <T v="h3">แรงก์ชุมชน</T>
-      <T v="small" muted>เข้าสู่ระบบเพื่อดูระดับการมีส่วนร่วมของคุณ</T>
-      <Button label="เข้าสู่ระบบ" kind="soft" icon="user" onPress={() => router.push('/sign-in')} />
+      <T v="h3">{t('accountCommunityRank')}</T>
+      <T v="small" muted>{t('accountSignInToSeeYour')}</T>
+      <Button label={t('btnLogin')} kind="soft" icon="user" onPress={() => router.push('/sign-in')} />
     </Card>
   );
   return (
     <Card>
-      <T v="h3">แรงก์ชุมชน</T>
-      {loadedFor !== key ? <T v="small" muted>กำลังโหลดแรงก์…</T> : error ? <Notice tone="warn">{error}</Notice> : profile ? (
+      <T v="h3">{t('accountCommunityRank')}</T>
+      {loadedFor !== key ? <T v="small" muted>{t('accountLoadingRank')}</T> : error ? <Notice tone="warn">{error}</Notice> : profile ? (
         <>
           <Row style={{ justifyContent: 'space-between' }}>
             <T v="h2" color={C.primaryInk}>{profile.rank.name}</T>
-            <Badge label={`ระดับ ${profile.rank.level} / 5`} />
+            <Badge label={t('accountLevel', { v1: profile.rank.level })} />
           </Row>
-          <T v="small" muted>ข้อเสนอที่เจ้าของผลงานรับแล้ว {profile.rank.accepted_edits} รายการ · แรงก์สะท้อนการมีส่วนร่วม ไม่ได้รับรองความถูกต้องของโน้ต</T>
-          {profile.rank.next ? <T v="label" color={C.primaryInk}>อีก {profile.rank.next.accepted_edits - profile.rank.accepted_edits} ข้อเสนอที่ถูกรับ เพื่อขึ้น {profile.rank.next.name}</T> : <T v="label" color={C.mintInk}>ถึงแรงก์สูงสุดแล้ว</T>}
+          <T v="small" muted>{t('acceptedRankSummary', { count: profile.rank.accepted_edits })}</T>
+          {profile.rank.next ? <T v="label" color={C.primaryInk}>{t('nextRankProgress', { count: profile.rank.next.accepted_edits - profile.rank.accepted_edits, rank: profile.rank.next.name })}</T> : <T v="label" color={C.mintInk}>{t('accountHighestRankReached')}</T>}
         </>
       ) : null}
     </Card>
   );
 }
 
+// Whole row toggles, so the touch target is the row, not the small web switch.
+function SwitchRow({ title, sub, label, value, onChange }: { title: string; sub: string; label: string; value: boolean; onChange: (v: boolean) => void }) {
+  const { C } = useTheme();
+  return (
+    <Pressable accessibilityRole="switch" accessibilityLabel={label} accessibilityState={{ checked: value }} onPress={() => onChange(!value)}>
+      <Row style={{ minHeight: TOUCH, justifyContent: 'space-between' }}>
+        <View style={{ flex: 1 }}>
+          <T v="bodyBold">{title}</T>
+          <T v="small" muted>{sub}</T>
+        </View>
+        <View aria-hidden pointerEvents="none">
+          <Switch value={value} onValueChange={onChange} accessible={false} focusable={false}
+            trackColor={{ true: C.primaryInk, false: C.lineStrong }} thumbColor={C.surface}
+            {...(Platform.OS === 'web' ? { activeThumbColor: C.surface } : {})} />
+        </View>
+      </Row>
+    </Pressable>
+  );
+}
+
 export default function Account() {
-  const { C, mode, setMode } = useTheme();
+  const { t, lang, setLang } = useI18n();
+  const { C } = useTheme();
   const styles = useThemedStyles((colors, isDark) => ({
     page: { maxWidth: 720, paddingTop: S.xxl, gap: S.lg },
-    widePage: { maxWidth: 1064, paddingHorizontal: S.xxl },
-    columns: { flexDirection: 'row', gap: S.xl, alignItems: 'flex-start' },
-    group: { gap: S.lg },
-    column: { flex: 1, minWidth: 0 },
-    advanced: { paddingVertical: S.sm },
     advancedToggle: { flexDirection: 'row', alignItems: 'center', gap: S.sm, minHeight: TOUCH, paddingVertical: S.sm },
     backdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: S.lg, backgroundColor: colors.scrim },
-    dialog: { width: '100%', maxWidth: 480, maxHeight: '85%', gap: S.md, padding: S.xl, backgroundColor: colors.surface, borderRadius: R.xl, ...shadowsFor(isDark).shadow2 },
+    dialog: { width: '100%', maxWidth: 480, maxHeight: '85%', gap: S.md, padding: S.xl, backgroundColor: V13_DARK.glassModal, borderColor: V13_DARK.borderStrong, borderWidth: 1, borderRadius: V13_RADIUS.lg, ...shadowsFor(isDark).shadow2 },
     closeBtn: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
     privacyScroll: { maxHeight: 360 },
   }));
-  const { contentWidth, isCompact } = useLayout({ hasNav: true });
-  const wide = contentWidth >= 960;
+  const { isCompact } = useLayout({ hasNav: true });
   const user = useStore((s) => s.user);
   const legacyAvailable = useStore((s) => s.legacyAvailable);
   const serverBase = useStore((s) => s.serverBase);
@@ -94,17 +115,17 @@ export default function Account() {
   const [deleting, setDeleting] = useState(false);
 
   const wipeLocal = () =>
-    confirmAction('ล้างข้อมูลในเครื่อง?', 'โปรเจกต์ ท่อน และไฟล์เสียงที่เก็บไว้ในเครื่องนี้จะถูกล้าง แต่บัญชีบนเซิร์ฟเวอร์จะยังคงอยู่', 'ล้างข้อมูลในเครื่อง', () => {
+    confirmAction(t('accountClearLocalData'), t('accountThisClearsProjectsSectionsV'), t('accountClearLocalDataDetail'), () => {
       void wipeLocalData()
         .then(() => clearPendingDraft().catch(() => undefined))
         .then(() => {
           resetDraft(null);
-          setNote({ tone: 'ok', text: 'ล้างข้อมูลในเครื่องแล้ว' });
+          setNote({ tone: 'ok', text: t('accountLocalDataCleared') });
         });
-    });
+    }, 'danger');
 
   const wipeAccount = () =>
-    confirmAction('ลบบัญชีและข้อมูลทั้งหมด?', 'บัญชี โปรเจกต์ ท่อน โน้ต และลิงก์แชร์ทั้งหมดทั้งในเครื่องและบนเซิร์ฟเวอร์จะถูกลบถาวร กู้คืนไม่ได้', 'ลบบัญชีถาวร', () => {
+    confirmAction(t('deleteAccountConfirmTitle'), t('accountYourAccountProjectsSectionsNotes'), t('accountDeleteAccountPermanently'), () => {
       setDeleting(true);
       setNote(null);
       void deleteAccountAndData()
@@ -114,161 +135,137 @@ export default function Account() {
           setNote({
             tone: 'ok',
             text: res.status === 'pending'
-              ? 'ส่งคำขอลบบัญชีแล้ว ระบบกำลังทยอยลบข้อมูลบนเซิร์ฟเวอร์ให้ครบถ้วน และล้างข้อมูลในเครื่องแล้ว'
-              : 'ลบบัญชีและข้อมูลทั้งหมดแล้ว',
+              ? t('accountAccountDeletionRequestedDataOn')
+              : t('deleteAccountDone'),
           });
         })
         .catch((e: unknown) => {
-          setNote({ tone: 'err', text: e instanceof Error ? e.message : 'ลบบัญชีไม่สำเร็จ กรุณาลองอีกครั้ง' });
+          setNote({ tone: 'err', text: e instanceof Error ? e.message : t('accountCouldNotDeleteTheAccount') });
         })
         .finally(() => setDeleting(false));
-    });
+    }, 'danger');
 
   return (
-    <Screen hasNav contentStyle={[styles.page, wide && styles.widePage]}>
-      <T v="h1" accessibilityRole="header">การตั้งค่า</T>
-      {isCompact ? (
-        <Button label={user ? "จัดการบัญชี" : "เข้าสู่ระบบ"} icon="user" kind="ghost" onPress={() => router.push('/sign-in')} />
-      ) : null}
-      {legacyAvailable && (!serverBase || user) ? (
-        <Card>
-          <T v="h3">กู้คืนงานเดิมในเครื่องนี้</T>
-          <T v="small" muted>งานที่บันทึกก่อนปรับระบบบัญชียังอยู่ในเครื่อง แต่ไม่มีข้อมูลเจ้าของ กรุณาตรวจว่าคุณเป็นเจ้าของก่อนนำเข้า</T>
-          <Button label="กู้คืนงานเดิม" kind="soft" onPress={() =>
-            confirmAction('นำงานเดิมเข้าบัญชีนี้?', 'โปรดยืนยันว่าคุณเป็นเจ้าของงานเดิมบนเครื่องนี้ งานจะถูกนำเข้าในพื้นที่ที่ใช้อยู่', 'นำเข้างาน', () => {
-              if (recoverLegacyWorkspace()) setNote({
-                tone: 'ok',
-                text: getState().legacyAvailable
-                  ? 'นำเข้าโปรเจกต์แล้ว ร่างเดิมยังเก็บไว้ ให้ล้างร่างปัจจุบันก่อนกู้คืนร่างเดิม'
-                  : 'นำเข้างานเดิมแล้ว',
-              });
-            })
-          } />
-        </Card>
-      ) : null}
+    <Screen hasNav contentStyle={styles.page}>
+      <GlassCard elevated style={{ backgroundColor: V13_DARK.glassModal, gap: S.xs }}>
+        <T v="h1" accessibilityRole="header">{t('settingsTitle')}</T>
+        <T v="small" muted>{t('settingsSub')}</T>
+      </GlassCard>
       {note ? <Notice tone={note.tone}>{note.text}</Notice> : null}
-      <CommunityRankCard />
 
-      <View style={wide ? styles.columns : styles.group}>
-        <View style={[styles.group, wide && styles.column]}>
-          <Card>
-            <T v="h3">การใช้งาน</T>
-            <Stack gap={S.xs}>
-              <T v="bodyBold">ธีมหน้าจอ</T>
-              <T v="small" muted>ปรับโทนสีสว่างหรือมืดให้สบายตา</T>
-              <Segmented
-                label="ธีมหน้าจอ"
-                value={mode}
-                onChange={setMode}
-                options={[
-                  { key: 'system', label: 'ตามระบบ' },
-                  { key: 'light', label: 'สว่าง' },
-                  { key: 'dark', label: 'มืด' },
-                ]}
-              />
-            </Stack>
+      <Card>
+        <T v="h2" accessibilityRole="header">{t('settingsSecAccount', 'บัญชี')}</T>
+        {isCompact && user ? (
+          <Button label={t('accountManageAccount')} icon="user" kind="ghost" onPress={() => router.push('/sign-in')} />
+        ) : null}
+        {!user && serverBase ? <SignInReadiness compact /> : null}
+        {legacyAvailable && (!serverBase || user) ? (
+          <Stack gap={S.sm}>
             <Divider />
-            <Row style={{ minHeight: TOUCH, justifyContent: 'space-between' }}>
-              <View style={{ flex: 1 }}>
-                <T v="bodyBold">คำแนะนำการใช้งาน</T>
-                <T v="small" muted>แสดงเคล็ดลับสั้น ๆ ตอนใช้ครั้งแรก</T>
-              </View>
-              <Switch value={tips} onValueChange={(v) => setState({ tips: v })} accessibilityLabel="เปิดหรือปิดคำแนะนำการใช้งาน"
-                trackColor={{ true: C.primaryInk, false: C.lineStrong }} thumbColor={C.surface}
-                {...(Platform.OS === 'web' ? { activeThumbColor: C.surface } : {})} />
-            </Row>
-            <Row style={{ minHeight: TOUCH, justifyContent: 'space-between' }}>
-              <View style={{ flex: 1 }}>
-                <T v="bodyBold">แสดงสั่นสาย (ทดลอง)</T>
-                <T v="small" muted>เส้นหยักสีเทาเหนือโน้ตที่ AI ได้ยินว่าสั่นสาย</T>
-              </View>
-              <Switch value={showVib} onValueChange={setShowVib} accessibilityLabel="เปิดหรือปิดการแสดงสั่นสาย"
-                trackColor={{ true: C.primaryInk, false: C.lineStrong }} thumbColor={C.surface}
-                {...(Platform.OS === 'web' ? { activeThumbColor: C.surface } : {})} />
-            </Row>
-            <Divider />
-            <T v="bodyBold">ปรับให้ตรงเสียง</T>
-            <LatencyControl />
-          </Card>
+            <T v="bodyBold">{t('accountRecoverWorkFromThisDevice')}</T>
+            <T v="small" muted>{t('accountWorkSavedBeforeAccountsWere')}</T>
+            <Button label={t('accountRecoverPreviousWork')} kind="soft" onPress={() =>
+              confirmAction(t('accountImportPreviousWorkIntoThis'), t('accountConfirmThatTheWorkOn'), t('accountImportWork'), () => {
+                if (recoverLegacyWorkspace()) setNote({
+                  tone: 'ok',
+                  text: getState().legacyAvailable
+                    ? t('accountProjectsImportedClearYourCurrent')
+                    : t('accountPreviousWorkImported'),
+                });
+              })
+            } />
+          </Stack>
+        ) : null}
+        <CommunityRankCard />
+        <Divider />
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: advanced }} aria-expanded={advanced}
+          onPress={() => setAdvanced((open) => !open)} style={styles.advancedToggle}>
+          <View style={{ flex: 1 }}>
+            <T v="bodyBold">{t('accountAdvancedSettings')}</T>
+            <T v="small" muted>{t('accountTranscriptionServerAndDemoMode')}</T>
+          </View>
+          <Icon name={advanced ? 'up' : 'down'} color={C.muted} size={20} />
+        </Pressable>
+        {advanced ? <ServerCard embedded /> : null}
+      </Card>
 
-        </View>
-        <View style={[styles.group, wide && styles.column]}>
-          <Card style={styles.advanced}>
-            <Pressable accessibilityRole="button" accessibilityState={{ expanded: advanced }} aria-expanded={advanced}
-              onPress={() => setAdvanced((open) => !open)} style={styles.advancedToggle}>
-              <View style={{ flex: 1 }}>
-                <T v="bodyBold">ตั้งค่าขั้นสูง</T>
-                <T v="small" muted>เซิร์ฟเวอร์ถอดเสียงและโหมดสาธิต</T>
-              </View>
-              <Icon name={advanced ? 'up' : 'down'} color={C.muted} size={20} />
-            </Pressable>
-            {advanced ? <ServerCard embedded /> : null}
-          </Card>
+      <Card>
+        <T v="h2" accessibilityRole="header">{t('settingsSecLanguage', 'ภาษา')}</T>
+        <Row style={{ flexWrap: 'wrap', gap: S.sm }}>
+          {SUPPORTED_LANGS.map((code) => (
+            <Button key={code} label={LANG_LABELS[code].label.replace(/ \(.*\)$/, '')} kind={code === lang ? 'soft' : 'ghost'}
+              accessibilityLabel={LANG_LABELS[code].label} onPress={() => setLang(code)} />
+          ))}
+        </Row>
+        <Divider />
+        <T v="bodyBold">{t('accountPreferences')}</T>
+        <SwitchRow title={t('accountTips')} sub={t('accountShowShortTipsOnFirst')} label={t('accountToggleTips')} value={tips} onChange={(v) => setState({ tips: v })} />
+        <SwitchRow title={t('accountShowVibratoExperimental')} sub={t('accountShowAGreyWavyLine')} label={t('accountToggleVibratoDisplay')} value={showVib} onChange={setShowVib} />
+        <Divider />
+        <T v="bodyBold">{t('accountAudioSync')}</T>
+        <LatencyControl />
+      </Card>
 
-          <Card>
-            <T v="h3">เกี่ยวกับ</T>
-            <Row style={{ justifyContent: 'space-between' }}><T>เวอร์ชัน</T><T v="num" muted>1.0.0</T></Row>
-            <Divider />
-            <Pressable accessibilityRole="button" accessibilityLabel="เปิดนโยบายความเป็นส่วนตัว" onPress={() => setPrivacyOpen(true)}
-              style={{ minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <T>นโยบายความเป็นส่วนตัว</T>
-              <Icon name="right" color={C.muted} />
-            </Pressable>
-          </Card>
+      <Card style={{ borderColor: C.roseSoft }}>
+        <T v="h2" accessibilityRole="header">{t('settingsSecData', 'ข้อมูลและความเป็นส่วนตัว')}</T>
+        <Pressable accessibilityRole="button" accessibilityLabel={t('accountOpenPrivacyPolicy')} onPress={() => setPrivacyOpen(true)}
+          style={{ minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <T>{t('accountPrivacyPolicy')}</T>
+          <Icon name="right" color={C.muted} />
+        </Pressable>
+        <Divider />
+        <Stack gap={S.sm}>
+          <T v="bodyBold" color={C.roseInk}>{t('accountDataAndAccount')}</T>
+          <T v="small" muted>{t('accountClearDataOnThisDevice')}</T>
+          <Button label={t('accountClearLocalDataDetail')} kind="soft" icon="trash" disabled={deleting} onPress={wipeLocal} />
+          <Button label={t('accountDeleteAccountAndAllData')} kind="danger" icon="trash" busy={deleting} disabled={deleting} onPress={wipeAccount} />
+        </Stack>
+        <Divider />
+        <Row style={{ justifyContent: 'space-between' }}><T>{t('accountVersion')}</T><T v="num" muted>{Constants.expoConfig?.version ?? '-'}</T></Row>
+      </Card>
 
-          <Card style={{ borderColor: C.roseSoft }}>
-            <Stack gap={S.sm}>
-              <T v="h3" color={C.roseInk}>ข้อมูลและบัญชี</T>
-              <T v="small" muted>ล้างข้อมูลเฉพาะในเครื่อง หรือลบบัญชีและข้อมูลทั้งหมดบนเซิร์ฟเวอร์อย่างถาวร</T>
-              <Button label="ล้างข้อมูลในเครื่อง" kind="soft" icon="trash" disabled={deleting} onPress={wipeLocal} />
-              <Button label="ลบบัญชีและข้อมูลทั้งหมด" kind="danger" icon="trash" busy={deleting} disabled={deleting} onPress={wipeAccount} />
-            </Stack>
-          </Card>
-        </View>
-      </View>
-
-      <Modal visible={privacyOpen} transparent animationType="fade" accessibilityLabel="นโยบายความเป็นส่วนตัว" onRequestClose={() => setPrivacyOpen(false)}>
+      <Modal visible={privacyOpen} transparent animationType="fade" accessibilityLabel={t('accountPrivacyPolicy')} onRequestClose={() => setPrivacyOpen(false)}>
         <View style={styles.backdrop}>
           <View style={styles.dialog} accessibilityViewIsModal>
             <Row style={{ justifyContent: 'space-between', alignSelf: 'stretch' }}>
-              <T v="h2" accessibilityRole="header">นโยบายความเป็นส่วนตัว</T>
-              <Pressable accessibilityRole="button" accessibilityLabel="ปิดหน้าต่าง" onPress={() => setPrivacyOpen(false)} style={styles.closeBtn}>
+              <T v="h2" accessibilityRole="header">{t('accountPrivacyPolicy')}</T>
+              <Pressable accessibilityRole="button" accessibilityLabel={t('accountCloseDialog')} onPress={() => setPrivacyOpen(false)} style={styles.closeBtn}>
                 <Icon name="x" size={20} color={C.muted} />
               </Pressable>
             </Row>
             <ScrollView style={styles.privacyScroll} contentContainerStyle={{ gap: S.md }}>
               <Stack gap={S.xs}>
-                <T v="bodyBold">1. การเก็บข้อมูลในเครื่อง</T>
+                <T v="bodyBold">{t('accountLocalStorage')}</T>
                 <T v="small" muted>
-                  โปรเจกต์ ท่อนเพลง และโน้ตดนตรีของคุณจะถูกบันทึกไว้ในเครื่องนี้เป็นหลัก เพื่อให้ใช้งานและแก้ไขงานได้ต่อเนื่อง
+                  {t('accountProjectsSectionsAndNotesAre')}
                 </T>
               </Stack>
               <Stack gap={S.xs}>
-                <T v="bodyBold">2. การส่งเสียงไปประมวลผลตามความยินยอม</T>
+                <T v="bodyBold">{t('accountAudioProcessingWithConsent')}</T>
                 <T v="small" muted>
-                  ไฟล์เสียงหรือเสียงที่อัดจะถูกส่งไปประมวลผลที่เซิร์ฟเวอร์ Melodify เฉพาะเมื่อคุณเลือกถอดโน้ตและยินยอมเท่านั้น
+                  {t('accountAudioFilesAndRecordingsAre')}
                 </T>
               </Stack>
               <Stack gap={S.xs}>
-                <T v="bodyBold">3. การเก็บเสียงชั่วคราว (สูงสุด 180 วัน)</T>
+                <T v="bodyBold">{t('accountTemporaryAudioStorageUpTo')}</T>
                 <T v="small" muted>
-                  หากคุณเลือกเก็บเสียงไว้กับท่อนเพลงหรือบัญชี ระบบอาจเก็บเสียงไว้สูงสุด 180 วัน เว้นแต่คุณจะลบออกก่อนกำหนด
+                  {t('accountIfYouChooseToKeep')}
                 </T>
               </Stack>
               <Stack gap={S.xs}>
-                <T v="bodyBold">4. ลิงก์แชร์สาธารณะ</T>
+                <T v="bodyBold">{t('accountPublicShareLinks')}</T>
                 <T v="small" muted>
-                  ลิงก์แชร์สาธารณะจะเผยแพร่เฉพาะข้อมูลโน้ตดนตรีและชื่อผลงานเท่านั้น ไม่เปิดเผยไฟล์เสียงต้นฉบับหรืออีเมลของคุณ
+                  {t('accountPublicShareLinksExposeOnly')}
                 </T>
               </Stack>
               <Stack gap={S.xs}>
-                <T v="bodyBold">5. การลบข้อมูลและบัญชี</T>
+                <T v="bodyBold">{t('accountDeletingDataAndAccounts')}</T>
                 <T v="small" muted>
-                  คุณสามารถกด &ldquo;ล้างข้อมูลในเครื่อง&rdquo; เพื่อลบเฉพาะข้อมูลบนอุปกรณ์นี้ หรือกด &ldquo;ลบบัญชีและข้อมูลทั้งหมด&rdquo; ในหน้าการตั้งค่าเพื่อลบบัญชี งานบนคลาวด์ และเซสชันทั้งหมดอย่างถาวรได้ทุกเมื่อ
+                  {t('accountInSettingsYouCanClear')}
                 </T>
               </Stack>
             </ScrollView>
-            <Button label="ปิด" block onPress={() => setPrivacyOpen(false)} />
+            <Button label={t('btnClose')} block onPress={() => setPrivacyOpen(false)} />
           </View>
         </View>
       </Modal>

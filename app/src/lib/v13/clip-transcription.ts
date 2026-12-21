@@ -1,0 +1,88 @@
+import type { ProjectWithCorrectionHistory } from '@/components/v13/score/editor-items';
+import type { PitchContourEvent } from '@/lib/api';
+import { hasToken } from '@/lib/api';
+import { showAlert } from '@/lib/dialog-queue';
+import { buildDemucsStemLayer, pollTranscription, type TranscribeClipResult } from '@/lib/v13/backend-bridge';
+import { friendlyError } from '@/lib/v13/friendly-error';
+import { translate } from '@/lib/v13/i18n';
+import {
+  getPendingTranscriptions,
+  keepRemoteMedia,
+  setPendingTranscription,
+  type PendingTranscription,
+} from '@/lib/v13/storage';
+import { addV13Layer, getActiveV13Project, getV13State, updateActiveV13Project } from '@/state/v13-store';
+
+/** Put a finished transcription into its project; false when that project is no longer open. */
+export async function applyClipTranscription(
+  job: PendingTranscription,
+  res: TranscribeClipResult,
+  rawEvents: PitchContourEvent[] | undefined,
+): Promise<boolean> {
+  const lang = getV13State().prefs.lang;
+  const stemLayer = res.separatedAudioUrl
+    ? buildDemucsStemLayer(
+      `${translate(lang, job.instrument === 'guitar' ? 'separatedGuitar' : 'separatedPhin')} (Demucs)`,
+      res.separatedAudioUrl,
+      job.clipDuration || 30,
+      1,
+    )
+    : null;
+  const stemClip = stemLayer?.clips[0];
+  if (stemClip?.uri && stemClip.mediaId) stemClip.uri = await keepRemoteMedia(stemClip.uri, stemClip.mediaId);
+
+  if (getActiveV13Project()?.id !== job.projectId) return false;
+  updateActiveV13Project((p): ProjectWithCorrectionHistory => ({
+    ...p,
+    bpm: res.bpm,
+    instrument: job.instrument,
+    tuning: job.tuning || p.tuning,
+    strings: job.instrument === 'guitar' ? 6 : 3,
+    lastJobId: res.jobId,
+    // The local file first: the server copy needs a signed-in owner and expires after 180 days.
+    sourceAudioUri: job.clipUri || res.sourceAudioUrl || p.sourceAudioUri,
+    separatedAudioUri: stemClip?.uri ?? p.separatedAudioUri,
+    compositionItems: res.items,
+    rawEvents,
+    editOps: [],
+  }));
+  if (stemLayer) addV13Layer(stemLayer);
+  return true;
+}
+
+const resuming = new Set<string>();
+
+/** Finish jobs that were still queued when the app was closed or reloaded. */
+export function resumePendingTranscriptions(): void {
+  if (!hasToken()) return;
+  for (const job of getPendingTranscriptions()) {
+    if (resuming.has(job.queueId)) continue;
+    resuming.add(job.queueId);
+    void resumeOne(job).finally(() => resuming.delete(job.queueId));
+  }
+}
+
+async function resumeOne(job: PendingTranscription): Promise<void> {
+  let rawEvents: PitchContourEvent[] | undefined;
+  try {
+    const res = await pollTranscription(job.queueId, job.consentStoreAudio, (st) => {
+      if (st.status === 'done') rawEvents = st.result?.result.events;
+    });
+    await applyClipTranscription(job, res, rawEvents);
+  } catch (err) {
+    // Offline, signed out or server down: keep the job and try again on the next load or sign-in.
+    if (isRetryable(err)) return;
+    if (!(err instanceof Error && err.name === 'AbortError')) {
+      const lang = getV13State().prefs.lang;
+      const t = (key: string, fallback?: string) => translate(lang, key, fallback);
+      showAlert({ title: t('transcribeFailed'), message: friendlyError(err, t, t('transcribeFailed')), tone: 'danger' });
+    }
+  }
+  await setPendingTranscription(job.queueId, null).catch(() => undefined);
+}
+
+function isRetryable(err: unknown): boolean {
+  if (err instanceof TypeError) return true;
+  const message = err instanceof Error ? err.message : '';
+  return /\((401|403|5\d\d)\)|session changed/i.test(message);
+}

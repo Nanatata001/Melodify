@@ -99,6 +99,7 @@ class AccountDeletion:
         self._community.delete_owner(owner)
         for project in self._projects.list_projects(owner):
             self._projects.delete_project(owner, project["id"])
+        self._projects.delete_v13_tombstones(owner)
         jobs = self._store.jobs(owner, limit=1_000_000)
         for job in jobs:
             self._store.delete_job(job["id"], owner)

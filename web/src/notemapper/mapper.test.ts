@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { PitchContourEvent } from "../events";
-import { isLegatoUnsure, needsReview, noteFlag } from "../sheetview";
 import { fitGuitarChords } from "../../../profiles/guitar-chords";
 import { assignStrings, BASE_HAND, detectDoPc, LEGATO_STRING_PENALTY, mapSheet, moveCost, PHIN_HAND, sheetToText } from "./mapper";
 import type { InstrumentProfile } from "./profile";
 import { noteNameToMidi } from "./pitch";
+import { fretAt, positionsOf } from "./positions";
 import { PROFILES } from "./profile";
 
 const ev = (midi: number, start: number, dur = 400, tag: PitchContourEvent["legato_marker"] = null): PitchContourEvent => ({
@@ -39,7 +39,7 @@ describe("mapSheet: solfege", () => {
     expect(s.notes.map((n) => n.text)).toEqual(["ด", "ร(h)", "ม(~)"]);
   });
 
-  it("propagates legato confidence/source and flags uncertain AI tags for review", () => {
+  it("propagates legato confidence/source and keeps AI tags with their confidence", () => {
     const events: PitchContourEvent[] = [
       { ...ev(60, 0, 250, null) },
       { ...ev(62, 300, 250, "h"), legato_confidence: 0.3, legato_source: "ai" },
@@ -50,14 +50,6 @@ describe("mapSheet: solfege", () => {
     expect(s.notes[0].legatoConfidence).toBeNull();
     expect(s.notes[0].legatoSource).toBeNull();
     expect(s.notes[1]).toMatchObject({ legatoConfidence: 0.3, legatoSource: "ai" });
-
-    expect(isLegatoUnsure(s.notes[0])).toBe(false);
-    expect(isLegatoUnsure(s.notes[1])).toBe(true);
-    expect(needsReview(s.notes[1])).toBe(true);
-    expect(noteFlag(s.notes[1])).toBe("unsure");
-
-    expect(isLegatoUnsure(s.notes[2])).toBe(false);
-    expect(isLegatoUnsure(s.notes[3])).toBe(false);
   });
 
   it("detects ด automatically for guitar auto key", () => {
@@ -185,7 +177,7 @@ function legacyAssign(
   const options: Pos[][] = notes.map(({ midi, stringHint }) => {
     const ps: Pos[] = [];
     open.forEach((o, i) => {
-      const fret = midi - o;
+      const fret = fretAt(profile, midi - o);
       if (fret >= 0 && fret <= profile.max_fret) ps.push({ string: i + 1, fret });
     });
     const forced = ps.filter((p) => p.string === stringHint);
@@ -197,6 +189,9 @@ function legacyAssign(
     if (a.string !== b.string) c += 0.6;
     if (a.fret > 0 && b.fret > 0) c += Math.abs(a.fret - b.fret) * 0.3;
     if ((tag === "h" || tag === "p") && a.string !== b.string) c += LEGATO_STRING_PENALTY;
+    // Same-string stretch (> 4 frets, non-legato): crossing strings wins (BASE_HAND.sameStringJump).
+    const jump = Math.abs(a.fret - b.fret);
+    if (a.string === b.string && a.fret > 0 && b.fret > 0 && tag !== "h" && tag !== "p" && jump > 4) c += 4 + (jump - 4) * 0.5;
     return c;
   };
   const costs: number[][] = [];
@@ -257,7 +252,7 @@ const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7ffffff
 describe("assignStrings: phin hand model (W2-7)", () => {
   const phinOpen = PROFILES.phin.tunings.yai.strings.map(noteNameToMidi);
   const at = (midi: number, startMs: number, tag: PitchContourEvent["legato_marker"] = null, stringHint: number | null = null) => ({ midi, tag, startMs, stringHint });
-  const fretsOf = (midi: number) => phinOpen.map((o, i) => ({ string: i + 1, fret: midi - o })).filter((p) => p.fret >= 0 && p.fret <= PROFILES.phin.max_fret);
+  const fretsOf = (midi: number) => positionsOf(PROFILES.phin, "yai", midi);
 
   it("moveCost: base is 0.3 per fret; phin scales by 1/(1+fret/12) so high-neck moves are cheaper", () => {
     const a = { string: 1, fret: 2 };
@@ -270,9 +265,9 @@ describe("assignStrings: phin hand model (W2-7)", () => {
   });
 
   it("charges extra per fret above 7 (prefers the lower fret on another string)", () => {
-    // first note forced to string 2 fret 8 (F4); G4 is then string 2 fret 10 (short move) or string 1 fret 3
-    const notes = [at(65, 0, null, 2), at(67, 500)];
-    expect(assignStrings(notes, PROFILES.phin, "yai")[1]).toEqual({ string: 1, fret: 3 });
+    // first note forced to string 2 fret 9 (A#4, scale frets); C5 is then string 2 fret 10 (short move) or string 1 fret 6
+    const notes = [at(70, 0, null, 2), at(72, 500)];
+    expect(assignStrings(notes, PROFILES.phin, "yai")[1]).toEqual({ string: 1, fret: 6 });
     expect(legacyAssign(notes, PROFILES.phin, "yai")[1]).toEqual({ string: 2, fret: 10 });
   });
 

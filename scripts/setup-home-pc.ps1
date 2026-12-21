@@ -172,20 +172,65 @@ try {
     Pop-Location
 }
 
-Write-Step "5/8 Building web frontend (if Node.js/npm is installed)"
-$webDir = Join-Path $repoRoot "web"
+Write-Step "5/8 Installing the app (app\), app\.env.local and its web build"
+$appDir = Join-Path $repoRoot "app"
+$appClientId = ""
+$appEnvProd = Join-Path $appDir ".env.production"
+if (Test-Path $appEnvProd) {
+    $line = Get-Content $appEnvProd | Where-Object { $_ -match '^EXPO_PUBLIC_MELODIFY_GOOGLE_CLIENT_ID=' } | Select-Object -First 1
+    if ($line) { $appClientId = ($line -split '=', 2)[1].Trim() }
+}
 if ($SkipWebBuild) {
-    Write-Host "Web build skipped (-SkipWebBuild)." -ForegroundColor DarkGray
-} elseif ($null -ne $nodeCmd -and $null -ne $npmCmd -and (Test-Path (Join-Path $webDir "package.json"))) {
-    Push-Location $webDir
+    Write-Host "App install skipped (-SkipWebBuild)." -ForegroundColor DarkGray
+} elseif ($null -ne $nodeCmd -and $null -ne $npmCmd -and (Test-Path (Join-Path $appDir "package.json"))) {
+    Push-Location $appDir
     try {
-        Invoke-Checked -Exe $npmCmd.Source -Arguments @("install") -FailureMessage "Failed to install web dependencies"
-        Invoke-Checked -Exe $npmCmd.Source -Arguments @("run", "build") -FailureMessage "Failed to build web frontend"
+        Invoke-Checked -Exe $npmCmd.Source -Arguments @("ci") -FailureMessage "Failed to install app dependencies (npm ci)"
     } finally {
         Pop-Location
     }
 } else {
-    Write-Host "Skipping web build (Node.js/npm not found; prebuilt web\dist can still be used if present)." -ForegroundColor DarkGray
+    Write-Host "Skipping app install (Node.js/npm not found)." -ForegroundColor DarkGray
+}
+$appEnvLocal = Join-Path $appDir ".env.local"
+if (Test-Path $appEnvLocal) {
+    Write-Host "Preserving existing app\.env.local."
+} elseif (Test-Path (Join-Path $appDir "package.json")) {
+    # localhost (not 127.0.0.1): the worker session cookie is SameSite=Lax, so the API
+    # must be same-site with the Expo web page at http://localhost:8081.
+    $appEnvLines = @(
+        "EXPO_PUBLIC_MELODIFY_API_BASE=http://localhost:8000",
+        "EXPO_PUBLIC_MELODIFY_GOOGLE_CLIENT_ID=$appClientId"
+    )
+    [System.IO.File]::WriteAllLines($appEnvLocal, [string[]]$appEnvLines, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host "Created app\.env.local (API http://localhost:8000)" -ForegroundColor Green
+}
+# The worker serves app\dist at http://localhost:8000 (the old web\ UI is retired).
+if (-not $SkipWebBuild -and $null -ne $npmCmd -and (Test-Path (Join-Path $appDir "node_modules"))) {
+    Push-Location $appDir
+    try {
+        Invoke-Checked -Exe $npmCmd.Source -Arguments @("run", "export:web") -FailureMessage "Failed to build the web app (npm run export:web)"
+    } finally {
+        Pop-Location
+    }
+}
+
+function Set-EnvValueIfBlank {
+    param([string]$Path, [string]$Key, [string]$Value)
+    $lines = @(Get-Content $Path)
+    $idx = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match "^$Key=") { $idx = $i; break }
+    }
+    if ($idx -ge 0) {
+        $current = ($lines[$idx] -split '=', 2)[1].Trim()
+        if ($current -and $current -notmatch '^your-') { return }
+        $lines[$idx] = "$Key=$Value"
+    } else {
+        $lines += "$Key=$Value"
+    }
+    [System.IO.File]::WriteAllLines($Path, [string[]]$lines, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host "  set $Key in worker\.env"
 }
 
 Write-Step "6/8 Checking worker\.env"
@@ -198,6 +243,17 @@ if (Test-Path $envFile) {
     Write-Host "Created worker\.env from worker\.env.example" -ForegroundColor Green
 } else {
     Write-Warn "worker\.env.example not found; skipping .env initialization."
+}
+if (Test-Path $envFile) {
+    # Only fills blank/placeholder values; real values you already set are kept.
+    if ($appClientId) { Set-EnvValueIfBlank -Path $envFile -Key "MELODIFY_GOOGLE_CLIENT_ID" -Value $appClientId }
+    Set-EnvValueIfBlank -Path $envFile -Key "MELODIFY_CORS_ORIGINS" -Value "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8081,http://127.0.0.1:8081"
+    $devLogin = Get-Content $envFile | Where-Object { $_ -match '^MELODIFY_DEV_LOGIN_EMAIL=\S' }
+    if ($devLogin) {
+        Write-Warn "worker\.env still sets MELODIFY_DEV_LOGIN_EMAIL (test account). Clear it to use real Google Sign-In only."
+    }
+    $domain = Get-Content $envFile | Where-Object { $_ -match '^MELODIFY_ALLOWED_DOMAIN=' } | Select-Object -First 1
+    if ($domain) { Write-Host "  $domain  (ใช้ * ถ้าจะล็อกอินด้วย Gmail ส่วนตัว)" }
 }
 
 Write-Step "7/8 Verifying ONNX Runtime & PyTorch GPU providers"
@@ -235,20 +291,25 @@ Write-Host ""
 Write-Host "============================================================" -ForegroundColor Green
 Write-Host "ติดตั้งเสร็จแล้ว! ขั้นตอนถัดไป (Next Steps)" -ForegroundColor Green
 Write-Host "============================================================" -ForegroundColor Green
-Write-Host "1. แก้ไขไฟล์ worker\.env ด้วยค่าจริง:"
-Write-Host "   - MELODIFY_GOOGLE_CLIENT_ID=<Google Web Client ID จริง>"
+Write-Host "1. ตรวจไฟล์ worker\.env:"
+Write-Host "   - MELODIFY_GOOGLE_CLIENT_ID ต้องตรงกับ app\.env.production (สคริปต์เติมให้แล้วถ้าว่าง)"
+Write-Host "   - MELODIFY_ALLOWED_DOMAIN=*  ถ้าจะล็อกอินด้วย Gmail ส่วนตัว"
+Write-Host "   - MELODIFY_DEV_LOGIN_EMAIL=  (เว้นว่าง: ใช้ Google จริงเท่านั้น)"
 Write-Host "   - MELODIFY_PRIORITY_EMAILS=<อีเมลของคุณ, อีเมลทีมงาน>"
-Write-Host "   - MELODIFY_CORS_ORIGINS=<origin ของหน้าเว็บ เช่น https://melodify.pages.dev>"
+Write-Host "   - MELODIFY_CORS_ORIGINS ต้องมี http://localhost:8081 และ origin ของหน้าเว็บจริง"
 Write-Host "   (หากใช้การ์ดจอ 8 GB เช่น RTX 3050 สามารถลองปรับ MELODIFY_WORKERS=2 ได้)"
+Write-Host ""
+Write-Host "1b. Google Cloud Console > Credentials > OAuth Client (Web) > Authorized JavaScript origins:"
+Write-Host "   เพิ่ม http://localhost:8081  (ไม่งั้นปุ่ม Google จะขึ้น origin_mismatch)" -ForegroundColor Cyan
+Write-Host "   จากนั้นดับเบิลคลิก start-melodify.bat แล้วเลือก 6 (เปิด API + แอปพร้อมกัน)"
 Write-Host ""
 Write-Host "2. เปิด Tailscale Funnel ชี้มาที่พอร์ต 8000:"
 Write-Host "   tailscale funnel 8000" -ForegroundColor Cyan
 Write-Host "   (หรือรันพร้อมเซิร์ฟเวอร์ด้วย .\scripts\start-server.ps1 -WithTailscaleFunnel -RestartOnCrash)"
 Write-Host ""
 Write-Host "3. คัดลอก URL ที่ได้ เช่น https://<machine>.<tailnet>.ts.net"
-Write-Host "   ไปใส่ใน web\dist\config.json (แก้แล้วใช้ได้ทันที ไม่ต้อง rebuild JS!):"
-Write-Host '   {"apiBase": "https://<machine>.<tailnet>.ts.net", "googleClientId": "<Client ID>", "feedbackUrl": ""}' -ForegroundColor Cyan
-Write-Host "   (ถ้ายังไม่มี web\dist ให้รัน cd web; npm.cmd install; npm.cmd run build หรือแก้ใน web\public\config.json ก่อน build)"
+Write-Host "   ไปใส่ใน app\.env.production เป็น EXPO_PUBLIC_MELODIFY_API_BASE=https://<machine>.<tailnet>.ts.net"
+Write-Host "   แล้ว build หน้าเว็บใหม่: cd app; npm.cmd run export:web  (หรือให้ผู้ใช้ตั้งเองที่ บัญชี > เซิร์ฟเวอร์)" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "4. (ตัวเลือก) ตั้งให้เปิดเซิร์ฟเวอร์อัตโนมัติเมื่อเปิดเครื่อง:"
 Write-Host "   .\scripts\install-autostart.ps1 -DryRun"

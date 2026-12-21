@@ -1,33 +1,59 @@
 import { expect, test } from '@playwright/test';
 
 test.beforeEach(async ({ page }) => {
-  await page.route('**/api/community/**', async (route) => {
-    await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
-  });
+  await page.route('**/api/auth/me', (route) => route.fulfill({ status: 401 }));
+  await page.route('**/api/health', (route) =>
+    route.fulfill({ json: { status: 'ok', youtube_import_enabled: false } }),
+  );
 });
 
-test('home, community and sample practice work in a phone viewport', async ({ page }) => {
+test('a signed-out phone user can edit the demo score and reach every workspace', async ({ page }) => {
   await page.goto('/');
 
-  await expect(page.getByText('ถอดลายจากเสียง ฝึกช้าทีละท่อน แล้วแก้โน้ตให้ตรงกับที่เราเล่น')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'ถอดลายใหม่' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'เขียนโน้ตเอง' })).toBeVisible();
-  await expect(page.getByText('ชุมชน')).toBeVisible();
+  const nav = page.getByRole('tablist').filter({ has: page.getByRole('tab', { name: 'หน้าหลัก', exact: true }) });
+  const tab = (name: string) => nav.getByRole('tab', { name, exact: true });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const noteChips = page.getByRole('button', { name: /^ลบ .+ \([A-G]#?\d\)$/ });
 
-  const hasHorizontalOverflow = await page.evaluate(() =>
-    document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
-  );
-  expect(hasHorizontalOverflow).toBe(false);
+  await expect(nav.getByRole('tab')).toHaveText(['หน้าหลัก', 'Studio', 'โน้ต', 'ส่งออก']);
+  await expect(tab('หน้าหลัก')).toHaveAttribute('aria-selected', 'true');
+  await expect(button('ฟังตัวอย่างลายพิณทันที')).toBeVisible();
 
-  await page.getByText('ชุมชน', { exact: true }).click();
+  await tab('โน้ต').click();
+  await expect(tab('โน้ต')).toHaveAttribute('aria-selected', 'true');
+  const before = await noteChips.count();
+  expect(before).toBeGreaterThan(0);
+  await button('ลบตัวท้าย').click();
+  await expect(noteChips).toHaveCount(before - 1);
+  await button('สาย 1 (สูง) F4 · A4').click();
+  await expect(noteChips).toHaveCount(before);
 
-  await expect(page.getByRole('heading', { name: 'คลังชุมชน' })).toBeVisible();
-  await expect(page.getByText('ยังไม่มีผลงานสาธารณะตรงกับคำค้น ลองค้นคำอื่นหรือกลับมาดูภายหลัง')).toBeVisible();
-  await expect(page.getByText('ตัวอย่างเหล่านี้ไม่ใช่ผลงานจากคลังสาธารณะ')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'ฝึกอินโทร' })).toBeVisible();
-  await page.getByRole('button', { name: 'ฝึกอินโทร' }).click();
+  await tab('Studio').click();
+  await expect(button('เครื่องมือเพิ่มเติม')).toBeVisible();
 
-  await expect(page.getByRole('heading', { name: 'อินโทร' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'เลือกช่วงฝึกโดยแตะโน้ตเริ่มต้นและปลายช่วง' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /ช่วงถัดไป/ })).toBeVisible();
+  await tab('ส่งออก').click();
+  await expect(button('ส่งออกและดาวน์โหลด')).toBeEnabled();
+
+  await button('ตั้งค่า').click();
+  await expect(page.getByRole('heading', { name: 'การตั้งค่า', exact: true })).toBeVisible();
+
+  await tab('หน้าหลัก').click();
+  await expect(tab('หน้าหลัก')).toHaveAttribute('aria-selected', 'true');
+});
+
+test('phone: a tapped note opens the edit sheet in place of the play bar; practice loops a tapped bar', async ({ page }) => {
+  await page.goto('/score');
+  const button = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' });
+
+  await expect(button('เล่น')).toBeVisible();
+  await button(/^1\. /).click();
+  await expect(button('ปิดแผงแก้โน้ต')).toBeVisible();
+  await expect(button('เล่น')).toHaveCount(0);
+  await button('ปิดแผงแก้โน้ต').click();
+  await expect(button('เล่น')).toBeVisible();
+
+  await page.getByText('โหมดฝึก', { exact: true }).click();
+  await expect(page.getByText('แตะเลขห้องเพื่อวนห้องนั้น', { exact: false })).toBeVisible();
+  await button('วนห้อง 1').click();
+  await expect(page.getByText(/วน ห้อง 1/).first()).toBeVisible();
 });

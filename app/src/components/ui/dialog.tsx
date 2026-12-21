@@ -11,6 +11,8 @@ import { Row, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { currentDialog, dismissCurrent, subscribeDialog, type DialogItem, type DialogTone } from '@/lib/dialog-queue';
 import { R, S, shadowsFor, type Colors } from '@/theme/tokens';
+import { useI18n } from '@/lib/v13/i18n';
+import { V13_DARK } from '@/theme/v13-tokens';
 import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
 export {
@@ -37,6 +39,7 @@ function toneMetaFor(C: Colors): Record<DialogTone, { bg: string; fg: string; ic
 
 /** Mount once in the root layout (`src/app/_layout.tsx`). */
 export function DialogHost() {
+  const { t } = useI18n();
   const { C } = useTheme();
   const styles = useThemedStyles(makeStyles);
   const [item, setItem] = useState<DialogItem | null>(currentDialog);
@@ -87,7 +90,7 @@ export function DialogHost() {
       <View style={styles.backdrop}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="ปิดหน้าต่าง"
+          accessibilityLabel={t('btnClose')}
           style={StyleSheet.absoluteFill}
           onPress={handleCancel}
         />
@@ -111,7 +114,7 @@ export function DialogHost() {
                     <Button
                       block
                       kind="ghost"
-                      label={item.cancelLabel ?? 'ยกเลิก'}
+                      label={item.cancelLabel ?? t('btnCancel')}
                       onPress={handleCancel}
                     />
                   </View>
@@ -119,7 +122,7 @@ export function DialogHost() {
                     <Button
                       block
                       kind={confirmKind}
-                      label={item.confirmLabel ?? 'ยืนยัน'}
+                      label={item.confirmLabel ?? t('btnConfirm')}
                       onPress={handleConfirm}
                     />
                   </View>
@@ -129,7 +132,7 @@ export function DialogHost() {
                   <Button
                     block
                     kind={tone === 'danger' ? 'danger' : 'primary'}
-                    label={item.buttonLabel ?? 'ตกลง'}
+                    label={item.buttonLabel ?? t('dialogOk')}
                     onPress={handleConfirm}
                   />
                 </View>
@@ -155,7 +158,7 @@ const makeStyles = (C: Colors, isDark: boolean) => {
     card: {
       width: '100%' as const,
       maxWidth: 420,
-      backgroundColor: C.surface,
+      backgroundColor: V13_DARK.glassModal,
       borderRadius: R.lg,
       borderWidth: 1,
       borderColor: C.line,

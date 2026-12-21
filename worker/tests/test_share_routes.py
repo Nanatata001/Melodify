@@ -84,6 +84,66 @@ def test_copy_requires_login_and_is_independent_without_job_binding(tmp_path):
     assert client.get(f"/api/projects/{project['id']}", headers={"x-user": "bob@example.com"}).status_code == 404
 
 
+def test_permanent_share_is_listed_and_can_be_revoked(tmp_path):
+    client, projects = setup_client(tmp_path)
+    owner = {"x-user": "alice@example.com"}
+    project_id = client.post("/api/projects", headers=owner, json={"name": "Song"}).json()["id"]
+    path = f"/api/projects/{project_id}/shares"
+    permanent = client.post(path, headers=owner, json={"expires_in_seconds": None}).json()
+    limited = client.post(path, headers=owner, json={"expires_in_seconds": 30 * 86400}).json()
+    with projects._connect() as db:
+        db.execute("UPDATE project_shares SET expires_at=0 WHERE id=?", (limited["id"],))
+    assert permanent["expires_at"] is None
+    assert client.get(path, headers=owner).json()[0]["expires_at"] is None
+    assert client.get(f"/api/share/{limited['token']}").status_code == 404
+    assert client.get(f"/api/share/{permanent['token']}").status_code == 200
+    assert client.delete(f"/api/shares/{permanent['id']}", headers=owner).status_code == 204
+    assert client.get(f"/api/share/{permanent['token']}").status_code == 404
+
+
+def test_v13_score_share_lifecycle_and_owner_isolation(tmp_path):
+    client, projects = setup_client(tmp_path)
+    owner = {"x-user": "alice@example.com"}
+    foreign = {"x-user": "bob@example.com"}
+    score = {"title": "Lai", "instrument": "phin", "bpm": 112, "tuning": "Am",
+             "compositionItems": [{"id": "n1", "type": "note", "dur": 1, "midi": 64, "fret": 0}]}
+    cloud_path = "/api/projects/v13/local-song"
+    saved = client.put(cloud_path, headers=owner, json={
+        **score, "id": "local-song", "updatedAt": 1,
+        "layers": [{"clips": [{"uri": "local.wav"}]}], "sourceAudioUri": "private.wav",
+        "compositionItems": [{**score["compositionItems"][0], "private": "secret"}],
+    })
+    assert saved.status_code == 200
+    path = f"/api/projects/{saved.json()['id']}/shares"
+    list_path = "/api/projects/local-song/shares"
+    assert client.post(path, headers=foreign, json={}).status_code == 404
+    assert client.get(list_path, headers=foreign).status_code == 404
+    assert client.get(list_path).status_code == 401
+
+    created = client.post(path, headers=owner, json={"expires_in_seconds": None})
+    assert created.status_code == 201
+    link = created.json()
+    url = f"/api/share/{link['token']}"
+    listing = client.get(list_path, headers=owner)
+    assert listing.headers["cache-control"] == "no-store, private"
+    assert listing.json() == [{**link, "created_at": listing.json()[0]["created_at"]}]
+    assert client.get(url).json() == {"version": "v13", "snapshot": score}
+    assert client.post(f"{url}/copy", headers=foreign).status_code == 404
+    assert client.get(f"{url}/sections/0/audio").status_code == 404
+
+    expiring = client.post(path, headers=owner, json={"expires_in_seconds": 1}).json()
+    with projects._connect() as db:
+        db.execute("UPDATE project_shares SET expires_at=0 WHERE id=?", (expiring["id"],))
+    assert client.get(f"/api/share/{expiring['token']}").status_code == 404
+    assert [row["id"] for row in client.get(list_path, headers=owner).json()] == [link["id"]]
+
+    revoke_path = f"/api/shares/{link['id']}"
+    assert client.delete(revoke_path, headers=foreign).status_code == 404
+    assert client.delete(revoke_path, headers=owner).status_code == 204
+    assert client.get(url).status_code == 404
+    assert client.get(list_path, headers=owner).json() == []
+
+
 def test_guest_audio_decodes_only_scoped_retained_section(monkeypatch, tmp_path):
     import melodify.share_routes as routes
 

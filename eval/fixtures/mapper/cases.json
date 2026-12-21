@@ -57,7 +57,7 @@
     },
     {
      "string": 1,
-     "fret": 5
+     "fret": 4
     },
     {
      "string": 1,
@@ -69,7 +69,7 @@
     },
     {
      "string": 2,
-     "fret": 5
+     "fret": 4
     },
     {
      "string": 2,
@@ -124,15 +124,15 @@
     },
     {
      "string": 1,
-     "fret": 5
+     "fret": 4
     },
     {
-     "string": 3,
-     "fret": 8
+     "string": 2,
+     "fret": 3
     },
     {
      "string": 1,
-     "fret": 8
+     "fret": 6
     },
     {
      "string": 1,
@@ -227,12 +227,16 @@
    ],
    "expected": [
     {
-     "string": 1,
-     "fret": 1
+     "string": 2,
+     "fret": 6
     },
     {
-     "string": 1,
-     "fret": 3
+     "string": 2,
+     "fret": 7
+    },
+    {
+     "string": 2,
+     "fret": 9
     },
     {
      "string": 1,
@@ -240,15 +244,11 @@
     },
     {
      "string": 1,
+     "fret": 7
+    },
+    {
+     "string": 1,
      "fret": 8
-    },
-    {
-     "string": 1,
-     "fret": 10
-    },
-    {
-     "string": 1,
-     "fret": 12
     }
    ]
   },
@@ -299,7 +299,7 @@
     },
     {
      "string": 1,
-     "fret": 5
+     "fret": 4
     },
     {
      "string": 1,
@@ -348,15 +348,15 @@
    "expected": [
     {
      "string": 1,
-     "fret": 5
+     "fret": 4
     },
     {
      "string": 1,
-     "fret": 5
+     "fret": 4
     },
     {
      "string": 1,
-     "fret": 8
+     "fret": 6
     },
     {
      "string": 1,
@@ -781,19 +781,47 @@
    "expected": [
     {
      "string": 2,
-     "fret": 5
-    },
-    {
-     "string": 3,
      "fret": 4
     },
+    null,
     {
      "string": 1,
      "fret": 0
     },
     {
      "string": 1,
-     "fret": 8
+     "fret": 6
+    },
+    {
+     "string": 3,
+     "fret": 1
+    },
+    {
+     "string": 3,
+     "fret": 2
+    },
+    null,
+    {
+     "string": 1,
+     "fret": 4
+    },
+    {
+     "string": 3,
+     "fret": 3
+    },
+    null,
+    {
+     "string": 2,
+     "fret": 9
+    },
+    {
+     "string": 3,
+     "fret": 1
+    },
+    null,
+    {
+     "string": 2,
+     "fret": 1
     },
     {
      "string": 3,
@@ -805,83 +833,40 @@
     },
     {
      "string": 1,
-     "fret": 14
+     "fret": 1
     },
     {
      "string": 1,
-     "fret": 5
+     "fret": 1
     },
     {
      "string": 3,
-     "fret": 3
+     "fret": 2
     },
     {
      "string": 2,
-     "fret": 6
-    },
-    {
-     "string": 1,
-     "fret": 6
+     "fret": 2
     },
     {
      "string": 3,
-     "fret": 1
+     "fret": 2
     },
     {
      "string": 1,
      "fret": 4
     },
     {
-     "string": 2,
-     "fret": 1
-    },
-    {
-     "string": 3,
-     "fret": 1
-    },
-    {
-     "string": 3,
-     "fret": 2
-    },
-    {
-     "string": 1,
-     "fret": 1
-    },
-    {
      "string": 1,
      "fret": 1
     },
     {
      "string": 3,
-     "fret": 2
+     "fret": 1
     },
+    null,
     {
      "string": 2,
-     "fret": 2
-    },
-    {
-     "string": 3,
-     "fret": 2
-    },
-    {
-     "string": 1,
-     "fret": 5
-    },
-    {
-     "string": 1,
-     "fret": 1
-    },
-    {
-     "string": 3,
-     "fret": 1
-    },
-    {
-     "string": 1,
-     "fret": 14
-    },
-    {
-     "string": 1,
-     "fret": 6
+     "fret": 9
     },
     {
      "string": 3,
@@ -893,27 +878,27 @@
     },
     {
      "string": 1,
-     "fret": 8
-    },
-    {
-     "string": 1,
-     "fret": 8
+     "fret": 6
     },
     {
      "string": 1,
      "fret": 6
+    },
+    {
+     "string": 2,
+     "fret": 9
     },
     {
      "string": 3,
      "fret": 1
     },
     {
-     "string": 1,
-     "fret": 6
+     "string": 2,
+     "fret": 9
     },
     {
-     "string": 1,
-     "fret": 6
+     "string": 2,
+     "fret": 9
     },
     {
      "string": 1,
@@ -932,12 +917,12 @@
      "fret": 1
     },
     {
-     "string": 1,
-     "fret": 5
+     "string": 2,
+     "fret": 8
     },
     {
      "string": 1,
-     "fret": 15
+     "fret": 10
     }
    ]
   },
@@ -1108,29 +1093,17 @@
     }
    ],
    "expected": [
+    null,
+    null,
     {
-     "string": 3,
-     "fret": 4
+     "string": 1,
+     "fret": 1
     },
-    {
-     "string": 3,
-     "fret": 9
-    },
-    {
-     "string": 3,
-     "fret": 13
-    },
-    {
-     "string": 3,
-     "fret": 4
-    },
+    null,
+    null,
     {
      "string": 1,
      "fret": 4
-    },
-    {
-     "string": 1,
-     "fret": 5
     },
     {
      "string": 3,
@@ -1138,27 +1111,21 @@
     },
     {
      "string": 2,
-     "fret": 13
-    },
-    {
-     "string": 2,
-     "fret": 4
-    },
-    {
-     "string": 2,
-     "fret": 12
-    },
-    {
-     "string": 1,
      "fret": 9
     },
+    null,
+    {
+     "string": 1,
+     "fret": 4
+    },
+    null,
     {
      "string": 2,
      "fret": 0
     },
     {
      "string": 1,
-     "fret": 5
+     "fret": 4
     },
     {
      "string": 3,
@@ -1169,50 +1136,47 @@
      "fret": 3
     },
     {
-     "string": 1,
-     "fret": 6
+     "string": 2,
+     "fret": 9
     },
     null,
     {
-     "string": 1,
-     "fret": 6
+     "string": 2,
+     "fret": 9
     },
     {
      "string": 2,
-     "fret": 15
+     "fret": 10
     },
-    null,
+    {
+     "string": 1,
+     "fret": 13
+    },
     {
      "string": 2,
      "fret": 1
     },
-    {
-     "string": 3,
-     "fret": 11
-    },
-    {
-     "string": 1,
-     "fret": 11
-    },
+    null,
+    null,
     {
      "string": 3,
      "fret": 3
     },
     {
-     "string": 1,
-     "fret": 5
+     "string": 3,
+     "fret": 11
     },
     {
-     "string": 1,
-     "fret": 10
+     "string": 3,
+     "fret": 14
     },
     {
      "string": 3,
      "fret": 2
     },
     {
-     "string": 1,
-     "fret": 6
+     "string": 2,
+     "fret": 9
     },
     null,
     {
@@ -1220,8 +1184,8 @@
      "fret": 1
     },
     {
-     "string": 2,
-     "fret": 14
+     "string": 3,
+     "fret": 12
     },
     {
      "string": 2,

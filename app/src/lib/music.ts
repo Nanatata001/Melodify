@@ -61,7 +61,22 @@ export const OPEN_BY: Record<'phin' | 'guitar', Record<number, number>> = {
   guitar: { 1: 64, 2: 59, 3: 55, 4: 50, 5: 45, 6: 40 },
 };
 /** Highest fret per instrument (profiles/phin.json and guitar.json max_fret). */
-export const MAX_FRET_BY: Record<Instrument, number> = { phin: 17, guitar: 19 };
+export const MAX_FRET_BY: Record<Instrument, number> = { phin: 15, guitar: 19 };
+/**
+ * Phin frets follow the scale, not semitones: semitones above the open string for frets 0-15,
+ * the same on every string (Hamdan et al. 2025, BioResources 20(4), measured 15-fret phin).
+ */
+export const PHIN_FRET_STEPS: readonly number[] = [0, 1, 2, 3, 5, 7, 8, 10, 12, 13, 15, 17, 19, 20, 22, 24];
+/** Fret that sounds `semis` above the open string, or NaN when the phin has no such fret. Guitar frets are semitones. */
+export function fretForSemitones(semis: number, phin: boolean): number {
+  if (!phin) return semis;
+  const fret = PHIN_FRET_STEPS.indexOf(semis);
+  return fret >= 0 ? fret : Number.NaN;
+}
+/** Semitones above the open string for a fret (NaN past the phin's last fret). */
+export function semitonesForFret(fret: number, phin: boolean): number {
+  return phin ? PHIN_FRET_STEPS[fret] ?? Number.NaN : fret;
+}
 /** Default/phin limit, kept for older callers; the score context decides the real one. */
 export const MAX_FRET = MAX_FRET_BY.phin;
 export const TAG_TH = { h: 'ตีขึ้น', p: 'ดึงลง' } as const;
@@ -105,7 +120,8 @@ export const pc = (m: number) => (((m - ctx.doMidi) % 12) + 12) % 12;
 export const oct = (m: number) => Math.floor((m - ctx.doMidi) / 12);
 export const sylOf = (m: number) => SOLF[pc(m)];
 /** `inst` is accepted for older callers; the active score context decides the tuning. */
-export const fretOf = (m: number, s: number, _inst?: Instrument) => m - (ctx.open[s] ?? Number.NaN) - ctx.capo;
+export const fretOf = (m: number, s: number, _inst?: Instrument) =>
+  fretForSemitones(m - (ctx.open[s] ?? Number.NaN) - ctx.capo, ctx.instrument === 'phin');
 export const validString = (m: number, s: number, _inst?: Instrument) =>
   s in ctx.open && fretOf(m, s) >= 0 && fretOf(m, s) <= ctx.maxFret;
 /** The note can be played somewhere on this instrument and tuning. */
@@ -118,7 +134,12 @@ export const defString = (m: number) => {
   const strings = Object.keys(ctx.open).map(Number);
   const ok = strings.filter((s) => validString(m, s));
   if (ok.length) return ok.reduce((best, s) => (fretOf(m, s) < fretOf(m, best) ? s : best));
-  const miss = (s: number) => { const f = fretOf(m, s); return f < 0 ? -f : f - ctx.maxFret; };
+  // Distance in semitones from the playable range; a phin pitch between two frets counts as just outside.
+  const top = semitonesForFret(ctx.maxFret, ctx.instrument === 'phin');
+  const miss = (s: number) => {
+    const semis = m - (ctx.open[s] ?? Number.NaN) - ctx.capo;
+    return semis < 0 ? -semis : semis > top ? semis - top : 0.5;
+  };
   return strings.reduce((best, s) => (miss(s) < miss(best) ? s : best));
 };
 /** Fret text for the score: the number, or "–" when this string cannot play the note. */

@@ -1,7 +1,10 @@
 import { router, useLocalSearchParams } from 'expo-router';
+import { friendlyError } from '@/lib/v13/friendly-error';
+import { GlassErrorCard, GlassSkeleton } from '@/components/v13/glass/feedback';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { View } from 'react-native';
 
+import { useI18n } from '@/lib/v13/i18n';
 import { ScoreSheet } from '@/components/score/sheet';
 import { copyProjectToMine } from '@/components/share/copy-to-mine';
 import { Button } from '@/components/ui/button';
@@ -9,6 +12,9 @@ import { Mascot } from '@/components/ui/mascot';
 import { Badge, Card, Chip, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { TopBar } from '@/components/ui/top-bar';
+import { timeEditorItems } from '@/components/v13/score/editor-items';
+import { TabEngraving } from '@/components/v13/score/tab-engraving';
+import { Thai8RoomTable } from '@/components/v13/score/thai-8room-table';
 import { useLayout } from '@/hooks/use-layout';
 import { notesRender } from '@/lib/demo-audio';
 import { useLatencyMs } from '@/lib/latency';
@@ -16,6 +22,8 @@ import { INSTR, type Instrument } from '@/lib/music';
 import { useSectionPlayer } from '@/lib/player';
 import { getSharedLink, SharedLinkError, type SharedLinkRecord } from '@/lib/share-api';
 import { buildTimeMap } from '@/lib/time-map';
+import { getV13SharedScore, type V13SharedScore } from '@/lib/v13/backend-bridge';
+import { compositionItemsToSheet, resolveTuning } from '@/lib/v13/score-bridge';
 import { addProject, addSection, useSectionContext, useStore, type Section } from '@/state/store';
 import { MAX_W_READ, MAX_W_WORK, SIDE_PANEL_W } from '@/theme/layout';
 import { S } from '@/theme/tokens';
@@ -23,6 +31,49 @@ import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
 const EMPTY_LOOP = { on: false, a: 0, b: 4 };
 const SPEEDS = [0.5, 0.75, 1] as const;
+const INSTRUMENT_LABELS = {
+  phin: 'studioInstPhin', guitar: 'studioInstGuitar', piano: 'studioInstPiano',
+  khaen: 'studioInstKhaen', ranat: 'studioInstRanat',
+} as const;
+
+function SharedV13Score({ score }: { score: V13SharedScore }) {
+  const { t } = useI18n();
+  const instrument = score.instrument && Object.hasOwn(INSTRUMENT_LABELS, score.instrument) ? score.instrument : 'phin';
+  const { compositionItems: items, tuning } = score;
+  const bpm = typeof score.bpm === 'number' && score.bpm > 0 ? score.bpm : 0;
+  const sheet = useMemo(() => {
+    const beatMs = 60_000 / (bpm || 108);
+    const timeline = timeEditorItems(items, bpm);
+    // The score components expand the complete timeline into cells.
+    let cursorMs = 0;
+    let noteMs = 0;
+    for (const { item, duration } of timeline) {
+      cursorMs = Math.max(cursorMs + duration, item.endMs);
+      if (item.type === 'note') noteMs += item.endMs - item.startMs;
+    }
+    if (!((bpm ? cursorMs : Math.max(cursorMs, noteMs)) / beatMs <= 4096)) return null;
+    return compositionItemsToSheet(items, { ...score, bpm, instrument });
+  }, [score, bpm, instrument, items]);
+
+  return (
+    <Stack gap={S.md}>
+      <T v="h2" accessibilityRole="header">{score.title}</T>
+      <Row wrap gap={S.xs}>
+        <Badge label={t(INSTRUMENT_LABELS[instrument])} />
+        <Badge label={bpm ? `${bpm} BPM` : t('freeTime')} />
+      </Row>
+      {sheet ? (
+        <>
+          <T v="h3" accessibilityRole="header">{t('tabOnly')}</T>
+          <TabEngraving sheet={sheet} items={items} openMidi={Object.values(resolveTuning(instrument, tuning).open)}
+            displayMode="tab_only" currentTimeSec={-1} offsetMs={0} selectedNoteIndex={null} paper />
+          <T v="h3" accessibilityRole="header">{t('thaiTable')}</T>
+          <Thai8RoomTable sheet={sheet} currentTimeSec={-1} offsetMs={0} selectedNoteIndex={null} paper />
+        </>
+      ) : <Notice tone="warn">{t('sharingCouldNotLoadShareLink')}</Notice>}
+    </Stack>
+  );
+}
 
 function SharedSectionCard({
   section,
@@ -33,6 +84,7 @@ function SharedSectionCard({
   instrument: Instrument;
   localSectionId?: string;
 }) {
+  const { t } = useI18n();
   useSectionContext(section, instrument);
   const [speed, setSpeed] = useState<number>(1);
   const latencyMs = useLatencyMs();
@@ -59,19 +111,19 @@ function SharedSectionCard({
         <View style={{ flex: 1 }}>
           <T v="bodyBold">{section.name}</T>
           <T v="small" muted>
-            {section.notes.length} โน้ต · {section.bars} ห้อง · {section.bpm} BPM
+            {t('sharedSectionSummary', { notes: section.notes.length, bars: section.bars, bpm: section.bpm ?? '—' })}
           </T>
         </View>
         <Row gap={S.sm}>
           <Button
-            label={player.playing ? 'หยุด' : 'ฟังโน้ต'}
+            label={player.playing ? t('btnStop') : t('sharingPlayScore')}
             icon={player.playing ? 'pause' : 'play'}
             kind={player.playing ? 'primary' : 'soft'}
             onPress={() => player.toggle()}
           />
           {localSectionId ? (
             <Button
-              label="ฝึกเต็มจอ"
+              label={t('sharingPracticeFullScreen')}
               icon="music"
               kind="ghost"
               onPress={() => router.push(`/section/${localSectionId}?guest=1&mode=practice`)}
@@ -81,7 +133,7 @@ function SharedSectionCard({
       </Row>
 
       <Row wrap gap={S.xs}>
-        <T v="label" muted>ความเร็ว:</T>
+        <T v="label" muted>{t('sharingSpeed')}</T>
         {SPEEDS.map((sp) => (
           <Chip key={sp} label={`${sp}x`} selected={speed === sp} onPress={() => setSpeed(sp)} />
         ))}
@@ -107,6 +159,7 @@ function SharedSectionCard({
 }
 
 export default function GuestShare() {
+  const { t } = useI18n();
   const { token: rawToken } = useLocalSearchParams<{ token: string }>();
   const token = String(rawToken ?? '').trim();
   const { C } = useTheme();
@@ -124,56 +177,61 @@ export default function GuestShare() {
     [projects, token],
   );
 
-  const [remoteDoc, setRemoteDoc] = useState<SharedLinkRecord | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [errorStatus, setErrorStatus] = useState<number | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [needLogin, setNeedLogin] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  // One result per (token, retry): loading is derived from a missing result, so the effect never
+  // resets state synchronously (react-hooks/set-state-in-effect).
+  type LinkResult = { key: string; doc: SharedLinkRecord | null; score?: V13SharedScore; status: number | null; msg: string | null };
+  const requestKey = token ? `${token}#${retryKey}` : '';
+  const [result, setResult] = useState<LinkResult | null>(null);
+
   useEffect(() => {
+    if (!token) return;
     let active = true;
-    if (!token) {
-      setRemoteDoc(null);
-      setErrorStatus(404);
-      setErrorMsg('ไม่พบรหัสลิงก์แชร์');
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setErrorStatus(null);
-    setErrorMsg(null);
     getSharedLink(token)
       .then((doc) => {
-        if (!active) return;
-        setRemoteDoc(doc);
+        if (active) setResult({ key: requestKey, doc, status: null, msg: null });
       })
-      .catch((err: unknown) => {
+      .catch(async (err: unknown) => {
         if (!active) return;
-        setRemoteDoc(null);
-        if (err instanceof SharedLinkError) {
-          setErrorStatus(err.status ?? null);
-          setErrorMsg(err.message);
-        } else {
-          setErrorStatus(null);
-          setErrorMsg(err instanceof Error ? err.message : 'โหลดลิงก์แชร์ไม่สำเร็จ');
+        if (!(err instanceof SharedLinkError && err.status === 410)) {
+          try {
+            const score = await getV13SharedScore(token);
+            if (active) setResult({ key: requestKey, doc: null, score, status: null, msg: null });
+            return;
+          } catch (workerError) {
+            if (!active) return;
+            if (!(workerError instanceof SharedLinkError && workerError.status === 404)) err = workerError;
+          }
         }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+        if (err instanceof SharedLinkError) {
+          setResult({ key: requestKey, doc: null, status: err.status ?? null, msg: friendlyError(err, t, t('sharingCouldNotLoadShareLink')) });
+        } else {
+          setResult({ key: requestKey, doc: null, status: null, msg: friendlyError(err, t, t('sharingCouldNotLoadShareLink')) });
+        }
       });
     return () => {
       active = false;
     };
-  }, [token, retryKey]);
+  }, [token, requestKey, t]);
+
+  const current: LinkResult | null = token
+    ? (result?.key === requestKey ? result : null)
+    : { key: '', doc: null, status: 404, msg: t('sharingShareTokenMissing') };
+  const loading = current === null;
+  const remoteDoc = current?.doc ?? null;
+  const v13Score = current?.score;
+  const errorStatus = current?.status ?? null;
+  const errorMsg = current?.msg ?? null;
 
   // Fall back to local store only when not explicitly revoked (410) and remote is unavailable
-  const usingLocalFallback = !remoteDoc && errorStatus !== 410 && !!localProject;
+  const usingLocalFallback = !remoteDoc && !v13Score && errorStatus !== 410 && !!localProject;
 
   const displayTitle = remoteDoc?.title ?? localProject?.name ?? '';
   const displayInstrument: Instrument = remoteDoc?.instrument ?? localProject?.instrument ?? 'phin';
-  const displayAuthor = remoteDoc?.author_name ?? (usingLocalFallback ? (user?.name ?? 'เจ้าของโปรเจกต์') : 'เจ้าของโปรเจกต์');
+  const displayAuthor = remoteDoc?.author_name ?? (usingLocalFallback ? (user?.name ?? t('sharingProjectOwner')) : t('sharingProjectOwner'));
 
   const displaySections: Section[] = useMemo(() => {
     if (remoteDoc) {
@@ -204,12 +262,24 @@ export default function GuestShare() {
   if (loading) {
     return (
       <View style={styles.root}>
-        <TopBar safeTop title="ลิงก์ที่แชร์" maxWidth={topBarMaxWidth} />
+        <TopBar safeTop title={t('sharingSharedLink')} maxWidth={topBarMaxWidth} />
         <Screen edges={[]} maxWidth={topBarMaxWidth}>
-          <Stack style={{ alignItems: 'center', padding: S.xl, paddingTop: S.xxl }} gap={S.md}>
-            <ActivityIndicator size="large" color={C.primary} />
-            <T muted>กำลังโหลดโปรเจกต์ที่แชร์...</T>
-          </Stack>
+          <View style={{ padding: S.xl, paddingTop: S.xxl, gap: S.md }} accessibilityRole="progressbar" accessibilityLabel={t('sharingLoadingSharedProject')}>
+            <GlassSkeleton height={28} width="60%" />
+            <GlassSkeleton height={120} />
+            <GlassSkeleton height={16} width="80%" />
+          </View>
+        </Screen>
+      </View>
+    );
+  }
+
+  if (v13Score) {
+    return (
+      <View style={styles.root}>
+        <TopBar safeTop title={v13Score.title} overline={t('sharingSharedLink')} maxWidth={topBarMaxWidth} />
+        <Screen edges={[]} maxWidth={topBarMaxWidth}>
+          <SharedV13Score score={v13Score} />
         </Screen>
       </View>
     );
@@ -218,30 +288,25 @@ export default function GuestShare() {
   if (!remoteDoc && !usingLocalFallback) {
     const isRevoked = errorStatus === 410;
     const isNotFound = errorStatus === 404;
-    const heading = isRevoked
-      ? 'ลิงก์นี้ถูกยกเลิกแล้ว'
-      : isNotFound
-        ? 'ลิงก์นี้ถูกยกเลิกแล้ว หรือไม่มีอยู่'
-        : 'เปิดลิงก์แชร์ไม่ได้ในขณะนี้';
+    const heading = isRevoked || isNotFound
+      ? t('sharingLinkExpiredOrRevoked', 'ลิงก์หมดอายุหรือถูกยกเลิก')
+      : t('sharingTheShareLinkCannotBe');
     const hint = isRevoked
-      ? 'เจ้าของได้ยกเลิกลิงก์แชร์นี้แล้ว ขอลิงก์ใหม่จากเจ้าของได้'
+      ? t('sharingTheOwnerRevokedThisLink')
       : isNotFound
-        ? 'เจ้าของอาจยกเลิกลิงก์ หรือลิงก์พิมพ์ไม่ครบ ขอลิงก์ใหม่จากคนที่ส่งมาได้'
-        : (errorMsg ?? 'กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ตแล้วลองใหม่อีกครั้ง');
+        ? t('sharingTheLinkMayHaveBeen')
+        : (errorMsg ?? t('sharingCheckYourInternetConnectionAnd'));
 
     return (
       <View style={styles.root}>
-        <TopBar safeTop title="ลิงก์ที่แชร์" maxWidth={topBarMaxWidth} />
+        <TopBar safeTop title={t('sharingSharedLink')} maxWidth={topBarMaxWidth} />
         <Screen edges={[]} maxWidth={topBarMaxWidth}>
           <Stack style={{ alignItems: 'center', padding: S.xl, paddingTop: S.xxl * 2 }} gap={S.lg}>
             <Mascot size={110} mood="oops" />
             <T v="h2" center accessibilityRole="header">{heading}</T>
-            <T muted center>{hint}</T>
+            {isRevoked || isNotFound ? <T muted center>{hint}</T> : <GlassErrorCard message={hint} onRetry={() => setRetryKey((k) => k + 1)} />}
             <Row wrap>
-              {!isRevoked && !isNotFound ? (
-                <Button label="ลองใหม่" icon="music" kind="soft" onPress={() => setRetryKey((k) => k + 1)} />
-              ) : null}
-              <Button label="ไปหน้าหลัก" onPress={() => router.replace('/')} />
+              <Button label={t('sharingGoToHome')} onPress={() => router.replace('/')} />
             </Row>
           </Stack>
         </Screen>
@@ -259,7 +324,7 @@ export default function GuestShare() {
       return;
     }
     if (remoteDoc) {
-      const copy = addProject(`${remoteDoc.title} (สำเนา)`, remoteDoc.instrument);
+      const copy = addProject(t('sharingCopy', { v1: remoteDoc.title }), remoteDoc.instrument);
       for (const sec of remoteDoc.snapshot.sections) {
         addSection(copy.id, {
           name: sec.name,
@@ -292,9 +357,9 @@ export default function GuestShare() {
       <View style={{ flex: 1, gap: 4 }}>
         <T v="h2" numberOfLines={2} accessibilityRole="header">{displayTitle}</T>
         <Row wrap gap={S.xs}>
-          <Badge label={displayInstrument === 'phin' ? 'พิณ' : 'กีตาร์'} />
+          <Badge label={displayInstrument === 'phin' ? t('sharingPhin') : t('sharingGuitar')} />
           <T v="small" muted>
-            แชร์โดย {displayAuthor} · ดู ฟัง และฝึกได้โดยไม่ต้องเข้าสู่ระบบ
+            {t('sharedAuthorAccess', { name: displayAuthor })}
           </T>
         </Row>
       </View>
@@ -305,28 +370,28 @@ export default function GuestShare() {
     <>
       {copiedId ? (
         <Notice tone="ok">
-          คัดลอกไปคลังของฉันแล้ว{' '}
+          {t('sharingCopiedToMyLibrary')}{' '}
           <T v="bodyBold" color={C.primaryInk} onPress={() => router.push(`/project/${copiedId}`)}>
-            เปิดโปรเจกต์
+            {t('sharingOpenProject')}
           </T>
         </Notice>
       ) : null}
 
-      <Button label="คัดลอกไปคลังของฉัน" icon="copy" big onPress={onCopy} />
+      <Button label={t('sharingCopyToMyLibrary')} icon="copy" big onPress={onCopy} />
 
       {needLogin ? (
         <Card>
-          <T v="h3">เข้าสู่ระบบเพื่อคัดลอก</T>
+          <T v="h3">{t('sharingSignInToCopy')}</T>
           <T v="small" muted>
-            ดูและฝึกได้เลยโดยไม่ต้องมีบัญชี แต่การคัดลอกไปคลังของฉันต้องเข้าสู่ระบบ สำเนาจะเป็นของคุณ แก้ได้โดยไม่กระทบต้นฉบับ
+            {t('sharingYouCanViewAndPractice')}
           </T>
           <Row wrap>
             <Button
-              label="ไปหน้าบัญชี"
+              label={t('processingGoToAccount')}
               icon="user"
               onPress={() => router.push({ pathname: '/sign-in', params: { from: `/s/${token}` } })}
             />
-            <Button label="ไว้ทีหลัง" kind="ghost" onPress={() => setNeedLogin(false)} />
+            <Button label={t('sharingLater')} kind="ghost" onPress={() => setNeedLogin(false)} />
           </Row>
         </Card>
       ) : null}
@@ -335,7 +400,7 @@ export default function GuestShare() {
 
   const sectionsList = (
     <>
-      <T v="h3" accessibilityRole="header">ท่อนในโปรเจกต์ ({displaySections.length})</T>
+      <T v="h3" accessibilityRole="header">{t('sharedSectionHeading', { count: displaySections.length })}</T>
       <Stack gap={S.md}>
         {displaySections.map((s) => (
           <SharedSectionCard
@@ -351,7 +416,7 @@ export default function GuestShare() {
 
   return (
     <View style={styles.root}>
-      <TopBar safeTop title={displayTitle} overline="ลิงก์ที่แชร์" maxWidth={topBarMaxWidth} />
+      <TopBar safeTop title={displayTitle} overline={t('sharingSharedLink')} maxWidth={topBarMaxWidth} />
       <Screen edges={[]} maxWidth={topBarMaxWidth}>
         {isExpanded ? (
           <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: S.lg }}>

@@ -33,6 +33,27 @@ _CONTENT_KEYS = {
     "version", "beatsPerBar", "subdivision",
 }
 _SCALAR = (str, int, float, bool, type(None))
+_V13_SCORE_FIELDS = {"bpm", "instrument", "tuning", "strings", "musicalKey"}
+_V13_ITEM_FIELDS = {
+    "id", "type", "midi", "dur", "stringIdx", "fret", "fingerLocked", "tag", "slide",
+    "accent", "tuplet", "tremolo", "startMs", "endMs", "chord",
+}
+
+
+def _v13_score(snapshot: dict) -> dict:
+    return {
+        "title": snapshot["title"],
+        **{key: value for key, value in snapshot.items()
+           if key in _V13_SCORE_FIELDS and isinstance(value, _SCALAR)},
+        "compositionItems": [
+            {key: value for key, value in item.items()
+             if key in _V13_ITEM_FIELDS and isinstance(value, _SCALAR)}
+            for item in snapshot["compositionItems"]
+            if item.get("type") in ("rest", "chord")
+            or (item.get("type") == "note" and type(item.get("midi")) in (int, float)
+                and 0 <= item["midi"] <= 127 and item["midi"] % 1 == 0)
+        ],
+    }
 
 
 def _safe_value(value: Any) -> Any:
@@ -50,8 +71,8 @@ def _safe_value(value: Any) -> Any:
 class ShareStore:
     """Create and revoke owner-managed share links, and resolve guest views.
 
-    The raw bearer token is returned only by ``create_share``. SQLite stores
-    only its SHA-256 digest. No audio/job access is exposed by this store.
+    V13 tokens are recoverable for the owner's share list. Legacy links retain
+    their digest-only storage.
     """
 
     DEFAULT_EXPIRY_SECONDS = 7 * 24 * 60 * 60
@@ -72,6 +93,9 @@ class ShareStore:
                 CREATE INDEX IF NOT EXISTS project_shares_project_idx
                     ON project_shares(project_id);
             """)
+            db.execute("BEGIN IMMEDIATE")
+            if not any(row["name"] == "v13_token" for row in db.execute("PRAGMA table_info(project_shares)")):
+                db.execute("ALTER TABLE project_shares ADD COLUMN v13_token TEXT")
 
     @classmethod
     def _expiry(cls, expires_in_seconds: int | float) -> int:
@@ -83,42 +107,46 @@ class ShareStore:
         return int(expires_in_seconds)
 
     def create_share(self, owner: str, project_id: str,
-                     expires_in_seconds: int = DEFAULT_EXPIRY_SECONDS) -> dict:
+                     expires_in_seconds: int | None = DEFAULT_EXPIRY_SECONDS) -> dict:
         owner = self.projects._owner(owner)
-        lifetime = self._expiry(expires_in_seconds)
+        expiry = -1 if expires_in_seconds is None else time.time() + self._expiry(expires_in_seconds)
         token = secrets.token_urlsafe(32)
         share_id = str(uuid.uuid4())
-        expiry = time.time() + lifetime
         with self.projects._connect() as db:
-            if not db.execute("SELECT 1 FROM projects WHERE id=? AND owner=?", (project_id, owner)).fetchone():
+            inserted = db.execute("""INSERT INTO project_shares(id,project_id,token_hash,expires_at,v13_token)
+                SELECT ?, p.id, ?, ?, CASE WHEN v.project_id IS NOT NULL THEN ? END FROM projects p
+                LEFT JOIN v13_project_snapshots v ON v.project_id=p.id AND v.owner=p.owner
+                WHERE p.id=? AND p.owner=?""", (share_id, hashlib.sha256(token.encode("ascii")).hexdigest(),
+                                                 expiry, token, project_id, owner))
+            if not inserted.rowcount:
                 raise ProjectError("project not found")
-            db.execute("INSERT INTO project_shares(id,project_id,token_hash,expires_at) VALUES(?,?,?,?)",
-                        (share_id, project_id, hashlib.sha256(token.encode("ascii")).hexdigest(), expiry))
-        return {"id": share_id, "token": token, "expires_at": expiry}
+        return {"id": share_id, "token": token, "expires_at": None if expiry == -1 else expiry}
 
     def revoke_share(self, owner: str, share_id: str) -> bool:
         owner = self.projects._owner(owner)
         with self.projects._connect() as db:
-            cursor = db.execute("""UPDATE project_shares SET revoked_at=?
+            cursor = db.execute("""UPDATE project_shares SET revoked_at=?, v13_token=NULL
                 WHERE id=? AND revoked_at IS NULL AND project_id IN
                     (SELECT id FROM projects WHERE owner=?)""", (time.time(), share_id, owner))
             return cursor.rowcount > 0
 
     def list_shares(self, owner: str, project_id: str) -> list[dict]:
-        """List active share management metadata for an owned project.
-
-        The bearer secret is not recoverable from storage and is deliberately
-        absent from this projection.
-        """
+        """List active links by server project ID or the owner's V13 client ID."""
         owner = self.projects._owner(owner)
         with self.projects._connect() as db:
-            if not db.execute("SELECT 1 FROM projects WHERE id=? AND owner=?", (project_id, owner)).fetchone():
+            project = db.execute("""SELECT id FROM projects WHERE owner=? AND (
+                    id=? OR id=(SELECT project_id FROM v13_project_snapshots WHERE owner=? AND client_id=?))
+                ORDER BY id=? DESC LIMIT 1""", (owner, project_id, owner, project_id, project_id)).fetchone()
+            if project is None:
                 raise ProjectError("project not found")
-            rows = db.execute("""SELECT sh.id, sh.expires_at, sh.created_at
+            rows = db.execute("""SELECT sh.id, sh.expires_at, sh.created_at, sh.v13_token
                 FROM project_shares sh JOIN projects p ON p.id=sh.project_id
-                WHERE sh.project_id=? AND p.owner=? AND sh.revoked_at IS NULL AND sh.expires_at>?
-                ORDER BY sh.created_at, sh.id""", (project_id, owner, time.time())).fetchall()
-        return [dict(row) for row in rows]
+                WHERE sh.project_id=? AND p.owner=? AND sh.revoked_at IS NULL
+                    AND (sh.expires_at=-1 OR sh.expires_at>?)
+                ORDER BY sh.created_at, sh.id""", (project["id"], owner, time.time())).fetchall()
+        return [{"id": row["id"], "created_at": row["created_at"],
+                 "expires_at": None if row["expires_at"] == -1 else row["expires_at"],
+                 **({"token": row["v13_token"]} if row["v13_token"] else {})} for row in rows]
 
     def resolve(self, token: str) -> dict | None:
         if not isinstance(token, str) or not token:
@@ -126,16 +154,19 @@ class ShareStore:
         digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
         now = time.time()
         with self.projects._connect() as db:
-            row = db.execute("""SELECT p.name, s.id AS section_id, s.name AS section_name,
+            row = db.execute("""SELECT p.name, v.snapshot, s.id AS section_id, s.name AS section_name,
                     s.position, s.start_s, s.end_s, s.speed, s.loop_start_s,
                     s.loop_end_s, s.content_json
                 FROM project_shares sh
                 JOIN projects p ON p.id=sh.project_id
+                LEFT JOIN v13_project_snapshots v ON v.project_id=p.id AND v.owner=p.owner
                 LEFT JOIN project_sections s ON s.project_id=p.id
-                WHERE sh.token_hash=? AND sh.revoked_at IS NULL AND sh.expires_at>?
+                WHERE sh.token_hash=? AND sh.revoked_at IS NULL AND (sh.expires_at=-1 OR sh.expires_at>?)
                 ORDER BY s.position""", (digest, now)).fetchall()
         if not row:
             return None
+        if row[0]["snapshot"] is not None:
+            return {"version": "v13", "snapshot": _v13_score(json.loads(row[0]["snapshot"]))}
         sections = []
         for item in row:
             if item["section_id"] is None:
@@ -167,7 +198,8 @@ class ShareStore:
                 FROM project_shares sh
                 JOIN projects p ON p.id=sh.project_id
                 LEFT JOIN project_sections s ON s.project_id=p.id
-                WHERE sh.token_hash=? AND sh.revoked_at IS NULL AND sh.expires_at>?
+                WHERE sh.token_hash=? AND sh.revoked_at IS NULL AND (sh.expires_at=-1 OR sh.expires_at>?)
+                    AND NOT EXISTS (SELECT 1 FROM v13_project_snapshots v WHERE v.project_id=p.id)
                 ORDER BY s.position""", (digest, now)).fetchall()
         if not rows:
             return None
@@ -200,7 +232,8 @@ class ShareStore:
                 FROM project_shares sh
                 JOIN projects p ON p.id=sh.project_id
                 JOIN project_sections s ON s.project_id=p.id
-                WHERE sh.token_hash=? AND sh.revoked_at IS NULL AND sh.expires_at>?
+                WHERE sh.token_hash=? AND sh.revoked_at IS NULL AND (sh.expires_at=-1 OR sh.expires_at>?)
+                  AND NOT EXISTS (SELECT 1 FROM v13_project_snapshots v WHERE v.project_id=p.id)
                   AND s.position=?""", (digest, time.time(), position)).fetchone()
         if row is None or row["job_id"] is None:
             return None

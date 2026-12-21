@@ -1,3 +1,4 @@
+import { useI18n } from '@/lib/v13/i18n';
 import { VideoView, type VideoPlayer } from 'expo-video';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
@@ -31,6 +32,7 @@ export type VideoPreviewProps = {
 
 /** The picked video clip, in the app's purple theme: tap to play the selected range. */
 export function VideoPreview({ player, aspect, status, playing, now, sel, onToggle }: VideoPreviewProps) {
+  const { t } = useI18n();
   const [w, setW] = useState(0);
   const [a, b] = sel;
   // Fill the card width; when that would be too tall (vertical phone clips), shrink and centre it.
@@ -46,14 +48,14 @@ export function VideoPreview({ player, aspect, status, playing, now, sel, onTogg
           <VideoView player={player} style={styles.video} nativeControls={false} contentFit="contain" playsInline />
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={playing ? 'หยุดวิดีโอ' : `เล่นวิดีโอช่วง ${fmtTime(a)} ถึง ${fmtTime(b)}`}
+            accessibilityLabel={playing ? t('videoStop') : t('videoPlayRange', { a: fmtTime(a), b: fmtTime(b) })}
             accessibilityState={{ busy: loading, disabled: loading }}
             disabled={loading}
             onPress={onToggle}
             style={({ pressed }) => [StyleSheet.absoluteFill, styles.overlay, pressed && styles.pressed]}>
             <View style={[styles.chip, styles.topLeft]}>
               <Icon name="video" size={16} color={C.onPrimary} />
-              <T v="label" color={C.onPrimary} numberOfLines={1}>{loading ? 'กำลังโหลดวิดีโอ' : `ช่วง ${fmtTime(a)}–${fmtTime(b)}`}</T>
+              <T v="label" color={C.onPrimary} numberOfLines={1}>{loading ? t('videoLoading') : t('videoRange', { a: fmtTime(a), b: fmtTime(b) })}</T>
             </View>
             {playing ? null : (
               <View style={[styles.play, loading && styles.playLoading]}>
