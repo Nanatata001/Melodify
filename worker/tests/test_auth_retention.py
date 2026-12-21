@@ -320,7 +320,7 @@ def test_queue_active_per_user_cap(tmp_path, monkeypatch):
         assert client.post("/api/queue/jobs", headers=alice, data=form).status_code == 200
         blocked = client.post("/api/queue/jobs", headers=alice, data=form)
         assert blocked.status_code == 429
-        assert blocked.json()["detail"] == "คุณมีงานรอในคิวครบตามกำหนดแล้ว กรุณารอให้งานเดิมเสร็จก่อน"
+        assert blocked.json()["detail"] == "Queue full"
         # Cap is per-user: Bob can still submit.
         assert client.post("/api/queue/jobs", headers=bob, data=form).status_code == 200
     finally:
@@ -348,7 +348,7 @@ def test_queue_sliding_window_rate_limit(tmp_path, monkeypatch):
         assert client.post("/api/queue/jobs", headers=alice, data=form).status_code == 200
     limited = client.post("/api/queue/jobs", headers=alice, data=form)
     assert limited.status_code == 429
-    assert limited.json()["detail"] == "ส่งงานถี่เกินไป กรุณารอสักครู่แล้วลองใหม่"
+    assert limited.json()["detail"] == "Rate limit exceeded"
     assert client.post("/api/queue/jobs", headers=bob, data=form).status_code == 200
 
 
