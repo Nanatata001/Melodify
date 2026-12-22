@@ -5,6 +5,8 @@
   "navPublish": "ส่งออก",
   "btnUploadTop": "อัปโหลด / ลิงก์",
   "homeEditedAt": "แก้ไขล่าสุด {date}",
+  "projectNotesUnit": "โน้ต",
+  "projectLayersUnit": "เลเยอร์",
   "studioEdgeTrimShort": "ขอบคลิป: ตัด",
   "studioEdgeStretchShort": "ขอบคลิป: ยืด",
   "studioZoomShort": "ซูม {pct}% · {unit}",

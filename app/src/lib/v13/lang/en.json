@@ -5,6 +5,8 @@
   "navPublish": "Export",
   "btnUploadTop": "Upload / Link",
   "homeEditedAt": "Last edited {date}",
+  "projectNotesUnit": "notes",
+  "projectLayersUnit": "layers",
   "studioEdgeTrimShort": "Clip edge: Trim",
   "studioEdgeStretchShort": "Clip edge: Stretch",
   "studioZoomShort": "Zoom {pct}% · {unit}",

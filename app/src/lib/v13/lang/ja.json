@@ -5,6 +5,8 @@
   "navPublish": "書き出し",
   "btnUploadTop": "アップロード / URL",
   "homeEditedAt": "最終編集 {date}",
+  "projectNotesUnit": "音符",
+  "projectLayersUnit": "トラック",
   "studioEdgeTrimShort": "クリップ端：トリム",
   "studioEdgeStretchShort": "クリップ端：ストレッチ",
   "studioZoomShort": "ズーム {pct}% · {unit}",

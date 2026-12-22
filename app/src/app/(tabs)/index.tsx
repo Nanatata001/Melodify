@@ -133,24 +133,44 @@ export default function Home() {
             {recentProjects.map((project) => {
               const active = project.id === activeProjectId;
               const notes = project.compositionItems.filter((item) => item.type === 'note').length;
-              const tempo = project.bpm > 0 ? `${project.bpm} BPM` : t('freeTime');
-              const key = t(PROJECT_KEY_LABELS[project.musicalKey], project.musicalKey);
+              const guitar = project.instrument === 'guitar';
+              const tint = guitar ? T.ok : T.accent;
+              // The chip already says it is the key, so drop the "Key:" lead-in of the label.
+              const key = t(PROJECT_KEY_LABELS[project.musicalKey], project.musicalKey).replace(/^[^:：]*[:：]\s*/, '');
+              const stats: [string, string][] = [
+                [String(notes), t('projectNotesUnit')],
+                ...(project.bpm > 0 ? [[String(project.bpm), 'BPM'] as [string, string]] : []),
+                [String(project.layers.length), t('projectLayersUnit')],
+              ];
               return (
                 <View key={project.id} style={[styles.projectCell, { width: projectWidth }]}>
                   <GlassCard padding={14} radius={14} tone={active ? 'accent' : 'neutral'}
                     style={[styles.projectCard, active && styles.projectActive]}>
                     {/* Buttons sit in the head and foot rows so the facts get the full width and never wrap around them. */}
                     <View style={styles.projectHead}>
-                      <Text numberOfLines={2} style={styles.projectTitle}>{project.title}</Text>
+                      <View style={[styles.projectTile, { backgroundColor: guitar ? T.okSoft : T.accentSoft }]}>
+                        <Icon name="music" size={18} color={tint} />
+                      </View>
+                      <View style={styles.projectName}>
+                        <Text numberOfLines={2} style={styles.projectTitle}>{project.title}</Text>
+                        <Text numberOfLines={1} style={[styles.projectKind, { color: tint }]}>{t(guitar ? 'guitar6' : 'phin3')}</Text>
+                      </View>
                       <Pressable accessibilityRole="button" accessibilityLabel={`${t('btnDelete')} ${project.title}`}
                         onPress={() => setPendingDelete(project)}
                         style={({ pressed }) => [styles.deleteButton, compact && styles.deleteTouch, pressed && styles.pressed]}>
                         <Icon name="trash" size={14} color={T.text2} />
                       </Pressable>
                     </View>
-                    <View style={styles.projectInfo}>
-                      <Text style={styles.projectMeta}>{`${t(project.instrument === 'guitar' ? 'guitar6' : 'phin3')} · ${t('projectSummary', { layers: project.layers.length, notes })}`}</Text>
-                      <Text style={styles.projectMeta}>{`${tempo} · ${key}`}</Text>
+                    <View style={styles.projectStats}>
+                      {stats.map(([value, unit]) => (
+                        <Text key={unit} style={styles.projectStat}>
+                          <Text style={styles.projectStatValue}>{value}</Text>{` ${unit}`}
+                        </Text>
+                      ))}
+                      {project.bpm > 0 ? null : <Text style={styles.projectStat}>{t('freeTime')}</Text>}
+                    </View>
+                    <View style={[styles.projectKey, { borderColor: guitar ? 'rgba(107, 194, 140, 0.4)' : T.accentBorder }]}>
+                      <Text numberOfLines={1} style={[styles.projectKeyText, { color: tint }]}>{key}</Text>
                     </View>
                     <View style={styles.projectFoot}>
                       <Text numberOfLines={1} style={styles.projectDate}>{t('homeEditedAt', { date: dateFmt.format(project.updatedAt) })}</Text>
@@ -233,12 +253,19 @@ const styles = StyleSheet.create({
   },
   projects: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -5, rowGap: 10 },
   projectCell: { paddingHorizontal: 5 },
-  projectCard: { flex: 1, gap: 8 },
+  projectCard: { flex: 1, gap: 12 },
   projectActive: { backgroundColor: 'rgba(212, 168, 87, 0.08)' },
-  projectHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  projectInfo: { gap: 2 },
-  projectTitle: { flex: 1, minWidth: 0, color: T.text, fontFamily: F.semibold, fontSize: 15, lineHeight: 20 },
-  projectMeta: { color: T.text2, fontFamily: F.regular, fontSize: 12.5, lineHeight: 18 },
+  projectHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  projectTile: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  projectName: { flex: 1, minWidth: 0, gap: 1 },
+  projectTitle: { color: T.text, fontFamily: F.bold, fontSize: 16.5, lineHeight: 22 },
+  projectKind: { fontFamily: F.semibold, fontSize: 12, lineHeight: 16 },
+  // Numbers carry the facts: big mono figures, small dim units, so the eye reads 118 · 152 · 1 at a glance.
+  projectStats: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 18, rowGap: 4 },
+  projectStat: { color: T.text3, fontFamily: F.regular, fontSize: 12 },
+  projectStatValue: { color: T.text, fontFamily: F.num, fontSize: 17 },
+  projectKey: { alignSelf: 'flex-start', maxWidth: '100%', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 999, borderWidth: 1 },
+  projectKeyText: { fontFamily: F.semibold, fontSize: 12, lineHeight: 17 },
   // The auto top margin pins Open to the card's bottom, so cards in one row line their buttons up.
   projectFoot: {
     flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 'auto', paddingTop: 10,
