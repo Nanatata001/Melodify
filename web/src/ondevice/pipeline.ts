@@ -84,17 +84,20 @@ export interface Resolved {
 export function resolveProfile(instrument: string, lai?: string | null, tuning?: string | null): Resolved {
   const prof = PROFILES[instrument];
   if (!prof) throw new Error(`no profile for instrument ${instrument}`);
+  if (instrument === "phin" && tuning && tuning in prof.lai) lai = tuning;
   const laiId = lai && lai in prof.lai ? lai : prof.default_lai;
   const laiDef = prof.lai[laiId];
   const tuningId = tuning && tuning in prof.tunings ? tuning : laiDef.tuning;
   const tun = prof.tunings[tuningId];
+  const strings = tun.strings.map(noteNameToMidi);
+  const reach = semitonesAt(prof, prof.max_fret);
   return {
     dronePitches: new Set(tun.drone.map(noteNameToMidi)),
     doPc: laiDef.do ? pitchClass(laiDef.do) : null,
     scalePcs: laiDef.scale ? new Set(laiDef.scale.map(pitchClass)) : null,
-    range: prof.range_midi,
-    strings: tun.strings.map(noteNameToMidi),
-    maxFret: semitonesAt(prof, prof.max_fret), // reach in semitones
+    range: instrument === "phin" ? [Math.min(...strings), Math.max(...strings) + reach] : prof.range_midi,
+    strings,
+    maxFret: reach, // reach in semitones
     fretSteps: prof.fret_steps,
   };
 }

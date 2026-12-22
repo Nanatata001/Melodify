@@ -1,4 +1,5 @@
-import type { Instrument } from '@/lib/music';
+import { applySmartFingering, resolveTuning } from '@/lib/v13/score-bridge';
+import { fretForSemitones, type Instrument } from '@/lib/music';
 import { selectedRangeWav } from '@/lib/segment';
 import { tuningKeyFor } from '@/lib/server-result';
 import { buildDemucsStemLayer, pitchEventsToCompositionItems } from '@/lib/v13/backend-bridge';
@@ -7,22 +8,40 @@ import type { Section } from '@/state/store';
 import { createV13Project, getV13State, hasInitialV13Projects, patchV13Transport, selectV13Project } from '@/state/v13-store';
 import type { StudioProject } from '@/types/v13';
 
-export function transcriptionProjectFields(section: Section, instrument: Instrument) {
+/** `arrange` is off for migrated legacy projects, whose old choices must stay as they were. */
+export function transcriptionProjectFields(section: Section, instrument: Instrument, arrange = true) {
   const settings = section.pinned;
   const tuningKey = section.tuningKey ?? tuningKeyFor(instrument, settings?.lai ?? (instrument === 'phin' ? 'yai' : 'auto'), settings?.tuning);
   const tuning = tuningKey.split(':')[1];
   const bpm = Number.isFinite(section.bpm) && section.bpm > 0 ? section.bpm : 112;
   const beatMs = 60000 / bpm;
-  const compositionItems = pitchEventsToCompositionItems(section.notes.map((note) => ({
+  const capo = instrument === 'guitar' ? section.capo ?? settings?.capo ?? 0 : 0;
+  const items = pitchEventsToCompositionItems(section.notes.map((note) => ({
     midi_pitch: note.midi,
     start_ms: note.startMs ?? note.beat * beatMs,
     end_ms: note.endMs ?? (note.beat + note.dur) * beatMs,
     legato_marker: note.vib ? '~' : note.tag,
     confidence: note.unsure ? 0 : 1,
+    part: note.part, voice_role: note.voiceRole, legato_group_id: note.legatoGroupId, legato_cluster: note.legatoCluster,
     tremolo: note.tremolo,
   })), bpm);
 
-  return {
+  const originals = new Map(section.origNotes?.map(note => [note.id, note]));
+  const { open } = resolveTuning(instrument, tuning, capo);
+  for (const [index, item] of items.entries()) {
+    const note = section.notes[index];
+    if (item.type !== 'note') continue;
+    const original = originals.get(note.id);
+    if (arrange && originals.size && JSON.stringify(original) !== JSON.stringify(note)) {
+      item.userEdited = true;
+      item.stringIdx = note.s - 1;
+      const fret = fretForSemitones(note.midi - open[note.s], instrument === 'phin');
+      if (Number.isFinite(fret)) item.fret = fret;
+      if (original && original.s !== note.s) item.fingerLocked = true;
+    }
+  }
+  const compositionItems = !arrange ? items : applySmartFingering(items, { instrument, tuning, bpm, capo, preference: getV13State().ui.fingeringPref });
+  return { capo,
     id: `proj_transcription_${section.id}`, title: section.name, instrument, tuning, bpm, compositionItems,
     strings: instrument === 'guitar' ? 6 : 3,
     lai: instrument === 'phin' ? tuning : settings?.lai ?? 'auto',

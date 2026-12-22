@@ -31,6 +31,15 @@ export type FingeringPreference = 'auto' | 'open' | 'mid' | 'high';
 export type FingerNumber = 0 | 1 | 2 | 3 | 4;
 
 export interface FingeringInput {
+  startMs?: number;
+  endMs?: number;
+  part?: number | null;
+  legatoGroupId?: number | null;
+  legatoCluster?: boolean | null;
+  voiceRole?: 'pair' | null;
+  confidence?: number;
+  bend?: boolean;
+  vibrato?: boolean;
   midi: number;
   tag?: 'h' | 'p' | '~' | null;
   slide?: boolean;
@@ -41,6 +50,7 @@ export interface FingeringInput {
 }
 
 export interface FingeringOptions {
+  stats?: { expansions: number };
   /** Open-string MIDI per 1-based string (string 1 = highest). */
   open: Record<number, number>;
   maxFret: number;

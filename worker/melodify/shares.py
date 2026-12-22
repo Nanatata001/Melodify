@@ -33,7 +33,7 @@ _CONTENT_KEYS = {
     "version", "beatsPerBar", "subdivision",
 }
 _SCALAR = (str, int, float, bool, type(None))
-_V13_SCORE_FIELDS = {"bpm", "instrument", "tuning", "strings", "musicalKey"}
+_V13_SCORE_FIELDS = {"bpm", "instrument", "tuning", "capo", "strings", "musicalKey"}
 _V13_ITEM_FIELDS = {
     "id", "type", "midi", "dur", "stringIdx", "fret", "fingerLocked", "tag", "slide",
     "accent", "tuplet", "tremolo", "startMs", "endMs", "chord",

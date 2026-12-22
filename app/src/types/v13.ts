@@ -49,6 +49,11 @@ export type CompositionItem =
        * the rest of the phrase around it.
        */
       fingerLocked?: boolean;
+      userEdited?: boolean;
+      part?: number | null;
+      voiceRole?: 'pair' | null;
+      legatoGroupId?: number | null;
+      legatoCluster?: boolean | null;
       tag?: 'h' | 'p' | '~' | null;
       slide?: boolean;
       accent?: boolean;
@@ -139,6 +144,9 @@ export interface StudioProject {
   refVideo: RefVideo | null;
   videoHidden?: boolean;
   updatedAt: number;
+  scoreRevision?: number;
+  scoreEdited?: boolean;
+  capo?: number;
   layers: StudioLayer[];
   compositionItems: CompositionItem[];
   /** Synced RN Note[] representation for legacy/shared components & cloud snapshots. */

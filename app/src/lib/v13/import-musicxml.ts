@@ -136,6 +136,8 @@ export function importMusicXml(xml: string): Partial<StudioProject> {
   const lines = Number(value(staffDetails, 'staff-lines'));
   const instrument = /guitar/i.test(partName ?? '') || (isTab && lines > 3) ? 'guitar' : 'phin';
   const strings = isTab && Number.isInteger(lines) && lines >= 3 && lines <= 6 ? lines : instrument === 'guitar' ? 6 : 3;
+  const capo = Number(value(staffDetails, 'capo') ?? 0);
+  if (!Number.isInteger(capo) || capo < 0 || capo > (instrument === 'guitar' ? 7 : 0)) invalid();
   const tunings = children(staffDetails, 'staff-tuning');
   const tuning = instrument === 'guitar' ? 'standard' : ['Am', 'Gm', 'Em'].find((id) => {
     const { open } = resolveTuning(instrument, id);
@@ -150,6 +152,7 @@ export function importMusicXml(xml: string): Partial<StudioProject> {
     instrument,
     strings,
     tuning,
+    ...(capo ? { capo } : {}),
     compositionItems,
   };
 }

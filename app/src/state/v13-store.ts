@@ -184,11 +184,18 @@ function cloneProject(p: StudioProject): StudioProject {
 /** Mutate the active project with automatic Undo history snapshot. */
 export function updateActiveV13Project(
   updater: (proj: StudioProject) => StudioProject,
-  opts: { recordUndo?: boolean } = { recordUndo: true },
+  opts: { recordUndo?: boolean; transcription?: boolean } = { recordUndo: true },
 ): void {
   const current = getActiveV13Project();
   if (!current) return;
-  const nextProj = { ...updater(cloneProject(current)), updatedAt: Date.now() };
+  const draft = cloneProject(current);
+  const items = draft.compositionItems;
+  const nextProj = { ...updater(draft), updatedAt: Date.now() };
+  if (nextProj.compositionItems !== items || nextProj.instrument !== current.instrument
+    || nextProj.tuning !== current.tuning || nextProj.capo !== current.capo || nextProj.bpm !== current.bpm) {
+    nextProj.scoreRevision = (current.scoreRevision ?? 0) + 1;
+    nextProj.scoreEdited = !opts.transcription;
+  }
   const undoStack = opts.recordUndo !== false
     ? [...state.undoStack.slice(-(MAX_UNDO - 1)), cloneProject(current)]
     : state.undoStack;
@@ -331,7 +338,7 @@ export function undoV13(): boolean {
   const previous = state.undoStack[state.undoStack.length - 1];
   state = {
     ...state,
-    projects: state.projects.map((p) => (p.id === current.id ? previous : p)),
+    projects: state.projects.map((p) => (p.id === current.id ? { ...previous, scoreRevision: (current.scoreRevision ?? 0) + 1 } : p)),
     undoStack: state.undoStack.slice(0, -1),
     redoStack: [...state.redoStack.slice(-(MAX_UNDO - 1)), cloneProject(current)],
   };
@@ -346,7 +353,7 @@ export function redoV13(): boolean {
   const next = state.redoStack[state.redoStack.length - 1];
   state = {
     ...state,
-    projects: state.projects.map((p) => (p.id === current.id ? next : p)),
+    projects: state.projects.map((p) => (p.id === current.id ? { ...next, scoreRevision: (current.scoreRevision ?? 0) + 1 } : p)),
     redoStack: state.redoStack.slice(0, -1),
     undoStack: [...state.undoStack.slice(-(MAX_UNDO - 1)), cloneProject(current)],
   };
