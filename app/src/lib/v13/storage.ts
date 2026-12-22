@@ -97,6 +97,7 @@ function mapProjectMedia(project: StudioProject, map: (uri: MediaUri, key: strin
     sourceAudioUri: map(project.sourceAudioUri, sourceKey),
     separatedAudioUri: map(project.separatedAudioUri, keysByUri.get(project.separatedAudioUri ?? '') ?? `v13-${project.id}-stem`),
     refVideo: video?.type === 'local' ? { ...video, uri: map(video.uri, video.mediaId) ?? undefined } : video,
+    media: project.media?.map((item) => ({ ...item, uri: map(item.uri, item.id) })),
     layers: project.layers.map((layer) => {
       const clips = layer.clips.map((clip) => ({
         ...clip,

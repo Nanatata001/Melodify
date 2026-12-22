@@ -219,9 +219,11 @@ function StatusBar({ onShortcuts }: { onShortcuts: () => void }) {
   );
 }
 
-// Only shortcuts the app really handles (see use-v13-shortcuts.ts); Esc closes any modal via onRequestClose.
+// Only shortcuts the app really handles (use-v13-shortcuts.ts, Studio's useStudioKeys); Esc closes any modal via onRequestClose.
 const SHORTCUTS: [string, string][] = [
-  ['scSpace', 'Space'], ['scUndo', 'Ctrl + Z'], ['scRedo', 'Ctrl + Y'], ['scEsc', 'Esc'], ['scPanic', 'Shift + Esc'], ['scHelp', '?'],
+  ['scSpace', 'Space'], ['scJkl', 'J / K / L'], ['scHomeEnd', 'Home / End'], ['scNudge', '← / →'], ['scEdges', '↑ / ↓'],
+  ['scInOut', 'I / O'], ['scClearInOut', 'Ctrl + Shift + X'],
+  ['scUndo', 'Ctrl + Z'], ['scRedo', 'Ctrl + Y'], ['scEsc', 'Esc'], ['scPanic', 'Shift + Esc'], ['scHelp', '?'],
 ];
 
 function ShortcutsModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {

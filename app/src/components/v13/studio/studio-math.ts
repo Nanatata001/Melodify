@@ -1,10 +1,40 @@
-import type { StudioClip, StudioProject } from '@/types/v13';
+import type { StudioClip, StudioMedia, StudioProject } from '@/types/v13';
 
 export function studioEnd(project: StudioProject) {
   return project.layers.reduce(
     (end, layer) => layer.clips.reduce((max, clip) => Math.max(max, clip.startSec + clip.duration), end),
     0,
   );
+}
+
+/** Files panel list: imported files, plus files only known from clips (projects made before the panel). */
+export function studioMediaList(project: StudioProject): StudioMedia[] {
+  const list = [...(project.media ?? [])];
+  const known = new Set(list.map((item) => item.id));
+  for (const layer of project.layers) {
+    for (const clip of layer.clips) {
+      if (!clip.mediaId || known.has(clip.mediaId)) continue;
+      known.add(clip.mediaId);
+      list.push({ id: clip.mediaId, name: clip.name, uri: clip.uri, duration: clip.duration, peaks: clip.peaks });
+    }
+  }
+  return list;
+}
+
+export function clipFromMedia(item: StudioMedia, startSec: number, id: string): StudioClip {
+  return {
+    id, name: item.name, startSec: Math.max(0, startSec), duration: item.duration || 20, trimStart: 0, gain: 1,
+    stretchRate: 1, fadeIn: false, fadeOut: false, mediaId: item.id, uri: item.uri, peaks: item.peaks, synthNotes: null,
+  };
+}
+
+/** Clip starts/ends on the timeline, sorted, for ↑/↓ to jump between edits. */
+export function studioEdges(project: StudioProject): number[] {
+  const edges = new Set([0]);
+  for (const layer of project.layers) {
+    for (const clip of layer.clips) edges.add(clip.startSec).add(clip.startSec + clip.duration);
+  }
+  return [...edges].sort((a, b) => a - b);
 }
 
 export function timecode(seconds: number) {

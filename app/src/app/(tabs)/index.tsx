@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ViewStyle } from 'react-native';
 
 import { Icon, type IconName } from '@/components/ui/icon';
 import { GlassButton, GlassCard, GlassModal } from '@/components/v13/glass/primitives';
@@ -25,6 +25,8 @@ import type { StudioProject, WorkspaceTab } from '@/types/v13';
 
 const DEMO_PROJECT_ID = 'proj_home_phin_demo';
 const DATE_LOCALE: Record<string, string> = { yue: 'zh-HK', nan: 'zh-TW' };
+// RN-web passes hovered to Pressable styles; the RN types leave it out.
+type HoverState = { pressed: boolean; hovered?: boolean };
 
 function goTo(tab: Exclude<WorkspaceTab, 'home'>) {
   setV13ActiveTab(tab);
@@ -105,7 +107,7 @@ export default function Home() {
           {starters.map(({ key, label, icon, onPress }) => (
             <View key={key} style={[styles.starterCell, { width: stacked ? '100%' : '33.3333%' }]}>
               <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
-                style={({ pressed }) => [styles.starterPressable, pressed && styles.pressed]}>
+                style={({ pressed, hovered }: HoverState) => [styles.starterPressable, styles.lift, hovered && styles.lifted, pressed && styles.pressed]}>
                 <GlassCard padding={12} radius={14} style={styles.starterCard}>
                   <View style={styles.starterIcon}>
                     <Icon name={icon} size={15} color={T.accent} />
@@ -143,7 +145,9 @@ export default function Home() {
                 [String(project.layers.length), t('projectLayersUnit')],
               ];
               return (
-                <View key={project.id} style={[styles.projectCell, { width: projectWidth }]}>
+                // A Pressable only to track hover for the lift; the card's own buttons do the work.
+                <Pressable key={project.id} accessible={false} focusable={false}
+                  style={({ hovered }: HoverState) => [styles.projectCell, styles.lift, hovered && styles.lifted, { width: projectWidth }]}>
                   <GlassCard padding={14} radius={14} tone={active ? 'accent' : 'neutral'}
                     style={[styles.projectCard, active && styles.projectActive]}>
                     {/* Buttons sit in the head and foot rows so the facts get the full width and never wrap around them. */}
@@ -184,7 +188,7 @@ export default function Home() {
                         }} />
                     </View>
                   </GlassCard>
-                </View>
+                </Pressable>
               );
             })}
           </View>
@@ -239,6 +243,12 @@ const styles = StyleSheet.create({
   starterCell: { paddingHorizontal: 5 },
   starterPressable: { flex: 1, minHeight: 44 },
   pressed: { opacity: 0.72 },
+  // The prototype's .home-tile:hover: a 3 px lift on a springy curve that overshoots a little (the "bounce").
+  lift: Platform.select<ViewStyle>({
+    web: { transitionProperty: 'transform', transitionDuration: '220ms', transitionTimingFunction: 'cubic-bezier(0.22, 1.2, 0.36, 1)' } as ViewStyle,
+    default: {},
+  }),
+  lifted: { transform: [{ translateY: -3 }, { scale: 1.01 }] },
   starterCard: { flex: 1, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 10 },
   starterIcon: {
     width: 30, height: 30, borderRadius: 9, borderWidth: 1, borderColor: T.border,
