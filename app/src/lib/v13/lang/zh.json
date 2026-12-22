@@ -111,6 +111,7 @@
   "pubFmtJson": "项目快照备份 (.json)",
   "pubLoudStd": "-14 LUFS (YouTube / Spotify)",
   "pubSummaryTitle": "导出概览",
+  "pubShareLoadFailed": "无法加载分享链接。",
   "pubTrackCount": "音轨数",
   "pubNoteCount": "音符与和弦",
   "pubKeyLbl": "调号",

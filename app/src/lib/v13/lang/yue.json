@@ -111,6 +111,7 @@
   "pubFmtJson": "專案快照備份 (.json)",
   "pubLoudStd": "-14 LUFS (YouTube / Spotify)",
   "pubSummaryTitle": "匯出摘要",
+  "pubShareLoadFailed": "載入唔到分享連結。",
   "pubTrackCount": "音軌數",
   "pubNoteCount": "音符與和弦",
   "pubKeyLbl": "調號",

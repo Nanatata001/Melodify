@@ -111,6 +111,7 @@
   "pubFmtJson": "สำรองโปรเจกต์ Snapshot (.json)",
   "pubLoudStd": "-14 LUFS (YouTube / Spotify)",
   "pubSummaryTitle": "สรุปก่อนส่งออก",
+  "pubShareLoadFailed": "โหลดรายการลิงก์แชร์ไม่สำเร็จ",
   "pubTrackCount": "จำนวนเลเยอร์",
   "pubNoteCount": "โน้ต & คอร์ด",
   "pubKeyLbl": "คีย์เพลง",

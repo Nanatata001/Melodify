@@ -111,6 +111,7 @@
   "pubFmtJson": "Project Snapshot Backup (.json)",
   "pubLoudStd": "-14 LUFS (YouTube / Spotify)",
   "pubSummaryTitle": "Export Summary",
+  "pubShareLoadFailed": "Could not load your share links.",
   "pubTrackCount": "Layers",
   "pubNoteCount": "Notes & Chords",
   "pubKeyLbl": "Musical Key",

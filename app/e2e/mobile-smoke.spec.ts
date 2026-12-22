@@ -33,6 +33,14 @@ test('a signed-out phone user can edit the demo score and reach every workspace'
 
   await tab('ส่งออก').click();
   await expect(button('ส่งออกและดาวน์โหลด')).toBeEnabled();
+  // toBeEnabled passes even when an overflow:hidden ancestor clips the button.
+  const clipped = await button('ส่งออกและดาวน์โหลด').evaluate((el) => {
+    for (let node = el.parentElement; node; node = node.parentElement) {
+      if (getComputedStyle(node).overflowY === 'hidden' && node.scrollHeight > node.clientHeight + 1) return true;
+    }
+    return false;
+  });
+  expect(clipped).toBe(false);
 
   await button('ตั้งค่า').click();
   await expect(page.getByRole('heading', { name: 'การตั้งค่า', exact: true })).toBeVisible();

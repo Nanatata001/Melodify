@@ -111,6 +111,7 @@
   "pubFmtJson": "スナップショットバックアップ (.json)",
   "pubLoudStd": "-14 LUFS (YouTube / Spotify)",
   "pubSummaryTitle": "書き出し概要",
+  "pubShareLoadFailed": "共有リンクを読み込めませんでした。",
   "pubTrackCount": "レイヤー数",
   "pubNoteCount": "音符＆コード",
   "pubKeyLbl": "調（キー）",
