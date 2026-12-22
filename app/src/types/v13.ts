@@ -97,6 +97,18 @@ export interface StudioClip {
   uri?: string | null;
   peaks: number[];
   synthNotes: number[] | null;
+  /** Right-click colours; unset follows the layer colour. */
+  labelColor?: string;
+  waveColor?: string;
+}
+
+/** A file in the Studio's Files panel (like Audition's): imported once, dragged onto tracks as clips. */
+export interface StudioMedia {
+  id: string;
+  name: string;
+  uri?: string | null;
+  duration: number;
+  peaks: number[];
 }
 
 export interface StudioLayer {
@@ -148,6 +160,8 @@ export interface StudioProject {
   scoreEdited?: boolean;
   capo?: number;
   layers: StudioLayer[];
+  /** Files panel: imported files not (or not only) on a track yet. */
+  media?: StudioMedia[];
   compositionItems: CompositionItem[];
   /** Synced RN Note[] representation for legacy/shared components & cloud snapshots. */
   notes?: Note[];

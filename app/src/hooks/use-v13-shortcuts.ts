@@ -23,7 +23,8 @@ export function useV13Shortcuts(enabled = true, onHelp?: () => void): void {
     const onKeyDown = (ev: KeyboardEvent) => {
       const target = ev.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) return;
+      // defaultPrevented: a screen (e.g. Studio) already handled the key with its own transport.
+      if (ev.defaultPrevented || tag === 'input' || tag === 'textarea' || target?.isContentEditable) return;
 
       const mod = ev.ctrlKey || ev.metaKey;
 

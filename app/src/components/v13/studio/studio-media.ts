@@ -35,7 +35,7 @@ export async function keepStudioAsset(id: string, asset: StudioAsset) {
 }
 
 export async function decodeStudioAsset(asset: StudioAsset, uri: string) {
-  const { peaks, duration } = await v13AudioEngine.decodePeaks(uri, 64);
+  const { peaks, duration } = await v13AudioEngine.decodePeaks(uri, 2000);
   return {
     peaks,
     duration: asset.duration || duration || await readDuration(uri).catch(() => 0),
@@ -60,10 +60,8 @@ export function useRestoreStudioMedia(project: StudioProject) {
     if (Platform.OS !== 'web') return;
     let cancelled = false;
     const stale = new Map<string, string>();
-    for (const layer of project.layers) {
-      for (const { uri, mediaId } of layer.clips) {
-        if (mediaId && uri?.startsWith('blob:') && !liveUris.has(uri)) stale.set(mediaId, uri);
-      }
+    for (const { uri, mediaId } of [...project.layers.flatMap((layer) => layer.clips), ...(project.media ?? []).map((m) => ({ uri: m.uri, mediaId: m.id }))]) {
+      if (mediaId && uri?.startsWith('blob:') && !liveUris.has(uri)) stale.set(mediaId, uri);
     }
     if (!stale.size) return;
     void Promise.all([...stale].map(async ([id, uri]) => [uri, await restoreClipUri(id)] as const)).then((pairs) => {
@@ -73,6 +71,7 @@ export function useRestoreStudioMedia(project: StudioProject) {
       updateActiveV13Project((p) => ({
         ...p,
         sourceAudioUri: p.sourceAudioUri ? restored.get(p.sourceAudioUri) ?? p.sourceAudioUri : p.sourceAudioUri,
+        media: p.media?.map((m) => ({ ...m, uri: m.uri ? restored.get(m.uri) ?? m.uri : m.uri })),
         layers: p.layers.map((layer) => ({
           ...layer,
           clips: layer.clips.map((clip) => ({ ...clip, uri: clip.uri ? restored.get(clip.uri) ?? clip.uri : clip.uri })),
