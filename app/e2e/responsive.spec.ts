@@ -59,7 +59,7 @@ test('top bar holds four workspace tabs and the account controls', async ({ page
     for (const box of boxes) expect(box.height).toBeGreaterThanOrEqual(TOUCH_TARGET);
   }
 
-  for (const name of ['อัปโหลด / ลิงก์', 'เข้าสู่ระบบ', 'ตั้งค่า']) {
+  for (const name of ['อัปโหลด / ลิงก์', 'บัญชีและการตั้งค่า']) {
     await expectInsideViewport(page, page.getByRole('button', { name, exact: true }).first());
   }
 
@@ -86,7 +86,8 @@ test('upload opens the new-project flow and its file picker fits', async ({ page
   await expectInsideViewport(page, page.getByRole('button', { name: 'เลือกไฟล์เสียงหรือวิดีโอ', exact: true }));
 });
 
-test('settings gear opens privacy, and the language menu switches the whole shell', async ({ page }) => {
+test('the account menu opens settings and privacy, and its language choice switches the whole shell', async ({ page }) => {
+  await page.getByRole('button', { name: 'บัญชีและการตั้งค่า', exact: true }).click();
   await page.getByRole('button', { name: 'ตั้งค่า', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'การตั้งค่า', exact: true })).toBeVisible();
 
@@ -98,10 +99,10 @@ test('settings gear opens privacy, and the language menu switches the whole shel
   await expect(privacyHeading).toBeHidden();
   await expectInsideViewport(page, openPrivacy);
 
-  await page.getByRole('button', { name: 'Language', exact: true }).click();
+  await page.getByRole('button', { name: 'บัญชีและการตั้งค่า', exact: true }).click();
   await page.getByRole('radio', { name: /English/ }).click();
   await expect(page.getByRole('tab', { name: 'Home', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Language', exact: true }).click();
+  await page.getByRole('button', { name: 'Account and settings', exact: true }).click();
   await page.getByRole('radio', { name: /ไทย/ }).click();
   await expect(navigation(page).getByRole('tab', { name: 'หน้าหลัก', exact: true })).toBeVisible();
 });

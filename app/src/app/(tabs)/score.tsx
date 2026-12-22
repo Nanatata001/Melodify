@@ -11,7 +11,7 @@ import { ScoreButton, ScoreSelect, scoreStyles } from '@/components/v13/score/sc
 import { ScoreEditorPanel, useNoteMutations } from '@/components/v13/score/score-editor-panel';
 import { barAt, revealBar, useFollowPlayhead } from '@/components/v13/score/score-follow';
 import { ScoreShortcutsModal } from '@/components/v13/score/score-shortcuts-modal';
-import { loopBar, ScoreTransport } from '@/components/v13/score/score-transport';
+import { loopBar, ScoreTransport, useClipWave } from '@/components/v13/score/score-transport';
 import { ScoreInputs } from '@/components/v13/score/score-inputs';
 import {
   buildScoreItems, chordPitches, createScoreDemo, scoreSections, scoreView,
@@ -103,6 +103,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   const selectedNoteIndex = selected?.note?.index ?? null;
   const mutations = useNoteMutations(project, canEdit ? selectedNoteIndex : null);
   const clip = project.layers.flatMap((layer) => layer.clips).find((c) => c.peaks?.length);
+  const wave = useClipWave(clip);
   const durationSec = Math.max(entries.reduce((end, e) => Math.max(end, e.endMs), 0) / 1000, clip?.duration ?? 0);
 
   const appendItem = useCallback((item: CompositionItem) => {
@@ -503,7 +504,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
             </View>
           ) : (
             <ScoreTransport bpm={project.bpm} durationSec={durationSec} playing={playing} canPlay={canPlay}
-              onToggle={togglePlayback} practice={practice} guitar={guitar} compact={mobile} peaks={clip?.peaks}
+              onToggle={togglePlayback} practice={practice} guitar={guitar} compact={mobile} wave={wave}
               onSeek={(sec) => revealBar(barAt(sec, project.bpm))} />
           )}
         </View>

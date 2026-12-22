@@ -2,8 +2,9 @@
  * Sticky practice/transport bar for the score page: play/pause, clock, timeline with loop A/B,
  * and (practice) speed chips, loop window moves and fine ½-beat nudges. Ported from the purple UI.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 
 import { GlassBadge } from '@/components/v13/glass/primitives';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
@@ -11,10 +12,11 @@ import { useI18n } from '@/lib/v13/i18n';
 import { getV13State, patchV13Transport, subscribeV13, useV13Store } from '@/state/v13-store';
 import { F, TOUCH } from '@/theme/tokens';
 import { V13_DARK as T, V13_RADIUS } from '@/theme/v13-tokens';
-import type { AudioSourceMode } from '@/types/v13';
+import type { AudioSourceMode, StudioClip } from '@/types/v13';
 
 import { ScoreButton, scoreStyles } from './score-controls';
 import { seekScorePlayback, speeds, stopScorePlayback } from './score-playback-bar';
+import { wavePath } from './wave-path';
 
 const H = 44;
 const near = (x: number, y: number) => Math.abs(x - y) < 1e-3;
@@ -52,7 +54,7 @@ type WebKeyEvent = { key: string; shiftKey?: boolean; preventDefault?: () => voi
 const webFocus = (on: boolean): ViewStyle | undefined =>
   Platform.OS === 'web' && on ? ({ outlineWidth: 2, outlineColor: T.accent, outlineStyle: 'solid', outlineOffset: 2 } as ViewStyle) : undefined;
 
-export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, practice, guitar, compact, peaks, onSeek }: {
+export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, practice, guitar, compact, wave, onSeek }: {
   bpm: number;
   durationSec: number;
   playing: boolean;
@@ -61,7 +63,7 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
   practice: boolean;
   guitar: boolean;
   compact: boolean;
-  peaks?: readonly number[];
+  wave?: ClipWave;
   onSeek?: (sec: number) => void;
 }) {
   const { t } = useI18n();
@@ -136,7 +138,8 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
   const keyBadge = speed !== 1 ? <GlassBadge label={t('tpOrigKey', 'คีย์เดิม')} tone="ok" /> : null;
   const timeline = (
     <Timeline total={total} barSec={barSec} step={step} loop={{ on: loopOn, a: loopA, b: loopB }}
-      showHandles={practice || loopOn} peaks={peaks} onSeek={(sec) => seekTo(sec, onSeek)} onLoopChange={changeLoop} />
+      showHandles={practice || loopOn} wave={wave} height={wave ? (compact ? 60 : 80) : H}
+      onSeek={(sec) => seekTo(sec, onSeek)} onLoopChange={changeLoop} />
   );
   const sourceChip = <ScoreButton label={sources[sourceIndex][1]} tone="goldSoft" onPress={nextSource} />;
   const speedChips = speeds.map(({ key, label }) => (
@@ -232,13 +235,14 @@ function Clock({ total, barSec, compact }: { total: number; barSec: number; comp
 
 type Loop = { on: boolean; a: number; b: number };
 
-function Timeline({ total, barSec, step, loop, showHandles, peaks, onSeek, onLoopChange }: {
+function Timeline({ total, barSec, step, loop, showHandles, wave, height, onSeek, onLoopChange }: {
   total: number;
   barSec: number;
   step: number;
   loop: Loop;
   showHandles: boolean;
-  peaks?: readonly number[];
+  wave?: ClipWave;
+  height: number;
   onSeek: (sec: number) => void;
   onLoopChange: (a: number, b: number) => void;
 }) {
@@ -259,6 +263,8 @@ function Timeline({ total, barSec, step, loop, showHandles, peaks, onSeek, onLoo
   const bars = Math.ceil(total / barSec - 1e-6);
   const every = [1, 2, 4, 8, 16, 32].find((n) => (width / bars) * n >= 28) ?? 64;
   const barText = (sec: number) => fill(t('tpBar', 'ห้อง {n}'), { n: Math.floor(sec / barSec + 1e-6) + 1 });
+  // With audio the strip grows into an editor-style lane: ticks and the loop box span the waveform.
+  const lane = wave && width ? { top: 14, height: height - 18 } : null;
 
   const nudge = (which: 'a' | 'b', d: number) => {
     if (which === 'a') onLoopChange(Math.max(0, Math.min(loop.a + d, loop.b - step)), loop.b);
@@ -287,49 +293,89 @@ function Timeline({ total, barSec, step, loop, showHandles, peaks, onSeek, onLoo
         accessibilityValue={{ text: barText(which === 'a' ? v : Math.max(0, v - step)) }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={(ev) => nudge(which, ev.nativeEvent.actionName === 'increment' ? step : -step)}
-        style={[styles.handle, { left: Math.max(0, Math.min(width - size, x(v) - size / 2)) }, webFocus(focused === which)]}>
+        style={[styles.handle, { left: Math.max(0, Math.min(width - size, x(v) - size / 2)), top: (height - size) / 2 }, webFocus(focused === which)]}>
         <View style={styles.handleKnob}><Text style={styles.handleText}>{which.toUpperCase()}</Text></View>
       </View>
     );
   };
 
   return (
-    <View style={styles.timeline} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+    <View style={[styles.timeline, { height }]} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
       <View ref={attachStrip} {...scrubPan.panHandlers} {...web('scrub', (e) => keyStep(e, seekBy))}
         accessible accessibilityRole="adjustable" accessibilityLabel={t('tpTimeline', 'เลื่อนตำแหน่งเล่น')}
         accessibilityValue={{ text: barText(scrubAt ?? getV13State().transport.currentTimeSec) }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={(ev) => seekBy(ev.nativeEvent.actionName === 'increment' ? barSec : -barSec)}
         style={[StyleSheet.absoluteFill, webFocus(focused === 'scrub')]}>
-        <View style={styles.track} pointerEvents="none" />
-        {peaks?.length && width ? (
-          <View style={styles.wave} pointerEvents="none">
-            {peaks.map((raw, i) => {
-              const v = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 0;
-              const at = ((i + 0.5) / peaks.length) * total;
-              const inLoop = loop.on && at >= a && at <= b;
-              return (
-                <View key={i} style={{
-                  width: Math.max(1.5, Math.min(3, (width / peaks.length) * 0.55)), height: Math.max(2, Math.round(2 + v * 18)),
-                  borderRadius: 1, backgroundColor: inLoop ? T.accent : T.text3, opacity: inLoop ? 0.7 : 0.35,
-                }} />
-              );
-            })}
-          </View>
-        ) : null}
+        {!lane && <View style={styles.track} pointerEvents="none" />}
         {width ? Array.from({ length: bars }, (_, i) => (
-          <View key={i} pointerEvents="none" style={[styles.tick, { left: x(i * barSec) }]}>
+          <View key={i} pointerEvents="none" style={[styles.tick, lane && { height: lane.height }, { left: x(i * barSec) }]}>
             {i % every === 0 ? <Text style={styles.barNo}>{i + 1}</Text> : null}
           </View>
         )) : null}
+        {lane && wave ? (
+          <Waveform peaks={wave.peaks} top={lane.top} height={lane.height} left={x(wave.start)}
+            width={Math.min(width, x(wave.start + wave.duration)) - x(wave.start)}
+            gold={loop.on ? [x(a) - x(wave.start), x(b) - x(wave.start)] : null} />
+        ) : null}
       </View>
       {width ? (
-        <View pointerEvents="none" style={[styles.loop, !loop.on && styles.loopOff, { left: x(a), width: Math.max(2, x(b) - x(a)) }]} />
+        <View pointerEvents="none" style={[styles.loop, lane, !loop.on && styles.loopOff, { left: x(a), width: Math.max(2, x(b) - x(a)) }]} />
       ) : null}
       {width ? <Playhead x={x} at={scrubAt} /> : null}
       {width && showHandles ? [handle('a'), handle('b')] : null}
     </View>
   );
+}
+
+/** Editor-style waveform: the mirrored peak envelope as one SVG path, redrawn in gold inside the loop. */
+function Waveform({ peaks, left, top, width, height, gold }: {
+  peaks: readonly number[];
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  gold: [number, number] | null;
+}) {
+  const d = useMemo(() => wavePath(peaks, width, height), [peaks, width, height]);
+  if (!d) return null;
+  const shape = (fill: string, opacity: number) => (
+    <Svg width={width} height={height}><Path d={d} fill={fill} fillOpacity={opacity} /></Svg>
+  );
+  const g0 = gold ? Math.max(0, gold[0]) : 0;
+  const g1 = gold ? Math.min(width, gold[1]) : 0;
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', left, top, width, height }}>
+      <View style={[styles.waveMid, { top: height / 2 }]} />
+      {shape(T.text2, 0.85)}
+      {g1 > g0 ? (
+        <View style={{ position: 'absolute', top: 0, left: g0, width: g1 - g0, height, overflow: 'hidden' }}>
+          <View style={{ position: 'absolute', top: 0, left: -g0 }}>{shape(T.accent, 1)}</View>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+export type ClipWave = { peaks: readonly number[]; start: number; duration: number };
+
+/** The clip's waveform for the timeline: decoded finely on web, else the 64 peaks stored at import. */
+export function useClipWave(clip?: StudioClip): ClipWave | undefined {
+  const uri = clip?.uri ?? '';
+  const from = clip?.trimStart ?? 0;
+  const to = clip ? from + clip.duration * (clip.stretchRate || 1) : 0;
+  const key = `${uri}|${from}|${to}`;
+  const [fine, setFine] = useState<{ key: string; peaks: number[] } | null>(null);
+  useEffect(() => {
+    if (!uri || to <= from) return;
+    let alive = true;
+    // Duration 0 means decoding failed and the peaks are made up: keep the stored ones then.
+    void v13AudioEngine.decodePeaks(uri, 1600, { start: from, end: to })
+      .then(({ peaks, duration }) => { if (alive && duration > 0) setFine({ key, peaks }); }, () => {});
+    return () => { alive = false; };
+  }, [uri, from, to, key]);
+  if (!clip?.peaks?.length) return undefined;
+  return { peaks: fine?.key === key ? fine.peaks : clip.peaks, start: clip.startSec, duration: clip.duration };
 }
 
 function Playhead({ x, at }: { x: (sec: number) => number; at: number | null }) {
@@ -453,10 +499,7 @@ const styles = StyleSheet.create({
   // not flex: 1, whose 0 basis collapses the height when the phone layout stacks it above the clock
   timeline: { flexGrow: 1, flexShrink: 1, height: H, minWidth: 120 },
   track: { position: 'absolute', left: 0, right: 0, top: 22, height: 6, borderRadius: 99, backgroundColor: T.glass3 },
-  wave: {
-    position: 'absolute', left: 0, right: 0, top: 15, height: 20,
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-  },
+  waveMid: { position: 'absolute', left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: T.borderStrong },
   tick: { position: 'absolute', top: 14, height: 22, width: 1, backgroundColor: T.borderStrong },
   barNo: { position: 'absolute', top: -14, left: 2, color: T.text3, fontFamily: F.num, fontSize: 9, lineHeight: 12 },
   loop: {
