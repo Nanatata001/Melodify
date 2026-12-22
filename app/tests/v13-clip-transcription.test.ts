@@ -44,3 +44,12 @@ test('a job queued before a reload is finished into its project, and kept while 
   expect(project).toMatchObject({ lastJobId: 7, bpm: 90, instrument: 'guitar', strings: 6, sourceAudioUri: 'file:///clip.wav', compositionItems: items });
   expect(setPendingTranscription).toHaveBeenCalledWith('q1', null);
 });
+
+test('a job for a project that is not on screen (another account set aside) waits for it', () => {
+  jest.mocked(getPendingTranscriptions).mockReturnValue([{
+    queueId: 'q2', projectId: 'not-on-screen', instrument: 'phin', tuning: '', consentStoreAudio: false, clipUri: '', clipDuration: 5,
+  }]);
+  jest.mocked(pollTranscription).mockClear();
+  resumePendingTranscriptions();
+  expect(pollTranscription).not.toHaveBeenCalled();
+});

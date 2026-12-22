@@ -55,8 +55,10 @@ const resuming = new Set<string>();
 /** Finish jobs that were still queued when the app was closed or reloaded. */
 export function resumePendingTranscriptions(): void {
   if (!hasToken()) return;
+  const shown = new Set(getV13State().projects.map((p) => p.id));
   for (const job of getPendingTranscriptions()) {
-    if (resuming.has(job.queueId)) continue;
+    // Another account's job (its projects are set aside) waits until that account is back on screen.
+    if (resuming.has(job.queueId) || !shown.has(job.projectId)) continue;
     resuming.add(job.queueId);
     void resumeOne(job).finally(() => resuming.delete(job.queueId));
   }
@@ -81,7 +83,8 @@ async function resumeOne(job: PendingTranscription): Promise<void> {
   await setPendingTranscription(job.queueId, null).catch(() => undefined);
 }
 
-function isRetryable(err: unknown): boolean {
+/** Offline, signed out or server down: the queued job may still finish, so keep it for a later resume. */
+export function isRetryable(err: unknown): boolean {
   if (err instanceof TypeError) return true;
   const message = err instanceof Error ? err.message : '';
   return /\((401|403|5\d\d)\)|session changed/i.test(message);
