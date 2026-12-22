@@ -309,7 +309,7 @@ export default function PublishScreen() {
     <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
       <View style={[styles.content, width <= 768 && styles.compactContent]}>
         <View style={[styles.grid, narrow && styles.stacked]}>
-          <View style={[styles.formColumn, narrow && styles.columnAuto]}>
+          <View style={narrow ? styles.column : styles.formColumn}>
             <ExportForm
               key={project?.id ?? 'empty'}
               defaultName={defaultName}
@@ -321,7 +321,7 @@ export default function PublishScreen() {
               status={statusMsg}
             />
           </View>
-          <View style={[styles.summaryColumn, narrow && styles.columnAuto]}>
+          <View style={narrow ? styles.column : styles.summaryColumn}>
             <GlassCard elevated style={narrow ? undefined : styles.fill}>
               <Text accessibilityRole="header" style={styles.sectionTitle}>{t('pubSummaryTitle')}</Text>
               <View style={styles.summaryList}>
@@ -340,7 +340,7 @@ export default function PublishScreen() {
                   <>
                     <Text style={styles.shareHint}>{t('sharingSignInWithGoogleAnd')}</Text>
                     {serverBase ? (
-                      <GlassButton variant="secondary" label={t('btnLogin')} onPress={() => router.push('/sign-in')} />
+                      <GlassButton variant="secondary" label={t('accountSignInToMelodify')} onPress={() => router.push('/sign-in')} />
                     ) : null}
                   </>
                 ) : (
@@ -425,7 +425,8 @@ const styles = StyleSheet.create({
   stacked: { flexDirection: 'column' },
   formColumn: { flex: 1.35, minWidth: 0, gap: 16 },
   summaryColumn: { flex: 1, minWidth: 0, gap: 16 },
-  columnAuto: { flex: 0 },
+  // Stacked columns take their content height: on web any numeric flex means basis 0 and they collapse.
+  column: { gap: 16 },
   sectionTitle: { color: T.text, fontSize: 16, fontFamily: F.bold },
   summaryList: { gap: 10, marginTop: 8 },
   summaryRow: {
