@@ -237,6 +237,17 @@ export const ICONS = {
    }
   ]
  ],
+ "zoom-in": [
+  ["circle", {"cx": "11", "cy": "11", "r": "6.5"}],
+  ["path", {"d": "m16 16 4 4M11 8.5v5M8.5 11h5"}]
+ ],
+ "zoom-out": [
+  ["circle", {"cx": "11", "cy": "11", "r": "6.5"}],
+  ["path", {"d": "m16 16 4 4M8.5 11h5"}]
+ ],
+ "chevron-right": [
+  ["path", {"d": "m9 6 6 6-6 6"}]
+ ],
  "check": [
   [
    "path",

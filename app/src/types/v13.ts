@@ -201,6 +201,10 @@ export interface V13UiState {
   scaleLock: ScaleLockId;
   /** Hand-position preference for Smart Fingering (Auto / Open 0-4 / Mid 5-8 / High 9-12). */
   fingeringPref?: FingeringPreference;
+  /** Score input tool shown in edit mode. */
+  scoreInput?: 'neck' | 'piano' | 'pad';
+  /** Practice metronome: one-bar count-in, then a click on every beat. */
+  metronome?: boolean;
 }
 
 export interface V13StoreState {
