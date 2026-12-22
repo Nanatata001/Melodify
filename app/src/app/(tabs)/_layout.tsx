@@ -14,7 +14,7 @@ import { subscribeApiSession } from '@/lib/api';
 import { resumePendingTranscriptions } from '@/lib/v13/clip-transcription';
 import { LANG_LABELS, SUPPORTED_LANGS, useI18n } from '@/lib/v13/i18n';
 import { loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
-import { getV13State, subscribeV13 } from '@/state/v13-store';
+import { getV13State, subscribeV13, useV13Store } from '@/state/v13-store';
 import { useStore } from '@/state/store';
 import { F } from '@/theme/tokens';
 import { V13_DARK as G } from '@/theme/v13-tokens';
@@ -44,6 +44,8 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
   const user = useStore((s) => s.user);
   const [langOpen, setLangOpen] = useState(false);
   const save = useSaveState();
+  // Stop-all only while something plays: idle, it is a mystery square crowding the phone bar.
+  const playing = useV13Store((st) => st.transport.playing);
 
   const nav = (
     <View role="tablist" style={[s.nav, !inline && s.navCompact]}>
@@ -89,10 +91,10 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
               </Text>
             </View>
           )}
-          <IconBtn label={t('btnPanicStop')} onPress={panicStopV13} danger>
+          {playing && <IconBtn label={t('btnPanicStop')} onPress={panicStopV13} danger>
             <View style={s.stopGlyph} />
             <Text style={s.iconBtnText}>{t('btnPanicShort', 'หยุด')}</Text>
-          </IconBtn>
+          </IconBtn>}
           <IconBtn label="Language" onPress={() => setLangOpen(true)}>
             <Text style={s.iconBtnText}>{lang.toUpperCase()}</Text>
           </IconBtn>
