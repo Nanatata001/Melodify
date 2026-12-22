@@ -24,6 +24,7 @@ import { V13_DARK as T } from '@/theme/v13-tokens';
 import type { StudioProject, WorkspaceTab } from '@/types/v13';
 
 const DEMO_PROJECT_ID = 'proj_home_phin_demo';
+const DATE_LOCALE: Record<string, string> = { yue: 'zh-HK', nan: 'zh-TW' };
 
 function goTo(tab: Exclude<WorkspaceTab, 'home'>) {
   setV13ActiveTab(tab);
@@ -31,7 +32,7 @@ function goTo(tab: Exclude<WorkspaceTab, 'home'>) {
 }
 
 export default function Home() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { width } = useWindowDimensions();
   const compact = width <= 768;
   const stacked = width < 600;
@@ -72,17 +73,17 @@ export default function Home() {
     goTo('score');
   };
 
-  const openBlankDemoStudio = () => {
+  const openDemoScore = () => {
     const demo = getV13State().projects.find((project) => project.id === DEMO_PROJECT_ID);
     if (demo) selectV13Project(demo.id);
     else createV13Project({ id: DEMO_PROJECT_ID, title: t('btnDemoPhin') });
-    goTo('studio');
+    goTo('score'); // the demo has no audio, so Studio would be an empty dropzone
   };
 
   const starters: { key: 'phin' | 'guitar' | 'demo'; label: string; icon: IconName; onPress: () => void }[] = [
     { key: 'phin', label: t('phinBlank', 'พิณ 3 สาย (เปล่า)'), icon: 'music', onPress: () => createBlankScore('phin') },
     { key: 'guitar', label: t('guitarBlank', 'กีตาร์ 6 สาย (เปล่า)'), icon: 'music', onPress: () => createBlankScore('guitar') },
-    { key: 'demo', label: t('homeOpenDemo', 'เปิดตัวอย่างลายพิณ'), icon: 'play', onPress: openBlankDemoStudio },
+    { key: 'demo', label: t('homeOpenDemo', 'เปิดตัวอย่างลายพิณ'), icon: 'play', onPress: openDemoScore },
   ];
 
   const playDemo = () => {
@@ -94,11 +95,11 @@ export default function Home() {
     goTo('score');
   };
 
-  return (
-    <View style={styles.scroll}>
-    <ScrollView style={styles.scroll}>
-      <View style={[styles.content, compact && styles.compactContent]}>
-        <HomeHero compact={compact} onDemo={playDemo} />
+  const isStarter = (p: StudioProject) => p.title === t('starterTitle') && p.compositionItems.length === 6 && p.layers.every((l) => l.clips.length === 0);
+  const recentFirst = recentProjects.some((p) => p.id !== DEMO_PROJECT_ID && !isStarter(p));
+  const dateFmt = new Intl.DateTimeFormat(DATE_LOCALE[lang] ?? lang, { dateStyle: 'medium' });
+  const startersBlock = (
+    <>
         <Text accessibilityRole="header" style={styles.starterHeading}>{t('homeStartNew', 'เริ่มโปรเจกต์ใหม่')}</Text>
         <View style={styles.starters}>
           {starters.map(({ key, label, icon, onPress }) => (
@@ -115,7 +116,10 @@ export default function Home() {
             </View>
           ))}
         </View>
-
+    </>
+  );
+  const recentBlock = (
+    <>
         <View style={styles.projectsHeader}>
           <Text accessibilityRole="header" style={styles.featureTitle}>{t('recentProjects')}</Text>
         </View>
@@ -140,6 +144,7 @@ export default function Home() {
                       <Text style={styles.projectMeta}>
                         {`${t(project.instrument === 'guitar' ? 'guitar6' : 'phin3')} · ${t('projectSummary', { layers: project.layers.length, notes })} · ${tempo} · ${key}`}
                       </Text>
+                      <Text style={styles.projectMeta}>{t('homeEditedAt', { date: dateFmt.format(project.updatedAt) })}</Text>
                     </View>
                     <View style={styles.projectActions}>
                       <GlassButton label={t('btnOpen')} size="sm"
@@ -162,6 +167,15 @@ export default function Home() {
             })}
           </View>
         )}
+    </>
+  );
+
+  return (
+    <View style={styles.scroll}>
+    <ScrollView style={styles.scroll}>
+      <View style={[styles.content, compact && styles.compactContent]}>
+        <HomeHero compact={compact} onDemo={playDemo} />
+        {recentFirst ? <>{recentBlock}{startersBlock}</> : <>{startersBlock}{recentBlock}</>}
       </View>
 
       <GlassModal title={t('homeDeleteTitle')} visible={Boolean(pendingDelete)} onClose={() => setPendingDelete(null)}>

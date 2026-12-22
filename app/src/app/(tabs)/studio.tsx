@@ -189,11 +189,12 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
 
   return (
     <>
+      {empty && <StudioEmptyZone compact={compact} busy={busy} onPick={() => void pick('clip')} onDrop={(files) => void drop(files)} />}
       <View style={[styles.hero, stacked && styles.stack]}>
         <View style={!stacked && styles.deckColumn}>
           <CassetteDeck project={project} compact={compact} onSwitch={switchTape} />
         </View>
-        <StudioControls project={project} layer={layer} compact={compact} busy={busy} hasClip={Boolean(clip)}
+        <StudioControls project={project} layer={layer} compact={compact} busy={busy} hasClip={Boolean(clip)} noAudio={empty}
           playback={playback} moreOpen={dialog === 'tools'} onMore={() => setDialog('tools')}
           onAdd={() => {
             const next = addV13Layer();
@@ -203,8 +204,7 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
       </View>
       <StudioOverview project={project} compact={compact} busy={busy} hideDrop={empty}
         onSeek={playback.seek} onPick={() => void pick('clip')} onDrop={(files) => void drop(files)} />
-      {empty ? <StudioEmptyZone compact={compact} busy={busy} onPick={() => void pick('clip')} onDrop={(files) => void drop(files)} />
-        : <StudioTimeline project={project} compact={compact} onSeek={playback.seek}
+      {!empty && <StudioTimeline project={project} compact={compact} onSeek={playback.seek}
         onEditLayer={() => setDialog('layer')} onEditClip={() => setDialog('clip')} />}
       {(notice || playbackNotice) && <Text accessibilityLiveRegion="polite" style={studioStyles.label}>{notice ?? t(playbackNotice ?? '')}</Text>}
       <VideoDock refVideo={project.refVideo} hidden={project.videoHidden}

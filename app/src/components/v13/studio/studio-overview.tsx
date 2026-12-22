@@ -4,6 +4,7 @@ import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '@/components/ui/icon';
 import { GlassButton } from '@/components/v13/glass/primitives';
 import { useI18n } from '@/lib/v13/i18n';
+import { isTouchDevice } from '@/theme/layout';
 import { getV13State, useV13Store } from '@/state/v13-store';
 import { F } from '@/theme/tokens';
 import { V13_DARK as T } from '@/theme/v13-tokens';
@@ -43,7 +44,7 @@ export function StudioEmptyZone({ compact, busy, onPick, onDrop }: {
     <View style={[styles.empty, compact && styles.emptyCompact, dragging && styles.dragging]}>
       <Icon name="upload" size={compact ? 32 : 40} color={T.accent} />
       <Text accessibilityRole="header" style={styles.emptyTitle}>{t('studioEmptyTitle', 'เริ่มจากเสียงของคุณ')}</Text>
-      <Text style={styles.emptySub}>{t('studioEmptySub', 'ลากไฟล์เสียง/วิดีโอมาวาง หรือกดเลือกไฟล์')}</Text>
+      <Text style={styles.emptySub}>{isTouchDevice() ? t('studioEmptySubTouch') : t('studioEmptySub', 'ลากไฟล์เสียง/วิดีโอมาวาง หรือกดเลือกไฟล์')}</Text>
       <View style={styles.emptyActions}>
         <GlassButton label={t('studioEmptyPick', 'เลือกไฟล์')} variant="primary" disabled={busy} onPress={onPick} />
       </View>
@@ -58,11 +59,12 @@ export function StudioOverview({ project, compact, busy, hideDrop, onSeek, onPic
   const [dragging, setDragging] = useState(false);
   const [strip, setStrip] = useState({ x: 0, width: 1 });
   const duration = Math.max(16, studioEnd(project));
+  const dropText = t(isTouchDevice() ? 'dropzoneTextTouch' : 'dropzoneText');
   const dropZone = (
-    <Pressable accessibilityRole="button" accessibilityLabel={t('dropzoneText')}
+    <Pressable accessibilityRole="button" accessibilityLabel={dropText}
       accessibilityState={{ busy, disabled: busy }} disabled={busy} onPress={onPick}
       style={({ pressed }) => [styles.drop, compact && styles.touch, (dragging || pressed) && styles.dragging]}>
-      <Text style={styles.dropText}>↥  {t('dropzoneText')}</Text>
+      <Text style={styles.dropText}>↥  {dropText}</Text>
     </Pressable>
   );
   return (
