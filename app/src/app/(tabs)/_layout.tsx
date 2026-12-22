@@ -5,6 +5,7 @@ import type { ComponentProps } from 'react';
 import { Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ProfileAvatar } from '@/components/account/profile-avatar';
 import { Icon, type IconName } from '@/components/ui/icon';
 import { MelodyLogo } from '@/components/v13/shell/melody-logo';
 import { openV13Upload } from '@/components/v13/shell/upload-bus';
@@ -97,8 +98,8 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
           </IconBtn>}
           {/* One button for account, settings and language: three pills crowded the bar on phones. */}
           <IconBtn label={user ? `${user.name} · ${t('accountMenu')}` : t('accountMenu')} onPress={() => setMenuOpen(true)}>
-            <Icon name="user" size={15} color={G.text2} />
-            {inline && user && <Text numberOfLines={1} style={[s.iconBtnText, { maxWidth: 120 }]}>{user.name}</Text>}
+            {user ? <ProfileAvatar user={user} size={24} /> : <Icon name="user" size={15} color={G.text2} />}
+            {!phone && user && <Text numberOfLines={1} style={[s.iconBtnText, { maxWidth: 120 }]}>{user.name}</Text>}
             <Icon name="down" size={12} color={G.text3} />
           </IconBtn>
         </View>
@@ -110,8 +111,11 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
           <View style={[s.menu, { top: insets.top + 60 }]}>
             {user && (
               <View style={s.menuHead}>
-                <Text numberOfLines={1} style={s.menuText}>{user.name}</Text>
-                {!!user.email && <Text numberOfLines={1} style={s.menuSub}>{user.email}</Text>}
+                <ProfileAvatar user={user} size={36} />
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Text numberOfLines={1} style={s.menuText}>{user.name}</Text>
+                  {!!user.email && <Text numberOfLines={1} style={s.menuSub}>{user.email}</Text>}
+                </View>
               </View>
             )}
             <MenuItem icon="user" label={user ? t('accountManageAccount') : t('btnLogin')}
@@ -323,7 +327,7 @@ const s = StyleSheet.create({
   scrim: { flex: 1 },
   // glassModal made opaque: at 92% the page's text showed through the menu.
   menu: { position: 'absolute', right: 16, width: 248, padding: 6, borderRadius: 14, backgroundColor: 'rgb(18, 21, 29)', borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong, ...shadowsFor(true).shadow2 },
-  menuHead: { gap: 2, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 10, marginBottom: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: G.border },
+  menuHead: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 10, marginBottom: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: G.border },
   menuItem: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, minHeight: 40, borderRadius: 10 },
   menuText: { color: G.text, fontFamily: F.semibold, fontSize: 14 },
   menuSub: { color: G.text3, fontFamily: F.regular, fontSize: 12 },

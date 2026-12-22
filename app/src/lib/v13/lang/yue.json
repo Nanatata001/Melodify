@@ -5,6 +5,8 @@
   "navPublish": "匯出",
   "btnUploadTop": "上載 / 連結",
   "homeEditedAt": "最後編輯於 {date}",
+  "projectNotesUnit": "粒音符",
+  "projectLayersUnit": "條音軌",
   "studioEdgeTrimShort": "片段邊緣：裁剪",
   "studioEdgeStretchShort": "片段邊緣：拉伸",
   "studioZoomShort": "縮放 {pct}% · {unit}",
