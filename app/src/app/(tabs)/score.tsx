@@ -394,6 +394,8 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   };
   const editing = canEdit && !!sheet.notes.length;
   const sheetEditor = editing && !sidePanel && selected?.item.type === 'note';
+  // Practice leaves the side column free: the clip stays beside the score while it scrolls.
+  const videoSide = practice && sidePanel && !!project.refVideo && !project.videoHidden;
   const loopBars = useV13Store((s) => {
     const barSec = project.bpm > 0 ? 240 / project.bpm : 2;
     const { loopOn, loopA, loopB } = s.transport;
@@ -423,6 +425,11 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
         </View>
       )}
       <FollowPlayhead bpm={project.bpm} enabled={!paper} />
+      {practice && !videoSide && !!project.refVideo && (
+        <View style={styles.videoTop}>
+          <VideoDock refVideo={project.refVideo} hidden={project.videoHidden} height={mobile ? 180 : 220} />
+        </View>
+      )}
       <View style={styles.body}>
         <ScrollView style={styles.screen} contentContainerStyle={[styles.content, mobile && styles.mobileContent]} keyboardShouldPersistTaps="handled">
           <View style={styles.workspace} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
@@ -457,7 +464,6 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
               </View>
             )}
 
-            {practice && <VideoDock refVideo={project.refVideo} hidden={project.videoHidden} />}
             {!!status && !toolsOpen && <Text accessibilityLiveRegion="polite" style={scoreStyles.muted}>{status}</Text>}
             {viewBar}
             <ScoreDocument
@@ -475,6 +481,11 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
             )}
           </View>
         </ScrollView>
+        {videoSide && (
+          <View style={styles.videoSide}>
+            <VideoDock refVideo={project.refVideo} hidden={false} height={Math.min(480, viewport.height * 0.6)} />
+          </View>
+        )}
         {editing && sidePanel && (
           <View testID="edit-panel" style={styles.sidePanel}>
             <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sidePanelContent}>
@@ -669,6 +680,8 @@ const styles = StyleSheet.create({
     borderColor: T.border, backgroundColor: T.glassModal,
   },
   sidePanelContent: { padding: 12 },
+  videoSide: { width: 380, marginVertical: 12, marginRight: 12 },
+  videoTop: { paddingHorizontal: 12, paddingTop: 8 },
   footer: {
     borderTopWidth: 1, borderTopColor: T.border, backgroundColor: T.bg,
     paddingHorizontal: 10, paddingVertical: 8,
