@@ -139,14 +139,21 @@ export default function Home() {
                 <View key={project.id} style={[styles.projectCell, { width: projectWidth }]}>
                   <GlassCard padding={14} radius={14} tone={active ? 'accent' : 'neutral'}
                     style={[styles.projectCard, active && styles.projectActive]}>
-                    <View style={styles.projectInfo}>
-                      <Text style={styles.projectTitle}>{project.title}</Text>
-                      <Text style={styles.projectMeta}>
-                        {`${t(project.instrument === 'guitar' ? 'guitar6' : 'phin3')} · ${t('projectSummary', { layers: project.layers.length, notes })} · ${tempo} · ${key}`}
-                      </Text>
-                      <Text style={styles.projectMeta}>{t('homeEditedAt', { date: dateFmt.format(project.updatedAt) })}</Text>
+                    {/* Buttons sit in the head and foot rows so the facts get the full width and never wrap around them. */}
+                    <View style={styles.projectHead}>
+                      <Text numberOfLines={2} style={styles.projectTitle}>{project.title}</Text>
+                      <Pressable accessibilityRole="button" accessibilityLabel={`${t('btnDelete')} ${project.title}`}
+                        onPress={() => setPendingDelete(project)}
+                        style={({ pressed }) => [styles.deleteButton, compact && styles.deleteTouch, pressed && styles.pressed]}>
+                        <Icon name="trash" size={14} color={T.text2} />
+                      </Pressable>
                     </View>
-                    <View style={styles.projectActions}>
+                    <View style={styles.projectInfo}>
+                      <Text style={styles.projectMeta}>{`${t(project.instrument === 'guitar' ? 'guitar6' : 'phin3')} · ${t('projectSummary', { layers: project.layers.length, notes })}`}</Text>
+                      <Text style={styles.projectMeta}>{`${tempo} · ${key}`}</Text>
+                    </View>
+                    <View style={styles.projectFoot}>
+                      <Text numberOfLines={1} style={styles.projectDate}>{t('homeEditedAt', { date: dateFmt.format(project.updatedAt) })}</Text>
                       <GlassButton label={t('btnOpen')} size="sm"
                         accessibilityLabel={`${t('btnOpen')} ${project.title}`}
                         style={[styles.compactButton, active && styles.activeButton, compact && styles.touchTarget]}
@@ -155,11 +162,6 @@ export default function Home() {
                           if (!active) selectV13Project(project.id);
                           goTo('studio');
                         }} />
-                      <Pressable accessibilityRole="button" accessibilityLabel={`${t('btnDelete')} ${project.title}`}
-                        onPress={() => setPendingDelete(project)}
-                        style={({ pressed }) => [styles.deleteButton, compact && styles.deleteTouch, pressed && styles.pressed]}>
-                        <Icon name="trash" size={14} color={T.text2} />
-                      </Pressable>
                     </View>
                   </GlassCard>
                 </View>
@@ -231,12 +233,18 @@ const styles = StyleSheet.create({
   },
   projects: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -5, rowGap: 10 },
   projectCell: { paddingHorizontal: 5 },
-  projectCard: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  projectCard: { flex: 1, gap: 8 },
   projectActive: { backgroundColor: 'rgba(212, 168, 87, 0.08)' },
-  projectInfo: { flex: 1, minWidth: 0, gap: 3 },
-  projectTitle: { color: T.text, fontFamily: F.semibold, fontSize: 14 },
-  projectMeta: { color: T.text2, fontFamily: F.regular, fontSize: 12, lineHeight: 17 },
-  projectActions: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  projectHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  projectInfo: { gap: 2 },
+  projectTitle: { flex: 1, minWidth: 0, color: T.text, fontFamily: F.semibold, fontSize: 15, lineHeight: 20 },
+  projectMeta: { color: T.text2, fontFamily: F.regular, fontSize: 12.5, lineHeight: 18 },
+  // The auto top margin pins Open to the card's bottom, so cards in one row line their buttons up.
+  projectFoot: {
+    flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 'auto', paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: T.border,
+  },
+  projectDate: { flex: 1, minWidth: 0, color: T.text3, fontFamily: F.regular, fontSize: 12 },
   compactButton: { minHeight: 32, maxWidth: '100%', borderRadius: 10, paddingHorizontal: 10 },
   activeButton: { borderColor: T.accentBorder, backgroundColor: T.accentSoft },
   activeLabel: { color: T.accent },
