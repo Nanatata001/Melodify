@@ -23,7 +23,7 @@ export interface VideoDockProps {
   videoOnly?: boolean;
 }
 
-function LocalVideoPlayer({ uri, videoOnly }: { uri: string; videoOnly: boolean }) {
+function LocalVideoPlayer({ uri, videoOnly, offset }: { uri: string; videoOnly: boolean; offset: number }) {
   const { playing, speed, currentTimeSec, masterVol } = useV13Store((s) => s.transport);
   const player = useVideoPlayer(uri, (p) => {
     p.loop = false;
@@ -31,7 +31,7 @@ function LocalVideoPlayer({ uri, videoOnly }: { uri: string; videoOnly: boolean 
   });
   const { status } = useEvent(player, 'statusChange', { status: player.status });
   const ready = status === 'readyToPlay';
-  const target = ready ? Math.min(Math.max(0, currentTimeSec), player.duration) : 0;
+  const target = ready ? Math.min(Math.max(0, currentTimeSec + offset), player.duration) : 0;
   const shouldPlay = ready && playing && target < player.duration;
 
   useEffect(() => {
@@ -58,9 +58,10 @@ function LocalVideoPlayer({ uri, videoOnly }: { uri: string; videoOnly: boolean 
   useEventListener(player, 'timeUpdate', ({ currentTime }) => {
     const transport = getV13State().transport;
     if (!videoOnly || !transport.playing || !player.playing) return;
-    const looped = transport.loopOn && transport.loopB > transport.loopA && currentTime >= transport.loopB;
-    if (looped) Reflect.set(player, 'currentTime', transport.loopA);
-    patchV13Transport({ currentTimeSec: looped ? transport.loopA : currentTime });
+    const sec = currentTime - offset;
+    const looped = transport.loopOn && transport.loopB > transport.loopA && sec >= transport.loopB;
+    if (looped) Reflect.set(player, 'currentTime', transport.loopA + offset);
+    patchV13Transport({ currentTimeSec: looped ? transport.loopA : Math.max(0, sec) });
   });
   useEventListener(player, 'playToEnd', () => {
     if (videoOnly) patchV13Transport({ playing: false, currentTimeSec: 0 });
@@ -104,7 +105,7 @@ function LocalVideo({ video, videoOnly, color }: {
     if (videoOnly && missing && playing) patchV13Transport({ playing: false });
   }, [missing, playing, videoOnly]);
 
-  if (uri) return <LocalVideoPlayer uri={uri} videoOnly={videoOnly} />;
+  if (uri) return <LocalVideoPlayer uri={uri} videoOnly={videoOnly} offset={video.startSec ?? 0} />;
   if (needsRestore && restoredUri === undefined) return null;
   return <Text style={[styles.linkText, { color }]}>{t('videoMissing')}</Text>;
 }

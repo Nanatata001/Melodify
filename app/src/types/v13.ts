@@ -131,6 +131,8 @@ export type RefVideo =
       mediaId: string;
       title: string;
       uri?: string;
+      /** where transport time 0 sits inside the file, seconds (a clip cut from a longer video) */
+      startSec?: number;
     }
   | {
       type: 'link';

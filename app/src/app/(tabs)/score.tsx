@@ -24,6 +24,7 @@ import { scoreStrings } from '@/components/v13/score/strings';
 import { TabEngraving } from '@/components/v13/score/tab-engraving';
 import { TabGuideModal } from '@/components/v13/score/tab-guide-modal';
 import { Thai8RoomTable } from '@/components/v13/score/thai-8room-table';
+import { VideoDock } from '@/components/v13/studio/video-dock';
 import { useI18n } from '@/lib/v13/i18n';
 import { fretForSemitones } from '@/lib/music';
 import { applySmartFingering, compositionItemsToSheet, resolveTuning } from '@/lib/v13/score-bridge';
@@ -456,6 +457,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
               </View>
             )}
 
+            {practice && <VideoDock refVideo={project.refVideo} hidden={project.videoHidden} />}
             {!!status && !toolsOpen && <Text accessibilityLiveRegion="polite" style={scoreStyles.muted}>{status}</Text>}
             {viewBar}
             <ScoreDocument
