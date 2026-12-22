@@ -126,6 +126,8 @@ function initialV13State(project: StudioProject): V13StoreState {
       phinTuning: 'Am',
       scaleLock: 'am_phin',
       fingeringPref: 'auto',
+      scoreInput: 'neck',
+      metronome: false,
     },
     undoStack: [],
     redoStack: [],

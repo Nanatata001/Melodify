@@ -245,12 +245,9 @@ class JobQueue:
         started_mono = time.monotonic()
         limit = self._job_timeout(job)
 
-        def check_timeout() -> None:
+        def set_step(step: str) -> None:
             if limit > 0 and (time.monotonic() - started_mono) > limit:
                 raise TimeoutError("งานใช้เวลานานเกินกำหนด")
-
-        def set_step(step: str) -> None:
-            check_timeout()
             with self._cv:
                 if job.cancel_requested:
                     raise RuntimeError("Job cancelled")
@@ -258,7 +255,6 @@ class JobQueue:
 
         try:
             result = self.runner(job, set_step)
-            check_timeout()
             with self._cv:
                 if job.cancel_requested:
                     raise RuntimeError("Job cancelled")

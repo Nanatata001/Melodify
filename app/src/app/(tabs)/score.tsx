@@ -6,7 +6,7 @@ import { Icon } from '@/components/ui/icon';
 import { GlassIconButton, GlassMoreMenu, GlassSegmented } from '@/components/v13/glass/controls';
 import { GlassButton, GlassModal } from '@/components/v13/glass/primitives';
 import { deleteScoreItem, recordScoreEdit } from '@/components/v13/score/editor-items';
-import { useScoreAudition } from '@/components/v13/score/score-audition';
+import { placeTick, useScoreAudition } from '@/components/v13/score/score-audition';
 import { ScoreButton, ScoreSelect, scoreStyles } from '@/components/v13/score/score-controls';
 import { ScoreEditorPanel, useNoteMutations } from '@/components/v13/score/score-editor-panel';
 import { barAt, revealBar, useFollowPlayhead } from '@/components/v13/score/score-follow';
@@ -114,11 +114,13 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   const addNote = useCallback((midi: number, position?: { stringIdx: number; fret: number }) => {
     appendItem({ id: newItemId(), type: 'note', midi, dur: duration, ...position, fingerLocked: position ? true : undefined });
     audition([midi]);
+    placeTick();
   }, [appendItem, audition, duration]);
 
   const addChord = useCallback((chord: string) => {
     appendItem({ id: newItemId(), type: 'chord', chord, dur: duration });
     audition(chordPitches(chord));
+    placeTick();
   }, [appendItem, audition, duration]);
 
   const selectEntry = useCallback((entry: ScoreEntry) => {
@@ -348,6 +350,15 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
     </>
   );
   const sections = scoreSections(view, allFormats, paper, canEdit);
+  const zoomControl = sections.includes('staff') && (
+    <View style={scoreStyles.row}>
+      <GlassIconButton style={styles.touch} icon={<Icon name="zoom-out" size={17} color={T.text} />} label={t(scoreStrings.zoomOut)}
+        disabled={zoom <= 80} onPress={() => setZoom((value) => value - 10)} />
+      <Text style={scoreStyles.mono}>{zoom}%</Text>
+      <GlassIconButton style={styles.touch} icon={<Icon name="zoom-in" size={17} color={T.text} />} label={t(scoreStrings.zoomIn)}
+        disabled={zoom >= 140} onPress={() => setZoom((value) => value + 10)} />
+    </View>
+  );
   const viewBar = !paper && (
     <View style={[scoreStyles.row, styles.viewBar]}>
       <GlassSegmented label={t(scoreStrings.layers)} value={allFormats ? 'allFormats' : view} style={styles.segment}
@@ -357,13 +368,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
           setAllFormats(next === 'allFormats');
           if (next !== 'allFormats') patchV13Ui({ scoreViewFilter: next });
         }} />
-      {sections.includes('staff') && (
-        <View style={scoreStyles.row}>
-          <ScoreButton label="−" accessibilityLabel={t(scoreStrings.zoomOut)} disabled={zoom <= 80} onPress={() => setZoom((value) => value - 10)} />
-          <Text style={scoreStyles.mono}>{zoom}%</Text>
-          <ScoreButton label="+" accessibilityLabel={t(scoreStrings.zoomIn)} disabled={zoom >= 140} onPress={() => setZoom((value) => value + 10)} />
-        </View>
-      )}
+      {!mobile && zoomControl}
     </View>
   );
   const fingering = <GlassButton label={t('scoreSmartFingering')} variant="primary" disabled={!sheet.notes.length} onPress={smartFingering} />;
@@ -462,6 +467,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
             />
             {canEdit && (
               <ScoreInputs guitar={guitar} tuning={tuning.id} strings={strings} scaleLock={ui.scaleLock} root={sheet.doPc}
+                input={ui.scoreInput ?? 'neck'} onInput={(scoreInput) => patchV13Ui({ scoreInput })}
                 onTune={setTuning} onScale={(scaleLock) => patchV13Ui({ scaleLock })} onNote={addNote} onChord={addChord} />
             )}
           </View>
@@ -478,11 +484,15 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
         <View testID="score-footer" style={styles.footer}>
           {sheetEditor ? (
             <View style={styles.sheet}>
-              <Pressable accessibilityRole="button" accessibilityState={{ expanded: sheetExpanded }}
-                accessibilityLabel={t(sheetExpanded ? 'scoreSheetCollapse' : 'scoreSheetExpand')}
-                onPress={() => setSheetExpanded((open) => !open)} style={styles.grip}>
-                <View style={styles.gripBar} />
-              </Pressable>
+              <View style={scoreStyles.row}>
+                <Pressable accessibilityRole="button" accessibilityState={{ expanded: sheetExpanded }}
+                  accessibilityLabel={t(sheetExpanded ? 'scoreSheetCollapse' : 'scoreSheetExpand')}
+                  onPress={() => setSheetExpanded((open) => !open)} style={[styles.grip, { flex: 1 }]}>
+                  <View style={styles.gripBar} />
+                </Pressable>
+                <ScoreButton label={t(sheetExpanded ? 'scoreLessOptions' : 'scoreMoreOptions')} tone="goldSoft"
+                  onPress={() => setSheetExpanded((open) => !open)} />
+              </View>
               {sheetExpanded ? (
                 <ScrollView style={{ maxHeight: viewport.height * 0.55 }} keyboardShouldPersistTaps="handled">
                   <ScoreEditorPanel {...editorProps} onClose={() => setSelectedId(null)} />
@@ -542,6 +552,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
                 </View>
               </>
             )}
+            {mobile && !paper && zoomControl}
             <Text accessibilityRole="header" style={scoreStyles.title}>{t('scoreToolsPlayback', 'การเล่น')}</Text>
             <View style={scoreStyles.row}><ScorePlaybackSettings guitar={guitar} mobile /></View>
             {mobile && canEdit && more}

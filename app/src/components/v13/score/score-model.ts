@@ -10,7 +10,7 @@ export const scoreKeys = [
 ] as const satisfies readonly (readonly [MusicalKeyId, string])[];
 
 export const scoreDurations = [
-  [1, 'scoreDurQuarter'], [0.5, 'scoreDurEighth'], [2, 'scoreDurHalf'], [4, 'scoreDurWhole'],
+  [0.5, 'scoreDurEighth'], [1, 'scoreDurQuarter'], [2, 'scoreDurHalf'], [4, 'scoreDurWhole'],
 ] as const;
 
 /** The view a project opens in: TAB for guitar, the staff with Thai syllables for phin. */
@@ -45,6 +45,7 @@ export const scaleLocks = {
 
 const pitches = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 export const pitchName = (midi: number) => `${pitches[mod12(midi)]}${Math.floor(midi / 12) - 1}`;
+// shortcut: non-C keys still differ between fixed-do chips and key-relative editor names; unify when keys are reworked.
 // The reference input tools and basic paper sections use fixed-do labels.
 export const thaiPitch = (midi: number) => noteToThai(midi, 60, 'thai');
 

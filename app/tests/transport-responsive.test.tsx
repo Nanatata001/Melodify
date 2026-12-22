@@ -4,6 +4,9 @@ import { StyleSheet } from 'react-native';
 import { LatencyControl } from '@/components/score/latency-control';
 import { TOUCH } from '@/theme/tokens';
 
+// The tap-along test plays its clicks with expo-audio on native, a module Jest cannot load.
+jest.mock('expo-audio', () => ({ createAudioPlayer: jest.fn() }));
+
 describe('LatencyControl responsive layout', () => {
   test('LatencyControl buttons enforce minHeight >= TOUCH (44)', async () => {
     const { getByLabelText } = await render(<LatencyControl compact />);

@@ -77,6 +77,7 @@ export interface Resolved {
   range: [number, number];
   strings: number[];
   maxFret: number;
+  fretSteps?: number[];
 }
 
 /** profiles.resolve(): instrument + UI choices -> what the pipeline needs. */
@@ -94,6 +95,7 @@ export function resolveProfile(instrument: string, lai?: string | null, tuning?:
     range: prof.range_midi,
     strings: tun.strings.map(noteNameToMidi),
     maxFret: semitonesAt(prof, prof.max_fret), // reach in semitones
+    fretSteps: prof.fret_steps,
   };
 }
 
@@ -346,10 +348,11 @@ function modelOnsetStrength(n: Note, onset: Mat | null): number {
 }
 
 /** One string (open MIDI pitch) can play both pitches within frets 0..maxFret. */
-export function sameString(a: number, b: number, strings: number[], maxFret: number): boolean {
+export function sameString(a: number, b: number, strings: number[], maxFret: number, fretSteps?: number[]): boolean {
   const lo = Math.min(a, b);
   const hi = Math.max(a, b);
-  return strings.some((s) => s <= lo && hi <= s + maxFret);
+  return strings.some((s) => s <= lo && hi <= s + maxFret &&
+    (!fretSteps || (fretSteps.includes(lo - s) && fretSteps.includes(hi - s))));
 }
 
 /** pipeline.tag_legato: (h)/(p) without a pluck, only when one string can play both pitches. */
@@ -364,6 +367,7 @@ export function tagLegato(
   hfc: Float64Array | null = null,
   times: Float64Array | null = null,
   sr = SR,
+  fretSteps?: number[],
 ): Note[] {
   const win = (cfg.legato_window_ms / 1000) * FPS;
   const gap = (cfg.legato_gap_ms / 1000) * FPS;
@@ -373,7 +377,7 @@ export function tagLegato(
   for (let i = 0; i + 1 < melodic.length; i++) {
     const a = melodic[i];
     const b = melodic[i + 1];
-    const oneString = !!strings?.length && maxFret !== null && sameString(a.pitch, b.pitch, strings, maxFret);
+    const oneString = !!strings?.length && maxFret !== null && sameString(a.pitch, b.pitch, strings, maxFret, fretSteps);
     const step = Math.abs(b.pitch - a.pitch);
     if (b.tag || b.pitch === a.pitch || a.paired || b.paired || (strings?.length && maxFret !== null && !oneString) ||
         (step > 4 && !(oneString && step <= cfg.legato_max_step_same_string))) continue;
@@ -431,13 +435,13 @@ export function hfcHit(band: Float64Array, times: Float64Array, frame: number, s
 
 export function tagLegatoModel(notes: Note[], cfg: PipelineConfig, strings: number[] | null, maxFret: number | null,
   y: Float32Array, sr: number, times: Float64Array, model: LegatoModel, hfc: Float64Array | null,
-  onsets: number[], reattack: number[] | null, onset: Mat | null): Note[] {
+  onsets: number[], reattack: number[] | null, onset: Mat | null, fretSteps?: number[]): Note[] {
   if (!y.every(Number.isFinite)) throw new Error("invalid audio");
   const melodic = notes.filter((n) => !n.pair), win = cfg.legato_window_ms / 1000 * FPS;
   const hfcMax = hfc ? maxEnergy(hfc) : 0;
   for (let i = 1; i < melodic.length; i++) {
     const a = melodic[i - 1], b = melodic[i], step = Math.abs(b.pitch - a.pitch);
-    const oneString = !!strings?.length && maxFret !== null && sameString(a.pitch, b.pitch, strings, maxFret);
+    const oneString = !!strings?.length && maxFret !== null && sameString(a.pitch, b.pitch, strings, maxFret, fretSteps);
     if ((b.tag !== null && b.tag !== "h" && b.tag !== "p") || !step || a.paired || b.paired ||
         (strings?.length && maxFret !== null && !oneString) || (step > 4 && !(oneString && step <= cfg.legato_max_step_same_string)) ||
         b.start - a.end > cfg.legato_gap_ms / 1000 * FPS || Math.min(a.start, a.end, b.start) < 0 || Math.max(a.start, a.end, b.start) >= times.length) continue;
@@ -600,9 +604,9 @@ export async function transcribe(y: Float32Array, run: ModelRunner, opts: Transc
   const hfc = cfg.legato && cfg.legato_hfc ? hfcEnergy(y, SR) : null;
   if (cfg.legato) {
     const strings = cfg.legato_same_string ? prof.strings : null;
-    notes = tagLegato(notes, onsets, cfg, out.onset, strings, prof.maxFret, reattack, hfc, times, SR);
+    notes = tagLegato(notes, onsets, cfg, out.onset, strings, prof.maxFret, reattack, hfc, times, SR, prof.fretSteps);
     if (cfg.legato_model) {
-      if (validateLegatoModel(opts.legatoModel)) notes = tagLegatoModel(notes, cfg, strings, prof.maxFret, y, SR, times, opts.legatoModel, hfc, onsets, reattack, out.onset);
+      if (validateLegatoModel(opts.legatoModel)) notes = tagLegatoModel(notes, cfg, strings, prof.maxFret, y, SR, times, opts.legatoModel, hfc, onsets, reattack, out.onset, prof.fretSteps);
       else console.warn("legato model unavailable; using rule-based detection");
     }
   }

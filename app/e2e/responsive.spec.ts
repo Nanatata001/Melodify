@@ -59,7 +59,7 @@ test('top bar holds four workspace tabs and the account controls', async ({ page
     for (const box of boxes) expect(box.height).toBeGreaterThanOrEqual(TOUCH_TARGET);
   }
 
-  for (const name of ['อัปโหลด / ลิงก์', 'หยุดทั้งหมด', 'เข้าสู่ระบบ', 'ตั้งค่า']) {
+  for (const name of ['อัปโหลด / ลิงก์', 'เข้าสู่ระบบ', 'ตั้งค่า']) {
     await expectInsideViewport(page, page.getByRole('button', { name, exact: true }).first());
   }
 
@@ -69,6 +69,15 @@ test('top bar holds four workspace tabs and the account controls', async ({ page
     await expect(destination).toHaveAttribute('aria-selected', 'true');
     await expectInsideViewport(page, control(page));
   }
+
+  // Stop-all shows only while something plays, and the bar must still fit then.
+  const stopAll = page.getByRole('button', { name: 'หยุดทั้งหมด', exact: true });
+  await expect(stopAll).toHaveCount(0);
+  await nav.getByRole('tab', { name: 'หน้าหลัก', exact: true }).click();
+  await page.getByRole('button', { name: 'ฟังตัวอย่างลายพิณทันที', exact: true }).click();
+  await expectInsideViewport(page, stopAll);
+  await stopAll.click();
+  await expect(stopAll).toHaveCount(0);
 });
 
 test('upload opens the new-project flow and its file picker fits', async ({ page }) => {

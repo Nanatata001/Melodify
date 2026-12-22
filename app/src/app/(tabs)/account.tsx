@@ -13,9 +13,9 @@ import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Badge, Card, Divider, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
-import { useLayout } from '@/hooks/use-layout';
+import { LocalDataNotCleared, type LocalDataPart } from '@/lib/v13/storage';
 import { clearPendingDraft } from '@/state/persistence';
-import { deleteAccountAndData, getState, recoverLegacyWorkspace, resetDraft, setShowVib, setState, useStore, wipeLocalData } from '@/state/store';
+import { deleteAccountAndData, getState, recoverLegacyWorkspace, resetDraft, setShowVib, setState, signOut, useStore, wipeLocalData } from '@/state/store';
 import { S, shadowsFor, TOUCH } from '@/theme/tokens';
 import { GlassCard } from '@/components/v13/glass/primitives';
 import { V13_DARK, V13_RADIUS } from '@/theme/v13-tokens';
@@ -103,26 +103,41 @@ export default function Account() {
     closeBtn: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
     privacyScroll: { maxHeight: 360 },
   }));
-  const { isCompact } = useLayout({ hasNav: true });
   const user = useStore((s) => s.user);
   const legacyAvailable = useStore((s) => s.legacyAvailable);
   const serverBase = useStore((s) => s.serverBase);
   const tips = useStore((s) => s.tips);
   const showVib = useStore((s) => s.showVib);
-  const [note, setNote] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+  // `left`: what a wipe could not remove from the device; the note then offers a retry.
+  const [note, setNote] = useState<{ tone: 'ok' | 'err'; text: string; left?: LocalDataPart[] } | null>(null);
   const [advanced, setAdvanced] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
+  const clearLocal = () => {
+    setClearing(true);
+    setNote(null);
+    void wipeLocalData()
+      .then(() => setNote({ tone: 'ok', text: t('accountLocalDataCleared') }), (e: unknown) => setNote({
+        tone: 'err', text: t('accountClearIncomplete'), left: e instanceof LocalDataNotCleared ? e.parts : ['projects', 'audio'],
+      }))
+      .then(() => clearPendingDraft().catch(() => undefined))
+      .then(() => resetDraft(null))
+      .finally(() => setClearing(false));
+  };
 
   const wipeLocal = () =>
-    confirmAction(t('accountClearLocalData'), t('accountThisClearsProjectsSectionsV'), t('accountClearLocalDataDetail'), () => {
-      void wipeLocalData()
-        .then(() => clearPendingDraft().catch(() => undefined))
-        .then(() => {
-          resetDraft(null);
-          setNote({ tone: 'ok', text: t('accountLocalDataCleared') });
-        });
-    }, 'danger');
+    confirmAction(t('accountClearLocalData'), t('accountThisClearsProjectsSectionsV'), t('accountClearLocalDataDetail'), clearLocal, 'danger');
+
+  const signOutHere = () => {
+    setSigningOut(true);
+    setNote(null);
+    signOut()
+      .catch(() => setNote({ tone: 'err', text: t('accountCouldNotSignOutTry') }))
+      .finally(() => setSigningOut(false));
+  };
 
   const wipeAccount = () =>
     confirmAction(t('deleteAccountConfirmTitle'), t('accountYourAccountProjectsSectionsNotes'), t('accountDeleteAccountPermanently'), () => {
@@ -132,7 +147,7 @@ export default function Account() {
         .then(async (res) => {
           await clearPendingDraft().catch(() => undefined);
           resetDraft(null);
-          setNote({
+          setNote(res.notCleared ? { tone: 'err', text: t('accountDeletedLocalLeft'), left: res.notCleared } : {
             tone: 'ok',
             text: res.status === 'pending'
               ? t('accountAccountDeletionRequestedDataOn')
@@ -151,13 +166,34 @@ export default function Account() {
         <T v="h1" accessibilityRole="header">{t('settingsTitle')}</T>
         <T v="small" muted>{t('settingsSub')}</T>
       </GlassCard>
-      {note ? <Notice tone={note.tone}>{note.text}</Notice> : null}
+      {note?.left ? (
+        <Notice tone="err">
+          <Stack gap={S.sm}>
+            <T v="small" color={C.roseInk}>{`${note.text}\n${t(note.left.length > 1 ? 'accountLeftBoth' : note.left[0] === 'audio' ? 'accountLeftAudio' : 'accountLeftProjects')}`}</T>
+            <Button label={t('processingTryAgain')} kind="soft" icon="repeat" busy={clearing} disabled={clearing || deleting} onPress={clearLocal} />
+          </Stack>
+        </Notice>
+      ) : note ? <Notice tone={note.tone}>{note.text}</Notice> : null}
 
       <Card>
         <T v="h2" accessibilityRole="header">{t('settingsSecAccount', 'บัญชี')}</T>
-        {isCompact && user ? (
-          <Button label={t('accountManageAccount')} icon="user" kind="ghost" onPress={() => router.push('/sign-in')} />
-        ) : null}
+        {user ? (
+          <Stack gap={S.xs}>
+            <Row gap={S.sm} wrap style={{ justifyContent: 'space-between' }}>
+              <View style={{ flex: 1, minWidth: 160 }}>
+                <T v="bodyBold">{user.name}</T>
+                <T v="small" muted>{user.email}</T>
+              </View>
+              <Button label={t('authLogoutBtn')} kind="ghost" busy={signingOut} disabled={signingOut} onPress={signOutHere} />
+            </Row>
+            <T v="small" muted>{t('accountSigningOutKeepsYourWork')}</T>
+          </Stack>
+        ) : (
+          <Stack gap={S.sm}>
+            <T v="small" muted>{t('accountSignInToSync')}</T>
+            <Button label={t('accountSignInToMelodify')} icon="user" onPress={() => router.push('/sign-in')} />
+          </Stack>
+        )}
         {!user && serverBase ? <SignInReadiness compact /> : null}
         {legacyAvailable && (!serverBase || user) ? (
           <Stack gap={S.sm}>
@@ -216,9 +252,9 @@ export default function Account() {
         <Divider />
         <Stack gap={S.sm}>
           <T v="bodyBold" color={C.roseInk}>{t('accountDataAndAccount')}</T>
-          <T v="small" muted>{t('accountClearDataOnThisDevice')}</T>
-          <Button label={t('accountClearLocalDataDetail')} kind="soft" icon="trash" disabled={deleting} onPress={wipeLocal} />
-          <Button label={t('accountDeleteAccountAndAllData')} kind="danger" icon="trash" busy={deleting} disabled={deleting} onPress={wipeAccount} />
+          {user ? <T v="small" muted>{t('accountClearDataOnThisDevice')}</T> : null}
+          <Button label={t('accountClearLocalDataDetail')} kind="soft" icon="trash" busy={clearing} disabled={deleting || clearing} onPress={wipeLocal} />
+          {user ? <Button label={t('accountDeleteAccountAndAllData')} kind="danger" icon="trash" busy={deleting} disabled={deleting || clearing} onPress={wipeAccount} /> : null}
         </Stack>
         <Divider />
         <Row style={{ justifyContent: 'space-between' }}><T>{t('accountVersion')}</T><T v="num" muted>{Constants.expoConfig?.version ?? '-'}</T></Row>

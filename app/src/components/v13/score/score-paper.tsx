@@ -66,6 +66,8 @@ export const ScorePaper = memo(function ScorePaper({
 }) {
   const { t } = useI18n();
   const [width, setWidth] = useState(0);
+  const [metaOpen, setMetaOpen] = useState(false);
+  const [stampsOpen, setStampsOpen] = useState(false);
   const staffNumber = sections.indexOf('staff') + 1;
   const thaiBarsNumber = sections.indexOf('thai-bars') + 1;
   const stampsNumber = sections.indexOf('stamps') + 1;
@@ -116,6 +118,14 @@ export const ScorePaper = memo(function ScorePaper({
             <Text style={[scoreStyles.mono, ink]}>{t(keyLabel)} · {project.bpm || '—'} BPM</Text>
           </View>
         )}
+        {compact && !paper && !metaOpen ? (
+          <Pressable nativeID="score-meta" accessibilityRole="button" accessibilityLabel={t('scoreEditTitle')}
+            onPress={() => setMetaOpen(true)} style={[scoreStyles.inset, styles.input, { minHeight: 44, justifyContent: 'center' }]}>
+            <Text numberOfLines={1} style={[scoreStyles.title, !project.title && { color: T.text3 }]}>
+              {[project.title || t('scoreTitlePlaceholder'), project.composer].filter(Boolean).join(' · ')}
+            </Text>
+          </Pressable>
+        ) : (
         <View nativeID="score-meta" style={{ flexDirection: compact ? 'column' : 'row', gap: 10 }}>
           {metaFields.map(([field, label]) => (
             <TextInput key={field} value={project[field]} accessibilityLabel={t(label)}
@@ -125,6 +135,7 @@ export const ScorePaper = memo(function ScorePaper({
                 field === 'title' && { fontSize: 18, fontFamily: F.bold }]} />
           ))}
         </View>
+        )}
         {staffNumber > 0 && (
           <ScoreSection id="staff" number={staffNumber} label={t('secStaff')} paper={paper}>
             <ScoreStaff entries={entries} bpm={project.bpm} paper={paper} width={width} zoom={zoom}
@@ -158,7 +169,9 @@ export const ScorePaper = memo(function ScorePaper({
         )}
         {stampsNumber > 0 && (
           <ScoreSection id="stamps" number={stampsNumber} label={t('secStamps')} paper={paper}>
-            {entries.length ? (
+            {!paper && entries.length > 32 && !stampsOpen ? (
+              <ScoreButton label={t('scoreShowNotes', { count: entries.length })} onPress={() => setStampsOpen(true)} />
+            ) : entries.length ? (
               !paper && entries.length > 40 ? (
                 <FlatList horizontal data={entries} keyExtractor={({ item }) => item.id}
                   contentContainerStyle={styles.stampList} keyboardShouldPersistTaps="handled"

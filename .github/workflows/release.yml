@@ -1,7 +1,9 @@
 name: Release
 
 on:
-  push:
+  workflow_run:
+    workflows: [Checks]
+    types: [completed]
     branches: [main]
 
 permissions:
@@ -13,12 +15,15 @@ concurrency:
 
 jobs:
   patch-release:
-    if: github.actor != 'github-actions[bot]'
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
 
       - uses: actions/setup-node@v4
@@ -34,7 +39,7 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           if ! git show-ref --verify --quiet "refs/tags/$TAG"; then
-            git tag "$TAG" "$GITHUB_SHA"
+            git tag "$TAG" HEAD
             git push origin "refs/tags/$TAG"
           fi
 

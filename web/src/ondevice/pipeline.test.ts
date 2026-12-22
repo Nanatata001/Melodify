@@ -11,6 +11,8 @@ describe("same-string legato (pipeline.same_string / tag_legato)", () => {
     expect(phin.maxFret).toBe(24); // fret 15 on scale frets = 24 semitones
   });
   it("checks one string can play both pitches", () => {
+    expect(sameString(67, 68, phin.strings, phin.maxFret, phin.fretSteps)).toBe(false);
+    expect(sameString(67, 69, phin.strings, phin.maxFret, phin.fretSteps)).toBe(true);
     expect(sameString(64, 66, phin.strings, phin.maxFret)).toBe(true);
     expect(sameString(88, 90, phin.strings, phin.maxFret)).toBe(false);
     expect(sameString(50, 52, phin.strings, phin.maxFret)).toBe(false);

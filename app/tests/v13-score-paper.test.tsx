@@ -18,6 +18,7 @@ test('a score with 2,000 notes mounts only visible chip batches and keeps the de
       compact selectedId={null} onMetadataChange={noop} onAdd={noop} onFirstNote={noop} onSelect={noop}
       onRemove={onRemove}>{null}</ScorePaper>,
   );
+  await fireEvent.press(screen.getByRole('button', { name: 'แสดงรายการโน้ต (2000)' })); // long lists start collapsed
   const buttons = screen.getAllByRole('button', { name: `ลบ ${thaiPitch(60)} (${pitchName(60)})` });
   expect(buttons.length).toBeLessThan(2000);
   await fireEvent.press(buttons[0]);

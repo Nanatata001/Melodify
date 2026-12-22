@@ -22,13 +22,13 @@ const KEYS: Record<MusicalKeyId, string> = {
 };
 
 type ControlsProps = {
-  project: StudioProject; layer?: StudioLayer; compact: boolean; busy: boolean; hasClip: boolean;
+  project: StudioProject; layer?: StudioLayer; compact: boolean; busy: boolean; hasClip: boolean; noAudio?: boolean;
   moreOpen: boolean; onMore: () => void; onAdd: () => void; onEditLayer: () => void;
   onEditClip: () => void; onSplit: () => void; onRecord: () => void;
   playback: { loading: boolean; stop: () => void; toggle: () => void; seek: (sec: number) => void };
 };
 
-export function StudioControls({ project, layer, compact, busy, hasClip, moreOpen, onMore, onAdd,
+export function StudioControls({ project, layer, compact, busy, hasClip, noAudio, moreOpen, onMore, onAdd,
   onEditLayer, onEditClip, onSplit, onRecord, playback }: ControlsProps) {
   const { t } = useI18n();
   const playing = useV13Store((s) => s.transport.playing);
@@ -38,6 +38,7 @@ export function StudioControls({ project, layer, compact, busy, hasClip, moreOpe
 
   const [bpmDraft, setBpmDraft] = useState<string | null>(null);
   const [select, setSelect] = useState<'key' | 'instrument' | null>(null);
+  const zoomText = t('studioZoomShort', { pct: zoomPct, unit: t({ bars: 'unitBars', sec: 'unitSec', min: 'unitMin' }[timelineUnit]) });
   const taps = useRef<number[]>([]);
 
   const setBpm = (value: number) => {
@@ -62,9 +63,9 @@ export function StudioControls({ project, layer, compact, busy, hasClip, moreOpe
   const layerActions = (
     <>
       <View style={styles.tools}>
-        <GlassIconButton icon={<Icon name="scissors" color={T.text2} />} label={t('btnSplit')} onPress={onSplit} />
+        <GlassIconButton icon={<Icon name="scissors" color={T.text2} />} label={t('btnSplit')} onPress={onSplit} disabled={noAudio} />
         <GlassIconButton icon={<Icon name="plus" color={T.text2} />} label={t('btnAddLayer')} onPress={onAdd} />
-        <GlassIconButton icon={<Icon name="pen" color={T.text2} />} label={t('btnEditLayerTop')} onPress={onEditLayer} disabled={!layer} />
+        <GlassIconButton icon={<Icon name="pen" color={T.text2} />} label={t('btnEditLayerTop')} onPress={onEditLayer} disabled={!layer || noAudio} />
         <GlassIconButton icon={<Icon name="settings" color={T.text2} />} label={t('btnTrackSettings')} onPress={onEditClip} disabled={!hasClip} />
       </View>
       <StudioButton compact={compact} label={t(INSTRUMENTS[layer?.instrument ?? project.instrument])}
@@ -84,11 +85,11 @@ export function StudioControls({ project, layer, compact, busy, hasClip, moreOpe
     <View style={[studioStyles.panel, styles.panel]}>
       <View style={styles.bar}>
         <StudioGroup>
-          <GlassIconButton icon={<Text style={styles.glyph}>⏮</Text>} label={t('btnRew')} onPress={() => shift(-2)} />
+          <GlassIconButton icon={<Text style={styles.glyph}>⏮</Text>} label={t('btnRew')} disabled={noAudio} onPress={() => shift(-2)} />
           <StudioButton compact={compact} round gold label={t(playing || playback.loading ? 'btnPause' : 'btnPlay')}
-            icon={playing || playback.loading ? `Ⅱ  ${t('btnPause')}` : `▶  ${t('btnPlay')}`} onPress={playback.toggle} />
-          <GlassIconButton icon={<Text style={styles.glyph}>■</Text>} label={t('btnStop')} onPress={playback.stop} />
-          <GlassIconButton icon={<Text style={styles.glyph}>⏭</Text>} label={t('btnFf')} onPress={() => shift(2)} />
+            icon={playing || playback.loading ? `Ⅱ  ${t('btnPause')}` : `▶  ${t('btnPlay')}`} onPress={playback.toggle} disabled={noAudio} />
+          <GlassIconButton icon={<Text style={styles.glyph}>■</Text>} label={t('btnStop')} disabled={noAudio} onPress={playback.stop} />
+          <GlassIconButton icon={<Text style={styles.glyph}>⏭</Text>} label={t('btnFf')} disabled={noAudio} onPress={() => shift(2)} />
           <StudioButton compact={compact} round label={t('btnRec')} icon={`●  ${t('btnRec')}`} onPress={onRecord} disabled={busy} />
         </StudioGroup>
         <StudioGroup>
@@ -108,19 +109,18 @@ export function StudioControls({ project, layer, compact, busy, hasClip, moreOpe
         </StudioGroup>
       </View>
       <View style={[styles.bar, styles.status]}>
-        <Text style={[studioStyles.label, styles.activeLayer]} numberOfLines={1}>{t('activeLayerLbl')}: <Text style={styles.accent}>{layer ? `${layer.name} (${layer.clips.length})` : '—'}</Text></Text>
+        <Text style={[studioStyles.label, styles.activeLayer]} numberOfLines={1}>{t('activeLayerLbl')}: <Text style={styles.accent}>{layer ? `${layer.name} (${t('studioClipCount', { n: layer.clips.length })})` : '—'}</Text></Text>
         <StudioGroup>
           <StudioButton compact={compact} small round active label={t(clipEdgeMode === 'trim' ? 'btnEdgeTrim' : 'btnEdgeStretch')}
-            icon={clipEdgeMode === 'trim' ? 'Trim' : 'Stretch'}
+            icon={t(clipEdgeMode === 'trim' ? 'studioEdgeTrimShort' : 'studioEdgeStretchShort')}
             onPress={() => patchV13Ui({ clipEdgeMode: clipEdgeMode === 'trim' ? 'stretch' : 'trim' })} style={styles.mode} />
-          <StudioButton compact={compact} small round label={`${t('zoom')} · ${timelineUnit.toUpperCase()} · ${zoomPct}%`}
-            icon={`${timelineUnit.toUpperCase()} · ${zoomPct}%`} onPress={onMore} style={styles.mode} />
+          <StudioButton compact={compact} small round label={zoomText}
+            icon={zoomText} onPress={onMore} style={styles.mode} />
         </StudioGroup>
       </View>
       <View style={styles.bar}>
-        {compact
-          ? <StudioGroup>{layerActions}{historyActions}</StudioGroup>
-          : <><StudioGroup>{layerActions}</StudioGroup><StudioGroup>{historyActions}</StudioGroup></>}
+        <StudioGroup>{layerActions}</StudioGroup>
+        <StudioGroup>{historyActions}</StudioGroup>
       </View>
       <GlassModal visible={select !== null} title={t(select === 'key' ? 'pubKeyLbl' : 'upInstrumentLbl')} onClose={() => setSelect(null)}>
         <ScrollView style={styles.options} keyboardShouldPersistTaps="handled">

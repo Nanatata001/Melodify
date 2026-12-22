@@ -264,16 +264,16 @@ const StaffSystem = memo(function StaffSystem({
       {onSelect && system.columns.map((column) => {
         const list = heads.get(column);
         if (!list) return null;
-        const entry = column.notes[0];
-        const midi = entry.item.type === 'note' ? entry.item.midi : 0;
-        const y = Math.min(...list.map((head) => head.y));
         const beat = 1 + (column.slot % 16) / 4;
-        return (
-          <Pressable key={`pick-${column.slot}`} accessibilityRole="button" hitSlop={4}
+        // one target per notehead so every note of a chord can be selected, by touch or screen reader
+        return list.map(({ entry, midi, y, dx }) => (
+          <Pressable key={`pick-${entry.item.id}`} accessibilityRole="button" hitSlop={list.length > 1 ? 0 : 4}
             accessibilityLabel={t('scoreStaffNote', { bar: column.bar + 1, beat, note: `${thaiPitch(midi)} (${pitchName(midi)})` })}
             onPress={() => onSelect(entry)}
-            style={[styles.pick, { left: column.x * scale - 18, top: (y - top) * scale - 18 }]} />
-        );
+            style={[styles.pick, list.length > 1 && styles.pickChord, {
+              left: (column.x + dx) * scale - 18, top: (y - top) * scale - (list.length > 1 ? 9 : 18),
+            }]} />
+        ));
       })}
       {onPressBar && system.bars.map((bar) => {
         const inLoop = bar.index >= loopA && bar.index <= loopB;
@@ -352,5 +352,6 @@ export const ScoreStaff = memo(function ScoreStaff({
 const styles = StyleSheet.create({
   barButton: { position: 'absolute', top: 0, borderRadius: 8 },
   pick: { position: 'absolute', width: 36, height: 36, borderRadius: 18 },
+  pickChord: { height: 18, borderRadius: 9 },
   barButtonOn: { backgroundColor: 'rgba(212,175,55,0.18)' },
 });

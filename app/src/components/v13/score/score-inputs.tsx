@@ -1,12 +1,15 @@
-import { memo, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { memo, useState, type ReactNode } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { Icon } from '@/components/ui/icon';
+import { GlassSegmented } from '@/components/v13/glass/controls';
 import { useI18n } from '@/lib/v13/i18n';
 import { semitonesForFret } from '@/lib/music';
 import { mod12, resolveTuning } from '@/lib/v13/score-bridge';
+import { isTouchDevice } from '@/theme/layout';
 import { F } from '@/theme/tokens';
 import { V13_DARK as T } from '@/theme/v13-tokens';
-import type { ScaleLockId } from '@/types/v13';
+import type { ScaleLockId, V13UiState } from '@/types/v13';
 
 import { ScoreButton, ScoreSelect, scoreStyles } from './score-controls';
 import { chordPad, pianoKeys, pitchName, scaleLocks, scaleOptions, thaiPad, thaiPitch } from './score-model';
@@ -15,8 +18,29 @@ import { scoreStrings } from './strings';
 type FretPosition = { stringIdx: number; fret: number };
 const frets = Array.from({ length: 13 }, (_, i) => i);
 
-export const ScoreInputs = memo(function ScoreInputs({ guitar, tuning, strings, scaleLock, root, onTune, onScale, onNote, onChord }: {
+/** Horizontal scroller that shows an edge fade and a chevron while more content is to the right. */
+function HScroll({ onWidth, children }: { onWidth: (width: number) => void; children: ReactNode }) {
+  const [box, setBox] = useState({ view: 0, content: 0, x: 0 });
+  const more = box.content - box.view - box.x > 4;
+  return (
+    <View>
+      <ScrollView horizontal keyboardShouldPersistTaps="handled" scrollEventThrottle={32}
+        onLayout={(event) => { const view = event.nativeEvent.layout.width; setBox((b) => ({ ...b, view })); onWidth(view); }}
+        onContentSizeChange={(content) => setBox((b) => ({ ...b, content }))}
+        onScroll={(event) => { const x = event.nativeEvent.contentOffset.x; setBox((b) => ({ ...b, x })); }}>
+        {children}
+      </ScrollView>
+      {more && (
+        <View pointerEvents="none" style={styles.edge}><Icon name="chevron-right" size={18} color={T.accent} /></View>
+      )}
+    </View>
+  );
+}
+
+export const ScoreInputs = memo(function ScoreInputs({ guitar, input, onInput, tuning, strings, scaleLock, root, onTune, onScale, onNote, onChord }: {
   guitar: boolean;
+  input: NonNullable<V13UiState['scoreInput']>;
+  onInput: (input: NonNullable<V13UiState['scoreInput']>) => void;
   tuning: string;
   strings: number[];
   scaleLock: ScaleLockId;
@@ -38,9 +62,15 @@ export const ScoreInputs = memo(function ScoreInputs({ guitar, tuning, strings, 
   const fretCell = Math.max(48, (fretWidth - 114 - 13 * 4) / 13);
   const pianoCell = Math.max(44, (pianoWidth - 15 * 4) / 16);
 
+  const touch = isTouchDevice();
+  const inputOptions = (['neck', 'piano', 'pad'] as const).map((key) => ({
+    key, label: t({ neck: 'scoreInputNeck', piano: 'scoreInputPiano', pad: 'scoreInputPad' }[key]),
+  }));
+
   return (
     <>
-      <View style={scoreStyles.card}>
+      <GlassSegmented label={t('scoreInputTool')} value={input} options={inputOptions} onChange={onInput} />
+      {input === 'neck' && <View style={scoreStyles.card}>
         <View style={[scoreStyles.row, { justifyContent: 'space-between' }]}>
           <View style={{ flexShrink: 1 }}>
             <Text style={scoreStyles.title}>{guitar ? t(scoreStrings.guitarFretboard) : t('fretTitle')}</Text>
@@ -54,7 +84,7 @@ export const ScoreInputs = memo(function ScoreInputs({ guitar, tuning, strings, 
               options={scaleOptions.map(([id, key]) => [id, t(key)] as const)} onChange={onScale} />
           </View>
         </View>
-        <ScrollView horizontal keyboardShouldPersistTaps="handled" onLayout={(event) => setFretWidth(event.nativeEvent.layout.width)}>
+        <HScroll onWidth={setFretWidth}>
           <View style={{ gap: 4, paddingRight: 2 }}>
             <View style={styles.fretRow}>
               <Text style={[styles.fretHeader, styles.stringLabel]}>{guitar ? 'TAB' : tuning}</Text>
@@ -89,49 +119,53 @@ export const ScoreInputs = memo(function ScoreInputs({ guitar, tuning, strings, 
               );
             })}
           </View>
-        </ScrollView>
-      </View>
-      <View style={scoreStyles.card}>
+        </HScroll>
+      </View>}
+      {input === 'piano' && <View style={scoreStyles.card}>
         <Text style={scoreStyles.title}>{t('pianoTitle')}</Text>
-        <ScrollView horizontal keyboardShouldPersistTaps="handled" onLayout={(event) => setPianoWidth(event.nativeEvent.layout.width)}>
+        <HScroll onWidth={setPianoWidth}>
           <View style={styles.pianoRow}>
             {pianoKeys.map(([key, midi]) => {
               const pitch = pitchName(midi);
               const sharp = pitch.includes('#');
               const ink = sharp ? T.text : T.accentInk;
               return (
-                <Pressable key={midi} accessibilityRole="button" accessibilityLabel={`${thaiPitch(midi)} ${pitch} · ${key}`}
+                <Pressable key={midi} accessibilityRole="button" accessibilityLabel={`${thaiPitch(midi)} ${pitch}${touch ? '' : ` · ${key}`}`}
                   onPress={() => onNote(midi)} style={({ pressed }) => [
                     styles.piano, { width: pianoCell }, sharp && styles.sharp,
                     pressed && { backgroundColor: T.accent },
                   ]}>
                   <Text style={[scoreStyles.title, { color: ink }]}>{thaiPitch(midi)}</Text>
-                  <Text style={[styles.fretHeader, { color: ink, opacity: 0.85 }]}>{pitch} · {key}</Text>
+                  <Text style={[styles.fretHeader, { color: ink, opacity: 0.85 }]}>{touch ? pitch : `${pitch} · ${key}`}</Text>
                 </Pressable>
               );
             })}
           </View>
-        </ScrollView>
-      </View>
-      <View style={scoreStyles.card}>
+        </HScroll>
+      </View>}
+      {input === 'pad' && <View style={scoreStyles.card}>
         <Text style={scoreStyles.title}>{t('padTitle')}</Text>
         <View style={scoreStyles.row}>
           {thaiPad.map(([key, midi]) => (
-            <ScoreButton key={key} label={`${thaiPitch(midi)} (${key})`} onPress={() => onNote(midi)} />
+            <ScoreButton key={key} label={touch ? thaiPitch(midi) : `${thaiPitch(midi)} (${key})`} onPress={() => onNote(midi)} />
           ))}
         </View>
         <View style={scoreStyles.row}>
           {chordPad.map(([key, chord]) => (
-            <ScoreButton key={key} label={`${chord} (${key})`} tone="goldSoft" onPress={() => onChord(chord)} />
+            <ScoreButton key={key} label={touch ? chord : `${chord} (${key})`} tone="goldSoft" onPress={() => onChord(chord)} />
           ))}
         </View>
-        {Platform.OS === 'web' && <Text style={scoreStyles.muted}>{t(scoreStrings.keyboardHint)}</Text>}
-      </View>
+        {!touch && <Text style={scoreStyles.muted}>{t(scoreStrings.keyboardHint)}</Text>}
+      </View>}
     </>
   );
 });
 
 const styles = StyleSheet.create({
+  edge: {
+    position: 'absolute', right: 0, top: 0, bottom: 0, width: 32, alignItems: 'flex-end', justifyContent: 'center',
+    backgroundColor: 'rgba(10, 12, 18, 0.72)', borderTopRightRadius: 9, borderBottomRightRadius: 9,
+  },
   fretRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   fret: { paddingHorizontal: 0, borderRadius: 8 },
   fretHeader: { color: T.text3, fontFamily: F.num, fontSize: 10, textAlign: 'center' },

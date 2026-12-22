@@ -95,7 +95,7 @@ export const mod12 = (x: number) => ((x % 12) + 12) % 12;
 
 /** Semitone offset of ด relative to C4 (MIDI 60) for each studio key. */
 const DO_MIDI_BY_KEY: Record<string, number> = {
-  phin_pentatonic: 69,
+  phin_pentatonic: 60,
   C_major: 60,
   D_major: 62,
   E_major: 64,

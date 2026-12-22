@@ -86,7 +86,7 @@ describe('mod12 / noteToThai', () => {
   });
 
   test('maps every Studio key to its ด pitch', () => {
-    expect(doMidiForKey('phin_pentatonic')).toBe(69);
+    expect(doMidiForKey('phin_pentatonic')).toBe(60);
     expect(doMidiForKey('C_major')).toBe(60);
     expect(doMidiForKey('D_minor')).toBe(62);
     expect(doMidiForKey(undefined)).toBeUndefined();

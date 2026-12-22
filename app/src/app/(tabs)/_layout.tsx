@@ -14,7 +14,7 @@ import { subscribeApiSession } from '@/lib/api';
 import { resumePendingTranscriptions } from '@/lib/v13/clip-transcription';
 import { LANG_LABELS, SUPPORTED_LANGS, useI18n } from '@/lib/v13/i18n';
 import { loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
-import { subscribeV13 } from '@/state/v13-store';
+import { getV13State, subscribeV13, useV13Store } from '@/state/v13-store';
 import { useStore } from '@/state/store';
 import { F } from '@/theme/tokens';
 import { V13_DARK as G } from '@/theme/v13-tokens';
@@ -44,6 +44,8 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
   const user = useStore((s) => s.user);
   const [langOpen, setLangOpen] = useState(false);
   const save = useSaveState();
+  // Stop-all only while something plays: idle, it is a mystery square crowding the phone bar.
+  const playing = useV13Store((st) => st.transport.playing);
 
   const nav = (
     <View role="tablist" style={[s.nav, !inline && s.navCompact]}>
@@ -89,10 +91,10 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
               </Text>
             </View>
           )}
-          <IconBtn label={t('btnPanicStop')} onPress={panicStopV13} danger>
+          {playing && <IconBtn label={t('btnPanicStop')} onPress={panicStopV13} danger>
             <View style={s.stopGlyph} />
-            {inline && <Text style={s.iconBtnText}>{t('btnPanicShort', 'หยุด')}</Text>}
-          </IconBtn>
+            <Text style={s.iconBtnText}>{t('btnPanicShort', 'หยุด')}</Text>
+          </IconBtn>}
           <IconBtn label="Language" onPress={() => setLangOpen(true)}>
             <Text style={s.iconBtnText}>{lang.toUpperCase()}</Text>
           </IconBtn>
@@ -180,6 +182,7 @@ function StatusBar({ onShortcuts }: { onShortcuts: () => void }) {
   const { bottom } = useSafeAreaInsets();
   const save = useSaveState();
   const wide = useWindowDimensions().width >= 600; // phones have no keyboard for shortcuts
+  if (!wide && !(save && !save.ok)) return null; // compact: idle bar is noise; keep it for a failed save
   return (
     <View style={[s.status, { paddingBottom: bottom + 6 }]}>
       <Text numberOfLines={1} style={[s.statusText, save && !save.ok && { color: G.danger }]}>
@@ -238,7 +241,13 @@ export default function TabLayout() {
     void loadV13Workspace().then(resumePendingTranscriptions, () => undefined);
     const unsubSession = subscribeApiSession(resumePendingTranscriptions);
     let saveTimer: ReturnType<typeof setTimeout> | null = null;
+    // Playback patches transport.currentTimeSec every 35 ms; only restart the timer when a persisted slice changed.
+    const persisted = () => { const st = getV13State(); return [st.projects, st.activeProjectId, st.prefs, st.eq, st.transport.masterVol]; };
+    let last = persisted();
     const unsub = subscribeV13(() => {
+      const next = persisted();
+      if (next.every((v, i) => v === last[i])) return;
+      last = next;
       if (saveTimer) clearTimeout(saveTimer);
       saveTimer = setTimeout(() => void saveV13Workspace().then(() => markSave(true), () => markSave(false)), 600);
     });

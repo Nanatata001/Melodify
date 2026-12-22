@@ -274,3 +274,19 @@ test('keeps server audio in IndexedDB, or keeps the server URL when the download
     else Reflect.deleteProperty(globalThis, 'indexedDB');
   }
 });
+
+test('a wipe that cannot reach IndexedDB reports what stayed, and still resets the app', async () => {
+  const originalPlatform = Platform.OS;
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: { open: () => { throw new Error('IndexedDB unavailable'); } } });
+  Platform.OS = 'web';
+  updateActiveV13Project((p) => ({ ...p, title: 'Private' }));
+  try {
+    await expect(clearV13Workspace()).rejects.toMatchObject({ parts: ['projects', 'audio'] });
+    expect(getActiveV13Project()?.title).not.toBe('Private');
+  } finally {
+    Platform.OS = originalPlatform;
+    if (before) Object.defineProperty(globalThis, 'indexedDB', before);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+  }
+});

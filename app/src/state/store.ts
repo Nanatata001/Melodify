@@ -9,7 +9,7 @@ import { useSyncExternalStore } from 'react';
 import { showAlert } from '@/lib/dialog-queue';
 
 import { deleteAccount, forgetNativeSession, getApiBase, getConfiguredApiBase, hasToken, isDemoMode, restoreGoogleSession, restoreNativeGoogleSession, revokeGoogleSession, setApiBase, setSessionExpiredHandler, setToken, setWebSession, verifyGoogleSession, verifyNativeGoogleSession, type DeleteAccountResult } from '@/lib/api';
-import { clearV13Workspace } from '@/lib/v13/storage';
+import { clearV13Workspace, LocalDataNotCleared, type LocalDataPart } from '@/lib/v13/storage';
 import { forgetAudio, keepAudio, restoreAudio } from '@/lib/audio-store';
 import { INSTR, reserveNoteIds, setScoreContext, type Instrument, type Note } from '@/lib/music';
 import { seedState } from './mock';
@@ -498,57 +498,66 @@ export function clearActiveJob() {
   setState({ activeJob: null });
 }
 
-/** Delete every local project, section and kept audio in the current workspace, keeping the account signed in. */
-export async function wipeLocalData(): Promise<void> {
+/** Forget the kept audio of this workspace's sections that no other workspace uses; failures go into `failed`. */
+async function forgetWorkspaceAudio(failed: LocalDataPart[]) {
   const seen = new Set<string>();
   const removed = new Set(Object.keys(state.sections));
   for (const sec of Object.values(getState().sections)) {
     if (!sec.audioKey || seen.has(sec.audioKey)) continue;
     seen.add(sec.audioKey);
     if (audioReferencedElsewhere(sec.audioKey, removed)) continue;
-    await forgetAudio(sec.audioKey, sec.audioUri).catch(() => undefined);
+    await forgetAudio(sec.audioKey, sec.audioUri).catch(() => failed.push('audio'));
   }
-  setState({ projects: {}, sections: {}, lastSectionId: null, activeJob: null });
-  await clearV13Workspace().catch(() => undefined);
 }
 
-/** Permanently delete the server account (when signed in to a server) and wipe all local data & session. */
-export async function deleteAccountAndData(): Promise<DeleteAccountResult> {
+/** Clear v1.3 projects and media; what stays on the device goes into `failed`. */
+function clearStudioData(failed: LocalDataPart[]) {
+  return clearV13Workspace().catch((e: unknown) => {
+    failed.push(...(e instanceof LocalDataNotCleared ? e.parts : ['projects', 'audio'] as const));
+  });
+}
+
+/**
+ * Delete every local project, section and kept audio in the current workspace, keeping the account signed in.
+ * Rejects with LocalDataNotCleared, after clearing what it can, when something stays on the device.
+ */
+export async function wipeLocalData(): Promise<void> {
+  const failed: LocalDataPart[] = [];
+  await forgetWorkspaceAudio(failed);
+  setState({ projects: {}, sections: {}, lastSectionId: null, activeJob: null });
+  await clearStudioData(failed);
+  if (failed.length) throw new LocalDataNotCleared(failed);
+}
+
+/**
+ * Permanently delete the server account (when signed in to a server) and wipe all local data & session.
+ * `notCleared` lists what stayed on the device after the account was deleted.
+ */
+export async function deleteAccountAndData(): Promise<DeleteAccountResult & { notCleared?: LocalDataPart[] }> {
   let result: DeleteAccountResult = { ok: true, status: 'deleted' };
   if (getApiBase() && hasToken()) {
     result = await deleteAccount();
   }
-  const seen = new Set<string>();
-  const removed = new Set(Object.keys(state.sections));
-  for (const sec of Object.values(getState().sections)) {
-    if (!sec.audioKey || seen.has(sec.audioKey)) continue;
-    seen.add(sec.audioKey);
-    if (audioReferencedElsewhere(sec.audioKey, removed)) continue;
-    await forgetAudio(sec.audioKey, sec.audioUri).catch(() => undefined);
-  }
+  const failed: LocalDataPart[] = [];
+  await forgetWorkspaceAudio(failed);
   if (activeWorkspace !== 'locked') delete workspaces[activeWorkspace];
   await forgetNativeSession().catch(() => undefined);
   setToken(null);
   switchWorkspace(null, getApiBase());
   setState({ projects: {}, sections: {}, lastSectionId: null, activeJob: null, user: null });
-  await clearV13Workspace().catch(() => undefined);
-  return result;
+  await clearStudioData(failed);
+  return failed.length ? { ...result, notCleared: [...new Set(failed)] } : result;
 }
 
 /** Delete every local project, section and kept audio, and end the session on this device. */
 export async function wipeEverything(): Promise<void> {
-  const seen = new Set<string>();
-  const removed = new Set(Object.keys(state.sections));
-  for (const sec of Object.values(getState().sections)) {
-    if (!sec.audioKey || seen.has(sec.audioKey)) continue;
-    seen.add(sec.audioKey);
-    if (audioReferencedElsewhere(sec.audioKey, removed)) continue;
-    await forgetAudio(sec.audioKey, sec.audioUri).catch(() => undefined);
-  }
+  const failed: LocalDataPart[] = [];
+  await forgetWorkspaceAudio(failed);
   await revokeGoogleSession().catch(() => undefined);
   setToken(null);
   setState({ projects: {}, sections: {}, lastSectionId: null, activeJob: null, user: null });
-  await clearV13Workspace().catch(() => undefined);
+  await clearStudioData(failed);
+  if (failed.length) throw new LocalDataNotCleared(failed);
 }
 
 export async function signOut() {

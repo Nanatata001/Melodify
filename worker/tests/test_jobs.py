@@ -74,7 +74,7 @@ def test_active_count_tracks_queued_and_running_per_owner():
     assert q.active_count("bob@msu.ac.th") == 0
 
 
-def test_job_timeout_fails_during_set_step_and_after_return():
+def test_job_timeout_fails_during_set_step():
     continued = False
 
     def step_runner(job, set_step):
@@ -92,16 +92,16 @@ def test_job_timeout_fails_during_set_step_and_after_return():
     assert done1.result is None
     assert continued is False
 
+
+def test_job_timeout_keeps_completed_result():
     def return_runner(job, set_step):
         time.sleep(0.08)
-        return {"stale": True}
+        return {"ok": True}
 
-    q2 = JobQueue(return_runner, workers=1, timeout_s=0.03)
-    j2 = q2.submit({})
-    done2 = q2.wait(j2.id, timeout=5)
-    assert done2.status == "error"
-    assert done2.error == "งานใช้เวลานานเกินกำหนด"
-    assert done2.result is None
+    q = JobQueue(return_runner, workers=1, timeout_s=0.03)
+    done = q.wait(q.submit({}).id, timeout=5)
+    assert done.status == "done"
+    assert done.result == {"ok": True}
 
 
 def test_job_timeout_scales_with_selected_length():

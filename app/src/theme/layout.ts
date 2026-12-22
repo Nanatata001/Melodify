@@ -5,6 +5,8 @@
  * window widths. Window classes follow Material's window size classes.
  */
 
+import { Platform } from 'react-native';
+
 export type WindowClass = 'compact' | 'medium' | 'expanded';
 
 /** Window width (dp/px) where each class starts. */
@@ -90,4 +92,10 @@ export function computeLayout({ width, height, fontScale }: LayoutInput, { hasNa
 export function listColumns(contentWidth: number): number {
   const cols = Math.floor(contentWidth / LIST_TILE_MIN_W);
   return Math.min(LIST_MAX_COLS, Math.max(1, cols));
+}
+
+/** Touch-first device: native, or a browser whose main pointer is coarse (phones, tablets). Hide mouse and keyboard hints there. */
+export function isTouchDevice(): boolean {
+  if (Platform.OS !== 'web') return true;
+  return typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
 }

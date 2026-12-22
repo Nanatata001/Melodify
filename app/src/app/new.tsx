@@ -24,7 +24,7 @@ import { keepAudio, restoreAudio } from '@/lib/audio-store';
 import { sendsWholeFile } from '@/lib/transcribe';
 import { clearPendingDraft, readPendingDraft, writePendingDraft } from '@/state/persistence';
 import { addProject, addSection, getState, resetDraft, updateDraft, updateProject, useStore, type Draft } from '@/state/store';
-import { MAX_W_READ, MAX_W_WORK } from '@/theme/layout';
+import { isTouchDevice, MAX_W_READ, MAX_W_WORK } from '@/theme/layout';
 import { R, S, TOUCH, type Colors } from '@/theme/tokens';
 import { GlassCard } from '@/components/v13/glass/primitives';
 import { V13_DARK, V13_RADIUS } from '@/theme/v13-tokens';
@@ -481,7 +481,7 @@ export default function NewTranscription() {
             ) : (
               <T v="small" muted center>
                 {Platform.OS === 'web'
-                  ? t('uploadDropAFileHereOr', { v1: sendsWholeFile ? t('uploadSendWhole') : t('uploadSendSelection') })
+                  ? t(isTouchDevice() ? 'uploadPickAFileOr' : 'uploadDropAFileHereOr', { v1: sendsWholeFile ? t('uploadSendWhole') : t('uploadSendSelection') })
                   : sendsWholeFile
                     ? t('uploadMpMAWavMp')
                     : t('uploadMpMAWavMpDetail')}

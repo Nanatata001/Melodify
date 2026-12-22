@@ -19,8 +19,8 @@ import {
 } from '@/components/v13/glass/primitives';
 import type { PitchContourEvent, QueueStatus } from '@/lib/api';
 import { transcribeClipOnBackend } from '@/lib/v13/backend-bridge';
-import { applyClipTranscription } from '@/lib/v13/clip-transcription';
-import { setPendingTranscription, type PendingTranscription } from '@/lib/v13/storage';
+import { applyClipTranscription, isRetryable } from '@/lib/v13/clip-transcription';
+import { getPendingTranscriptions, setPendingTranscription, type PendingTranscription } from '@/lib/v13/storage';
 import { getActiveV13Project, removeV13Layer } from '@/state/v13-store';
 import { useI18n } from '@/lib/v13/i18n';
 import { F } from '@/theme/tokens';
@@ -66,6 +66,7 @@ export function TranscribeClipModal({
   const [cancelJob, setCancelJob] = useState<(() => Promise<void>) | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [resumesLater, setResumesLater] = useState(false);
 
   const handleCancel = async () => {
     if (!cancelJob || cancelling) return;
@@ -92,11 +93,13 @@ export function TranscribeClipModal({
 
     setBusy(true);
     setErrorText(null);
+    setResumesLater(false);
     const controller = new AbortController();
 
     const projectId = getActiveV13Project()?.id;
     let rawEvents: PitchContourEvent[] | undefined;
     let pending: PendingTranscription | null = null;
+    let keepPending = false;
     try {
       const res = await transcribeClipOnBackend(
         {
@@ -119,6 +122,10 @@ export function TranscribeClipModal({
             controller.abort();
           });
           if (!projectId) return;
+          // This run replaces an older job for the project still waiting to resume, so a stale result cannot land later.
+          for (const old of getPendingTranscriptions()) {
+            if (old.projectId === projectId) void setPendingTranscription(old.queueId, null).catch(() => undefined);
+          }
           pending = {
             queueId, projectId, instrument, tuning, consentStoreAudio,
             clipUri: clip.uri ?? '', clipDuration: clip.duration || 30,
@@ -140,10 +147,14 @@ export function TranscribeClipModal({
       if (rollbackLayerId && getActiveV13Project()?.id === projectId) {
         removeV13Layer(rollbackLayerId, { recordUndo: false });
       }
-      if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) onClose();
+      const aborted = controller.signal.aborted || (err instanceof Error && err.name === 'AbortError');
+      // A network, sign-in or server hiccup does not stop the queued job: keep it so the next load or sign-in resumes it.
+      keepPending = !aborted && pending !== null && isRetryable(err);
+      setResumesLater(keepPending);
+      if (aborted) onClose();
       else setErrorText(friendlyError(err, t, t('transcribeFailed')));
     } finally {
-      if (pending) void setPendingTranscription((pending as PendingTranscription).queueId, null).catch(() => undefined);
+      if (pending && !keepPending) void setPendingTranscription((pending as PendingTranscription).queueId, null).catch(() => undefined);
       setBusy(false);
       setProgress(null);
       setCancelJob(null);
@@ -226,6 +237,7 @@ export function TranscribeClipModal({
 
         {busy ? <View accessibilityLiveRegion="polite"><GlassBadge label={statusText} tone="accent" /></View> : null}
         {errorText ? <GlassBadge label={errorText} tone="danger" /> : null}
+        {resumesLater ? <Text style={[styles.hint, { color: T.text2 }]}>{t('transcribeResumesLater')}</Text> : null}
 
         <View style={styles.actions}>
           <View style={styles.flex}>
