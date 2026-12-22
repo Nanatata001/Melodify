@@ -1,12 +1,14 @@
 import json
+import os
 import subprocess
+import time
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
 
-from melodify.server import create_app
+from melodify.server import MEDIA_LINK_TTL_S, create_app
 from melodify.youtube_import import (
     YoutubeBotCheckError,
     YoutubeImportError,
@@ -181,6 +183,34 @@ def _preview_job(client, url):
     started = client.post("/api/youtube/preview", json={"url": url}, headers=AUTH_HEADERS)
     assert started.status_code == 202
     return client.get(f"/api/media/jobs/{started.json()['job_id']}", headers=AUTH_HEADERS).json()
+
+
+def test_media_retention_after_restart(tmp_path, monkeypatch):
+    _auth_env(monkeypatch, youtube_enabled=True)
+    media = tmp_path / "data" / "media-fetch"
+    expired, fresh = media / "expired", media / "fresh"
+    for folder in (expired, fresh):
+        folder.mkdir(parents=True)
+        (folder / "audio.webm").write_bytes(b"audio")
+    old = time.time() - MEDIA_LINK_TTL_S - 1
+    os.utime(expired, (old, old))
+    with TestClient(create_app(data_dir=tmp_path / "data")):
+        deadline = time.monotonic() + 3
+        while expired.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not expired.exists()
+        assert (fresh / "audio.webm").exists()
+
+
+def test_youtube_preview_shares_media_fetch_limit(tmp_path, monkeypatch):
+    _auth_env(monkeypatch, youtube_enabled=True)
+    monkeypatch.setenv("MELODIFY_RATE_LIMIT_PER_MIN", "1")
+    with TestClient(create_app(data_dir=tmp_path / "data"), client=("127.0.0.1", 50000)) as client:
+        first = client.post("/api/media/fetch", json={"url": "http://127.0.0.1/a.mp3"}, headers=AUTH_HEADERS)
+        assert first.status_code == 202
+        response = client.post("/api/youtube/preview", json={"url": "https://example.com/v"}, headers=AUTH_HEADERS)
+        assert response.status_code == 429
+        assert response.json()["detail"] == "Rate limit exceeded"
 
 
 def test_youtube_preview_route_responses(tmp_path, monkeypatch):
