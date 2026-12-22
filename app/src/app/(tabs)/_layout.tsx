@@ -16,7 +16,7 @@ import { LANG_LABELS, SUPPORTED_LANGS, useI18n } from '@/lib/v13/i18n';
 import { loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
 import { getV13State, subscribeV13, useV13Store } from '@/state/v13-store';
 import { useStore } from '@/state/store';
-import { F } from '@/theme/tokens';
+import { F, shadowsFor } from '@/theme/tokens';
 import { V13_DARK as G } from '@/theme/v13-tokens';
 
 /** Friend's v1.3 "Apple Glass" shell: top bar with 4 workspace tabs + bottom status bar. Settings lives behind the gear. */
@@ -42,7 +42,7 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
   const inline = width >= 1200;
   const phone = width < PHONE_MAX;
   const user = useStore((s) => s.user);
-  const [langOpen, setLangOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const save = useSaveState();
   // Stop-all only while something plays: idle, it is a mystery square crowding the phone bar.
   const playing = useV13Store((st) => st.transport.playing);
@@ -95,31 +95,39 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
             <View style={s.stopGlyph} />
             <Text style={s.iconBtnText}>{t('btnPanicShort', 'หยุด')}</Text>
           </IconBtn>}
-          <IconBtn label="Language" onPress={() => setLangOpen(true)}>
-            <Text style={s.iconBtnText}>{lang.toUpperCase()}</Text>
-          </IconBtn>
-          <IconBtn label={user ? user.name : t('btnLogin')} onPress={() => router.push('/sign-in')}>
+          {/* One button for account, settings and language: three pills crowded the bar on phones. */}
+          <IconBtn label={user ? `${user.name} · ${t('accountMenu')}` : t('accountMenu')} onPress={() => setMenuOpen(true)}>
             <Icon name="user" size={15} color={G.text2} />
-            {inline && <Text numberOfLines={1} style={[s.iconBtnText, { maxWidth: 120 }]}>{user ? user.name : t('btnLogin')}</Text>}
-          </IconBtn>
-          <IconBtn label={t('btnSettings')} onPress={() => router.navigate('/account')}>
-            <Icon name="settings" size={15} color={G.text2} />
+            {inline && user && <Text numberOfLines={1} style={[s.iconBtnText, { maxWidth: 120 }]}>{user.name}</Text>}
+            <Icon name="down" size={12} color={G.text3} />
           </IconBtn>
         </View>
       </View>
       {!inline && !phone && nav}
 
-      <Modal visible={langOpen} transparent animationType="fade" onRequestClose={() => setLangOpen(false)}>
-        <Pressable style={s.scrim} onPress={() => setLangOpen(false)} accessibilityLabel="Close">
-          <View role="menu" style={[s.menu, { top: insets.top + 60 }]}>
-            {SUPPORTED_LANGS.map((code) => (
-              <Pressable key={code} accessibilityRole="radio" accessibilityState={{ checked: code === lang }}
-                onPress={() => { setLang(code); setLangOpen(false); }}
-                style={({ hovered }: PressState) => [s.menuItem, (code === lang || hovered) && { backgroundColor: G.accentSoft }]}>
-                <Text style={[s.menuText, code === lang && { color: G.accent }]}>{LANG_LABELS[code].label.replace(/ \(.*\)$/, '')}</Text>
-                <Text style={[s.mono, s.menuCode]}>{code.toUpperCase()}</Text>
-              </Pressable>
-            ))}
+      <Modal visible={menuOpen} transparent animationType="fade" onRequestClose={() => setMenuOpen(false)}>
+        <Pressable style={s.scrim} onPress={() => setMenuOpen(false)} accessibilityLabel="Close">
+          <View style={[s.menu, { top: insets.top + 60 }]}>
+            {user && (
+              <View style={s.menuHead}>
+                <Text numberOfLines={1} style={s.menuText}>{user.name}</Text>
+                {!!user.email && <Text numberOfLines={1} style={s.menuSub}>{user.email}</Text>}
+              </View>
+            )}
+            <MenuItem icon="user" label={user ? t('accountManageAccount') : t('btnLogin')}
+              onPress={() => { setMenuOpen(false); router.push('/sign-in'); }} />
+            <MenuItem icon="settings" label={t('btnSettings')}
+              onPress={() => { setMenuOpen(false); router.navigate('/account'); }} />
+            <Text style={s.menuLabel}>{t('settingsSecLanguage')}</Text>
+            <View accessibilityRole="radiogroup" accessibilityLabel={t('settingsSecLanguage')} style={s.langGrid}>
+              {SUPPORTED_LANGS.map((code) => (
+                <Pressable key={code} accessibilityRole="radio" accessibilityState={{ checked: code === lang }}
+                  onPress={() => { setLang(code); setMenuOpen(false); }}
+                  style={({ hovered }: PressState) => [s.langItem, (code === lang || hovered) && { backgroundColor: G.accentSoft }]}>
+                  <Text numberOfLines={1} style={[s.menuText, code === lang && { color: G.accent }]}>{LANG_LABELS[code].label.replace(/ \(.*\)$/, '')}</Text>
+                </Pressable>
+              ))}
+            </View>
           </View>
         </Pressable>
       </Modal>
@@ -156,6 +164,16 @@ function IconBtn({ label, onPress, danger, children }: { label: string; onPress:
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={isCompact ? 5 : 4}
       style={({ hovered }: PressState) => [s.iconBtn, isCompact && { minWidth: 40, minHeight: 40, paddingHorizontal: 0 }, hovered && { borderColor: danger ? G.danger : G.borderStrong }]}>
       {children}
+    </Pressable>
+  );
+}
+
+function MenuItem({ icon, label, onPress }: { icon: IconName; label: string; onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
+      style={({ hovered }: PressState) => [s.menuItem, hovered && { backgroundColor: G.accentSoft }]}>
+      <Icon name={icon} size={15} color={G.text2} />
+      <Text style={s.menuText}>{label}</Text>
     </Pressable>
   );
 }
@@ -303,10 +321,15 @@ const s = StyleSheet.create({
   iconBtnText: { color: G.text2, fontFamily: F.semibold, fontSize: 13 },
   stopGlyph: { width: 10, height: 10, borderRadius: 2, borderWidth: 1.6, borderColor: G.text2 },
   scrim: { flex: 1 },
-  menu: { position: 'absolute', right: 16, minWidth: 180, padding: 6, borderRadius: 14, backgroundColor: G.glassModal, borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong },
-  menuItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 16, paddingHorizontal: 12, minHeight: 40, borderRadius: 10 },
+  // glassModal made opaque: at 92% the page's text showed through the menu.
+  menu: { position: 'absolute', right: 16, width: 248, padding: 6, borderRadius: 14, backgroundColor: 'rgb(18, 21, 29)', borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong, ...shadowsFor(true).shadow2 },
+  menuHead: { gap: 2, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 10, marginBottom: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: G.border },
+  menuItem: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, minHeight: 40, borderRadius: 10 },
   menuText: { color: G.text, fontFamily: F.semibold, fontSize: 14 },
-  menuCode: { color: G.text3, fontSize: 11 },
+  menuSub: { color: G.text3, fontFamily: F.regular, fontSize: 12 },
+  menuLabel: { color: G.text3, fontFamily: F.semibold, fontSize: 12, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 6, marginTop: 4, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: G.border },
+  langGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
+  langItem: { width: '48.5%', flexGrow: 1, minHeight: 40, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10 },
   status: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 6, backgroundColor: G.glassBar, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: G.border },
   statusText: { flex: 1, color: G.text3, fontFamily: F.regular, fontSize: 12 },
   statusLink: { color: G.text2, fontFamily: F.semibold, fontSize: 12 },
