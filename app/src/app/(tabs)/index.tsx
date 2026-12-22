@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { Icon, type IconName } from '@/components/ui/icon';
-import { GlassButton, GlassCard, GlassModal } from '@/components/v13/glass/primitives';
+import { cardHover, GlassButton, GlassCard, GlassModal } from '@/components/v13/glass/primitives';
 import { HomeHero } from '@/components/v13/home/home-hero';
 import { PROJECT_KEY_LABELS } from '@/components/v13/home/project-key';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
@@ -105,7 +105,7 @@ export default function Home() {
           {starters.map(({ key, label, icon, onPress }) => (
             <View key={key} style={[styles.starterCell, { width: stacked ? '100%' : '33.3333%' }]}>
               <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
-                style={({ pressed }) => [styles.starterPressable, pressed && styles.pressed]}>
+                style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [styles.starterPressable, hovered && cardHover, pressed && styles.pressed]}>
                 <GlassCard padding={12} radius={14} style={styles.starterCard}>
                   <View style={styles.starterIcon}>
                     <Icon name={icon} size={15} color={T.accent} />

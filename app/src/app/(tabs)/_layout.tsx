@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ProfileAvatar } from '@/components/account/profile-avatar';
 import { Icon, type IconName } from '@/components/ui/icon';
+import { useReducedMotion } from '@/components/ui/motion';
 import { MelodyLogo } from '@/components/v13/shell/melody-logo';
 import { openV13Upload } from '@/components/v13/shell/upload-bus';
 import { useLayout } from '@/hooks/use-layout';
@@ -257,6 +258,7 @@ export default function TabLayout() {
   const toggleHelp = useCallback(() => setHelpOpen((v) => !v), []);
   useV13Shortcuts(true, toggleHelp);
   const phone = useWindowDimensions().width < PHONE_MAX;
+  const reduceMotion = useReducedMotion();
 
   useEffect(() => {
     // Sessions are restored by the app store (real Google Sign-In only); no dev-login auto sign-in.
@@ -284,7 +286,7 @@ export default function TabLayout() {
     <View style={s.root}>
       <Tabs
         tabBar={(props) => <TopBar {...props} />}
-        screenOptions={{ headerShown: false, tabBarPosition: 'top', sceneStyle: { backgroundColor: G.bg } }}
+        screenOptions={{ headerShown: false, tabBarPosition: 'top', sceneStyle: { backgroundColor: G.bg }, animation: reduceMotion ? 'none' : 'fade' }}
         screenLayout={({ children }) => <HideWhenBlurred>{children}</HideWhenBlurred>}>
         {TABS.map((tab) => <Tabs.Screen key={tab.name} name={tab.name} />)}
         <Tabs.Screen name="account" />

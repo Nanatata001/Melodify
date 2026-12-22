@@ -32,6 +32,9 @@ import { F } from '@/theme/tokens';
 import { useTheme } from '@/theme/use-theme';
 import { V13_DARK, V13_LIGHT, V13_RADIUS, V13_SPACE, type V13Colors } from '@/theme/v13-tokens';
 
+/** Web-only hover rise for tappable cards; the root stylesheet eases it in. */
+export const cardHover: ViewStyle | null = Platform.OS === 'web' ? { transform: [{ translateY: -2 }] } : null;
+
 export type GlassTone = 'neutral' | 'accent' | 'ok' | 'warn' | 'danger';
 export type GlassButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 export type GlassButtonSize = 'sm' | 'md' | 'lg';
@@ -144,7 +147,7 @@ export function GlassCard({
       accessibilityLabel={accessibilityLabel}
       testID={testID}
       onPress={onPress}
-      style={({ pressed }) => pressed && styles.pressed}
+      style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [hovered && cardHover, pressed && styles.pressed]}
     >
       {surfaceNode}
     </Pressable>
