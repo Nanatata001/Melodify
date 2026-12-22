@@ -232,6 +232,13 @@ def test_note_gate_drops_only_quiet_short_notes():
     assert PipelineConfig().note_gate is False
 
 
+def test_noi_tuning_preserves_low_d_and_selects_noi_scale():
+    noi = resolve("phin", "yai", "noi")
+    assert noi["lai"] == "noi" and noi["do_pc"] == 10
+    assert noi["range"] == (50, 86)
+    assert fold_range([Note(0, 10, 50, 0.8)], *noi["range"])[0].pitch == 50
+
+
 def test_fold_range_moves_octaves_and_drops_unreachable():
     notes = [Note(0, 5, 40, 0.5), Note(5, 9, 95, 0.5), Note(9, 12, 60, 0.5)]
     out = fold_range(notes, 52, 88)

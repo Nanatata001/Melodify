@@ -21,7 +21,7 @@ import type { PitchContourEvent, QueueStatus } from '@/lib/api';
 import { transcribeClipOnBackend } from '@/lib/v13/backend-bridge';
 import { applyClipTranscription, isRetryable } from '@/lib/v13/clip-transcription';
 import { getPendingTranscriptions, setPendingTranscription, type PendingTranscription } from '@/lib/v13/storage';
-import { getActiveV13Project, removeV13Layer } from '@/state/v13-store';
+import { getActiveV13Project, getV13State, removeV13Layer } from '@/state/v13-store';
 import { useI18n } from '@/lib/v13/i18n';
 import { F } from '@/theme/tokens';
 import { useTheme } from '@/theme/use-theme';
@@ -96,7 +96,12 @@ export function TranscribeClipModal({
     setResumesLater(false);
     const controller = new AbortController();
 
-    const projectId = getActiveV13Project()?.id;
+    const project = getActiveV13Project();
+    const projectId = project?.id;
+    const scoreRevision = project?.scoreRevision ?? 0;
+    const capo = instrument === 'guitar' ? project?.capo ?? 0 : 0;
+    const lai = tuning === 'noi' || tuning === 'yai' ? tuning : undefined;
+    const fingeringPref = getV13State().ui.fingeringPref ?? 'auto';
     let rawEvents: PitchContourEvent[] | undefined;
     let pending: PendingTranscription | null = null;
     let keepPending = false;
@@ -106,7 +111,7 @@ export function TranscribeClipModal({
           uri: clip.uri,
           fileName: clip.name || 'clip.wav',
           instrument,
-          tuning,
+          tuning, lai, capo,
           separation: 'auto',
           consentAudio,
           consentStoreAudio,
@@ -127,7 +132,7 @@ export function TranscribeClipModal({
             if (old.projectId === projectId) void setPendingTranscription(old.queueId, null).catch(() => undefined);
           }
           pending = {
-            queueId, projectId, instrument, tuning, consentStoreAudio,
+            queueId, projectId, instrument, tuning, lai, capo, fingeringPref, scoreRevision, consentStoreAudio,
             clipUri: clip.uri ?? '', clipDuration: clip.duration || 30,
           };
           // Remembered so a reload mid-job resumes it instead of losing the result.
@@ -136,6 +141,7 @@ export function TranscribeClipModal({
       );
 
       if (!pending || !(await applyClipTranscription(pending, res, rawEvents))) {
+        keepPending = pending !== null;
         onClose();
         return;
       }
@@ -189,13 +195,13 @@ export function TranscribeClipModal({
               label={t('phin3')}
               active={instrument === 'phin'}
               disabled={busy}
-              onPress={() => setInstrument('phin')}
+              onPress={() => { setInstrument('phin'); setTuning(''); }}
             />
             <GlassPill
               label={t('guitar6')}
               active={instrument === 'guitar'}
               disabled={busy}
-              onPress={() => setInstrument('guitar')}
+              onPress={() => { setInstrument('guitar'); setTuning(''); }}
             />
           </View>
         </View>
@@ -204,7 +210,7 @@ export function TranscribeClipModal({
         <View style={styles.section}>
           <Text style={[styles.label, { color: T.text2 }]}>{t('upTuningLbl')}</Text>
           <View style={styles.pillRow}>
-            {TUNING_OPTIONS.map((opt) => (
+            {TUNING_OPTIONS.filter((opt) => !opt.key || (instrument === 'guitar') === (opt.key === 'standard')).map((opt) => (
               <GlassPill
                 key={opt.key || 'auto'}
                 label={t(opt.label)}

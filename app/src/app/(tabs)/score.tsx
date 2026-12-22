@@ -86,9 +86,9 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
 
   const sheet = useMemo(() => compositionItemsToSheet(project.compositionItems, {
     bpm: project.bpm, instrument: project.instrument, tuning: project.tuning,
-    strings: project.strings, musicalKey: project.musicalKey, fingeringPref: preference,
+    strings: project.strings, musicalKey: project.musicalKey, fingeringPref: preference, capo: project.capo,
   }), [project, preference]);
-  const tuning = useMemo(() => resolveTuning(project.instrument, project.tuning), [project.instrument, project.tuning]);
+  const tuning = useMemo(() => resolveTuning(project.instrument, project.tuning, project.capo), [project.instrument, project.tuning, project.capo]);
   const strings = useMemo(() => Object.values(tuning.open), [tuning]);
   const entries = useMemo(() => buildScoreItems(project.compositionItems, sheet), [project.compositionItems, sheet]);
   const selected = entries.find(({ item }) => item.id === selectedId);
@@ -101,7 +101,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   const noteEntries = useMemo(() => entries.filter(({ item }) => item.type === 'note'), [entries]);
   const unsureEntries = useMemo(() => noteEntries.filter(({ item }) => item.type === 'note' && item.unsure), [noteEntries]);
   const selectedNoteIndex = selected?.note?.index ?? null;
-  const mutations = useNoteMutations(project, canEdit ? selectedNoteIndex : null);
+  const mutations = useNoteMutations(project, canEdit ? selectedNoteIndex : null, sheet);
   const clip = project.layers.flatMap((layer) => layer.clips).find((c) => c.peaks?.length);
   const wave = useClipWave(clip);
   const durationSec = Math.max(entries.reduce((end, e) => Math.max(end, e.endMs), 0) / 1000, clip?.duration ?? 0);
@@ -113,7 +113,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   }, []);
 
   const addNote = useCallback((midi: number, position?: { stringIdx: number; fret: number }) => {
-    appendItem({ id: newItemId(), type: 'note', midi, dur: duration, ...position, fingerLocked: position ? true : undefined });
+    appendItem({ id: newItemId(), type: 'note', midi, dur: duration, userEdited: true, ...position, fingerLocked: position ? true : undefined });
     audition([midi]);
     placeTick();
   }, [appendItem, audition, duration]);
@@ -173,25 +173,25 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
 
   const setTuning = useCallback((id: string) => {
     if (id === tuning.id) return;
-    const next = resolveTuning(project.instrument, id);
+    const next = resolveTuning(project.instrument, id, project.capo);
     updateActiveV13Project((p) => ({
       ...p,
       tuning: id,
       lai: id === 'Gm' ? 'noi' : id === 'Am' ? 'yai' : p.lai,
       // Preserve pitch and keep the chosen string wherever that string still has the pitch.
       compositionItems: p.compositionItems.map((item) => {
-        if (item.type !== 'note' || item.stringIdx === undefined) return item;
+        if (item.type !== 'note' || item.stringIdx === undefined || item.fingerLocked) return item; // a locked note keeps its place and shows unresolved
         const fret = fretForSemitones(item.midi - next.open[item.stringIdx + 1], p.instrument === 'phin');
         return fret >= 0 && fret <= next.maxFret
           ? { ...item, fret }
           : { ...item, stringIdx: undefined, fret: undefined, fingerLocked: undefined };
       }),
     }));
-  }, [project.instrument, tuning.id]);
+  }, [project.instrument, project.capo, tuning.id]);
 
   const smartFingering = () => {
     const before = project.compositionItems;
-    const after = applySmartFingering(before, { instrument: project.instrument, tuning: project.tuning, preference });
+    const after = applySmartFingering(before, { instrument: project.instrument, tuning: project.tuning, capo: project.capo, bpm: project.bpm, preference });
     const changed = after.filter((item, i) => item !== before[i]).length;
     const locked = before.filter((item) => item.type === 'note' && item.fingerLocked).length;
     if (changed) updateActiveV13Project((p) => ({ ...p, compositionItems: after }));
@@ -385,7 +385,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
     ]} />
   );
   const editorProps = {
-    project, selectedNoteIndex, onChangeSelected: setSelectedId, onRemove: removeItem, review,
+    project, sheet, selectedNoteIndex, onChangeSelected: setSelectedId, onRemove: removeItem, review,
     onMerged: () => {
       setDeletedSnapshot(getV13State().undoStack.at(-1));
       setToastText(t('scoreMergedTremolo', 'รวมเป็นกรอปิ๊กแล้ว'));
@@ -625,7 +625,7 @@ function ScoreDocument({ sheet, selectedIndex, displayMode, onPressBar, loopBars
               ))}
             </View>
           )}
-          <TabEngraving sheet={sheet} paper={paper} items={project.compositionItems} openMidi={Object.values(resolveTuning(project.instrument, project.tuning).open)} displayMode={displayMode}
+          <TabEngraving sheet={sheet} paper={paper} items={project.compositionItems} openMidi={Object.values(resolveTuning(project.instrument, project.tuning, project.capo).open)} displayMode={displayMode}
             currentTimeSec={time} offsetMs={offset} selectedNoteIndex={paper ? null : selectedIndex}
             onSelectNote={paper ? undefined : selectNote} onPressBar={paper ? undefined : onPressBar} loopBars={loopBars} />
         </ScoreSection>

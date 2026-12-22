@@ -312,7 +312,7 @@ const WORKSPACE: Record<string, readonly [string, string, string, string, string
   transcribeFailed: ["ถอดโน้ตไม่สำเร็จ", "Transcription failed", "转录失败", "採譜失敗", "採譜失敗", "採譜できませんでした"],
   storeAudio180: ["อนุญาตเก็บเสียงไว้ 180 วัน", "Allow audio to be stored for 180 days", "允许保留音频 180 天", "允許保留音訊 180 日", "允准留音訊 180 工", "音声を180日間保存することを許可"],
   demucsStorage: ["อนุญาตให้เก็บเสียงเพื่อโหลดแทร็กเสียงแยก (Demucs) กลับมาในสตูดิโอ", "Allow audio storage to load the separated Demucs track in Studio.", "允许保存音频，才能在工作室加载 Demucs 分离音轨。", "容許儲存音訊就可以喺工作室載入 Demucs 分離音軌。", "允准貯音訊，就會當佇工作室載入 Demucs 分離音軌。", "StudioでDemucs分離トラックを読み込むには、音声の保存を許可してください。"],
-  scoreSmartFingering: ["เรียงนิ้วอัตโนมัติ (Smart Fingering)", "Smart Fingering", "智能指法", "智能指法", "智慧指法", "自動運指 (Smart Fingering)"],
+  scoreSmartFingering: ["จัดนิ้วใหม่", "Re-arrange fingering", "重新安排指法", "重新排指法", "重新排指法", "運指を再配置"],
   scoreFingerPosition: ["ตำแหน่งมือ", "Hand position", "把位", "把位", "手路位置", "ポジション"],
   scoreFingerAuto: ["อัตโนมัติ", "Auto", "自动", "自動", "自動", "自動"],
   scoreFingerOpen: ["Open 0-4", "Open 0-4", "开放把位 0-4", "開放把位 0-4", "開放把位 0-4", "ローポジション 0-4"],

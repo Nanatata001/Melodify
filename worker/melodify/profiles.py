@@ -29,19 +29,23 @@ def resolve(instrument: str, lai: str | None, tuning: str | None) -> dict:
     """Flatten a profile + UI choices into what the pipeline needs."""
     prof = load_profile(instrument)
     lai_id = lai if lai in prof["lai"] else prof["default_lai"]
+    if instrument == "phin" and tuning in prof["lai"]:
+        lai_id = tuning
     lai_def = prof["lai"][lai_id]
     tuning_id = tuning if tuning in prof["tunings"] else lai_def["tuning"]
     tun = prof["tunings"][tuning_id]
+    strings = [parse_note_name(s) for s in tun["strings"]]
+    reach = prof["fret_steps"][prof["max_fret"]] if "fret_steps" in prof else prof["max_fret"]
     return {
         "instrument": instrument,
         "lai": lai_id,
         "tuning": tuning_id,
-        "strings": [parse_note_name(s) for s in tun["strings"]],
+        "strings": strings,
         # Exact MIDI pitches: the melody string's open note (e.g. E4) is a real melody note.
         "drone_pitches": {parse_note_name(s) for s in tun["drone"]},
         "do_pc": pitch_class(lai_def["do"]) if lai_def["do"] else None,
         "scale_pcs": {pitch_class(s) for s in lai_def["scale"]} if lai_def["scale"] else None,
-        "range": tuple(prof["range_midi"]),
+        "range": (min(strings), max(strings) + reach) if instrument == "phin" else tuple(prof["range_midi"]),
         # Reach in semitones above the open string (phin frets follow the scale, so fret 15 = 24 semitones).
-        "max_fret": prof.get("fret_steps", list(range(prof["max_fret"] + 1)))[prof["max_fret"]],
+        "max_fret": reach,
     }

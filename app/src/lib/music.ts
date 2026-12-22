@@ -102,10 +102,13 @@ export const TUNINGS: Record<string, Record<number, number>> = {
  */
 const ctx = { capo: 0, instrument: 'phin' as Instrument, doMidi: 60, open: OPEN as Record<number, number>, scale: SCALE, maxFret: MAX_FRET_BY.phin };
 
+export function resolveCapo(instrument: string | undefined, capo?: number): number {
+  return instrument === 'guitar' && Number.isInteger(capo) && capo! >= 0 && capo! <= 7 ? capo! : 0;
+}
+
 export function setScoreContext(c: { instrument?: Instrument; capo?: number; doMidi?: number; tuningKey?: string; scale?: number[] | null }) {
-  ctx.capo = (c.instrument === 'guitar' || c.tuningKey?.startsWith('guitar:')) && Number.isFinite(c.capo)
-    ? Math.max(0, Math.min(7, Math.floor(c.capo!))) : 0;
   ctx.instrument = c.instrument ?? (c.tuningKey?.startsWith('guitar:') ? 'guitar' : 'phin');
+  ctx.capo = resolveCapo(ctx.instrument, c.capo);
   ctx.doMidi = c.doMidi ?? 60;
   ctx.open = (c.tuningKey && TUNINGS[c.tuningKey]) || OPEN_BY[ctx.instrument];
   ctx.scale = c.scale ? new Set(c.scale) : SCALE;

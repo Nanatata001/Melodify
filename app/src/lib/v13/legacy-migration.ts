@@ -24,7 +24,7 @@ async function migrate(): Promise<void> {
   for (const section of candidates) {
     if (hasMigratedLegacySection(section.id)) continue;
     const project = projects[section.projectId];
-    const fields = transcriptionProjectFields(section, project.instrument);
+    const fields = transcriptionProjectFields(section, project.instrument, false);
     if (!projectIds.has(fields.id)) {
       createV13Project({ ...fields, title: `${project.name} · ${section.name}` });
       projectIds.add(fields.id);

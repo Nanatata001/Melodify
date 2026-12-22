@@ -74,9 +74,9 @@ export const ScorePaper = memo(function ScorePaper({
   const textTabNumber = sections.indexOf('text-tab') + 1;
   const textTab = useMemo(() => {
     if (!textTabNumber) return [];
-    const { open } = resolveTuning(project.instrument, project.tuning);
+    const { open } = resolveTuning(project.instrument, project.tuning, project.capo);
     return buildTextTab(entries, Object.values(open), !paper);
-  }, [entries, textTabNumber, paper, project.instrument, project.tuning]);
+  }, [entries, textTabNumber, paper, project.instrument, project.tuning, project.capo]);
   const metaFields = [['title', 'scoreTitlePlaceholder'], ['composer', 'scoreComposerPlaceholder']] as const;
   const keyLabel = scoreKeys.find(([id]) => id === project.musicalKey)?.[1] ?? 'keyPhinOpt';
   const thaiNotes = thaiBarsNumber ? entries.filter(({ item }) => item.type !== 'chord').slice(0, 16) : [];

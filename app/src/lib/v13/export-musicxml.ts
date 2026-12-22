@@ -52,7 +52,7 @@ const NOTE_VALUES = [
 
 export function exportSheetToMusicXml(
   sheet: BridgeSheet,
-  opts: { title?: string; composer?: string; stringsCount?: number } = {},
+  opts: { title?: string; composer?: string; stringsCount?: number; capo?: number } = {},
 ): string {
   const title = escapeXml(opts.title || 'Melodify Score');
   const composer = escapeXml(opts.composer || 'Melodify Studio v1.3');
@@ -127,7 +127,7 @@ export function exportSheetToMusicXml(
         <clef><sign>TAB</sign><line>${Math.ceil(stringsCount / 2)}</line></clef>
         <staff-details>
           <staff-lines>${stringsCount}</staff-lines>
-          ${staffTuning}
+          ${staffTuning}${opts.capo ? `<capo>${opts.capo}</capo>` : ''}
         </staff-details>
       </attributes>
       <sound tempo="${bpm}"/>`

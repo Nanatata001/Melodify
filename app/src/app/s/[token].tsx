@@ -65,7 +65,7 @@ function SharedV13Score({ score }: { score: V13SharedScore }) {
       {sheet ? (
         <>
           <T v="h3" accessibilityRole="header">{t('tabOnly')}</T>
-          <TabEngraving sheet={sheet} items={items} openMidi={Object.values(resolveTuning(instrument, tuning).open)}
+          <TabEngraving sheet={sheet} items={items} openMidi={Object.values(resolveTuning(instrument, tuning, score.capo).open)}
             displayMode="tab_only" currentTimeSec={-1} offsetMs={0} selectedNoteIndex={null} paper />
           <T v="h3" accessibilityRole="header">{t('thaiTable')}</T>
           <Thai8RoomTable sheet={sheet} currentTimeSec={-1} offsetMs={0} selectedNoteIndex={null} paper />

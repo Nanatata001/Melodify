@@ -25,6 +25,7 @@ import {
   type V13ShareExpiry,
   type V13ShareLink,
 } from '@/lib/v13/backend-bridge';
+import { resolveCapo } from '@/lib/music';
 import { exportSheetToMidi } from '@/lib/v13/export-midi';
 import { exportSheetToMusicXml } from '@/lib/v13/export-musicxml';
 import { exportPrintableA4Html, exportSheetToTabText } from '@/lib/v13/export-tab';
@@ -80,6 +81,7 @@ export default function PublishScreen() {
       bpm: project.bpm,
       instrument: project.instrument,
       tuning: project.tuning,
+      capo: project.capo,
       strings: project.strings,
       musicalKey: project.musicalKey,
     });
@@ -190,6 +192,7 @@ export default function PublishScreen() {
             title: project.title,
             composer: project.composer,
             stringsCount: project.strings ?? (project.instrument === 'guitar' ? 6 : 3),
+            capo: resolveCapo(project.instrument, project.capo),
           });
           await save('musicxml', xml, 'application/vnd.recordare.musicxml+xml');
           break;

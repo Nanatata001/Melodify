@@ -11,6 +11,7 @@ import { AppState, Platform, ToastAndroid } from 'react-native';
 
 import { getApiBase, getSessionGeneration, hasSessionHint, hasStorageSession, subscribeApiSession } from '@/lib/api';
 import { restoreAudio } from '@/lib/audio-store';
+import type { FingeringPreference } from '@/lib/v13/fingering';
 import { showAlert } from '@/lib/dialog-queue';
 import {
   getV13AuthHeaders,
@@ -50,6 +51,10 @@ export type PendingTranscription = {
   projectId: string;
   instrument: BackendInstrument;
   tuning: BackendTuningKey;
+  capo?: number;
+  scoreRevision?: number;
+  lai?: 'yai' | 'noi';
+  fingeringPref?: FingeringPreference;
   consentStoreAudio: boolean;
   clipUri: string;
   clipDuration: number;

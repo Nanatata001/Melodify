@@ -67,10 +67,12 @@ export type StringInput = {
 
 type GroupState = { pos: (Pos | null)[]; rep: Pos; emit: number; span: number };
 
-const isLegatoNote = (n: StringInput) => n.tag === 'h' || n.tag === 'p';
+type OnsetNote = { startMs?: number; tag?: string | null; legatoGroupId?: number | null };
+
+const isLegatoNote = (n: OnsetNote) => n.tag === 'h' || n.tag === 'p';
 
 /** Consecutive notes starting within SIMULTANEOUS_MS of the group's first note (single notes when untimed or not grouped). */
-function onsetGroups(notes: StringInput[], grouped: boolean): number[][] {
+export function onsetGroups(notes: OnsetNote[], grouped: boolean): number[][] {
   const groups: number[][] = [];
   for (let i = 0; i < notes.length; ) {
     const start = notes[i].startMs;

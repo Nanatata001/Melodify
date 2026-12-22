@@ -48,6 +48,7 @@ export interface TranscribeClipRequest {
   instrument: BackendInstrument;
   lai?: 'auto' | 'yai' | 'noi';
   tuning?: BackendTuningKey;
+  capo?: number;
   separation?: 'auto' | 'none' | 'htdemucs_6s:guitar+other';
   consentAudio: boolean;
   consentStoreAudio?: boolean;
@@ -165,6 +166,10 @@ export function compositionItemsToPitchEvents(
     const startMs = item.startMs ?? cursorMs;
     const endMs = item.endMs ?? startMs + durMs;
     out.push({
+      part: item.part,
+      voice_role: item.voiceRole,
+      legato_group_id: item.legatoGroupId,
+      legato_cluster: item.legatoCluster,
       start_ms: startMs,
       end_ms: Math.max(startMs + 40, endMs),
       midi_pitch: Math.round(item.midi),
@@ -202,6 +207,10 @@ export function pitchEventsToCompositionItems(
       type: 'note',
       midi: Math.round(ev.midi_pitch),
       dur: durBeats,
+      part: ev.part,
+      voiceRole: ev.voice_role,
+      legatoGroupId: ev.legato_group_id,
+      legatoCluster: ev.legato_cluster,
       tag: ev.legato_marker ?? null,
       tremolo: Boolean(ev.tremolo),
       ...(unsure ? { unsure } : {}),
@@ -259,7 +268,7 @@ export function listV13Shares(projectId: string) {
 }
 
 export type V13SharedScore = Pick<StudioProject, 'title' | 'compositionItems'> &
-  Partial<Pick<StudioProject, 'instrument' | 'bpm' | 'tuning' | 'strings' | 'musicalKey'>>;
+  Partial<Pick<StudioProject, 'instrument' | 'bpm' | 'tuning' | 'strings' | 'musicalKey' | 'capo'>>;
 
 export async function getV13SharedScore(token: string): Promise<V13SharedScore> {
   if (!/^[A-Za-z0-9_-]{40,100}$/.test(token)) throw new SharedLinkError('Project API (404)', 404);
@@ -380,6 +389,7 @@ export async function transcribeClipOnBackend(
   form.append('instrument', req.instrument);
   if (req.lai && req.lai !== 'auto') form.append('lai', req.lai);
   if (req.tuning) form.append('tuning', req.tuning);
+  if (req.capo) form.append('capo', String(req.capo));
   if (req.separation) form.append('separation', req.separation);
   form.append('consent_audio', 'true');
   form.append('consent_store_audio', req.consentStoreAudio ? 'true' : 'false');
