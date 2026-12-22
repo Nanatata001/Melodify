@@ -184,11 +184,11 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
           {playBtn}
           <View style={styles.col}>
             {timeline}
-            <View style={styles.line}><Clock total={durationSec} compact />{keyBadge}</View>
+            <View style={styles.line}><Clock total={durationSec} barSec={barSec} compact />{keyBadge}</View>
           </View>
         </View>
       ) : (
-        <View style={styles.line}>{playBtn}<Clock total={durationSec} />{timeline}</View>
+        <View style={styles.line}>{playBtn}<Clock total={durationSec} barSec={barSec} />{timeline}</View>
       )}
       {practice ? (
         compact ? (
@@ -217,9 +217,17 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
   );
 }
 
-function Clock({ total, compact }: { total: number; compact?: boolean }) {
+/** Time and bar ("0:12 / 3:58 · ห้อง 7/105"), so the reader always knows where the playhead is. */
+function Clock({ total, barSec, compact }: { total: number; barSec: number; compact?: boolean }) {
+  const { t } = useI18n();
   const now = useV13Store((s) => Math.floor(s.transport.currentTimeSec));
-  return <Text style={[styles.clock, compact && styles.clockCompact]}>{fmt(now)} / {fmt(total)}</Text>;
+  const bar = useV13Store((s) => Math.floor(s.transport.currentTimeSec / barSec + 1e-6) + 1);
+  const bars = Math.max(1, Math.ceil(total / barSec - 1e-6));
+  return (
+    <Text style={[styles.clock, compact && styles.clockCompact]}>
+      {fmt(now)} / {fmt(total)} · {t('tpBarOf', { n: Math.min(bar, bars), total: bars })}
+    </Text>
+  );
 }
 
 type Loop = { on: boolean; a: number; b: number };
@@ -442,7 +450,8 @@ const styles = StyleSheet.create({
   },
   fineToggleOn: { backgroundColor: T.accentSoft, borderColor: T.accentBorder },
   fine: { gap: 6, borderTopWidth: 1, borderTopColor: T.border, paddingTop: 6 },
-  timeline: { flex: 1, height: H, minWidth: 120 },
+  // not flex: 1, whose 0 basis collapses the height when the phone layout stacks it above the clock
+  timeline: { flexGrow: 1, flexShrink: 1, height: H, minWidth: 120 },
   track: { position: 'absolute', left: 0, right: 0, top: 22, height: 6, borderRadius: 99, backgroundColor: T.glass3 },
   wave: {
     position: 'absolute', left: 0, right: 0, top: 15, height: 20,
