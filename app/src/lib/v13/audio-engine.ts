@@ -378,14 +378,17 @@ class V13AudioEngine {
     return buf;
   }
 
-  async decodePeaks(uri: string, bins = 96): Promise<{ peaks: number[]; duration: number }> {
+  /** `range` (seconds into the file) limits the peaks to the part a clip plays. */
+  async decodePeaks(uri: string, bins = 96, range?: { start: number; end: number }): Promise<{ peaks: number[]; duration: number }> {
     if (Platform.OS === 'web') {
       const ctx = this.ensureWebCtx();
       if (ctx) {
         try {
           const buf = await this.fetchAndDecodeWebBuffer(uri, ctx);
+          const samples = buf.getChannelData(0);
+          const at = (sec: number) => Math.max(0, Math.min(samples.length, Math.round(sec * buf.sampleRate)));
           return {
-            peaks: extractPeaksFromSamples(buf.getChannelData(0), bins),
+            peaks: extractPeaksFromSamples(range ? samples.subarray(at(range.start), at(range.end)) : samples, bins),
             duration: buf.duration,
           };
         } catch {

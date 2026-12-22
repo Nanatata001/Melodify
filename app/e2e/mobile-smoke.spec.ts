@@ -42,6 +42,7 @@ test('a signed-out phone user can edit the demo score and reach every workspace'
   });
   expect(clipped).toBe(false);
 
+  await button('บัญชีและการตั้งค่า').click();
   await button('ตั้งค่า').click();
   await expect(page.getByRole('heading', { name: 'การตั้งค่า', exact: true })).toBeVisible();
 

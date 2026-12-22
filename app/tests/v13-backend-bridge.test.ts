@@ -451,6 +451,7 @@ describe('v13 audio-engine multi-layer & auth fetch', () => {
 
     const decodeAudioData = jest.fn(async () => ({
       duration: 2,
+      sampleRate: 2,
       getChannelData: () => new Float32Array([0.1, -0.5, 0.3, 0]),
     }));
     (globalThis as unknown as { window: unknown }).window = {
@@ -469,6 +470,9 @@ describe('v13 audio-engine multi-layer & auth fetch', () => {
       setApiBase('http://localhost:8000');
       const res = await engine.decodePeaks('http://localhost:8000/api/jobs/42/separated-audio', 4);
       expect(res.duration).toBe(2);
+      // A range keeps only the part of the file a clip plays: the last second is [0.3, 0].
+      const part = await engine.decodePeaks('http://localhost:8000/api/jobs/42/separated-audio', 2, { start: 1, end: 2 });
+      expect(part.peaks).toEqual([1, 0.05]);
       expect(fetchMock).toHaveBeenCalledWith(
         'http://localhost:8000/api/jobs/42/separated-audio',
         expect.objectContaining({ credentials: 'include' }),
