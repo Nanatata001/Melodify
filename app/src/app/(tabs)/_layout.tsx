@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { router, Tabs, usePathname } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ComponentRef, Ref } from 'react';
 import { Animated, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -50,10 +50,11 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
   // Stop-all only while something plays: idle, it is a mystery square crowding the phone bar.
   const playing = useV13Store((st) => st.transport.playing);
   const [boxes, setBoxes] = useState<Record<string, Box>>({});
+  const pill = useRef<ComponentRef<typeof View>>(null);
 
   const nav = (
     <View role="tablist" style={[s.nav, !inline && s.navCompact]}>
-      <NavPill box={boxes[state.routes[state.index]?.key]} />
+      <NavPill ref={pill} box={boxes[state.routes[state.index]?.key]} />
       {state.routes.map((route, index) => {
         const tab = TABS.find((x) => x.name === route.name);
         if (!tab) return null;
@@ -62,9 +63,14 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
           <Pressable key={route.key} ref={tourTarget(route.name)} accessibilityRole="tab"
             onLayout={(e) => { const { x, width: w } = e.nativeEvent.layout; setBoxes((b) => (b[route.key]?.x === x && b[route.key]?.w === w ? b : { ...b, [route.key]: { x, w } })); }} accessibilityState={{ selected }} aria-selected={selected}
             style={({ hovered }: PressState) => [s.tab, isCompact && s.tabCompact, !selected && hovered && s.tabHover]}
-            onPress={() => {
+            onPress={(ev) => {
               const e = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-              if (!selected && !e.defaultPrevented) navigateToTab(route.key);
+              if (selected || e.defaultPrevented) return;
+              if (Platform.OS !== 'web') { navigateToTab(route.key); return; }
+              // Move the pill straight in the DOM so its transition starts now, not after the next screen's render;
+              // the screen switch waits two frames so the first frame of the slide paints.
+              slidePill(pill.current, ev.currentTarget);
+              requestAnimationFrame(() => requestAnimationFrame(() => navigateToTab(route.key)));
             }}>
             {!isCompact && <Icon name={tab.icon} size={15} color={selected ? G.text : G.text2} />}
             <Text numberOfLines={1} style={[s.tabText, selected && s.tabTextOn]}>{tab.key === 'navScore' ? t('navScoreShort', 'โน้ต') : t(tab.key)}</Text>
@@ -148,8 +154,38 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
 
 type Box = { x: number; w: number };
 
-/** The selected-tab highlight, sliding between tabs on a spring instead of jumping. */
-function NavPill({ box }: { box?: Box }) {
+/** The selected-tab highlight, sliding between tabs instead of jumping. */
+function NavPill({ box, ref }: { box?: Box; ref: Ref<ComponentRef<typeof View>> }) {
+  return Platform.OS === 'web' ? <CssPill box={box} ref={ref} /> : <SpringPill box={box} />;
+}
+
+/** Web only: point the pill at a pressed tab element (both are DOM nodes under react-native-web). */
+function slidePill(pill: unknown, tab: unknown) {
+  if (!(pill instanceof HTMLElement) || !(tab instanceof HTMLElement)) return;
+  pill.style.transform = `translateX(${tab.offsetLeft}px)`;
+  pill.style.width = `${tab.offsetWidth}px`;
+}
+
+/**
+ * Web: a CSS transform transition runs on the compositor, so a busy screen switch can't stutter it.
+ * Always mounted (hidden until measured): a remounted element would jump instead of slide.
+ */
+function CssPill({ box, ref }: { box?: Box; ref: Ref<ComponentRef<typeof View>> }) {
+  const reduce = useReducedMotion();
+  // Keep the last measured spot while a tab is briefly unmeasured, so the pill never snaps back to 0.
+  const [last, setLast] = useState(box);
+  if (box && (box.x !== last?.x || box.w !== last?.w)) setLast(box);
+  const at = box ?? last;
+  const ease = 'cubic-bezier(0.22, 1.15, 0.36, 1)';
+  return (
+    <View ref={ref} pointerEvents="none" style={[s.tabOn, s.pill, {
+      left: 0, width: at?.w ?? 0, opacity: at ? 1 : 0, transform: [{ translateX: at?.x ?? 0 }],
+      ...(reduce || !at ? null : { transitionProperty: 'transform, width', transitionDuration: '320ms', transitionTimingFunction: ease, willChange: 'transform' }),
+    } as object]} />
+  );
+}
+
+function SpringPill({ box }: { box?: Box }) {
   const reduce = useReducedMotion();
   const [x] = useState(() => new Animated.Value(0));
   const [w] = useState(() => new Animated.Value(0));
