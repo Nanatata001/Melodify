@@ -8,7 +8,7 @@
  * - Rolls back any newly added layer if transcription fails and stays in Studio with a clear error.
  */
 import { friendlyError } from '@/lib/v13/friendly-error';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -17,7 +17,7 @@ import {
   GlassModal,
   GlassPill,
 } from '@/components/v13/glass/primitives';
-import type { PitchContourEvent, QueueStatus } from '@/lib/api';
+import { queueEtaSeconds, type PitchContourEvent, type QueueStatus } from '@/lib/api';
 import { transcribeClipOnBackend } from '@/lib/v13/backend-bridge';
 import { applyClipTranscription } from '@/lib/v13/clip-transcription';
 import { setPendingTranscription, type PendingTranscription } from '@/lib/v13/storage';
@@ -58,7 +58,7 @@ export function TranscribeClipModal({
 
   const [instrument, setInstrument] = useState<BackendInstrument>('phin');
   const [tuning, setTuning] = useState<BackendTuningKey>('');
-  const [consentAudio, setConsentAudio] = useState(true);
+  const [consentAudio, setConsentAudio] = useState(false);
   // Keeping audio on the server for 180 days is opt-in (PDPA): never pre-ticked.
   const [consentStoreAudio, setConsentStoreAudio] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -66,6 +66,12 @@ export function TranscribeClipModal({
   const [cancelJob, setCancelJob] = useState<(() => Promise<void>) | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    request.current?.abort();
+    request.current = null;
+  }, []);
 
   const handleCancel = async () => {
     if (!cancelJob || cancelling) return;
@@ -93,6 +99,7 @@ export function TranscribeClipModal({
     setBusy(true);
     setErrorText(null);
     const controller = new AbortController();
+    request.current = controller;
 
     const projectId = getActiveV13Project()?.id;
     let rawEvents: PitchContourEvent[] | undefined;
@@ -136,6 +143,7 @@ export function TranscribeClipModal({
       onCompleted?.();
       onClose();
     } catch (err) {
+      if (!request.current) return;
       // Rollback any newly added layer so no orphan layer remains in Studio
       if (rollbackLayerId && getActiveV13Project()?.id === projectId) {
         removeV13Layer(rollbackLayerId, { recordUndo: false });
@@ -143,18 +151,20 @@ export function TranscribeClipModal({
       if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) onClose();
       else setErrorText(friendlyError(err, t, t('transcribeFailed')));
     } finally {
-      if (pending) void setPendingTranscription((pending as PendingTranscription).queueId, null).catch(() => undefined);
+      if (pending && request.current) void setPendingTranscription((pending as PendingTranscription).queueId, null).catch(() => undefined);
+      request.current = null;
       setBusy(false);
       setProgress(null);
       setCancelJob(null);
     }
   };
 
+  const eta = queueEtaSeconds(progress?.eta_s);
   const stage = progress?.step ? TRANSCRIPTION_STEPS.indexOf(progress.step) + 1 : 0;
   const statusText = [
     lang === 'th' && progress?.step_th ? progress.step_th : t('transcribing'),
     progress?.position != null ? `#${progress.position}` : stage ? `${stage}/${TRANSCRIPTION_STEPS.length}` : null,
-    progress?.eta_s != null ? new Intl.NumberFormat(lang, { style: 'unit', unit: 'second' }).format(Math.ceil(progress.eta_s)) : null,
+    eta != null ? new Intl.NumberFormat(lang, { style: 'unit', unit: 'second' }).format(eta) : null,
   ].filter(Boolean).join(' · ');
 
   return (
@@ -162,6 +172,7 @@ export function TranscribeClipModal({
       visible={visible}
       onClose={() => {
         if (!busy) onClose();
+        else void handleCancel();
       }}
       title={t('btnTranscribeSelection')}
     >
@@ -225,7 +236,7 @@ export function TranscribeClipModal({
         </View>
 
         {busy ? <View accessibilityLiveRegion="polite"><GlassBadge label={statusText} tone="accent" /></View> : null}
-        {errorText ? <GlassBadge label={errorText} tone="danger" /> : null}
+        {errorText ? <View role="alert"><GlassBadge label={errorText} tone="danger" /></View> : null}
 
         <View style={styles.actions}>
           <View style={styles.flex}>

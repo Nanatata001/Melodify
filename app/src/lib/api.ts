@@ -56,6 +56,10 @@ export type QueueStatus = {
   error?: string;
 };
 
+export function queueEtaSeconds(sec: number | null | undefined) {
+  return sec != null && Number.isFinite(sec) && sec >= 2 ? Math.round(sec) : null;
+}
+
 export type Health = {
   ok: boolean;
   auth_configured?: boolean;
@@ -233,7 +237,7 @@ export function warmUpServer(url = base || googleApiBase): void {
 
 const WAKE_RETRY_STATUSES = new Set([502, 503, 504]);
 
-function waitDelay(ms: number, signal?: AbortSignal): Promise<void> {
+export function waitDelay(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       const e = new Error('cancelled');
@@ -484,6 +488,10 @@ export function isYoutubeImportEnabled(health?: Health | null): boolean {
 type YoutubeJobResult = Partial<YoutubePreview> & { duration?: number; stream_url?: string };
 
 function youtubeError(status: number, code: string, msg: string): Error {
+  if (code === 'FILE_TOO_LARGE') return new Error(currentText('errTooLarge'));
+  if (code === 'INVALID_URL' || code === 'INVALID_YOUTUBE_URL') return new Error(currentText('uploadLinkInvalid'));
+  if (code === 'YOUTUBE_IMPORT_DISABLED' || code === 'YTDLP_UNAVAILABLE') return new Error(currentText('uploadThisServerHasNotEnabled'));
+  if (code === 'YOUTUBE_TOO_LONG') return new Error(currentText('uploadVideoTooLong'));
   const isBotCheck = code === 'YOUTUBE_BOT_CHECK'
     || /YOUTUBE_BOT_CHECK/i.test(msg)
     || ((status === 422 || status === 503) && /bot.?check|confirm you.?re not a bot|sign in to confirm/i.test(msg));
@@ -511,8 +519,7 @@ async function pollMediaJob(jobId: string, signal?: AbortSignal): Promise<Youtub
   const path = `/api/media/jobs/${jobId}`;
   const deadline = Date.now() + 5 * 60_000;
   while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    await waitDelay(1000, signal);
     const init: RequestInit = { signal, redirect: 'error' };
     const res = hasToken()
       ? await authed(path, init)

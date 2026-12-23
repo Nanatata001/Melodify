@@ -16,10 +16,11 @@ import { Button } from '@/components/ui/button';
 import { Icon, type IconName } from '@/components/ui/icon';
 import { Badge, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
+import { RouteDialog } from '@/components/ui/route-dialog';
 import { TopBar } from '@/components/ui/top-bar';
 import { useLayout } from '@/hooks/use-layout';
 import { fmtTime } from '@/lib/music';
-import { checkHealth, fetchMediaLink, hasToken, isYoutubeImportEnabled, previewYoutube, YoutubeBotCheckError } from '@/lib/api';
+import { checkHealth, fetchMediaLink, hasToken, isUnreachable, isYoutubeImportEnabled, previewYoutube, YoutubeBotCheckError } from '@/lib/api';
 import { keepAudio, restoreAudio } from '@/lib/audio-store';
 import { sendsWholeFile } from '@/lib/transcribe';
 import { clearPendingDraft, readPendingDraft, writePendingDraft } from '@/state/persistence';
@@ -121,6 +122,8 @@ export default function NewTranscription() {
   const user = useStore((s) => s.user);
   const [reading, setReading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const mediaRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => mediaRequest.current?.abort(), []);
   const [ytLoading, setYtLoading] = useState(false);
   const [ytError, setYtError] = useState<string | null>(null);
   const [ytBotCheck, setYtBotCheck] = useState(false);
@@ -317,6 +320,7 @@ export default function NewTranscription() {
   const eta = estimateSec(len);
 
   const fetchYoutubePreview = async () => {
+    if (ytLoading) return;
     const trimmed = youtubeUrl.trim();
     const isYoutube = isPlatformUrl(trimmed);
     let linkError: string | null = null;
@@ -329,32 +333,36 @@ export default function NewTranscription() {
     }
     setYtError(null);
     setYtBotCheck(false);
+    const ctrl = new AbortController();
+    mediaRequest.current = ctrl;
     setYtLoading(true);
     try {
       if (isYoutube) {
-        const preview = await previewYoutube(trimmed);
+        const preview = await previewYoutube(trimmed, ctrl.signal);
         const dur = preview.duration_s > 0 ? preview.duration_s : await readDuration(preview.audio_url);
-        setAudio(preview.audio_url, preview.title, dur, 'youtube', false);
+        if (!ctrl.signal.aborted) setAudio(preview.audio_url, preview.title, dur, 'youtube', false);
       } else {
         // A direct file link: the worker downloads it, then the app reads its length like a picked file.
-        const media = await fetchMediaLink(trimmed);
+        const media = await fetchMediaLink(trimmed, ctrl.signal);
         let dur: number;
         try {
           dur = await readDuration(media.audio_url);
         } catch {
           throw new Error(t('uploadLinkNotMedia', 'ลิงก์นี้ไม่ใช่ไฟล์เสียงหรือวิดีโอที่เปิดได้'));
         }
-        setAudio(media.audio_url, media.title, dur, 'youtube', isVideoFile(media.title, null));
+        if (!ctrl.signal.aborted) setAudio(media.audio_url, media.title, dur, 'youtube', isVideoFile(media.title, null));
       }
     } catch (e: unknown) {
+      if (ctrl.signal.aborted) return;
       if (e instanceof YoutubeBotCheckError) {
         setYtBotCheck(true);
         setYtError(null);
       } else {
         setYtBotCheck(false);
-        setYtError(e instanceof Error ? e.message : t('uploadCouldNotLoadTheYoutube'));
+        setYtError(isUnreachable(e) ? t('errNetwork') : e instanceof Error ? e.message : t('uploadCouldNotLoadTheYoutube'));
       }
     } finally {
+      mediaRequest.current = null;
       setYtLoading(false);
     }
   };
@@ -386,6 +394,7 @@ export default function NewTranscription() {
         <Notice>{t('uploadYourSettingsAreSavedChoose')}</Notice>
       ) : null}
       <SourceTabs value={draft.source} onChange={(s) => {
+        mediaRequest.current?.abort();
         setYtError(null);
         setYtBotCheck(false);
         updateDraft({ source: s });
@@ -401,6 +410,7 @@ export default function NewTranscription() {
             <>
               <T v="small" muted>{t('uploadPasteLinkHint', 'วางลิงก์จาก YouTube, Facebook, TikTok หรือลิงก์ไฟล์เสียง/วิดีโอโดยตรง (.mp3 .wav .m4a .mp4)')}</T>
               <TextInput
+                editable={!ytLoading}
                 value={youtubeUrl}
                 onChangeText={(text) => {
                   setYtError(null);
@@ -533,10 +543,9 @@ export default function NewTranscription() {
   ) : null;
 
   return (
-    <View role={Platform.OS === 'web' ? 'dialog' : undefined} aria-modal accessibilityLabel={t('btnUploadTop')}
-      style={[styles.modal, Platform.OS === 'web' && styles.webSheet]}>
+    <RouteDialog title={t('btnUploadTop')} maxWidth={MAX_W_WORK} onClose={() => router.canGoBack() ? router.back() : router.replace('/')}>
       <TopBar safeTop maxWidth={isExpanded ? MAX_W_WORK : MAX_W_READ} title={t('btnUploadTop')} overline={project ? project.name : undefined} />
-      <Screen edges={['bottom']} maxWidth={isExpanded ? MAX_W_WORK : MAX_W_READ} footer={footer}>
+      <Screen dialog edges={['bottom']} maxWidth={isExpanded ? MAX_W_WORK : MAX_W_READ} footer={footer}>
         <Stepper current={current} />
         {audio || draft.audioHint ? (
           <Notice tone="info" icon="file">
@@ -589,13 +598,11 @@ export default function NewTranscription() {
           </>
         )}
       </Screen>
-    </View>
+    </RouteDialog>
   );
 }
 
 const makeStyles = (C: Colors) => ({
-  modal: { flex: 1, backgroundColor: C.bg },
-  webSheet: { width: '100%' as const, maxWidth: MAX_W_WORK, alignSelf: 'center' as const, marginTop: S.lg, borderTopLeftRadius: R.lg, borderTopRightRadius: R.lg, overflow: 'hidden' as const },
   stepper: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, gap: S.sm },
   step: { flex: 1, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, minWidth: 0 },
   stepN: {

@@ -164,7 +164,7 @@ export default function Home() {
         )}
       </View>
 
-      <GlassModal title={t('homeDeleteTitle')} visible={Boolean(pendingDelete)} onClose={() => setPendingDelete(null)}>
+      <GlassModal testID="delete-panel" title={t('homeDeleteTitle')} visible={Boolean(pendingDelete)} onClose={() => setPendingDelete(null)}>
         {pendingDelete && (
           <Text style={styles.featureDescription}>{`${pendingDelete.title} — ${t('homeDeleteBody')}`}</Text>
         )}
@@ -229,7 +229,7 @@ const styles = StyleSheet.create({
   touchTarget: { minHeight: 44 },
   deleteButton: { minWidth: 32, minHeight: 32, alignItems: 'center', justifyContent: 'center' },
   deleteTouch: { minWidth: 44, minHeight: 44 },
-  toast: { position: 'absolute', left: 16, right: 16, bottom: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingLeft: 16, borderRadius: 14, borderWidth: 1, borderColor: T.borderStrong, backgroundColor: T.glassModal },
+  toast: { marginHorizontal: 16, marginVertical: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingLeft: 16, borderRadius: 14, borderWidth: 1, borderColor: T.borderStrong, backgroundColor: T.glassModal },
   toastText: { flex: 1, color: T.text, fontFamily: F.regular, fontSize: 13.5 },
   toastBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
   toastAction: { color: T.accent, fontFamily: F.bold, fontSize: 13.5 },

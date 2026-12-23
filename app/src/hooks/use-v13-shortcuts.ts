@@ -32,6 +32,7 @@ export function useV13Shortcuts(enabled = true, onHelp?: () => void): void {
         panicStopV13();
         return;
       }
+      if (ev.defaultPrevented || document.querySelector('[role="dialog"]')) return;
       if (ev.key === '?' && onHelp) {
         ev.preventDefault();
         onHelp();

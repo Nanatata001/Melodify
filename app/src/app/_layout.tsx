@@ -10,7 +10,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { useEffect, useEffectEvent, useMemo, useState } from 'react';
-import { Platform, View } from 'react-native';
+import { Platform, ScrollView } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui/button';
@@ -20,6 +20,7 @@ import { T } from '@/components/ui/text';
 import { warmUpServer } from '@/lib/api';
 import { listenForWebErrors, reportClientError } from '@/lib/v13/error-report';
 import { migrateLegacyProjects } from '@/lib/v13/legacy-migration';
+import { loadV13Workspace } from '@/lib/v13/storage';
 import { hydrateState } from '@/state/store';
 import { S } from '@/theme/tokens';
 import { GlassCard } from '@/components/v13/glass/primitives';
@@ -75,7 +76,10 @@ export default function RootLayout() {
 
   useEffect(() => {
     warmUpServer();
-    hydrateState().then(migrateLegacyProjects).catch(() => reportRestoreFailure()).finally(() => setRestored(true));
+    hydrateState().then(migrateLegacyProjects)
+      .finally(() => loadV13Workspace())
+      .catch(() => reportRestoreFailure())
+      .finally(() => setRestored(true));
   }, []);
 
   useEffect(() => {
@@ -97,6 +101,8 @@ export default function RootLayout() {
       const style = document.createElement('style');
       style.id = 'melodify-theme-transition';
       style.textContent = [
+        // React Native Web keeps the previous portal mounted but removes its dialog role.
+        '[aria-modal="true"]:not([role]) { visibility: hidden; }',
         'html, body, #root, #root > div { transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease; }',
         '@media (prefers-reduced-motion: reduce) { html, body, #root, #root > div { transition: none !important; } }',
       ].join('\n');
@@ -111,6 +117,7 @@ export default function RootLayout() {
       <ThemeProvider value={navTheme}>
         <StatusBar style={isDark ? 'light' : 'dark'} />
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg }, animation: 'slide_from_right' }}>
+          <Stack.Screen name="sign-in" options={Platform.OS === 'web' ? uploadOptions : undefined} />
           <Stack.Screen name="new" options={uploadOptions} />
           <Stack.Screen name="processing" options={{ ...uploadOptions, gestureEnabled: false }} />
         </Stack>
@@ -148,14 +155,12 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   }, [chunk]);
 
   return (
-    <View style={{ flex: 1, backgroundColor: V13_DARK.bg, justifyContent: 'center', alignItems: 'center', padding: S.lg }}>
+    <ScrollView role="alert" style={{ backgroundColor: V13_DARK.bg }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: S.lg }}>
       <GlassCard elevated style={{ width: '100%', maxWidth: 420, backgroundColor: V13_DARK.glassModal }}>
         <VStack gap={S.md}>
           <T v="h3">{chunk ? t('rootChunkTitle') : t('rootErrorTitle')}</T>
           <T v="small" muted>
-            {chunk
-              ? t('rootChunkDetail')
-              : error.message || t('rootErrorDetail')}
+            {t(chunk ? 'rootChunkDetail' : 'rootErrorDetail')}
           </T>
           <VStack gap={S.sm}>
             <Button
@@ -173,6 +178,6 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
           </VStack>
         </VStack>
       </GlassCard>
-    </View>
+    </ScrollView>
   );
 }

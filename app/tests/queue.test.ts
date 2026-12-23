@@ -3,7 +3,7 @@ import { queueProgress } from '../src/lib/transcribe';
 import { setLang } from '../src/lib/v13/i18n';
 import { createStarterProject } from '../src/state/v13-store';
 import { Platform } from 'react-native';
-import { hasToken, setApiBase, setToken, transcribe, type QueueStatus } from '../src/lib/api';
+import { fetchMediaLink, hasToken, setApiBase, setToken, transcribe, type QueueStatus } from '../src/lib/api';
 
 const input = {
   uri: 'file://clip.wav', name: 'clip.wav', mime: 'audio/wav', start: 4, end: 10,
@@ -86,6 +86,17 @@ test('rejects an invalid polled status instead of polling indefinitely', async (
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
+test('media polling stops when the upload dialog closes', async () => {
+  const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(response({ job_id: 'q' }) as Response);
+  const controller = new AbortController();
+  const pending = fetchMediaLink('https://example.org/audio.wav', controller.signal);
+  await jest.advanceTimersByTimeAsync(10);
+  controller.abort();
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  expect(jest.getTimerCount()).toBe(0);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
 test('reports a queue failure from the server', async () => {
   jest.spyOn(globalThis, 'fetch').mockResolvedValue(response({
     ...status('error'), queue_id: 'q', error: 'ประมวลผลล้มเหลว',
@@ -98,6 +109,11 @@ test('queue progress and new projects follow the active language', () => {
   try {
     const queued = { ...status('queued'), step: 'queued', position: 2, eta_s: 120 };
     expect(queueProgress(queued, ['queued']).message).toBe('Queue position 2 · About 2 minutes');
+    const running = { ...status('running'), eta_s: 2.3 };
+    expect(queueProgress(running, ['transcribe']).message).toContain('About 2 seconds');
+    for (const eta_s of [null, -2, 0, NaN, Infinity]) {
+      expect(queueProgress({ ...running, eta_s }, ['transcribe']).message).not.toContain('About');
+    }
     expect(createStarterProject().title).toBe('New phin score (Demo)');
   } finally {
     setLang('th');

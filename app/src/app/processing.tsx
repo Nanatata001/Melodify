@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useI18n, type I18n } from '@/lib/v13/i18n';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { AccessibilityInfo, Modal, Platform, ScrollView, View } from 'react-native';
+import { AccessibilityInfo, Modal, Pressable, ScrollView, View } from 'react-native';
 
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
@@ -9,6 +9,7 @@ import { Mascot } from '@/components/ui/mascot';
 import { Bob, ProgressBar, Pulse } from '@/components/ui/motion';
 import { Card, Notice, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
+import { RouteDialog } from '@/components/ui/route-dialog';
 import { TopBar } from '@/components/ui/top-bar';
 import { useLayout } from '@/hooks/use-layout';
 import { needsCheck } from '@/lib/music';
@@ -17,7 +18,7 @@ import { convertResult } from '@/lib/server-result';
 import { applyPhinLai, isAbort, queueProgress, STEP_KEYS, stepsFor, transcribeSection, type PhinLaiSuggestion, type Progress } from '@/lib/transcribe';
 import { importTranscribedSection } from '@/lib/v13/transcription-import';
 import { clearActiveJob, getState, resetDraft, setActiveJob, setServer, updateSection, useStore, useSectionContext } from '@/state/store';
-import { R, S, shadowsFor } from '@/theme/tokens';
+import { S, shadowsFor } from '@/theme/tokens';
 import { V13_DARK, V13_RADIUS } from '@/theme/v13-tokens';
 import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
@@ -25,20 +26,17 @@ type Status = 'running' | 'done' | 'error';
 
 export default function Processing() {
   const { t } = useI18n();
-  const { C } = useTheme();
   const { sectionId } = useLocalSearchParams<{ sectionId?: string }>();
-  const web = Platform.OS === 'web';
   const close = () => {
     if (!sectionId || getState()?.activeJob?.sectionId === sectionId) clearActiveJob?.();
     if (router.canGoBack()) router.back();
     else router.replace('/');
   };
   return (
-    <View role={web ? 'dialog' : undefined} aria-modal accessibilityLabel={t('btnUploadTop')}
-      style={{ flex: 1, width: '100%', alignSelf: 'center', backgroundColor: C.bg, ...(web && { maxWidth: 640, marginTop: S.lg, borderTopLeftRadius: R.lg, borderTopRightRadius: R.lg, overflow: 'hidden' }) }}>
+    <RouteDialog title={t('btnUploadTop')} maxWidth={640} onClose={close}>
       <TopBar safeTop title={t('btnUploadTop')} onBack={close} />
       <ProcessingJob sectionId={sectionId} />
-    </View>
+    </RouteDialog>
   );
 }
 
@@ -60,6 +58,7 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
   const instrument = useStore((s) => (section ? s.projects[section.projectId]?.instrument : undefined) ?? activeJob?.instrument);
   useSectionContext(section, instrument);
   const separation = useStore((s) => s.sections[id]?.pinned?.separation ?? activeJob?.separation ?? s.draft.separation);
+  const [startedSignedIn] = useState(() => hasToken());
   const [status, setStatus] = useState<Status>('running');
   const [attempt, setAttempt] = useState(0);
   const [importAttempt, setImportAttempt] = useState(0);
@@ -202,12 +201,14 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
   }, [id, importAttempt, instrument, status, suggestion]);
 
   if (!section) {
+    const expired = startedSignedIn && !hasToken();
     return (
-      <Screen edges={['bottom']}>
+      <Screen dialog edges={['bottom']}>
         <Card>
           <Mascot size={96} mood="oops" />
-          <T v="h2">{t('processingTranscriptionJobNotFound')}</T>
-          <T v="small" muted>{t('processingThisJobMayHaveBeen')}</T>
+          <T v="h2">{t(expired ? 'errSignAgain' : 'processingTranscriptionJobNotFound')}</T>
+          {expired ? <Button label={t('btnLogin')} onPress={() => router.push('/sign-in')} />
+            : <T v="small" muted>{t('processingThisJobMayHaveBeen')}</T>}
           <Button label={t('processingBackToHome')} onPress={() => router.replace('/')} />
         </Card>
       </Screen>
@@ -257,7 +258,7 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
   };
 
   return (
-    <Screen edges={['bottom']}>
+    <Screen dialog edges={['bottom']}>
       <Card style={{ alignItems: 'center', width: '100%', maxWidth: isCompact ? undefined : 560, alignSelf: 'center' }}>
         <Bob active={status === 'running'}><Mascot size={96} mood={mood} /></Bob>
         <T v="h2" center accessibilityRole="header">
@@ -275,11 +276,11 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
           <View
             accessibilityRole="progressbar"
             accessibilityLabel={t('processingProgress')}
-            accessibilityValue={{ min: 0, max: 100, now: pct }}
+            aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}
             style={{ alignSelf: 'stretch' }}>
             <View style={styles.progRow}>
               <View style={{ flex: 1 }}>
-                <ProgressBar pct={pct} working={status === 'running'} />
+                <ProgressBar pct={pct} />
               </View>
               <T v="num" color={C.primaryInk}>{`${pct}%`}</T>
             </View>
@@ -341,7 +342,8 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
       {suggestion ? (
         <Modal visible transparent animationType="fade" accessibilityLabel={t('processingChooseWhetherToChangeThe')} onRequestClose={keepLai}>
           <View style={styles.backdrop}>
-            <View style={styles.dialog} accessibilityViewIsModal>
+            <Pressable accessible={false} tabIndex={-1} style={{ position: 'absolute', inset: 0 }} onPress={keepLai} />
+            <View testID="tuning-panel" style={styles.dialog} accessibilityViewIsModal>
               <ScrollView
                 style={{ width: '100%' }}
                 contentContainerStyle={styles.dialogContent}

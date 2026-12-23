@@ -16,6 +16,7 @@
 import type { ReactNode } from 'react';
 import {
   Modal,
+  ScrollView,
   Platform,
   Pressable,
   StyleSheet,
@@ -229,7 +230,6 @@ export function GlassButton({
     >
       {icon ? <View style={styles.buttonIcon}>{icon}</View> : null}
       <Text
-        numberOfLines={1}
         style={[
           styles.buttonLabel,
           { fontSize: BTN_FONT[size], color: palette.fg },
@@ -269,7 +269,7 @@ export function GlassBadge({ label, tone = 'neutral', icon, style, testID }: Gla
       ]}
     >
       {icon ? <View style={styles.badgeIcon}>{icon}</View> : null}
-      <Text numberOfLines={1} style={[styles.badgeLabel, { color: c.fg }]}>
+      <Text style={[styles.badgeLabel, { color: c.fg }]}>
         {label}
       </Text>
     </View>
@@ -324,7 +324,7 @@ export function GlassPill({
       ]}
     >
       {icon ? <View style={styles.buttonIcon}>{icon}</View> : null}
-      <Text numberOfLines={1} style={[styles.pillLabel, { color: active ? T.accent : T.text2 }]}>
+      <Text style={[styles.pillLabel, { color: active ? T.accent : T.text2 }]}>
         {label}
       </Text>
     </Pressable>
@@ -366,6 +366,7 @@ export function GlassModal({
   return (
     <Modal
       visible={visible}
+      accessibilityLabel={title}
       transparent
       animationType="fade"
       statusBarTranslucent
@@ -378,8 +379,8 @@ export function GlassModal({
         ]}
       >
         <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t('btnClose')}
+          accessible={false}
+          tabIndex={-1}
           style={StyleSheet.absoluteFill}
           onPress={dismissOnBackdrop ? onClose : undefined}
         />
@@ -399,7 +400,7 @@ export function GlassModal({
             <View style={styles.modalHeader}>
               <View style={styles.modalTitles}>
                 {title ? (
-                  <Text style={[styles.modalTitle, { color: T.text }]} numberOfLines={2}>
+                  <Text style={[styles.modalTitle, { color: T.text }]}>
                     {title}
                   </Text>
                 ) : null}
@@ -426,7 +427,7 @@ export function GlassModal({
               ) : null}
             </View>
           )}
-          <View style={styles.modalBody}>{children}</View>
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.modalBody}>{children}</ScrollView>
           {footer ? <View style={styles.modalFooter}>{footer}</View> : null}
         </View>
       </View>
@@ -468,6 +469,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   buttonLabel: {
+    flexShrink: 1,
     fontFamily: F.semibold,
     letterSpacing: 0.2,
     textAlign: 'center',
@@ -491,6 +493,7 @@ const styles = StyleSheet.create({
     marginTop: -1,
   },
   badgeLabel: {
+    flexShrink: 1,
     fontSize: 11,
     fontFamily: F.semibold,
     letterSpacing: 0.3,
@@ -499,13 +502,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 40,
+    minHeight: 44,
+    minWidth: 44,
     paddingHorizontal: 14,
     borderRadius: V13_RADIUS.pill,
     borderWidth: StyleSheet.hairlineWidth,
     gap: 6,
   },
   pillLabel: {
+    flexShrink: 1,
     fontSize: 13,
     fontFamily: F.semibold,
   },
@@ -516,6 +521,7 @@ const styles = StyleSheet.create({
     padding: V13_SPACE.lg,
   },
   modalPanel: {
+    maxHeight: '100%',
     width: '100%',
     maxWidth: 520,
     borderRadius: V13_RADIUS.lg,

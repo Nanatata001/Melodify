@@ -102,30 +102,11 @@ export function Pulse({ active, size, color }: { active: boolean; size: number; 
   );
 }
 
-/**
- * Progress bar whose fill eases to the new value and carries a light sheen sliding across it while
- * work continues, so a long step never looks frozen.
- */
-export function ProgressBar({ pct, working, style }: { pct: number; working: boolean; style?: StyleProp<ViewStyle> }) {
+export function ProgressBar({ pct }: { pct: number }) {
   const styles = useThemedStyles(makeStyles);
-  const reduced = useReducedMotion();
-  const [w] = useState(() => new Animated.Value(pct));
-  const [trackW, setTrackW] = useState(0);
-  const sheen = useLoop(working && !reduced && trackW > 0, 820, false);
-  useEffect(() => {
-    // width can't use the native driver
-    Animated.timing(w, { toValue: pct, duration: reduced ? 0 : 350, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
-  }, [pct, reduced, w]);
-  const fillW = w.interpolate({ inputRange: [0, 100], outputRange: ['0%', '100%'] });
   return (
-    <View style={[styles.track, style]} onLayout={(e) => setTrackW(e.nativeEvent.layout.width)}>
-      <Animated.View style={[styles.fill, { width: fillW }]} />
-      {working && !reduced && trackW > 0 ? (
-        <Animated.View
-          pointerEvents="none"
-          style={[styles.sheen, { width: trackW * 0.35, transform: [{ translateX: sheen.interpolate({ inputRange: [0, 1], outputRange: [-trackW * 0.35, trackW] }) }] }]}
-        />
-      ) : null}
+    <View testID="progress-track" style={styles.track}>
+      <View style={[styles.fill, { width: `${pct}%` }]} />
     </View>
   );
 }
@@ -154,7 +135,6 @@ export function ShimmerBar({ active = true, height = 10, style }: { active?: boo
 const makeStyles = (C: Colors, isDark: boolean) => ({
   track: { alignSelf: 'stretch' as const, height: 10, borderRadius: R.pill, backgroundColor: C.surface2, overflow: 'hidden' as const },
   fill: { height: '100%' as const, borderRadius: R.pill, backgroundColor: C.primary },
-  sheen: { position: 'absolute' as const, top: 0, bottom: 0, left: 0, borderRadius: R.pill, backgroundColor: isDark ? 'rgba(255,255,255,0.34)' : 'rgba(255,255,255,0.55)' },
   skelTrack: { alignSelf: 'stretch' as const, borderRadius: R.pill, backgroundColor: C.surface2, overflow: 'hidden' as const },
   skelBeam: { position: 'absolute' as const, top: 0, bottom: 0, left: 0, borderRadius: R.pill, backgroundColor: isDark ? 'rgba(116,103,255,0.42)' : 'rgba(91,76,240,0.22)' },
 });

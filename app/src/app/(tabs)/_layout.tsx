@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { router, Tabs, usePathname } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
 import type { ComponentProps } from 'react';
-import { Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon, type IconName } from '@/components/ui/icon';
@@ -13,7 +13,7 @@ import { panicStopV13, useV13Shortcuts } from '@/hooks/use-v13-shortcuts';
 import { subscribeApiSession } from '@/lib/api';
 import { resumePendingTranscriptions } from '@/lib/v13/clip-transcription';
 import { LANG_LABELS, SUPPORTED_LANGS, useI18n } from '@/lib/v13/i18n';
-import { loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
+import { saveV13Workspace } from '@/lib/v13/storage';
 import { subscribeV13 } from '@/state/v13-store';
 import { useStore } from '@/state/store';
 import { F } from '@/theme/tokens';
@@ -82,8 +82,8 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
             <Icon name="upload" size={15} color={G.accentInk} />
             {width >= 360 && <Text style={[s.ctaText, isCompact && { fontSize: 12 }]}>{t('btnUploadTop')}</Text>}
           </Pressable>
-          {save && (inline || !save.ok) && (
-            <View accessibilityRole="text" aria-live="polite" style={[s.savePill, !save.ok && s.savePillBad]}>
+          {save && inline && (
+            <View role="status" aria-live="polite" style={[s.savePill, !save.ok && s.savePillBad]}>
               <Text style={[s.saveText, !save.ok && { color: G.danger }]}>
                 {save.ok ? `✓ ${t('footerSaved')} ` : `! ${t('footerSaveFailed')}`}{save.ok && <Text style={s.mono}>{save.at}</Text>}
               </Text>
@@ -107,9 +107,9 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
       </View>
       {!inline && !phone && nav}
 
-      <Modal visible={langOpen} transparent animationType="fade" onRequestClose={() => setLangOpen(false)}>
-        <Pressable style={s.scrim} onPress={() => setLangOpen(false)} accessibilityLabel="Close">
-          <View role="menu" style={[s.menu, { top: insets.top + 60 }]}>
+      <Modal accessibilityLabel="Language" visible={langOpen} transparent animationType="fade" onRequestClose={() => setLangOpen(false)}>
+        <Pressable style={s.scrim} onPress={() => setLangOpen(false)} accessibilityLabel={t('btnClose')}>
+          <View role="radiogroup" accessibilityLabel="Language" style={[s.menu, { top: insets.top + 60 }]}>
             {SUPPORTED_LANGS.map((code) => (
               <Pressable key={code} accessibilityRole="radio" accessibilityState={{ checked: code === lang }}
                 onPress={() => { setLang(code); setLangOpen(false); }}
@@ -182,7 +182,7 @@ function StatusBar({ onShortcuts }: { onShortcuts: () => void }) {
   const wide = useWindowDimensions().width >= 600; // phones have no keyboard for shortcuts
   return (
     <View style={[s.status, { paddingBottom: bottom + 6 }]}>
-      <Text numberOfLines={1} style={[s.statusText, save && !save.ok && { color: G.danger }]}>
+      <Text accessibilityLiveRegion="polite" style={[s.statusText, save && !save.ok && { color: G.danger }]}>
         {t('footerReady')}{save && !save.ok ? ` · ${t('footerSaveFailed')}` : ''}
       </Text>
       {Platform.OS === 'web' && wide && (
@@ -202,9 +202,10 @@ const SHORTCUTS: [string, string][] = [
 function ShortcutsModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const { t } = useI18n();
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal accessibilityLabel={t('shortcutsTitle')} visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={s.modalScrim}>
-        <View role="dialog" aria-modal accessibilityLabel={t('shortcutsTitle')} style={s.modal}>
+        <Pressable accessible={false} tabIndex={-1} style={StyleSheet.absoluteFill} onPress={onClose} />
+        <ScrollView style={s.modal}>
           <Text style={s.modalTitle}>{t('shortcutsTitle')}</Text>
           <Text style={s.modalSub}>{t('shortcutsSub')}</Text>
           {SHORTCUTS.map(([key, combo]) => (
@@ -213,10 +214,10 @@ function ShortcutsModal({ visible, onClose }: { visible: boolean; onClose: () =>
               <Text style={[s.mono, s.scKey]}>{combo}</Text>
             </View>
           ))}
-          <Pressable accessibilityRole="button" onPress={onClose} style={[s.cta, { alignSelf: 'flex-end', marginTop: 16 }]}>
+          <Pressable accessibilityRole="button" onPress={onClose} style={[s.cta, { minHeight: 44, alignSelf: 'flex-end', marginTop: 16 }]}>
             <Text style={s.ctaText}>{t('btnClose')}</Text>
           </Pressable>
-        </View>
+        </ScrollView>
       </View>
     </Modal>
   );
@@ -235,7 +236,7 @@ export default function TabLayout() {
 
   useEffect(() => {
     // Sessions are restored by the app store (real Google Sign-In only); no dev-login auto sign-in.
-    void loadV13Workspace().then(resumePendingTranscriptions, () => undefined);
+    void resumePendingTranscriptions();
     const unsubSession = subscribeApiSession(resumePendingTranscriptions);
     let saveTimer: ReturnType<typeof setTimeout> | null = null;
     const unsub = subscribeV13(() => {
@@ -295,14 +296,14 @@ const s = StyleSheet.create({
   stopGlyph: { width: 10, height: 10, borderRadius: 2, borderWidth: 1.6, borderColor: G.text2 },
   scrim: { flex: 1 },
   menu: { position: 'absolute', right: 16, minWidth: 180, padding: 6, borderRadius: 14, backgroundColor: G.glassModal, borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong },
-  menuItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 16, paddingHorizontal: 12, minHeight: 40, borderRadius: 10 },
+  menuItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 16, paddingHorizontal: 12, minHeight: 44, borderRadius: 10 },
   menuText: { color: G.text, fontFamily: F.semibold, fontSize: 14 },
   menuCode: { color: G.text3, fontSize: 11 },
   status: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 6, backgroundColor: G.glassBar, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: G.border },
   statusText: { flex: 1, color: G.text3, fontFamily: F.regular, fontSize: 12 },
   statusLink: { color: G.text2, fontFamily: F.semibold, fontSize: 12 },
   modalScrim: { flex: 1, backgroundColor: 'rgba(4, 5, 9, 0.72)', alignItems: 'center', justifyContent: 'center', padding: 16 },
-  modal: { width: '100%', maxWidth: 520, padding: 20, borderRadius: 20, backgroundColor: G.glassModal, borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong },
+  modal: { flexGrow: 0, maxHeight: '100%', width: '100%', maxWidth: 520, padding: 20, borderRadius: 20, backgroundColor: G.glassModal, borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong },
   modalTitle: { color: G.text, fontFamily: F.bold, fontSize: 18 },
   modalSub: { color: G.text2, fontFamily: F.regular, fontSize: 13, marginTop: 4, marginBottom: 12 },
   scRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: G.border },

@@ -37,7 +37,7 @@ export function SignInReadiness({ compact = false }: { compact?: boolean }) {
 
   if (!base) return null;
   const origin = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : undefined;
-  const readiness = describeSignInReadiness(health, { base, origin });
+  const readiness = describeSignInReadiness(health, { base, origin }, t);
   const problems = [...readiness.problems];
   if (unreachable) {
     problems.unshift(t('accountCouldNotReachCheckThe', { v1: base }));

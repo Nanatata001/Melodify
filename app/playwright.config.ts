@@ -51,7 +51,7 @@ export default defineConfig({
     })),
     ...RESPONSIVE_VIEWPORTS.filter((v) => v.name === 'phone-412x915' || v.name === 'desktop-1440x900').map((v) => ({
       name: `visual-${v.name}`,
-      testMatch: /visual\.spec\.ts/,
+      testMatch: /(visual|popups)\.spec\.ts/,
       use: { ...devices['Desktop Chrome'], viewport: { width: v.width, height: v.height }, isMobile: v.touch, hasTouch: v.touch },
     })),
   ],

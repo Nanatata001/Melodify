@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { decorative, Icon } from '@/components/ui/icon';
 import { Notice, Row, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
+import { RouteDialog } from '@/components/ui/route-dialog';
 import { TopBar } from '@/components/ui/top-bar';
 import { signIn, signOut, useStore } from '@/state/store';
 import { R, S } from '@/theme/tokens';
@@ -33,7 +34,6 @@ export default function SignIn() {
   const { C } = useTheme();
   const styles = useThemedStyles((colors) => ({
     glass: { gap: S.md, backgroundColor: V13_DARK.glassModal, borderColor: V13_DARK.borderStrong },
-    root: { flex: 1, backgroundColor: colors.bg },
     page: { paddingTop: S.xl, gap: S.lg },
     login: { padding: S.xl, gap: S.xl, borderRadius: R.lg },
     title: { fontSize: 27, lineHeight: 38 },
@@ -62,22 +62,22 @@ export default function SignIn() {
   if (user && returnTarget) {
     const isNew = from === 'new' || from === '/new';
     return (
-      <View style={styles.root}>
+      <RouteDialog title={user ? t('accountManageAccount') : t('btnLogin')} maxWidth={540} onClose={goBack}>
         <TopBar safeTop title={t('accountManageAccount')} maxWidth={540} onBack={goBack} />
-        <Screen edges={[]} maxWidth={540} contentStyle={styles.page}>
+        <Screen dialog edges={[]} maxWidth={540} contentStyle={styles.page}>
           <GlassCard elevated style={styles.glass}>
             <T v="h1" accessibilityRole="header">{t('accountSignedIn')}</T>
             <Button label={isNew ? t('accountBackToTranscription') : t('accountReturnToPreviousScreen')} iconRight="right" onPress={goBack} />
           </GlassCard>
         </Screen>
-      </View>
+      </RouteDialog>
     );
   }
 
   return (
-    <View style={styles.root}>
+    <RouteDialog title={user ? t('accountManageAccount') : t('btnLogin')} maxWidth={540} onClose={goBack}>
       <TopBar safeTop title={user ? t('accountManageAccount') : t('btnLogin')} maxWidth={440} onBack={goBack} />
-      <Screen edges={[]} maxWidth={440} contentStyle={styles.page}>
+      <Screen dialog edges={[]} maxWidth={440} contentStyle={styles.page}>
         {authError ? <Notice tone="err">{t('accountCouldNotSignOutTry')}</Notice> : null}
         {user ? (
           <GlassCard elevated style={styles.glass}>
@@ -118,6 +118,6 @@ export default function SignIn() {
           </GlassCard>
         )}
       </Screen>
-    </View>
+    </RouteDialog>
   );
 }
