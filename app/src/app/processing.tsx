@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useI18n, type I18n } from '@/lib/v13/i18n';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { AccessibilityInfo, Modal, Platform, ScrollView, View } from 'react-native';
+import { AccessibilityInfo, Modal, Platform, Pressable, ScrollView, View } from 'react-native';
 
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
@@ -54,7 +54,7 @@ function Frame({ children }: { children: React.ReactNode }) {
   if (Platform.OS !== 'web') return <Screen edges={['bottom']}>{children}</Screen>;
   return (
     <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: S.lg }}>
-      <View style={{ width: '100%', maxWidth: 560 }}>{children}</View>
+      <View testID="route-panel" style={{ width: '100%', maxWidth: 560 }}>{children}</View>
     </ScrollView>
   );
 }
@@ -77,6 +77,7 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
   const instrument = useStore((s) => (section ? s.projects[section.projectId]?.instrument : undefined) ?? activeJob?.instrument);
   useSectionContext(section, instrument);
   const separation = useStore((s) => s.sections[id]?.pinned?.separation ?? activeJob?.separation ?? s.draft.separation);
+  const [startedSignedIn] = useState(() => hasToken());
   const [status, setStatus] = useState<Status>('running');
   const [attempt, setAttempt] = useState(0);
   const [importAttempt, setImportAttempt] = useState(0);
@@ -219,12 +220,14 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
   }, [id, importAttempt, instrument, status, suggestion]);
 
   if (!section) {
+    const expired = startedSignedIn && !hasToken();
     return (
       <Frame>
         <Card>
           <Mascot size={96} mood="oops" />
-          <T v="h2">{t('processingTranscriptionJobNotFound')}</T>
-          <T v="small" muted>{t('processingThisJobMayHaveBeen')}</T>
+          <T v="h2">{t(expired ? 'errSignAgain' : 'processingTranscriptionJobNotFound')}</T>
+          {expired ? <Button label={t('btnLogin')} onPress={() => router.push('/sign-in')} />
+            : <T v="small" muted>{t('processingThisJobMayHaveBeen')}</T>}
           <Button label={t('processingBackToHome')} onPress={() => router.replace('/')} />
         </Card>
       </Frame>
@@ -292,11 +295,11 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
           <View
             accessibilityRole="progressbar"
             accessibilityLabel={t('processingProgress')}
-            accessibilityValue={{ min: 0, max: 100, now: pct }}
+            aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}
             style={{ alignSelf: 'stretch' }}>
             <View style={styles.progRow}>
               <View style={{ flex: 1 }}>
-                <ProgressBar pct={pct} working={status === 'running'} />
+                <ProgressBar pct={pct} />
               </View>
               <T v="num" color={C.primaryInk}>{`${pct}%`}</T>
             </View>
@@ -358,7 +361,8 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
       {suggestion ? (
         <Modal visible transparent animationType="fade" accessibilityLabel={t('processingChooseWhetherToChangeThe')} onRequestClose={keepLai}>
           <View style={styles.backdrop}>
-            <View style={styles.dialog} accessibilityViewIsModal>
+            <Pressable accessible={false} tabIndex={-1} style={{ position: 'absolute', inset: 0 }} onPress={keepLai} />
+            <View testID="tuning-panel" style={styles.dialog} accessibilityViewIsModal>
               <ScrollView
                 style={{ width: '100%' }}
                 contentContainerStyle={styles.dialogContent}

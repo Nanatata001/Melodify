@@ -8,7 +8,7 @@
 import { currentText } from '@/lib/v13/i18n';
 import { Platform } from 'react-native';
 
-import { choosePhinLai, getApiBase, hasToken, isDemoMode, transcribe as submitJob, type PhinLai, type QueueStatus } from '@/lib/api';
+import { choosePhinLai, getApiBase, hasToken, isDemoMode, queueEtaSeconds, transcribe as submitJob, type PhinLai, type QueueStatus } from '@/lib/api';
 import { needsCheck, type Instrument } from '@/lib/music';
 import { selectedRangeWav } from '@/lib/segment';
 import { convertResult } from '@/lib/server-result';
@@ -87,9 +87,9 @@ const STEP_OF: Record<string, StepKey> = { queued: 'queued', decode: 'check', ch
 export function queueProgress(st: QueueStatus, steps: StepKey[]): Progress {
   const step = STEP_OF[st.step] ?? 'transcribe';
   const i = Math.max(0, steps.indexOf(step));
-  const sec = st.eta_s;
-  const wait = sec != null && sec >= 2 ? currentText('processingAbout', {
-    v1: sec < 90 ? currentText('processingSeconds', { v1: Math.round(sec / 10) * 10 })
+  const sec = queueEtaSeconds(st.eta_s);
+  const wait = sec != null ? currentText('processingAbout', {
+    v1: sec < 90 ? currentText('processingSeconds', { v1: sec })
       : currentText('processingMinutes', { v1: Math.round(sec / 60) }),
   }) : '';
   const queuePos = st.status === 'queued' ? st.position : null;

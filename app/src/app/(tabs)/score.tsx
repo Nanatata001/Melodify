@@ -253,7 +253,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
         if (help || event.key === 'Escape') { event.preventDefault(); setShortcutsOpen(false); }
         return;
       }
-      if (guideOpen || confirmReplace || toolsOpen) return;
+      if (guideOpen || confirmReplace || toolsOpen || document.querySelector('[role="dialog"]')) return;
       const mod = event.ctrlKey || event.metaKey;
       if (mod) {
         if (!canEdit || (event.code !== 'KeyZ' && !(event.ctrlKey && event.code === 'KeyY'))) return;
@@ -531,7 +531,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
       )}
       <ScoreShortcutsModal visible={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       {deletedSnapshot && deletedSnapshot === undoTop && (
-        <View pointerEvents="box-none" style={styles.toastPosition}>
+        <View role="status" pointerEvents="box-none" style={styles.toastPosition}>
           <View style={[scoreStyles.row, styles.toast]}>
             <Text accessibilityLiveRegion="polite" style={scoreStyles.title}>{toastText}</Text>
             <ScoreButton label={t('sectionUndo')} tone="goldSoft" onPress={() => {
@@ -670,7 +670,7 @@ const styles = StyleSheet.create({
   },
   touch: { width: 44, height: 44 },
   toolsButton: { paddingHorizontal: 7, flexShrink: 1 },
-  toastPosition: { position: 'absolute', left: 10, right: 10, bottom: 150, alignItems: 'center' },
+  toastPosition: { marginHorizontal: 10, alignItems: 'center' },
   toast: {
     backgroundColor: T.glassModal, borderWidth: 1, borderColor: T.borderStrong, borderRadius: 14,
     gap: 12, paddingVertical: 6, paddingHorizontal: 10,

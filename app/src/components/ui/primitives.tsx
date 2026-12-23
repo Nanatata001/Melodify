@@ -39,6 +39,7 @@ export function webFocusStyle(focused: boolean, focusColor: string = LIGHT_C.foc
 /** Page wrapper: safe area, obsidian background, centred column on wide screens. */
 export function Screen({
   children,
+  dialog,
   scroll = true,
   edges = ['top'],
   footer,
@@ -48,6 +49,7 @@ export function Screen({
   hasNav,
 }: {
   children: ReactNode;
+  dialog?: boolean;
   scroll?: boolean;
   edges?: SafeArea.Edge[];
   footer?: ReactNode;
@@ -62,10 +64,11 @@ export function Screen({
   const colMaxWidth = maxWidth ?? PRESET_W[widthPreset ?? 'read'];
   const padX = isExpanded ? S.xl : isMedium ? 20 : S.lg;
   const footerPadBottom = !edges.includes('bottom') ? insets.bottom : 0;
+  const fit = dialog && Platform.OS === 'web';
   const inner = <View style={[styles.col, { maxWidth: colMaxWidth, paddingHorizontal: padX }, contentStyle]}>{children}</View>;
   return (
-    <SafeAreaView edges={edges} style={styles.screen}>
-      {scroll ? <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">{inner}</ScrollView> : inner}
+    <SafeAreaView edges={edges} style={[styles.screen, fit && { flex: undefined, flexShrink: 1 }]}>
+      {scroll ? <ScrollView contentContainerStyle={fit ? undefined : styles.scroll} keyboardShouldPersistTaps="handled">{inner}</ScrollView> : inner}
       {footer ? (
         <View style={[styles.footer, footerPadBottom > 0 && { paddingBottom: footerPadBottom }]}>
           <View style={[styles.colFooter, { maxWidth: colMaxWidth }]}>{footer}</View>
