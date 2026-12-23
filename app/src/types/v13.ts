@@ -184,6 +184,8 @@ export interface V13Prefs {
   sameLayerPushSnap: boolean;
   /** Home "getting started" card was dismissed. */
   coachDismissed?: boolean;
+  /** Practice: share of the score area given to the reference video (0..1); kept across reloads. */
+  practiceSplit?: number;
 }
 
 export interface EqSettings {
@@ -229,8 +231,6 @@ export interface V13UiState {
   scoreInput?: 'neck' | 'piano' | 'pad';
   /** Practice metronome: one-bar count-in, then a click on every beat. */
   metronome?: boolean;
-  /** Practice: share of the score area given to the reference video (0..1). */
-  practiceSplit?: number;
 }
 
 export interface V13StoreState {
