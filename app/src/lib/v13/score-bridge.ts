@@ -222,11 +222,24 @@ interface Pending {
 /** Shown placements, fingered per chord like the solver: distinct fingers in fret order, one finger across a shared index fret. */
 function cachedPositions(inputs: FingeringInput[], groups: number[][]): (FingeringPosition | null)[] {
   const out: (FingeringPosition | null)[] = inputs.map(() => null);
+  // A hammer-on/pull-off run on one string that fits one box shares that box, as the solver plays it.
+  const runLow = new Map<number[], number>();
+  for (let g = 0; g < groups.length; g++) {
+    let end = g;
+    const one = (i: number) => groups[i].length === 1 ? inputs[groups[i][0]] : null;
+    while (end + 1 < groups.length && one(end) && one(end + 1) && (one(end + 1)!.tag === 'h' || one(end + 1)!.tag === 'p')
+      && one(end + 1)!.lockString === one(end)!.lockString) end++;
+    const frets = groups.slice(g, end + 1).map(gr => inputs[gr[0]].lockFret ?? 0).filter(fr => fr > 0);
+    if (end > g && frets.length && Math.max(...frets) - Math.min(...frets) <= 3) {
+      for (let i = g; i <= end; i++) runLow.set(groups[i], Math.min(...frets));
+    }
+    g = end;
+  }
   for (const group of groups) {
     const fretted = group.filter(k => inputs[k].lockString! > 0 && inputs[k].lockFret! > 0)
       .sort((a, b) => inputs[a].lockFret! - inputs[b].lockFret! || inputs[b].lockString! - inputs[a].lockString!);
-    const low = fretted.length ? inputs[fretted[0]].lockFret! : 0;
-    const box = low <= 4 ? 0 : low;
+    const low = runLow.get(group) ?? (fretted.length ? inputs[fretted[0]].lockFret! : 0);
+    const box = runLow.has(group) || low > 4 ? low : 0;
     const [lo] = boxRange(box);
     let prev = 0;
     let prevFret = -1;

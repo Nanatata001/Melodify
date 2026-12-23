@@ -133,7 +133,7 @@ export function TranscribeClipModal({
           }
           pending = {
             queueId, projectId, instrument, tuning, lai, capo, fingeringPref, scoreRevision, consentStoreAudio,
-            clipUri: clip.uri ?? '', clipDuration: clip.duration || 30,
+            clipUri: clip.uri ?? '', clipDuration: clip.duration || 30, fileName: clip.name || undefined,
           };
           // Remembered so a reload mid-job resumes it instead of losing the result.
           void setPendingTranscription(queueId, pending).catch(() => undefined);

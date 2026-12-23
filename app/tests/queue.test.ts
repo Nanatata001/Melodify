@@ -103,3 +103,23 @@ test('queue progress and new projects follow the active language', () => {
     setLang('th');
   }
 });
+
+test('a job the server forgot mid-way is submitted again once, then the 404 is shown', async () => {
+  const result = { job_id: 3, sha: 'hash', cached: false, result: { events: [] } };
+  const submitted = (id: string) => response({ ...status('queued'), queue_id: id }) as Response;
+  const gone = () => response({ detail: 'Queue job not found' }, 404) as Response;
+  const fetchMock = jest.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(submitted('a')).mockResolvedValueOnce(gone())
+    .mockResolvedValueOnce(response({ ...status('done'), queue_id: 'b', result }) as Response);
+  const recovered = transcribe(input, () => {});
+  await jest.runAllTimersAsync();
+  await expect(recovered).resolves.toEqual(result);
+
+  fetchMock.mockReset()
+    .mockResolvedValueOnce(submitted('c')).mockResolvedValueOnce(gone())
+    .mockResolvedValueOnce(submitted('d')).mockResolvedValueOnce(gone());
+  const lost = expect(transcribe(input, () => {})).rejects.toThrow('ไม่พบข้อมูลนี้');
+  await jest.runAllTimersAsync();
+  await lost;
+  expect(fetchMock).toHaveBeenCalledTimes(4);
+});

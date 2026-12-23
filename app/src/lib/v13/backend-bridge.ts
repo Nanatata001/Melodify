@@ -10,6 +10,7 @@
  * - FastAPI `CorrectionIn` serverPayload (`raw_events`, `edited_events`, `edit_ops`, `meta`)
  * - Offline queue with `onJobComplete` callback
  */
+import { isJobLost, jobLost } from '@/lib/v13/friendly-error';
 import {
   CONSENT_VERSION,
   cloudStorageRequest,
@@ -372,8 +373,20 @@ export function validateTranscribeRequest(req: TranscribeClipRequest): void {
   }
 }
 
-/** Submit clip to FastAPI /api/queue/jobs and poll until done. */
+/** Transcribe a clip; a job the server forgot mid-way is submitted again, once. */
 export async function transcribeClipOnBackend(
+  ...args: Parameters<typeof submitClipJob>
+): Promise<TranscribeClipResult> {
+  try {
+    return await submitClipJob(...args);
+  } catch (err) {
+    if (!isJobLost(err)) throw err;
+    return submitClipJob(...args);
+  }
+}
+
+/** Submit clip to FastAPI /api/queue/jobs and poll until done. */
+export async function submitClipJob(
   req: TranscribeClipRequest,
   onProgress?: (status: QueueStatus) => void,
   signal?: AbortSignal,
@@ -453,6 +466,7 @@ export async function pollTranscription(
     if (signal?.aborted) throw new Error('ยกเลิกการถอดเสียงแล้ว');
     if (Date.now() > deadline) throw Object.assign(new Error('Transcription timed out'), { name: 'TimeoutError' });
     const pollRes = await request('GET');
+    if (pollRes.status === 404) throw jobLost('ตรวจสถานะคิวไม่สำเร็จ (404)');
     if (!pollRes.ok) throw new Error(`ตรวจสถานะคิวไม่สำเร็จ (${pollRes.status})`);
     const status = (await pollRes.json()) as QueueStatus;
     if (session !== getSessionGeneration()) throw new Error('Transcription session changed');
