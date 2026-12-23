@@ -659,5 +659,12 @@
   "sectionNumber": "セクション{n}",
   "errSignAgain": "アカウント画面で再ログインしてください。",
   "errSendLogin": "音声を送信する前にアカウント画面でログインしてください。",
-  "uploadSendingTo": "{server} に音声を送信中"
+  "uploadSendingTo": "{server} に音声を送信中",
+  "tourNext": "次へ",
+  "tourBack": "戻る",
+  "tourPublish": "PDF・MusicXML・音声で書き出し",
+  "tourReopen": "このメニュー › 設定 からいつでもチュートリアルを再表示できます",
+  "accountTutorial": "チュートリアル",
+  "accountTutorialSub": "ホームの案内ポップアップをもう一度表示します",
+  "accountTutorialBtn": "チュートリアルを開く"
 }

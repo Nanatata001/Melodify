@@ -18,6 +18,7 @@ import { clearPendingDraft } from '@/state/persistence';
 import { deleteAccountAndData, getState, recoverLegacyWorkspace, resetDraft, setShowVib, setState, signOut, useStore, wipeLocalData } from '@/state/store';
 import { S, shadowsFor, TOUCH } from '@/theme/tokens';
 import { GlassCard } from '@/components/v13/glass/primitives';
+import { patchV13Prefs } from '@/state/v13-store';
 import { V13_DARK, V13_RADIUS } from '@/theme/v13-tokens';
 import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
@@ -236,6 +237,14 @@ export default function Account() {
         <Divider />
         <T v="bodyBold">{t('accountPreferences')}</T>
         <SwitchRow title={t('accountTips')} sub={t('accountShowShortTipsOnFirst')} label={t('accountToggleTips')} value={tips} onChange={(v) => setState({ tips: v })} />
+        <Row gap={S.sm} wrap style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <View style={{ flex: 1, minWidth: 160 }}>
+            <T v="bodyBold">{t('accountTutorial', 'บทแนะนำการใช้งาน')}</T>
+            <T v="small" muted>{t('accountTutorialSub', 'ดูป๊อปอัพแนะนำปุ่มต่าง ๆ ในหน้าแรกอีกครั้ง')}</T>
+          </View>
+          <Button label={t('accountTutorialBtn', 'เปิดบทแนะนำ')} kind="soft" icon="play"
+            onPress={() => { patchV13Prefs({ coachDismissed: false }); router.navigate('/'); }} />
+        </Row>
         <SwitchRow title={t('accountShowVibratoExperimental')} sub={t('accountShowAGreyWavyLine')} label={t('accountToggleVibratoDisplay')} value={showVib} onChange={setShowVib} />
         <Divider />
         <T v="bodyBold">{t('accountAudioSync')}</T>

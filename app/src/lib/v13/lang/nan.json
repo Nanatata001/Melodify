@@ -659,5 +659,12 @@
   "sectionNumber": "第 {n} 段",
   "errSignAgain": "請佇帳號頁閣登入。",
   "errSendLogin": "請佇帳號頁登入才送音訊。",
-  "uploadSendingTo": "當咧送音訊去 {server}"
+  "uploadSendingTo": "當咧送音訊去 {server}",
+  "tourNext": "下一步",
+  "tourBack": "倒轉",
+  "tourPublish": "匯出做 PDF、MusicXML 抑是音檔",
+  "tourReopen": "會當佇這个選單 › 設定 閣開這个教學",
+  "accountTutorial": "使用教學",
+  "accountTutorialSub": "佇首頁閣顯示引導提示",
+  "accountTutorialBtn": "開教學"
 }

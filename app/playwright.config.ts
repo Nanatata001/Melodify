@@ -26,6 +26,10 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     serviceWorkers: 'block',
+    // Start with the first-run tour closed, so its overlay does not cover what the specs click.
+    storageState: { cookies: [], origins: [{ origin: 'http://127.0.0.1:4181', localStorage: [
+      { name: 'melodify.v13.workspace.v1', value: JSON.stringify({ prefs: { coachDismissed: true } }) },
+    ] }] },
   },
   projects: [
     {
