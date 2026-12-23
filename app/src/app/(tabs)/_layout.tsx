@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { router, Tabs, usePathname } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
 import type { ComponentProps } from 'react';
-import { Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ProfileAvatar } from '@/components/account/profile-avatar';
@@ -48,16 +48,19 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
   const save = useSaveState();
   // Stop-all only while something plays: idle, it is a mystery square crowding the phone bar.
   const playing = useV13Store((st) => st.transport.playing);
+  const [boxes, setBoxes] = useState<Record<string, Box>>({});
 
   const nav = (
     <View role="tablist" style={[s.nav, !inline && s.navCompact]}>
+      <NavPill box={boxes[state.routes[state.index]?.key]} />
       {state.routes.map((route, index) => {
         const tab = TABS.find((x) => x.name === route.name);
         if (!tab) return null;
         const selected = index === state.index;
         return (
-          <Pressable key={route.key} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
-            style={({ hovered }: PressState) => [s.tab, isCompact && s.tabCompact, selected ? s.tabOn : hovered && s.tabHover]}
+          <Pressable key={route.key} accessibilityRole="tab"
+            onLayout={(e) => { const { x, width: w } = e.nativeEvent.layout; setBoxes((b) => (b[route.key]?.x === x && b[route.key]?.w === w ? b : { ...b, [route.key]: { x, w } })); }} accessibilityState={{ selected }} aria-selected={selected}
+            style={({ hovered }: PressState) => [s.tab, isCompact && s.tabCompact, !selected && hovered && s.tabHover]}
             onPress={() => {
               const e = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
               if (!selected && !e.defaultPrevented) navigateToTab(route.key);
@@ -138,6 +141,31 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
       </Modal>
     </View>
   );
+}
+
+type Box = { x: number; w: number };
+
+/** The selected-tab highlight, sliding between tabs on a spring instead of jumping. */
+function NavPill({ box }: { box?: Box }) {
+  const reduce = useReducedMotion();
+  const [x] = useState(() => new Animated.Value(0));
+  const [w] = useState(() => new Animated.Value(0));
+  const [o] = useState(() => new Animated.Value(0));
+  const placed = useRef(false);
+  useEffect(() => {
+    if (!box) return;
+    if (!placed.current || reduce) {
+      x.setValue(box.x);
+      w.setValue(box.w);
+      o.setValue(1);
+      placed.current = true;
+      return;
+    }
+    // width can't use the native driver; the bar is tiny, so JS-driven is fine.
+    const spring = { useNativeDriver: false, speed: 18, bounciness: 6 };
+    Animated.parallel([Animated.spring(x, { ...spring, toValue: box.x }), Animated.spring(w, { ...spring, toValue: box.w })]).start();
+  }, [box, reduce, x, w, o]);
+  return <Animated.View pointerEvents="none" style={[s.tabOn, s.pill, { left: x, width: w, opacity: o }]} />;
 }
 
 function BottomTabs() {
@@ -309,6 +337,7 @@ const s = StyleSheet.create({
   navCompact: { alignSelf: 'stretch', justifyContent: 'space-between' },
   tab: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 34, borderRadius: 999 },
   tabCompact: { flex: 1, justifyContent: 'center', paddingHorizontal: 6, minHeight: 44 },
+  pill: { position: 'absolute', top: 4, bottom: 4, borderRadius: 999 },
   tabOn: { backgroundColor: G.glass3, borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong },
   tabHover: { backgroundColor: G.glass2 },
   tabText: { color: G.text2, fontFamily: F.semibold, fontSize: 13 },
