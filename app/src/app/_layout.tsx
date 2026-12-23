@@ -44,6 +44,14 @@ if (Platform.OS === 'web' && typeof document !== 'undefined') {
   const pressing = tap.split(',').map((sel) => `${sel}:not([aria-disabled="true"]):active`).join(',');
   style.textContent = [
     `:focus-visible{outline:2px solid ${V13_DARK.accent} !important;outline-offset:2px}`,
+    // Thin, faint scrollbars that only brighten on hover: the default grey bar clashed with the dark glass.
+    '*{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,0.12) transparent}',
+    '*:hover{scrollbar-color:rgba(255,255,255,0.28) transparent}',
+    '::-webkit-scrollbar{width:8px;height:8px}',
+    '::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}',
+    '::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.12);border-radius:8px;border:2px solid transparent;background-clip:padding-box}',
+    '::-webkit-scrollbar-thumb:hover{background-color:rgba(255,255,255,0.28)}',
+    '::-webkit-scrollbar-button{display:none}',
     `${tap}{transition:background-color 180ms ease,border-color 180ms ease,opacity 180ms ease,box-shadow 200ms ease,transform 220ms cubic-bezier(0.22,1.2,0.36,1),scale 160ms ease-out}`,
     `${pressing}{scale:0.97}`,
     `@media (prefers-reduced-motion: reduce){${tap}{transition:none !important;scale:none !important}}`,
