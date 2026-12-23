@@ -30,7 +30,7 @@ import { GlassView, isGlassEffectAPIAvailable } from 'expo-glass-effect';
 import { useI18n } from '@/lib/v13/i18n';
 import { F } from '@/theme/tokens';
 import { useTheme } from '@/theme/use-theme';
-import { V13_DARK, V13_LIGHT, V13_RADIUS, V13_SPACE, type V13Colors } from '@/theme/v13-tokens';
+import { V13_DARK, V13_GOLD_AURA, V13_LIGHT, V13_RADIUS, V13_SPACE, type V13Colors } from '@/theme/v13-tokens';
 
 /** Web-only hover rise for tappable cards; the root stylesheet eases it in. */
 export const cardHover: ViewStyle | null = Platform.OS === 'web' ? { transform: [{ translateY: -2 }] } : null;
@@ -225,6 +225,7 @@ export function GlassButton({
           borderColor: palette.border,
           opacity: disabled ? 0.45 : 1,
         },
+        variant === 'primary' && !disabled && V13_GOLD_AURA,
         fullWidth && styles.fullWidth,
         pressed && !disabled && styles.pressed,
         style,

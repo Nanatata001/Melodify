@@ -19,7 +19,7 @@ import { loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
 import { getV13State, subscribeV13, useV13Store } from '@/state/v13-store';
 import { useStore } from '@/state/store';
 import { F, shadowsFor } from '@/theme/tokens';
-import { V13_DARK as G } from '@/theme/v13-tokens';
+import { V13_DARK as G, V13_GOLD_AURA } from '@/theme/v13-tokens';
 
 /** Friend's v1.3 "Apple Glass" shell: top bar with 4 workspace tabs + bottom status bar. Settings lives behind the gear. */
 const TABS: { name: string; key: string; icon: IconName }[] = [
@@ -346,7 +346,7 @@ const s = StyleSheet.create({
   bottomTab: { flex: 1, minHeight: 56, alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 6 },
   bottomText: { fontFamily: F.semibold, fontSize: 11 },
   right: { flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 'auto' },
-  cta: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 36, borderRadius: 999, backgroundColor: G.accent },
+  cta: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 36, borderRadius: 999, backgroundColor: G.accent, ...V13_GOLD_AURA },
   ctaText: { color: G.accentInk, fontFamily: F.bold, fontSize: 13 },
   savePillBad: { backgroundColor: G.dangerSoft, borderColor: G.danger },
   savePill: { paddingHorizontal: 10, minHeight: 32, justifyContent: 'center', borderRadius: 999, backgroundColor: G.okSoft, borderWidth: StyleSheet.hairlineWidth, borderColor: G.ok },
