@@ -16,6 +16,7 @@ echo 4. Build Android APK (EAS preview)
 echo 5. Start local Python API for the Expo app
 echo 6. Start API + Expo Web together (Google Sign-In on localhost)
 echo 7. Run all Playwright e2e checks
+echo 8. Full dev: API auto-reload + Expo Web (hot reload)
 echo 0. Exit
 echo.
 echo Requirements: Node.js/npm and dependencies in app\node_modules.
@@ -25,8 +26,9 @@ echo Web/Playwright: Chromium installed for the first test run.
 echo Sign-in: real Google only. Add http://localhost:8081 to the OAuth client
 echo          "Authorized JavaScript origins" in Google Cloud Console.
 echo.
-choice /c 12345670 /n /m "Select an option: "
-if errorlevel 8 goto :eof
+choice /c 123456780 /n /m "Select an option: "
+if errorlevel 9 goto :eof
+if errorlevel 8 goto fulldev
 if errorlevel 7 goto e2e_all
 if errorlevel 6 goto both
 if errorlevel 5 goto api
@@ -168,6 +170,24 @@ echo Starting the API in a separate window: http://localhost:8000/api/health
 start "Melodify API" /d "%~dp0" "%~dp0worker\.venv\Scripts\python.exe" -m uvicorn melodify.server:create_app --factory --host 127.0.0.1 --port 8000
 echo Starting Expo Web: open http://localhost:8081 (not 127.0.0.1) to sign in with Google.
 echo Close the "Melodify API" window to stop the API.
+pushd app
+call npm run web
+popd
+pause
+goto menu
+
+:fulldev
+call :check_worker
+if errorlevel 1 goto menu
+call :check_app_deps
+if errorlevel 1 goto menu
+call :check_app_env
+echo.
+echo Full dev: the API restarts when worker\melodify changes, and Expo Web hot-reloads app\src.
+echo API health: http://localhost:8000/api/health
+echo Open http://localhost:8081 (not 127.0.0.1) to sign in with Google.
+echo Close the "Melodify API (auto-reload)" window to stop the API.
+start "Melodify API (auto-reload)" /d "%~dp0" "%~dp0worker\.venv\Scripts\python.exe" -m uvicorn melodify.server:create_app --factory --host 127.0.0.1 --port 8000 --reload --reload-dir "%~dp0worker\melodify"
 pushd app
 call npm run web
 popd
