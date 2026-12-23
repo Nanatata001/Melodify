@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { router, Tabs, usePathname } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
 import type { ComponentProps } from 'react';
-import { Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ProfileAvatar } from '@/components/account/profile-avatar';
 import { Icon, type IconName } from '@/components/ui/icon';
+import { useReducedMotion } from '@/components/ui/motion';
 import { HomeTour, tourTarget } from '@/components/v13/home/home-tour';
 import { MelodyLogo } from '@/components/v13/shell/melody-logo';
 import { openV13Upload } from '@/components/v13/shell/upload-bus';
@@ -19,7 +20,7 @@ import { loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
 import { getV13State, subscribeV13, useV13Store } from '@/state/v13-store';
 import { useStore } from '@/state/store';
 import { F, shadowsFor } from '@/theme/tokens';
-import { V13_DARK as G } from '@/theme/v13-tokens';
+import { V13_DARK as G, V13_GOLD_AURA } from '@/theme/v13-tokens';
 
 /** Friend's v1.3 "Apple Glass" shell: top bar with 4 workspace tabs + bottom status bar. Settings lives behind the gear. */
 const TABS: { name: string; key: string; icon: IconName }[] = [
@@ -48,16 +49,19 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
   const save = useSaveState();
   // Stop-all only while something plays: idle, it is a mystery square crowding the phone bar.
   const playing = useV13Store((st) => st.transport.playing);
+  const [boxes, setBoxes] = useState<Record<string, Box>>({});
 
   const nav = (
     <View role="tablist" style={[s.nav, !inline && s.navCompact]}>
+      <NavPill box={boxes[state.routes[state.index]?.key]} />
       {state.routes.map((route, index) => {
         const tab = TABS.find((x) => x.name === route.name);
         if (!tab) return null;
         const selected = index === state.index;
         return (
-          <Pressable key={route.key} ref={tourTarget(route.name)} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
-            style={({ hovered }: PressState) => [s.tab, isCompact && s.tabCompact, selected ? s.tabOn : hovered && s.tabHover]}
+          <Pressable key={route.key} ref={tourTarget(route.name)} accessibilityRole="tab"
+            onLayout={(e) => { const { x, width: w } = e.nativeEvent.layout; setBoxes((b) => (b[route.key]?.x === x && b[route.key]?.w === w ? b : { ...b, [route.key]: { x, w } })); }} accessibilityState={{ selected }} aria-selected={selected}
+            style={({ hovered }: PressState) => [s.tab, isCompact && s.tabCompact, !selected && hovered && s.tabHover]}
             onPress={() => {
               const e = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
               if (!selected && !e.defaultPrevented) navigateToTab(route.key);
@@ -140,6 +144,31 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
       </Modal>
     </View>
   );
+}
+
+type Box = { x: number; w: number };
+
+/** The selected-tab highlight, sliding between tabs on a spring instead of jumping. */
+function NavPill({ box }: { box?: Box }) {
+  const reduce = useReducedMotion();
+  const [x] = useState(() => new Animated.Value(0));
+  const [w] = useState(() => new Animated.Value(0));
+  const [o] = useState(() => new Animated.Value(0));
+  const placed = useRef(false);
+  useEffect(() => {
+    if (!box) return;
+    if (!placed.current || reduce) {
+      x.setValue(box.x);
+      w.setValue(box.w);
+      o.setValue(1);
+      placed.current = true;
+      return;
+    }
+    // width can't use the native driver; the bar is tiny, so JS-driven is fine.
+    const spring = { useNativeDriver: false, speed: 18, bounciness: 6 };
+    Animated.parallel([Animated.spring(x, { ...spring, toValue: box.x }), Animated.spring(w, { ...spring, toValue: box.w })]).start();
+  }, [box, reduce, x, w, o]);
+  return <Animated.View pointerEvents="none" style={[s.tabOn, s.pill, { left: x, width: w, opacity: o }]} />;
 }
 
 function BottomTabs() {
@@ -262,6 +291,7 @@ export default function TabLayout() {
   const toggleHelp = useCallback(() => setHelpOpen((v) => !v), []);
   useV13Shortcuts(true, toggleHelp);
   const phone = useWindowDimensions().width < PHONE_MAX;
+  const reduceMotion = useReducedMotion();
   const path = usePathname();
   // The tour waits for saved prefs, or it would flash for people who already closed it.
   const [loaded, setLoaded] = useState(false);
@@ -292,7 +322,7 @@ export default function TabLayout() {
     <View style={s.root}>
       <Tabs
         tabBar={(props) => <TopBar {...props} />}
-        screenOptions={{ headerShown: false, tabBarPosition: 'top', sceneStyle: { backgroundColor: G.bg } }}
+        screenOptions={{ headerShown: false, tabBarPosition: 'top', sceneStyle: { backgroundColor: G.bg }, animation: reduceMotion ? 'none' : 'fade' }}
         screenLayout={({ children }) => <HideWhenBlurred>{children}</HideWhenBlurred>}>
         {TABS.map((tab) => <Tabs.Screen key={tab.name} name={tab.name} />)}
         <Tabs.Screen name="account" />
@@ -316,6 +346,7 @@ const s = StyleSheet.create({
   navCompact: { alignSelf: 'stretch', justifyContent: 'space-between' },
   tab: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 34, borderRadius: 999 },
   tabCompact: { flex: 1, justifyContent: 'center', paddingHorizontal: 6, minHeight: 44 },
+  pill: { position: 'absolute', top: 4, bottom: 4, borderRadius: 999 },
   tabOn: { backgroundColor: G.glass3, borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong },
   tabHover: { backgroundColor: G.glass2 },
   tabText: { color: G.text2, fontFamily: F.semibold, fontSize: 13 },
@@ -324,7 +355,7 @@ const s = StyleSheet.create({
   bottomTab: { flex: 1, minHeight: 56, alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 6 },
   bottomText: { fontFamily: F.semibold, fontSize: 11 },
   right: { flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 'auto' },
-  cta: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 36, borderRadius: 999, backgroundColor: G.accent },
+  cta: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 36, borderRadius: 999, backgroundColor: G.accent, ...V13_GOLD_AURA },
   ctaText: { color: G.accentInk, fontFamily: F.bold, fontSize: 13 },
   savePillBad: { backgroundColor: G.dangerSoft, borderColor: G.danger },
   savePill: { paddingHorizontal: 10, minHeight: 32, justifyContent: 'center', borderRadius: 999, backgroundColor: G.okSoft, borderWidth: StyleSheet.hairlineWidth, borderColor: G.ok },

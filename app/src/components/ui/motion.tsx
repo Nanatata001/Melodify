@@ -24,6 +24,20 @@ export function useReducedMotion(): boolean {
   return reduced;
 }
 
+/** Drop-in for a `View` that fades and settles into place when it mounts (expanding panels). */
+export function FadeIn({ style, children }: { style?: StyleProp<ViewStyle>; children: ReactNode }) {
+  const reduced = useReducedMotion();
+  const [v] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    Animated.timing(v, { toValue: 1, duration: reduced ? 0 : 200, easing: Easing.out(Easing.cubic), useNativeDriver: native }).start();
+  }, [reduced, v]);
+  return (
+    <Animated.View style={[style, { opacity: v, transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [-4, 0] }) }] }]}>
+      {children}
+    </Animated.View>
+  );
+}
+
 /** Repeat 0 → 1 → 0 forever while `on`; settles at 0 when off. */
 function useLoop(on: boolean, ms: number, pingPong = true) {
   const [v] = useState(() => new Animated.Value(0));

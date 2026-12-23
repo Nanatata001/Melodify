@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
 
 import { F } from '@/theme/tokens';
-import { V13_DARK as T } from '@/theme/v13-tokens';
+import { V13_DARK as T, V13_GOLD_AURA } from '@/theme/v13-tokens';
 
 export function studioPointerX(event: GestureResponderEvent) {
   if (Platform.OS === 'web') {
@@ -48,7 +48,7 @@ export function StudioButton({ label, onPress, icon, compact, active, gold, roun
         borderColor: gold ? T.accentHover : active ? T.accentBorder : T.border,
         opacity: disabled ? 0.48 : pressed ? 0.76 : 1,
         paddingHorizontal: small ? 0 : 9,
-      }, style]}
+      }, gold && !disabled && V13_GOLD_AURA, style]}
     >
       <View pointerEvents="none" style={styles.buttonCopy}>
         <Text numberOfLines={1} style={[styles.buttonText, { color }]}>{icon ?? label}</Text>

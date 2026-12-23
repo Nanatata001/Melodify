@@ -6,7 +6,8 @@ import { buildDemucsStemLayer, pitchEventsToCompositionItems } from '@/lib/v13/b
 import { loadV13Workspace, persistV13Media, saveV13LegacyMigration } from '@/lib/v13/storage';
 import type { Section } from '@/state/store';
 import { createV13Project, getV13State, hasInitialV13Projects, patchV13Transport, selectV13Project } from '@/state/v13-store';
-import type { StudioProject } from '@/types/v13';
+import type { RefVideo, StudioProject } from '@/types/v13';
+import { isVideoFile } from '@/lib/media-kind';
 
 /** `arrange` is off for migrated legacy projects, whose old choices must stay as they were. */
 export function transcriptionProjectFields(section: Section, instrument: Instrument, arrange = true) {
@@ -27,17 +28,22 @@ export function transcriptionProjectFields(section: Section, instrument: Instrum
   })), bpm);
 
   const originals = new Map(section.origNotes?.map(note => [note.id, note]));
-  const { open } = resolveTuning(instrument, tuning, capo);
+  const { open, maxFret } = resolveTuning(instrument, tuning, capo);
   for (const [index, item] of items.entries()) {
     const note = section.notes[index];
     if (item.type !== 'note') continue;
     const original = originals.get(note.id);
-    if (arrange && originals.size && JSON.stringify(original) !== JSON.stringify(note)) {
+    const edited = arrange && originals.size && JSON.stringify(original) !== JSON.stringify(note);
+    if (edited) {
       item.userEdited = true;
       item.stringIdx = note.s - 1;
       const fret = fretForSemitones(note.midi - open[note.s], instrument === 'phin');
       if (Number.isFinite(fret)) item.fret = fret;
       if (original && original.s !== note.s) item.fingerLocked = true;
+    } else if (!arrange) {
+      // Legacy placements stay as chosen; only ones that still sound the note are kept.
+      const fret = fretForSemitones(note.midi - open[note.s], instrument === 'phin');
+      if (Number.isFinite(fret) && fret >= 0 && fret <= maxFret) { item.stringIdx = note.s - 1; item.fret = fret; }
     }
   }
   const compositionItems = !arrange ? items : applySmartFingering(items, { instrument, tuning, bpm, capo, preference: getV13State().ui.fingeringPref });
@@ -59,9 +65,18 @@ export async function importTranscribedSection(section: Section, instrument: Ins
   const exists = () => getV13State().projects.some((project) => project.id === id);
   if (!exists()) {
     let sourceAudioUri: string | null = null;
+    let refVideo: RefVideo | null = null;
     let cutUri: string | undefined;
     let duration = section.b - section.a;
     let trimStart = section.audioStart ?? section.a;
+    const fileName = section.pinned?.fileName;
+    if (section.audioUri && fileName && isVideoFile(fileName)) {
+      // Keep the picture too, so practice can show the player's hands beside the score.
+      const mediaId = `${id}-video`;
+      const uri = await persistV13Media(mediaId, section.audioUri, fileName);
+      if (signal.aborted) return;
+      refVideo = { type: 'local', mediaId, title: fileName, uri, startSec: trimStart };
+    }
     if (section.audioUri) {
       const cut = await selectedRangeWav(section.audioUri, trimStart, trimStart + duration);
       if (signal.aborted) return;
@@ -85,9 +100,9 @@ export async function importTranscribedSection(section: Section, instrument: Ins
       if (sourceAudioUri && duration > 0) {
         const layer = buildDemucsStemLayer(section.name, sourceAudioUri, duration, 0, instrument);
         Object.assign(layer.clips[0], { duration, trimStart, mediaId: `${id}-source` });
-        createV13Project({ ...fields, sourceAudioUri, layers: [layer] });
+        createV13Project({ ...fields, sourceAudioUri, refVideo, layers: [layer] });
       } else {
-        createV13Project({ ...fields, sourceAudioUri });
+        createV13Project({ ...fields, sourceAudioUri, refVideo });
       }
     }
   }

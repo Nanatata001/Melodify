@@ -3,7 +3,7 @@ import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewS
 
 import { GlassModal } from '@/components/v13/glass/primitives';
 import { F } from '@/theme/tokens';
-import { V13_DARK as T, V13_RADIUS } from '@/theme/v13-tokens';
+import { V13_DARK as T, V13_GOLD_AURA, V13_RADIUS } from '@/theme/v13-tokens';
 
 export const scoreStyles = StyleSheet.create({
   row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, maxWidth: '100%' },
@@ -100,7 +100,7 @@ const styles = StyleSheet.create({
     minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12,
     borderRadius: V13_RADIUS.sm, borderWidth: 1, borderColor: T.border, backgroundColor: 'rgba(255,255,255,0.06)',
   },
-  gold: { backgroundColor: T.accent, borderColor: T.accentHover },
+  gold: { backgroundColor: T.accent, borderColor: T.accentHover, ...V13_GOLD_AURA },
   goldSoft: { backgroundColor: T.accentSoft, borderColor: T.accentBorder },
   danger: { backgroundColor: T.dangerSoft, borderColor: T.danger },
   ghost: { backgroundColor: 'transparent', borderColor: 'transparent' },

@@ -32,8 +32,15 @@ function shapesFor(group: number[], notes: FingeringInput[], opts: FingeringOpti
     return Math.max(...frets) - Math.min(...frets);
   };
   const narrow = shapes.filter(s => span(s) <= 4);
-  return narrow.length ? narrow : shapes;
+  if (narrow.length) return narrow;
+  // Every complete shape overstretches: keep the largest reachable subsets, the dropped notes stay unresolved.
+  const subsets = shapes.flatMap(s => Array.from({ length: 1 << s.length }, (_, m) => s.filter((_p, i) => m >> i & 1)))
+    .filter(s => s.length && span(s) <= 4);
+  const most = Math.max(...subsets.map(s => s.length));
+  return subsets.filter(s => s.length === most);
 }
+
+const MAX_STATES = 48; // shortcut: heavy overlap keeps only the cheapest histories, raise if real songs lose quality
 
 export function solvePhinFingering(notes: FingeringInput[], opts: FingeringOptions): (FingeringPosition | null)[] {
   const result: (FingeringPosition | null)[] = Array(notes.length).fill(null);
@@ -59,13 +66,16 @@ export function solvePhinFingering(notes: FingeringInput[], opts: FingeringOptio
       }
       for (const previous of states) {
         if (opts.stats) opts.stats.expansions++;
-        const anchor = frets.length ? Math.min(...frets) : previous.anchor;
-        const a = PHIN_FRET_STEPS[anchor], b = PHIN_FRET_STEPS[previous.anchor];
         let cost = previous.cost + local;
         const old = previous.melody;
         const oldEnd = old && notes[old.index].endMs;
         // A rest of 400 ms or more lets the hand reset; without end times only a long start gap counts.
         const rested = old && (oldEnd != null ? start - oldEnd >= 400 : start - lastStart >= 1000);
+        // The hand stays put while every fretted note is within its four-fret box.
+        const lo = previous.anchor || 1;
+        const reach = frets.every(f => f >= lo && f < lo + 4);
+        const anchor = !frets.length || (old && reach && !rested) ? previous.anchor : Math.min(...frets);
+        const a = PHIN_FRET_STEPS[anchor], b = PHIN_FRET_STEPS[previous.anchor];
         if (old && !rested) {
           cost += (fast ? 1.75 : 1) * 0.30 * Math.abs(a - b) / (1 + (a + b) / 24);
           if (notes[old.index].midi === note.midi && (old.string !== melody.string || old.fret !== melody.fret)) cost += 2;
@@ -86,7 +96,7 @@ export function solvePhinFingering(notes: FingeringInput[], opts: FingeringOptio
       }
     }
     if (best.size) {
-      states = [...best.values()];
+      states = [...best.values()].sort((x, y) => x.cost - y.cost).slice(0, MAX_STATES);
       lastStart = start;
     }
   }

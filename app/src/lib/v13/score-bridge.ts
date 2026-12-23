@@ -14,7 +14,7 @@
  */
 import { resolveCapo, MAX_FRET_BY, OPEN, semitonesForFret, SOLF, TUNINGS } from '@/lib/music';
 import {
-  fingerFor,
+  boxRange,
   type FingeringPosition,
   type FingerNumber,
   type FingeringInput,
@@ -219,6 +219,32 @@ interface Pending {
   seq: number;
 }
 
+/** Shown placements, fingered per chord like the solver: distinct fingers in fret order, one finger across a shared index fret. */
+function cachedPositions(inputs: FingeringInput[], groups: number[][]): (FingeringPosition | null)[] {
+  const out: (FingeringPosition | null)[] = inputs.map(() => null);
+  for (const group of groups) {
+    const fretted = group.filter(k => inputs[k].lockString! > 0 && inputs[k].lockFret! > 0)
+      .sort((a, b) => inputs[a].lockFret! - inputs[b].lockFret! || inputs[b].lockString! - inputs[a].lockString!);
+    const low = fretted.length ? inputs[fretted[0]].lockFret! : 0;
+    const box = low <= 4 ? 0 : low;
+    const [lo] = boxRange(box);
+    let prev = 0;
+    let prevFret = -1;
+    for (const k of fretted) {
+      const fret = inputs[k].lockFret!;
+      const finger = fret === lo && prevFret === lo ? prev : Math.min(4, Math.max(prev + 1, fret - lo + 1, 1));
+      out[k] = { string: inputs[k].lockString!, fret, box, finger: finger as FingerNumber };
+      prev = finger;
+      prevFret = fret;
+    }
+    for (const k of group) {
+      const { lockString: string, lockFret: fret } = inputs[k];
+      if (!out[k] && string! > 0 && fret != null) out[k] = { string: string!, fret, box, finger: 0 };
+    }
+  }
+  return out;
+}
+
 function positionsFor(ordered: Pending[], opts: SmartFingeringOptions, display: boolean) {
   const phin = normalizeInstrument(opts.instrument) === 'phin';
   const { open, maxFret } = resolveTuning(opts.instrument, opts.tuning, opts.capo);
@@ -245,17 +271,16 @@ function positionsFor(ordered: Pending[], opts: SmartFingeringOptions, display: 
         for (const k of group.sort((a,b) => Number(!!ordered[indices[b]].item.fingerLocked) - Number(!!ordered[indices[a]].item.fingerLocked))) {
           const n = inputs[k];
           if (n.lockString == null) continue;
-          if (used.has(n.lockString) && !ordered[indices[k]].item.fingerLocked) n.lockString = n.lockFret = null;
-          else used.add(n.lockString);
+          if (used.has(n.lockString)) {
+            // A string plays one note: the later lock shows unresolved (its stored choice stays in the data).
+            if (ordered[indices[k]].item.fingerLocked) n.lockString = -1;
+            else n.lockString = n.lockFret = null;
+          } else used.add(n.lockString);
         }
       }
     }
     const cached = display && inputs.every(n => n.lockString != null);
-    const solved = cached ? inputs.map(n => {
-      if (!n.lockString || n.lockString < 0 || n.lockFret == null) return null;
-      const box = n.lockFret <= 4 ? 0 : n.lockFret;
-      return { string: n.lockString, fret: n.lockFret, box, finger: fingerFor(n.lockFret, box) };
-    }) : (phin ? solvePhinFingering : solveGuitarFingering)(inputs, { open, maxFret, preference: opts.preference, stats: opts.stats });
+    const solved = cached ? cachedPositions(inputs, onsetGroups(inputs, true)) : (phin ? solvePhinFingering : solveGuitarFingering)(inputs, { open, maxFret, preference: opts.preference, stats: opts.stats });
     indices.forEach((i,k) => { result[i] = inputs[k].lockString === -1 ? null : solved[k]; });
   }
   return result;

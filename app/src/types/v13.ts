@@ -131,6 +131,8 @@ export type RefVideo =
       mediaId: string;
       title: string;
       uri?: string;
+      /** where transport time 0 sits inside the file, seconds (a clip cut from a longer video) */
+      startSec?: number;
     }
   | {
       type: 'link';
@@ -182,6 +184,8 @@ export interface V13Prefs {
   sameLayerPushSnap: boolean;
   /** Home "getting started" card was dismissed. */
   coachDismissed?: boolean;
+  /** Practice: share of the score area given to the reference video (0..1); kept across reloads. */
+  practiceSplit?: number;
 }
 
 export interface EqSettings {
