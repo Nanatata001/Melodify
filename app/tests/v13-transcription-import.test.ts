@@ -1,5 +1,5 @@
 import { selectedRangeWav } from '@/lib/segment';
-import { importTranscribedSection } from '@/lib/v13/transcription-import';
+import { importTranscribedSection, transcriptionProjectFields } from '@/lib/v13/transcription-import';
 import { persistV13Media, saveV13LegacyMigration } from '@/lib/v13/storage';
 import type { Section } from '@/state/store';
 import { getActiveV13Project, getV13State, patchV13Transport, resetV13Store } from '@/state/v13-store';
@@ -68,4 +68,18 @@ test('a video clip keeps its picture, offset to the picked range, for practice',
   await importTranscribedSection(section, 'phin', new AbortController().signal);
   expect(getActiveV13Project()?.refVideo).toMatchObject({ type: 'local', title: 'lai.mp4', startSec: 5, uri: 'file:///v13/recording.wav' });
   expect(persistV13Media).toHaveBeenCalledWith(expect.stringMatching(/-video$/), 'file:///lai.mp4', 'lai.mp4');
+});
+
+test('legacy migration keeps a chosen string and fret, and drops one that no longer sounds the note', () => {
+  const notes: Section['notes'] = [
+    { id: 1, midi: 64, s: 2, beat: 0, dur: 1, tag: null, tagUnsure: false, unsure: false },
+    { id: 2, midi: 40, s: 1, beat: 1, dur: 1, tag: null, tagUnsure: false, unsure: false },
+  ];
+  const section = {
+    id: 's', projectId: 'p', name: 'x', state: 'ok', notes, origNotes: notes, bpm: 120, bars: 1, tuningKey: 'guitar:standard',
+    a: 0, b: 2, stored: false, practice: { speed: 1, loop: { on: false, a: 0, b: 0 } }, pinned: { tuning: 'standard', lai: 'auto', separation: 'off' },
+  } as unknown as Section;
+  const [first, second] = transcriptionProjectFields(section, 'guitar', false).compositionItems;
+  expect(first).toMatchObject({ stringIdx: 1, fret: 5 });
+  expect(second).not.toHaveProperty('fret');
 });

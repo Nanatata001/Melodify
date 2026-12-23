@@ -101,7 +101,7 @@ export function solveGuitarFingering(
     const keys = new Map(idx.map((i) => [i, (key = timeOf(i) ?? key)]));
     const ord = [...idx].sort((a, b) => keys.get(a)! - keys.get(b)! || 0);
     const groups: Group[] = onsetGroups(
-      ord.map((i) => ({ startMs: timeOf(i), tag: notes[i].slide ? 'h' : notes[i].tag, legatoGroupId: notes[i].legatoGroupId })),
+      ord.map((i) => ({ startMs: timeOf(i), endMs: notes[i].endMs, tag: notes[i].slide ? 'h' : notes[i].tag, legatoGroupId: notes[i].legatoGroupId })),
       true,
     ).map((g) => {
       const members = g.map((k) => ord[k]);
@@ -117,6 +117,19 @@ export function solveGuitarFingering(
         slide: members.length === 1 && first.slide === true,
       };
     });
+
+    // An h/p or slide chain stays on one string: drop every string some note of the chain cannot play,
+    // so a locked note at the end of the chain constrains the whole run before beam pruning.
+    for (let g = 0; g < groups.length; ) {
+      let e = g + 1;
+      while (e < groups.length && (groups[e].chain || groups[e].slide)) e++;
+      const run = groups.slice(g, e).filter((x) => x.notes.length === 1).map((x) => x.notes[0]);
+      if (e - g > 1) {
+        const ok = (s: number) => run.every((i) => options[i].some((o) => o.string === s));
+        if (strings.some(ok)) for (const i of run) options[i] = options[i].filter((o) => ok(o.string));
+      }
+      g = e;
+    }
 
     let layers: State[][] = [];
     let lastStart = NaN;
@@ -136,7 +149,7 @@ export function solveGuitarFingering(
       for (const shape of shapes) {
         if (!prev) {
           const box = shape.box < 0 ? 0 : shape.box;
-          states.push({ shape, box, cost: shape.emit + (shape.box < 0 ? W.open * shape.opens : 0), back: -1, held: [] });
+          states.push({ shape, box, cost: shape.emit + (shape.box < 0 ? W.open * shape.opens : 0), back: -1, held: shape.pos.flatMap((c, j) => (c ? [{ string: c.string, fret: c.fret, until: group.ends[j] }] : [])) });
           continue;
         }
         // An open-only shape keeps each previous box; a fretted one takes the best predecessor.
@@ -154,6 +167,12 @@ export function solveGuitarFingering(
           const box = shape.box < 0 ? p.box : shape.box;
           states.push({ shape, box, cost, back, held: heldAfter(p, shape, box, group) });
         }
+      }
+      if (!states.length) {
+        // No hand shape at all for this group: leave it unresolved and start a fresh phrase.
+        if (layers.length) backtrack(layers, groups, g - layers.length);
+        layers = [];
+        continue;
       }
       const ahead = lookahead(groups, g);
       states.sort((a, b) => a.cost + ahead(a.shape, a.box) - (b.cost + ahead(b.shape, b.box)));
@@ -186,21 +205,25 @@ export function solveGuitarFingering(
     const single = group.notes.length === 1;
     const shapes: Shape[] = [];
     for (const pos of picks) addShapes(pos);
-    // No playable hand shape (span or finger count): keep the melody note plus what fits in one box.
+    // No playable hand shape (span or finger count): keep the most notes that fit in one box,
+    // locked notes first, then the melody note.
     if (!shapes.length) {
+      const fits = new Map<number, (Opt | null)[][]>();
       for (const pos of picks) {
-        const byPitch = pos.map((_, j) => j).filter((j) => pos[j])
-          .sort((a, b) => notes[group.notes[b]].midi - notes[group.notes[a]].midi);
-        const kept: (Opt | null)[] = pos.map(() => null);
-        let frets: number[] = [];
-        for (const j of byPitch) {
-          const f = pos[j]!.fret;
-          const next = f > 0 ? [...frets, f] : frets;
-          if (next.length > 4 || (next.length && Math.max(...next) - Math.min(...next) > 3)) continue;
-          kept[j] = pos[j];
-          frets = next;
+        const idx = pos.map((_, j) => j).filter((j) => pos[j]);
+        const top = idx.reduce((a, j) => (notes[group.notes[j]].midi > notes[group.notes[a]].midi ? j : a), idx[0]);
+        for (let mask = 1; mask < 1 << idx.length; mask++) {
+          const keep = idx.filter((_, b) => mask >> b & 1);
+          const frets = keep.map((j) => pos[j]!.fret).filter((f) => f > 0);
+          if (frets.length > 4 || (frets.length && Math.max(...frets) - Math.min(...frets) > 3)) continue;
+          const locked = keep.filter((j) => notes[group.notes[j]].lockString != null).length;
+          const rank = locked * 100 + keep.length * 10 + (keep.includes(top) ? 1 : 0);
+          fits.set(rank, [...(fits.get(rank) ?? []), pos.map((p, j) => (keep.includes(j) ? p : null))]);
         }
-        addShapes(kept);
+      }
+      for (const rank of [...fits.keys()].sort((a, b) => b - a)) {
+        for (const kept of fits.get(rank)!) addShapes(kept);
+        if (shapes.length) break;
       }
     }
     const ahead = lookahead(groups, g);
@@ -265,15 +288,20 @@ export function solveGuitarFingering(
       extra += W.barre + W.barrePerString * (bottom - top - 1);
       prevFinger = 1;
     }
-    for (const j of order) {
-      if (barre && pos[j]!.fret === bl) continue;
-      const natural = clamp(pos[j]!.fret - bl + 1, barre ? 2 : 1, 4);
-      const finger = Math.max(prevFinger + 1, natural);
-      if (finger > 4) return null;
-      extra += (finger - natural) * W.bump;
-      fingers[j] = finger as FingerNumber;
-      prevFinger = finger;
+    const rest = order.filter((j) => !(barre && pos[j]!.fret === bl));
+    const natural = rest.map((j) => clamp(pos[j]!.fret - bl + 1, barre ? 2 : 1, 4));
+    // Forward: distinct, ascending fingers at or above the natural one. Backward: pull back under 4 if it ran past.
+    const assigned: number[] = natural.map((n) => (prevFinger = Math.max(prevFinger + 1, n)));
+    for (let k = assigned.length - 1, limit = 4; k >= 0; k--) {
+      assigned[k] = Math.min(assigned[k], limit);
+      limit = assigned[k] - 1;
     }
+    // After the pull-back the first finger must still sit above the barre / at least finger 1.
+    if (assigned.length && assigned[0] < (barre ? 2 : 1)) return null;
+    rest.forEach((j, k) => {
+      extra += Math.abs(assigned[k] - natural[k]) * W.bump;
+      fingers[j] = assigned[k] as FingerNumber;
+    });
     return { fingers, extra };
   }
 

@@ -54,8 +54,8 @@ export async function applyClipTranscription(
     rawEvents,
   };
   if (active.lastJobId === res.jobId && active.compositionItems.length) return true;
-  // Edited since the job started: keep the user's score and open the result as a new project instead.
-  if (job.scoreRevision !== undefined && (active.scoreRevision ?? 0) !== job.scoreRevision) {
+  // Edited (before or since the job started): keep the user's score and open the result as a new project instead.
+  if (active.scoreEdited || (job.scoreRevision !== undefined && (active.scoreRevision ?? 0) !== job.scoreRevision)) {
     createV13Project({ ...fields, title: `${active.title} (2)`, musicalKey: active.musicalKey, lai: active.lai });
   } else {
     updateActiveV13Project((p): ProjectWithCorrectionHistory => ({ ...p, ...fields, editOps: [] }), { transcription: true });
@@ -84,7 +84,8 @@ async function resumeOne(job: PendingTranscription): Promise<void> {
     const res = await pollTranscription(job.queueId, job.consentStoreAudio, (st) => {
       if (st.status === 'done') rawEvents = st.result?.result.events;
     });
-    await applyClipTranscription(job, res, rawEvents);
+    // Another project is open: keep the finished job so it applies when its project is shown.
+    if (!await applyClipTranscription(job, res, rawEvents)) return;
   } catch (err) {
     // Offline, signed out or server down: keep the job and try again on the next load or sign-in.
     if (isRetryable(err)) return;

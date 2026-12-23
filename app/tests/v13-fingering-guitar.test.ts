@@ -1,4 +1,5 @@
 import { maxSameStringJump, type FingeringInput, type FingeringPosition } from '../src/lib/v13/fingering';
+import { onsetGroups } from '../src/lib/strings';
 import { solveGuitarFingering } from '../src/lib/v13/fingering-guitar';
 
 const OPEN: Record<number, number> = { 1: 64, 2: 59, 3: 55, 4: 50, 5: 45, 6: 40 };
@@ -126,5 +127,41 @@ describe('solveGuitarFingering', () => {
     expect(median).toBeLessThan(3000);
     expect(new Set(counts).size).toBe(1);
     expect(counts[0]).toBeLessThanOrEqual(count * (256 + 16 * 24));
+  });
+
+  describe('review regressions', () => {
+    test('1: a locked playable chord uses lower fingers instead of throwing', () => {
+      const notes: FingeringInput[] = [[41, 6, 1], [49, 5, 4], [54, 4, 4], [59, 3, 4]]
+        .map(([midi, lockString, lockFret]) => ({ midi, startMs: 0, endMs: 900, lockString, lockFret }));
+      const pos = solve(notes);
+      expect(pos.map((p) => [p!.string, p!.fret])).toEqual([[6, 1], [5, 4], [4, 4], [3, 4]]);
+      expect(new Set(pos.map((p) => p!.finger)).size).toBe(4);
+    });
+
+    test('5: the partial-shape fallback keeps every note that fits', () => {
+      const notes = chord([41, 46, 51, 59, 64, 69]);
+      expect(solve(notes).filter(Boolean).length).toBeGreaterThanOrEqual(5);
+    });
+
+    test('7: a held E4 is not cut by F4 when another string is free', () => {
+      const pos = solve([{ midi: 64, startMs: 0, endMs: 1000 }, { midi: 65, startMs: 100, endMs: 600 }]);
+      expect(pos[1]).toMatchObject({ string: 2, fret: 6 });
+      expect(pos[0]!.string).not.toBe(2);
+    });
+
+    test('8: an h/p chain ending on a locked note stays on that string', () => {
+      const notes: FingeringInput[] = Array.from({ length: 20 }, (_, i) => ({
+        midi: 58 + (i % 2), startMs: i * 100, endMs: i * 100 + 90, ...(i ? { tag: i % 2 ? 'h' : 'p' } : {}),
+      } as FingeringInput));
+      notes[19] = { ...notes[19], lockString: 6, lockFret: 19 };
+      const pos = solve(notes);
+      expect(new Set(pos.map((p) => p!.string))).toEqual(new Set([6]));
+    });
+
+    test('10: clearly separate fast attacks are not one chord', () => {
+      const pos = solve([{ midi: 64, startMs: 0, endMs: 15 }, { midi: 64, startMs: 30, endMs: 55 }, { midi: 40, startMs: 30, endMs: 55 }]);
+      expect(pos.every(Boolean)).toBe(true);
+      expect(onsetGroups([{ startMs: 0, endMs: 15 }, { startMs: 30, endMs: 55 }], true)).toEqual([[0], [1]]);
+    });
   });
 });
