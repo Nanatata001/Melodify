@@ -660,5 +660,12 @@
   "sectionNumber": "ท่อนที่ {n}",
   "errSignAgain": "กรุณาเข้าสู่ระบบใหม่ที่หน้าบัญชี",
   "errSendLogin": "กรุณาเข้าสู่ระบบที่หน้าบัญชีก่อนส่งเสียง",
-  "uploadSendingTo": "กำลังส่งเสียงไปที่ {server}"
+  "uploadSendingTo": "กำลังส่งเสียงไปที่ {server}",
+  "tourNext": "ถัดไป",
+  "tourBack": "ย้อนกลับ",
+  "tourPublish": "ส่งออกเป็น PDF, MusicXML หรือไฟล์เสียง",
+  "tourReopen": "เปิดบทแนะนำนี้อีกครั้งได้ที่เมนูนี้ › ตั้งค่า",
+  "accountTutorial": "บทแนะนำการใช้งาน",
+  "accountTutorialSub": "ดูป๊อปอัพแนะนำปุ่มต่าง ๆ ในหน้าแรกอีกครั้ง",
+  "accountTutorialBtn": "เปิดบทแนะนำ"
 }

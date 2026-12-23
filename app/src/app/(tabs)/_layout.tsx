@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ProfileAvatar } from '@/components/account/profile-avatar';
 import { Icon, type IconName } from '@/components/ui/icon';
 import { useReducedMotion } from '@/components/ui/motion';
+import { HomeTour, tourTarget } from '@/components/v13/home/home-tour';
 import { MelodyLogo } from '@/components/v13/shell/melody-logo';
 import { openV13Upload } from '@/components/v13/shell/upload-bus';
 import { useLayout } from '@/hooks/use-layout';
@@ -58,7 +59,7 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
         if (!tab) return null;
         const selected = index === state.index;
         return (
-          <Pressable key={route.key} accessibilityRole="tab"
+          <Pressable key={route.key} ref={tourTarget(route.name)} accessibilityRole="tab"
             onLayout={(e) => { const { x, width: w } = e.nativeEvent.layout; setBoxes((b) => (b[route.key]?.x === x && b[route.key]?.w === w ? b : { ...b, [route.key]: { x, w } })); }} accessibilityState={{ selected }} aria-selected={selected}
             style={({ hovered }: PressState) => [s.tab, isCompact && s.tabCompact, !selected && hovered && s.tabHover]}
             onPress={() => {
@@ -85,7 +86,7 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
         </Pressable>
         {inline && nav}
         <View style={[s.right, isCompact && { gap: 5 }]}>
-          <Pressable accessibilityRole="button" accessibilityLabel={t('btnUploadTop')} onPress={openV13Upload} style={({ hovered }: PressState) => [s.cta, isCompact && { paddingHorizontal: 10, minWidth: 40, minHeight: 40, justifyContent: 'center' }, hovered && { backgroundColor: G.accentHover }]}>
+          <Pressable ref={tourTarget('upload')} accessibilityRole="button" accessibilityLabel={t('btnUploadTop')} onPress={openV13Upload} style={({ hovered }: PressState) => [s.cta, isCompact && { paddingHorizontal: 10, minWidth: 40, minHeight: 40, justifyContent: 'center' }, hovered && { backgroundColor: G.accentHover }]}>
             <Icon name="upload" size={15} color={G.accentInk} />
             {width >= 360 && <Text style={[s.ctaText, isCompact && { fontSize: 12 }]}>{t('btnUploadTop')}</Text>}
           </Pressable>
@@ -101,11 +102,13 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
             <Text style={s.iconBtnText}>{t('btnPanicShort', 'หยุด')}</Text>
           </IconBtn>}
           {/* One button for account, settings and language: three pills crowded the bar on phones. */}
+          <View ref={tourTarget('menu')} collapsable={false}>
           <IconBtn label={user ? `${user.name} · ${t('accountMenu')}` : t('accountMenu')} onPress={() => setMenuOpen(true)}>
             {user ? <ProfileAvatar user={user} size={24} /> : <Icon name="user" size={15} color={G.text2} />}
             {!phone && user && <Text numberOfLines={1} style={[s.iconBtnText, { maxWidth: 120 }]}>{user.name}</Text>}
             <Icon name="down" size={12} color={G.text3} />
           </IconBtn>
+          </View>
         </View>
       </View>
       {!inline && !phone && nav}
@@ -179,7 +182,7 @@ function BottomTabs() {
         const selected = tab.name === current;
         const color = selected ? G.accent : G.text2;
         return (
-          <Pressable key={tab.name} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
+          <Pressable key={tab.name} ref={tourTarget(tab.name)} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
             onPress={() => { if (!selected) router.navigate(tab.name === 'index' ? '/' : (`/${tab.name}` as '/studio')); }}
             style={s.bottomTab}>
             <Icon name={tab.icon} size={20} color={color} />
@@ -289,10 +292,13 @@ export default function TabLayout() {
   useV13Shortcuts(true, toggleHelp);
   const phone = useWindowDimensions().width < PHONE_MAX;
   const reduceMotion = useReducedMotion();
+  const path = usePathname();
+  // The tour waits for saved prefs, or it would flash for people who already closed it.
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     // Sessions are restored by the app store (real Google Sign-In only); no dev-login auto sign-in.
-    void loadV13Workspace().then(resumePendingTranscriptions, () => undefined);
+    void loadV13Workspace().then(resumePendingTranscriptions, () => undefined).finally(() => setLoaded(true));
     const unsubSession = subscribeApiSession(resumePendingTranscriptions);
     let saveTimer: ReturnType<typeof setTimeout> | null = null;
     // Playback patches transport.currentTimeSec every 35 ms; only restart the timer when a persisted slice changed.
@@ -324,6 +330,7 @@ export default function TabLayout() {
       {phone && <BottomTabs />}
       <StatusBar onShortcuts={toggleHelp} />
       <ShortcutsModal visible={helpOpen} onClose={() => setHelpOpen(false)} />
+      {loaded && path === '/' && <HomeTour />}
     </View>
   );
 }

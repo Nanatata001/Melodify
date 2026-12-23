@@ -660,5 +660,12 @@
   "sectionNumber": "第 {n} 段",
   "errSignAgain": "请在账号页面重新登录。",
   "errSendLogin": "请在账号页面登录后再发送音频。",
-  "uploadSendingTo": "正在向 {server} 发送音频"
+  "uploadSendingTo": "正在向 {server} 发送音频",
+  "tourNext": "下一步",
+  "tourBack": "上一步",
+  "tourPublish": "导出为 PDF、MusicXML 或音频",
+  "tourReopen": "可在此菜单 › 设置 中再次打开本教程",
+  "accountTutorial": "使用教程",
+  "accountTutorialSub": "在首页再次显示引导提示",
+  "accountTutorialBtn": "打开教程"
 }

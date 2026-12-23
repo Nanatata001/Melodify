@@ -660,5 +660,12 @@
   "sectionNumber": "第 {n} 段",
   "errSignAgain": "請喺帳戶頁再登入。",
   "errSendLogin": "請喺帳戶頁登入先傳送音訊。",
-  "uploadSendingTo": "傳送緊音訊去 {server}"
+  "uploadSendingTo": "傳送緊音訊去 {server}",
+  "tourNext": "下一步",
+  "tourBack": "上一步",
+  "tourPublish": "匯出做 PDF、MusicXML 或者音訊",
+  "tourReopen": "可以喺呢個選單 › 設定 再開返呢個教學",
+  "accountTutorial": "使用教學",
+  "accountTutorialSub": "喺首頁再顯示引導提示",
+  "accountTutorialBtn": "開啟教學"
 }
