@@ -6,7 +6,8 @@ import { buildDemucsStemLayer, pitchEventsToCompositionItems } from '@/lib/v13/b
 import { loadV13Workspace, persistV13Media, saveV13LegacyMigration } from '@/lib/v13/storage';
 import type { Section } from '@/state/store';
 import { createV13Project, getV13State, hasInitialV13Projects, patchV13Transport, selectV13Project } from '@/state/v13-store';
-import type { StudioProject } from '@/types/v13';
+import type { RefVideo, StudioProject } from '@/types/v13';
+import { isVideoFile } from '@/lib/media-kind';
 
 /** `arrange` is off for migrated legacy projects, whose old choices must stay as they were. */
 export function transcriptionProjectFields(section: Section, instrument: Instrument, arrange = true) {
@@ -59,9 +60,18 @@ export async function importTranscribedSection(section: Section, instrument: Ins
   const exists = () => getV13State().projects.some((project) => project.id === id);
   if (!exists()) {
     let sourceAudioUri: string | null = null;
+    let refVideo: RefVideo | null = null;
     let cutUri: string | undefined;
     let duration = section.b - section.a;
     let trimStart = section.audioStart ?? section.a;
+    const fileName = section.pinned?.fileName;
+    if (section.audioUri && fileName && isVideoFile(fileName)) {
+      // Keep the picture too, so practice can show the player's hands beside the score.
+      const mediaId = `${id}-video`;
+      const uri = await persistV13Media(mediaId, section.audioUri, fileName);
+      if (signal.aborted) return;
+      refVideo = { type: 'local', mediaId, title: fileName, uri, startSec: trimStart };
+    }
     if (section.audioUri) {
       const cut = await selectedRangeWav(section.audioUri, trimStart, trimStart + duration);
       if (signal.aborted) return;
@@ -85,9 +95,9 @@ export async function importTranscribedSection(section: Section, instrument: Ins
       if (sourceAudioUri && duration > 0) {
         const layer = buildDemucsStemLayer(section.name, sourceAudioUri, duration, 0, instrument);
         Object.assign(layer.clips[0], { duration, trimStart, mediaId: `${id}-source` });
-        createV13Project({ ...fields, sourceAudioUri, layers: [layer] });
+        createV13Project({ ...fields, sourceAudioUri, refVideo, layers: [layer] });
       } else {
-        createV13Project({ ...fields, sourceAudioUri });
+        createV13Project({ ...fields, sourceAudioUri, refVideo });
       }
     }
   }

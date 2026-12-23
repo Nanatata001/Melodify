@@ -56,3 +56,16 @@ test.each([
   );
   expect(saveV13LegacyMigration).toHaveBeenLastCalledWith([section.id]);
 });
+
+test('a video clip keeps its picture, offset to the picked range, for practice', async () => {
+  resetV13Store();
+  const section: Section = {
+    id: 'vid', projectId: 'legacy', name: 'Lai', state: 'ok', notes: [], origNotes: [], bpm: 120, bars: 1,
+    tuningKey: 'phin:noi', a: 5, b: 9, audioStart: 5, audioUri: 'file:///lai.mp4', stored: false,
+    practice: { speed: 1, loop: { on: false, a: 0, b: 0 } },
+    pinned: { tuning: 'noi', lai: 'noi', separation: 'off', fileName: 'lai.mp4' },
+  };
+  await importTranscribedSection(section, 'phin', new AbortController().signal);
+  expect(getActiveV13Project()?.refVideo).toMatchObject({ type: 'local', title: 'lai.mp4', startSec: 5, uri: 'file:///v13/recording.wav' });
+  expect(persistV13Media).toHaveBeenCalledWith(expect.stringMatching(/-video$/), 'file:///lai.mp4', 'lai.mp4');
+});
