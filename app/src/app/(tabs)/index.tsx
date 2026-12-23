@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ViewStyle } from 'react-native';
 
 import { Icon, type IconName } from '@/components/ui/icon';
 import { GlassButton, GlassCard, GlassModal } from '@/components/v13/glass/primitives';
@@ -24,6 +24,9 @@ import { V13_DARK as T } from '@/theme/v13-tokens';
 import type { StudioProject, WorkspaceTab } from '@/types/v13';
 
 const DEMO_PROJECT_ID = 'proj_home_phin_demo';
+const DATE_LOCALE: Record<string, string> = { yue: 'zh-HK', nan: 'zh-TW' };
+// RN-web passes hovered to Pressable styles; the RN types leave it out.
+type HoverState = { pressed: boolean; hovered?: boolean };
 
 function goTo(tab: Exclude<WorkspaceTab, 'home'>) {
   setV13ActiveTab(tab);
@@ -31,7 +34,7 @@ function goTo(tab: Exclude<WorkspaceTab, 'home'>) {
 }
 
 export default function Home() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { width } = useWindowDimensions();
   const compact = width <= 768;
   const stacked = width < 600;
@@ -72,17 +75,17 @@ export default function Home() {
     goTo('score');
   };
 
-  const openBlankDemoStudio = () => {
+  const openDemoScore = () => {
     const demo = getV13State().projects.find((project) => project.id === DEMO_PROJECT_ID);
     if (demo) selectV13Project(demo.id);
     else createV13Project({ id: DEMO_PROJECT_ID, title: t('btnDemoPhin') });
-    goTo('studio');
+    goTo('score'); // the demo has no audio, so Studio would be an empty dropzone
   };
 
   const starters: { key: 'phin' | 'guitar' | 'demo'; label: string; icon: IconName; onPress: () => void }[] = [
     { key: 'phin', label: t('phinBlank', 'พิณ 3 สาย (เปล่า)'), icon: 'music', onPress: () => createBlankScore('phin') },
     { key: 'guitar', label: t('guitarBlank', 'กีตาร์ 6 สาย (เปล่า)'), icon: 'music', onPress: () => createBlankScore('guitar') },
-    { key: 'demo', label: t('homeOpenDemo', 'เปิดตัวอย่างลายพิณ'), icon: 'play', onPress: openBlankDemoStudio },
+    { key: 'demo', label: t('homeOpenDemo', 'เปิดตัวอย่างลายพิณ'), icon: 'play', onPress: openDemoScore },
   ];
 
   const playDemo = () => {
@@ -94,17 +97,17 @@ export default function Home() {
     goTo('score');
   };
 
-  return (
-    <View style={styles.scroll}>
-    <ScrollView style={styles.scroll}>
-      <View style={[styles.content, compact && styles.compactContent]}>
-        <HomeHero compact={compact} onDemo={playDemo} />
+  const isStarter = (p: StudioProject) => p.title === t('starterTitle') && p.compositionItems.length === 6 && p.layers.every((l) => l.clips.length === 0);
+  const recentFirst = recentProjects.some((p) => p.id !== DEMO_PROJECT_ID && !isStarter(p));
+  const dateFmt = new Intl.DateTimeFormat(DATE_LOCALE[lang] ?? lang, { dateStyle: 'medium' });
+  const startersBlock = (
+    <>
         <Text accessibilityRole="header" style={styles.starterHeading}>{t('homeStartNew', 'เริ่มโปรเจกต์ใหม่')}</Text>
         <View style={styles.starters}>
           {starters.map(({ key, label, icon, onPress }) => (
             <View key={key} style={[styles.starterCell, { width: stacked ? '100%' : '33.3333%' }]}>
               <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
-                style={({ pressed }) => [styles.starterPressable, pressed && styles.pressed]}>
+                style={({ pressed, hovered }: HoverState) => [styles.starterPressable, styles.lift, hovered && styles.lifted, pressed && styles.pressed]}>
                 <GlassCard padding={12} radius={14} style={styles.starterCard}>
                   <View style={styles.starterIcon}>
                     <Icon name={icon} size={15} color={T.accent} />
@@ -115,7 +118,10 @@ export default function Home() {
             </View>
           ))}
         </View>
-
+    </>
+  );
+  const recentBlock = (
+    <>
         <View style={styles.projectsHeader}>
           <Text accessibilityRole="header" style={styles.featureTitle}>{t('recentProjects')}</Text>
         </View>
@@ -129,19 +135,49 @@ export default function Home() {
             {recentProjects.map((project) => {
               const active = project.id === activeProjectId;
               const notes = project.compositionItems.filter((item) => item.type === 'note').length;
-              const tempo = project.bpm > 0 ? `${project.bpm} BPM` : t('freeTime');
-              const key = t(PROJECT_KEY_LABELS[project.musicalKey], project.musicalKey);
+              const guitar = project.instrument === 'guitar';
+              const tint = guitar ? T.ok : T.accent;
+              // The chip already says it is the key, so drop the "Key:" lead-in of the label.
+              const key = t(PROJECT_KEY_LABELS[project.musicalKey], project.musicalKey).replace(/^[^:：]*[:：]\s*/, '');
+              const stats: [string, string][] = [
+                [String(notes), t('projectNotesUnit')],
+                ...(project.bpm > 0 ? [[String(project.bpm), 'BPM'] as [string, string]] : []),
+                [String(project.layers.length), t('projectLayersUnit')],
+              ];
               return (
-                <View key={project.id} style={[styles.projectCell, { width: projectWidth }]}>
+                // A Pressable only to track hover for the lift; the card's own buttons do the work.
+                <Pressable key={project.id} accessible={false} focusable={false}
+                  style={({ hovered }: HoverState) => [styles.projectCell, styles.lift, hovered && styles.lifted, { width: projectWidth }]}>
                   <GlassCard padding={14} radius={14} tone={active ? 'accent' : 'neutral'}
                     style={[styles.projectCard, active && styles.projectActive]}>
-                    <View style={styles.projectInfo}>
-                      <Text style={styles.projectTitle}>{project.title}</Text>
-                      <Text style={styles.projectMeta}>
-                        {`${t(project.instrument === 'guitar' ? 'guitar6' : 'phin3')} · ${t('projectSummary', { layers: project.layers.length, notes })} · ${tempo} · ${key}`}
-                      </Text>
+                    {/* Buttons sit in the head and foot rows so the facts get the full width and never wrap around them. */}
+                    <View style={styles.projectHead}>
+                      <View style={[styles.projectTile, { backgroundColor: guitar ? T.okSoft : T.accentSoft }]}>
+                        <Icon name="music" size={18} color={tint} />
+                      </View>
+                      <View style={styles.projectName}>
+                        <Text numberOfLines={2} style={styles.projectTitle}>{project.title}</Text>
+                        <Text numberOfLines={1} style={[styles.projectKind, { color: tint }]}>{t(guitar ? 'guitar6' : 'phin3')}</Text>
+                      </View>
+                      <Pressable accessibilityRole="button" accessibilityLabel={`${t('btnDelete')} ${project.title}`}
+                        onPress={() => setPendingDelete(project)}
+                        style={({ pressed }) => [styles.deleteButton, compact && styles.deleteTouch, pressed && styles.pressed]}>
+                        <Icon name="trash" size={14} color={T.text2} />
+                      </Pressable>
                     </View>
-                    <View style={styles.projectActions}>
+                    <View style={styles.projectStats}>
+                      {stats.map(([value, unit]) => (
+                        <Text key={unit} style={styles.projectStat}>
+                          <Text style={styles.projectStatValue}>{value}</Text>{` ${unit}`}
+                        </Text>
+                      ))}
+                      {project.bpm > 0 ? null : <Text style={styles.projectStat}>{t('freeTime')}</Text>}
+                    </View>
+                    <View style={[styles.projectKey, { borderColor: guitar ? 'rgba(107, 194, 140, 0.4)' : T.accentBorder }]}>
+                      <Text numberOfLines={1} style={[styles.projectKeyText, { color: tint }]}>{key}</Text>
+                    </View>
+                    <View style={styles.projectFoot}>
+                      <Text numberOfLines={1} style={styles.projectDate}>{t('homeEditedAt', { date: dateFmt.format(project.updatedAt) })}</Text>
                       <GlassButton label={t('btnOpen')} size="sm"
                         accessibilityLabel={`${t('btnOpen')} ${project.title}`}
                         style={[styles.compactButton, active && styles.activeButton, compact && styles.touchTarget]}
@@ -150,18 +186,22 @@ export default function Home() {
                           if (!active) selectV13Project(project.id);
                           goTo('studio');
                         }} />
-                      <Pressable accessibilityRole="button" accessibilityLabel={`${t('btnDelete')} ${project.title}`}
-                        onPress={() => setPendingDelete(project)}
-                        style={({ pressed }) => [styles.deleteButton, compact && styles.deleteTouch, pressed && styles.pressed]}>
-                        <Icon name="trash" size={14} color={T.text2} />
-                      </Pressable>
                     </View>
                   </GlassCard>
-                </View>
+                </Pressable>
               );
             })}
           </View>
         )}
+    </>
+  );
+
+  return (
+    <View style={styles.scroll}>
+    <ScrollView style={styles.scroll}>
+      <View style={[styles.content, compact && styles.compactContent]}>
+        <HomeHero compact={compact} onDemo={playDemo} />
+        {recentFirst ? <>{recentBlock}{startersBlock}</> : <>{startersBlock}{recentBlock}</>}
       </View>
 
       <GlassModal testID="delete-panel" title={t('homeDeleteTitle')} visible={Boolean(pendingDelete)} onClose={() => setPendingDelete(null)}>
@@ -203,6 +243,12 @@ const styles = StyleSheet.create({
   starterCell: { paddingHorizontal: 5 },
   starterPressable: { flex: 1, minHeight: 44 },
   pressed: { opacity: 0.72 },
+  // The prototype's .home-tile:hover: a 3 px lift on a springy curve that overshoots a little (the "bounce").
+  lift: Platform.select<ViewStyle>({
+    web: { transitionProperty: 'transform', transitionDuration: '220ms', transitionTimingFunction: 'cubic-bezier(0.22, 1.2, 0.36, 1)' } as ViewStyle,
+    default: {},
+  }),
+  lifted: { transform: [{ translateY: -3 }, { scale: 1.01 }] },
   starterCard: { flex: 1, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 10 },
   starterIcon: {
     width: 30, height: 30, borderRadius: 9, borderWidth: 1, borderColor: T.border,
@@ -217,12 +263,25 @@ const styles = StyleSheet.create({
   },
   projects: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -5, rowGap: 10 },
   projectCell: { paddingHorizontal: 5 },
-  projectCard: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  projectCard: { flex: 1, gap: 12 },
   projectActive: { backgroundColor: 'rgba(212, 168, 87, 0.08)' },
-  projectInfo: { flex: 1, minWidth: 0, gap: 3 },
-  projectTitle: { color: T.text, fontFamily: F.semibold, fontSize: 14 },
-  projectMeta: { color: T.text2, fontFamily: F.regular, fontSize: 12, lineHeight: 17 },
-  projectActions: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  projectHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  projectTile: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  projectName: { flex: 1, minWidth: 0, gap: 1 },
+  projectTitle: { color: T.text, fontFamily: F.bold, fontSize: 16.5, lineHeight: 22 },
+  projectKind: { fontFamily: F.semibold, fontSize: 12, lineHeight: 16 },
+  // Numbers carry the facts: big mono figures, small dim units, so the eye reads 118 · 152 · 1 at a glance.
+  projectStats: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 18, rowGap: 4 },
+  projectStat: { color: T.text3, fontFamily: F.regular, fontSize: 12 },
+  projectStatValue: { color: T.text, fontFamily: F.num, fontSize: 17 },
+  projectKey: { alignSelf: 'flex-start', maxWidth: '100%', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 999, borderWidth: 1 },
+  projectKeyText: { fontFamily: F.semibold, fontSize: 12, lineHeight: 17 },
+  // The auto top margin pins Open to the card's bottom, so cards in one row line their buttons up.
+  projectFoot: {
+    flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 'auto', paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: T.border,
+  },
+  projectDate: { flex: 1, minWidth: 0, color: T.text3, fontFamily: F.regular, fontSize: 12 },
   compactButton: { minHeight: 32, maxWidth: '100%', borderRadius: 10, paddingHorizontal: 10 },
   activeButton: { borderColor: T.accentBorder, backgroundColor: T.accentSoft },
   activeLabel: { color: T.accent },

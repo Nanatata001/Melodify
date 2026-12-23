@@ -18,8 +18,8 @@ import {
 } from '@/components/v13/glass/primitives';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
 import { fretForSemitones, PHIN_FRET_STEPS, semitonesForFret, SOLF } from '@/lib/music';
-import { compositionItemsToSheet, mod12, resolveTuning } from '@/lib/v13/score-bridge';
-import { updateActiveV13Project, useV13Store } from '@/state/v13-store';
+import { type BridgeSheet, mod12, resolveTuning } from '@/lib/v13/score-bridge';
+import { updateActiveV13Project } from '@/state/v13-store';
 import { useI18n } from '@/lib/v13/i18n';
 import { F } from '@/theme/tokens';
 import { useTheme } from '@/theme/use-theme';
@@ -28,6 +28,7 @@ import type { CompositionItem, StudioProject } from '@/types/v13';
 
 export interface ScoreEditorPanelProps {
   project: StudioProject;
+  sheet: BridgeSheet;
   selectedNoteIndex: number | null;
   onChangeSelected: (id: string | null) => void;
   onRemove: (id: string) => void;
@@ -79,6 +80,10 @@ export function moveNoteItem(items: CompositionItem[], order: readonly number[],
     next[first] = { ...b, startMs: a.startMs, endMs: bEnd };
     next[second] = { ...a, startMs: aStart, endMs: aStart + (a.endMs - a.startMs) };
   }
+  for (const index of [first, second]) {
+    const item = next[index];
+    if (item.type === 'note') next[index] = { ...item, userEdited: true };
+  }
   return next;
 }
 
@@ -86,25 +91,15 @@ export function moveNoteItem(items: CompositionItem[], order: readonly number[],
 export function nudgeNoteItem(note: NoteItem, ms: number): NoteItem {
   if (note.startMs == null) return note;
   const shift = Math.max(-note.startMs, ms);
-  return { ...note, startMs: note.startMs + shift, endMs: note.endMs == null ? undefined : note.endMs + shift };
+  return { ...note, userEdited: true, startMs: note.startMs + shift, endMs: note.endMs == null ? undefined : note.endMs + shift };
 }
 
 /** Edits for the selected note, shared by the panel and the score page's keyboard shortcuts. */
-export function useNoteMutations(project: StudioProject, selectedNoteIndex: number | null) {
+export function useNoteMutations(project: StudioProject, selectedNoteIndex: number | null, sheet: BridgeSheet) {
   const noteIndices = useMemo(() => timeEditorItems(project.compositionItems, project.bpm)
     .filter(({ item }) => item.type === 'note')
     .sort((a, b) => a.item.startMs - b.item.startMs || a.index - b.index)
     .map(({ index }) => index), [project.compositionItems, project.bpm]);
-  const fingeringPref = useV13Store((s) => s.ui.fingeringPref);
-  const sheet = useMemo(() => compositionItemsToSheet(project.compositionItems, {
-    bpm: project.bpm,
-    instrument: project.instrument,
-    tuning: project.tuning,
-    strings: project.strings,
-    musicalKey: project.musicalKey,
-    fingeringPref,
-  }), [project, fingeringPref]);
-
   const at = selectedNoteIndex ?? -1;
   const rawIdx = noteIndices[at] ?? -1;
   const activeStringIdx = (sheet.notes[at]?.string ?? 1) - 1;
@@ -116,13 +111,13 @@ export function useNoteMutations(project: StudioProject, selectedNoteIndex: numb
       const next = [...p.compositionItems];
       const cur = next[rawIdx];
       if (cur && cur.type === 'note') {
-        const updated: NoteItem = { ...cur, ...patch };
+        const updated: NoteItem = { ...cur, ...patch, userEdited: true };
         delete updated.unsure;
         if (patch.stringIdx !== undefined || patch.fret !== undefined) {
           updated.fingerLocked = true;
         }
         if (patch.midi !== undefined || patch.stringIdx !== undefined || patch.fret !== undefined) {
-          const tInfo = resolveTuning(p.instrument, p.tuning);
+          const tInfo = resolveTuning(p.instrument, p.tuning, p.capo);
           const sIdx = updated.stringIdx ?? activeStringIdx;
           const sOpen = tInfo.open[sIdx + 1];
           if (patch.fret !== undefined && typeof sOpen === 'number') {
@@ -130,7 +125,8 @@ export function useNoteMutations(project: StudioProject, selectedNoteIndex: numb
             updated.midi = sOpen + semitonesForFret(patch.fret, p.instrument === 'phin');
           } else if (typeof sOpen === 'number' && (updated.fingerLocked || updated.stringIdx !== undefined)) {
             const f = fretForSemitones(updated.midi - sOpen, p.instrument === 'phin');
-            updated.fret = Number.isFinite(f) ? f : undefined;
+            if (updated.fingerLocked && (!Number.isInteger(f) || f < 0 || f > tInfo.maxFret)) return p;
+            updated.fret = Number.isInteger(f) && f >= 0 && f <= tInfo.maxFret ? f : undefined;
           } else if (patch.fret === undefined) {
             updated.fret = undefined;
           }
@@ -175,6 +171,7 @@ export function useNoteMutations(project: StudioProject, selectedNoteIndex: numb
 
 export function ScoreEditorPanel({
   project,
+  sheet,
   selectedNoteIndex,
   onChangeSelected,
   onRemove,
@@ -186,10 +183,10 @@ export function ScoreEditorPanel({
   const { t } = useI18n();
   const { isDark } = useTheme();
   const T: V13Colors = isDark ? (V13_DARK as unknown as V13Colors) : V13_LIGHT;
-  const { noteIndices, sheet, rawIdx, activeStringIdx, mutate: mutateNote, confirm, move, setSyllable, nudge } =
-    useNoteMutations(project, selectedNoteIndex);
+  const { noteIndices, rawIdx, activeStringIdx, mutate: mutateNote, confirm, move, setSyllable, nudge } =
+    useNoteMutations(project, selectedNoteIndex, sheet);
 
-  const tuningInfo = resolveTuning(project.instrument, project.tuning);
+  const tuningInfo = resolveTuning(project.instrument, project.tuning, project.capo);
   const closeButton = onClose ? (
     <GlassButton variant="ghost" size="md" label="✕" accessibilityLabel={t('edClose', 'ปิดแผงแก้โน้ต')} onPress={onClose} />
   ) : null;
@@ -200,6 +197,7 @@ export function ScoreEditorPanel({
     const firstNote: NoteItem = {
       id: newNoteId(),
       type: 'note',
+      userEdited: true,
       midi: starterMidi,
       dur: 1,
       stringIdx: 0,

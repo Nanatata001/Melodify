@@ -120,3 +120,12 @@ export const V13_LAYER_COLORS = [
 
 export const V13_MAX_PLAYBACK_RATE = 1.25;
 export const V13_MIN_PLAYBACK_RATE = 0.5;
+
+/** The v1.3 prototype's gold button (`.btn-primary`): top-lit gradient, inner highlight and a soft gold glow. */
+export const V13_GOLD_AURA = {
+  borderColor: 'rgba(255,255,255,0.25)',
+  boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.35), 0 3px 12px rgba(212,168,87,0.24)',
+  experimental_backgroundImage: 'linear-gradient(180deg, #e0b768 0%, #c89a47 100%)',
+  // react-native-web reads the plain CSS name.
+  backgroundImage: 'linear-gradient(180deg, #e0b768 0%, #c89a47 100%)',
+} as object;

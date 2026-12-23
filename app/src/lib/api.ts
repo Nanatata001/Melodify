@@ -39,6 +39,7 @@ export type PitchContourEvent = {
 };
 
 export type TranscriptionResult = {
+  capo?: number;
   events: PitchContourEvent[];
   instrument: string;
   estimated_bpm: number | null;

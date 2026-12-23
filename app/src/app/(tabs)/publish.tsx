@@ -2,6 +2,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { friendlyError } from '@/lib/v13/friendly-error';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { router } from 'expo-router';
 import { Platform, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { confirmAction, shareUrl } from '@/components/share/confirm';
@@ -24,6 +25,7 @@ import {
   type V13ShareExpiry,
   type V13ShareLink,
 } from '@/lib/v13/backend-bridge';
+import { resolveCapo } from '@/lib/music';
 import { exportSheetToMidi } from '@/lib/v13/export-midi';
 import { exportSheetToMusicXml } from '@/lib/v13/export-musicxml';
 import { exportPrintableA4Html, exportSheetToTabText } from '@/lib/v13/export-tab';
@@ -42,11 +44,14 @@ export default function PublishScreen() {
   const project = useV13Store((s): ProjectWithCorrectionHistory | null => getActiveV13Project(s));
   const pdfPrintMode = useV13Store((s) => s.ui.pdfPrintMode);
   const user = useStore((s) => s.user);
+  const serverBase = useStore((s) => s.serverBase);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [fileBusy, setFileBusy] = useState(false);
   const [shareBusy, setShareBusy] = useState(false);
   const [shareExpiry, setShareExpiry] = useState<'7' | '30' | 'never'>('7');
   const [shares, setShares] = useState<{ projectId: string; owner: typeof user; rows: V13ShareLink[] } | null>(null);
+  const [shareLoadFailed, setShareLoadFailed] = useState(false);
+  const [shareReload, setShareReload] = useState(0);
   const shareListRequest = useRef<Promise<void>>(undefined);
   const wavAvailable = Platform.OS === 'web' && typeof OfflineAudioContext !== 'undefined';
   const projectId = project?.id;
@@ -59,14 +64,16 @@ export default function PublishScreen() {
     shareListRequest.current = Promise.resolve()
       .then(() => listV13Shares(projectId))
       .then((rows) => {
-        if (!cancelled) setShares({ projectId, owner: user, rows });
+        if (cancelled) return;
+        setShareLoadFailed(false);
+        setShares({ projectId, owner: user, rows });
       })
-      .catch(() => undefined);
+      .catch(() => { if (!cancelled) setShareLoadFailed(true); });
     return () => {
       cancelled = true;
       shareListRequest.current = undefined;
     };
-  }, [user, projectId]);
+  }, [user, projectId, shareReload]);
 
   const sheet = useMemo(() => {
     if (!project) return null;
@@ -74,6 +81,7 @@ export default function PublishScreen() {
       bpm: project.bpm,
       instrument: project.instrument,
       tuning: project.tuning,
+      capo: project.capo,
       strings: project.strings,
       musicalKey: project.musicalKey,
     });
@@ -104,7 +112,8 @@ export default function PublishScreen() {
       } finally {
         if (Platform.OS === 'web' && asset.uri.startsWith('blob:')) URL.revokeObjectURL(asset.uri);
       }
-      if (isXml) {        const imported = importMusicXml(contents);
+      if (isXml) {
+        const imported = importMusicXml(contents);
         createV13Project({ ...imported, title: imported.title || asset.name.replace(extension, '') });
         setStatusMsg(t(PUBLISH_COPY.musicXmlImported));
         return;
@@ -147,17 +156,20 @@ export default function PublishScreen() {
 
     try {
       switch (format) {
-        case 'midi': {          await save('mid', exportSheetToMidi(sheet), 'audio/midi');
+        case 'midi': {
+          await save('mid', exportSheetToMidi(sheet), 'audio/midi');
           break;
         }
-        case 'wav': {          await save('wav', await exportProjectToWav(project, sheet, loudness), 'audio/wav');
+        case 'wav': {
+          await save('wav', await exportProjectToWav(project, sheet, loudness), 'audio/wav');
           break;
         }
         case 'pdf': {
           const win = Platform.OS === 'web' && typeof window !== 'undefined'
             ? window.open('', '_blank', 'width=900,height=700')
             : null;
-          try {            const html = exportPrintableA4Html(sheet, project, pdfPrintMode);
+          try {
+            const html = exportPrintableA4Html(sheet, project, pdfPrintMode);
             if (!win || win.closed) {
               await save('html', html, 'text/html;charset=utf-8');
               break;
@@ -175,15 +187,18 @@ export default function PublishScreen() {
           }
           break;
         }
-        case 'musicxml': {          const xml = exportSheetToMusicXml(sheet, {
+        case 'musicxml': {
+          const xml = exportSheetToMusicXml(sheet, {
             title: project.title,
             composer: project.composer,
             stringsCount: project.strings ?? (project.instrument === 'guitar' ? 6 : 3),
+            capo: resolveCapo(project.instrument, project.capo),
           });
           await save('musicxml', xml, 'application/vnd.recordare.musicxml+xml');
           break;
         }
-        case 'tab': {          await save('txt', exportSheetToTabText(sheet, project), 'text/plain;charset=utf-8');
+        case 'tab': {
+          await save('txt', exportSheetToTabText(sheet, project), 'text/plain;charset=utf-8');
           break;
         }
         case 'backup':
@@ -297,7 +312,7 @@ export default function PublishScreen() {
     <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
       <View style={[styles.content, width <= 768 && styles.compactContent]}>
         <View style={[styles.grid, narrow && styles.stacked]}>
-          <View style={styles.formColumn}>
+          <View style={narrow ? styles.column : styles.formColumn}>
             <ExportForm
               key={project?.id ?? 'empty'}
               defaultName={defaultName}
@@ -308,17 +323,8 @@ export default function PublishScreen() {
               busy={fileBusy}
               status={statusMsg}
             />
-            <GlassCard elevated style={styles.importCard}>
-              <Text accessibilityRole="header" style={styles.sectionTitle}>{t('publishImportTitle', 'นำเข้า')}</Text>
-              <View style={styles.importActions}>
-                <GlassButton variant="ghost" label={t('btnImportDb')} disabled={fileBusy} style={styles.importButton}
-                  onPress={() => void restoreProject('json')} />
-                <GlassButton variant="ghost" label={t(PUBLISH_COPY.importMusicXml)} disabled={fileBusy} style={styles.importButton}
-                  onPress={() => void restoreProject('musicxml')} />
-              </View>
-            </GlassCard>
           </View>
-          <View style={styles.summaryColumn}>
+          <View style={narrow ? styles.column : styles.summaryColumn}>
             <GlassCard elevated style={narrow ? undefined : styles.fill}>
               <Text accessibilityRole="header" style={styles.sectionTitle}>{t('pubSummaryTitle')}</Text>
               <View style={styles.summaryList}>
@@ -334,7 +340,12 @@ export default function PublishScreen() {
               <GlassCard elevated style={styles.shareCard}>
                 <Text accessibilityRole="header" style={styles.sectionTitle}>{t('btnShareProject')}</Text>
                 {!user ? (
-                  <Text style={styles.shareHint}>{t('sharingSignInWithGoogleAnd')}</Text>
+                  <>
+                    <Text style={styles.shareHint}>{t('sharingSignInWithGoogleAnd')}</Text>
+                    {serverBase ? (
+                      <GlassButton variant="secondary" label={t('accountSignInToMelodify')} onPress={() => router.push('/sign-in')} />
+                    ) : null}
+                  </>
                 ) : (
                   <>
                     <GlassSegmented
@@ -353,6 +364,12 @@ export default function PublishScreen() {
                       <>
                         <QrCode value={newestShareUrl} />
                         <GlassButton variant="ghost" label={t('share')} onPress={() => void shareLinkNow(newestShareUrl)} />
+                      </>
+                    ) : null}
+                    {shareLoadFailed ? (
+                      <>
+                        <Text accessibilityRole="alert" style={styles.shareHint}>{t('pubShareLoadFailed')}</Text>
+                        <GlassButton variant="ghost" label={t('sharingRetry')} onPress={() => setShareReload((n) => n + 1)} />
                       </>
                     ) : null}
                     {projectShares.length > 0 ? (
@@ -386,6 +403,15 @@ export default function PublishScreen() {
             )}
           </View>
         </View>
+        <GlassCard elevated style={styles.importCard}>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>{t('publishImportTitle', 'นำเข้า')}</Text>
+          <View style={styles.importActions}>
+            <GlassButton variant="ghost" label={t('btnImportDb')} disabled={fileBusy} style={styles.importButton}
+              onPress={() => void restoreProject('json')} />
+            <GlassButton variant="ghost" label={t(PUBLISH_COPY.importMusicXml)} disabled={fileBusy} style={styles.importButton}
+              onPress={() => void restoreProject('musicxml')} />
+          </View>
+        </GlassCard>
       </View>
     </ScrollView>
   );
@@ -402,6 +428,8 @@ const styles = StyleSheet.create({
   stacked: { flexDirection: 'column' },
   formColumn: { flex: 1.35, minWidth: 0, gap: 16 },
   summaryColumn: { flex: 1, minWidth: 0, gap: 16 },
+  // Stacked columns take their content height: on web any numeric flex means basis 0 and they collapse.
+  column: { gap: 16 },
   sectionTitle: { color: T.text, fontSize: 16, fontFamily: F.bold },
   summaryList: { gap: 10, marginTop: 8 },
   summaryRow: {

@@ -7,10 +7,11 @@
  * - videoHidden flag per project
  */
 import * as FileSystem from 'expo-file-system/legacy';
-import { Platform, ToastAndroid } from 'react-native';
+import { AppState, Platform, ToastAndroid } from 'react-native';
 
-import { getApiBase, getSessionGeneration, hasStorageSession, subscribeApiSession } from '@/lib/api';
+import { getApiBase, getSessionGeneration, hasSessionHint, hasStorageSession, subscribeApiSession } from '@/lib/api';
 import { restoreAudio } from '@/lib/audio-store';
+import type { FingeringPreference } from '@/lib/v13/fingering';
 import { showAlert } from '@/lib/dialog-queue';
 import {
   getV13AuthHeaders,
@@ -23,6 +24,7 @@ import {
 import { translate } from '@/lib/v13/i18n';
 import {
   clampMasterVolume,
+  createStarterProject,
   createV13ConflictCopy,
   getV13State,
   patchV13Eq,
@@ -49,11 +51,17 @@ export type PendingTranscription = {
   projectId: string;
   instrument: BackendInstrument;
   tuning: BackendTuningKey;
+  capo?: number;
+  scoreRevision?: number;
+  lai?: 'yai' | 'noi';
+  fingeringPref?: FingeringPreference;
   consentStoreAudio: boolean;
   clipUri: string;
   clipDuration: number;
 };
 let pendingTranscriptions: PendingTranscription[] = [];
+/** One account's (or the signed-out user's) projects, set aside on this device while someone else uses it. */
+type OwnerWorkspace = { projects: StudioProject[]; activeProjectId: string | null };
 // Set while a saved workspace exists but could not be read, so autosave cannot replace it with the starter state.
 let writesBlocked = false;
 
@@ -68,6 +76,9 @@ interface PersistedWorkspace {
   syncBases?: Record<string, SyncBase>;
   migratedLegacySections?: string[];
   pendingTranscriptions?: PendingTranscription[];
+  /** Whose projects these are: a sync owner, or '' for signed-out work. Absent until an account first opens them. */
+  owner?: string;
+  otherWorkspaces?: Record<string, OwnerWorkspace>;
 }
 
 type MediaUri = string | null | undefined;
@@ -86,6 +97,7 @@ function mapProjectMedia(project: StudioProject, map: (uri: MediaUri, key: strin
     sourceAudioUri: map(project.sourceAudioUri, sourceKey),
     separatedAudioUri: map(project.separatedAudioUri, keysByUri.get(project.separatedAudioUri ?? '') ?? `v13-${project.id}-stem`),
     refVideo: video?.type === 'local' ? { ...video, uri: map(video.uri, video.mediaId) ?? undefined } : video,
+    media: project.media?.map((item) => ({ ...item, uri: map(item.uri, item.id) })),
     layers: project.layers.map((layer) => {
       const clips = layer.clips.map((clip) => ({
         ...clip,
@@ -250,10 +262,15 @@ async function writeWorkspace(migrated = migratedLegacySections): Promise<void> 
     syncBases: Object.fromEntries(syncBases),
     migratedLegacySections: [...migrated],
     pendingTranscriptions,
+    owner: workspaceOwner,
+    otherWorkspaces: Object.fromEntries(otherWorkspaces),
   };
 
   if (Platform.OS === 'web') {
     payload.projects = await encodeWebProjects(payload.projects);
+    for (const [owner, other] of otherWorkspaces) {
+      payload.otherWorkspaces![owner] = { ...other, projects: await encodeWebProjects(other.projects) };
+    }
     const json = JSON.stringify(payload);
     // IndexedDB, not localStorage: localStorage holds only ~5 MB and long transcriptions outgrow it.
     // shortcut: no localStorage fallback when IndexedDB is missing (saves show as failed); add one if a supported browser lacks it.
@@ -306,6 +323,11 @@ async function readWorkspace(strict: boolean): Promise<boolean> {
     syncOwners = new Map(Object.entries(parsed.syncOwners ?? {}));
     syncDeletes = new Map((parsed.syncDeletes ?? []).map((snapshot) => [snapshot.id, snapshot]));
     syncBases = new Map(Object.entries(parsed.syncBases ?? {}));
+    workspaceOwner = parsed.owner;
+    otherWorkspaces = new Map(Object.entries(parsed.otherWorkspaces ?? {}));
+    if (Platform.OS === 'web') {
+      for (const [owner, other] of otherWorkspaces) otherWorkspaces.set(owner, { ...other, projects: await decodeWebProjects(other.projects) });
+    }
     if (Array.isArray(parsed.projects) && parsed.projects.length > 0) {
       const projects = Platform.OS === 'web' ? await decodeWebProjects(parsed.projects) : parsed.projects;
       for (const project of projects) syncDeletes.delete(project.id);
@@ -317,6 +339,8 @@ async function readWorkspace(strict: boolean): Promise<boolean> {
     if (parsed.masterVol !== undefined) {
       patchV13Transport({ masterVol: clampMasterVolume(parsed.masterVol) });
     }
+    // A web session that ended while the app was closed leaves no sign-in hint: put its projects away.
+    if (workspaceOwner && Platform.OS === 'web' && !hasStorageSession() && !hasSessionHint()) showWorkspace('');
     if (Platform.OS === 'web' && Array.isArray(parsed.projects)) {
       try {
         await writeWorkspace();
@@ -353,9 +377,22 @@ async function keepUnreadableWorkspace(raw: string): Promise<void> {
   });
 }
 
+/** What a wipe can fail to remove from this device. */
+export type LocalDataPart = 'projects' | 'audio';
+
+/** A wipe left some local data on this device; `parts` says what, so the user can be told and retry. */
+export class LocalDataNotCleared extends Error {
+  readonly parts: LocalDataPart[];
+  constructor(parts: Iterable<LocalDataPart>) {
+    super('Local data was not fully cleared');
+    this.parts = [...new Set(parts)];
+  }
+}
+
 /**
  * Forget the persisted v1.3 workspace (`melodify.v13.workspace.v1`) and its kept media, then reset the
  * in-memory store. Called by wipeLocalData() / deleteAccountAndData() so v1.3 projects are wiped too.
+ * Rejects with LocalDataNotCleared when a file stays behind.
  */
 export function clearV13Workspace(): Promise<void> {
   invalidateSync();
@@ -363,32 +400,36 @@ export function clearV13Workspace(): Promise<void> {
 }
 
 async function clearWorkspace(): Promise<void> {
+  const failed: LocalDataPart[] = [];
   if (Platform.OS === 'web') {
-    await clearWebMedia();
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.removeItem(STORAGE_KEY);
+    // The workspace and its media go in one IndexedDB transaction, so they fail together.
+    await clearWebMedia().catch(() => failed.push('projects', 'audio'));
+    try {
+      if (typeof window !== 'undefined') window.localStorage?.removeItem(STORAGE_KEY);
+    } catch {
+      failed.push('projects');
     }
   } else {
     const path = nativeStorePath();
-    const media = nativeMediaDir();
-    for (const target of [path, path && `${path}.tmp`, path && `${path}.unreadable`, media]) {
-      if (!target) continue;
-      try {
-        await FileSystem.deleteAsync(target, { idempotent: true });
-      } catch {
-        /* best effort */
-      }
+    const targets = [
+      [path, 'projects'], [path && `${path}.tmp`, 'projects'], [path && `${path}.unreadable`, 'projects'], [nativeMediaDir(), 'audio'],
+    ] as const;
+    for (const [target, part] of targets) {
+      if (target) await FileSystem.deleteAsync(target, { idempotent: true }).catch(() => failed.push(part));
     }
   }
   syncOwners.clear();
   syncDeletes.clear();
   syncBases.clear();
+  workspaceOwner = undefined;
+  otherWorkspaces.clear();
   migratedLegacySections.clear();
   pendingTranscriptions = [];
   writesBlocked = false;
   invalidateSync();
   projectsSeen = undefined;
   resetV13Store();
+  if (failed.length) throw new LocalDataNotCleared(failed);
 }
 
 /** Keep a picked/recorded audio or reference video file in persistent app storage on native. */
@@ -461,6 +502,43 @@ let syncTimer: ReturnType<typeof setTimeout> | undefined;
 let syncEpoch = 0;
 let syncOwner: string | undefined;
 let pendingCloud: Promise<unknown> = Promise.resolve();
+let lastPull = 0;
+let workspaceOwner: string | undefined;
+let otherWorkspaces = new Map<string, OwnerWorkspace>();
+
+/**
+ * Put `owner`'s projects on screen ('' = signed out) and keep everyone else's on this device, unsynced work
+ * included. A workspace nobody owns yet (new install, older save, cleared data) goes to the first account, as
+ * before, minus projects another account already synced.
+ */
+function showWorkspace(owner: string) {
+  if (owner === workspaceOwner) return;
+  const { projects, activeProjectId } = getV13State();
+  let next: OwnerWorkspace;
+  if (workspaceOwner === undefined) {
+    next = { projects: [], activeProjectId };
+    for (const project of projects) {
+      const bound = syncOwners.get(project.id);
+      if (!bound || bound === owner) next.projects.push(project);
+      else {
+        const other = otherWorkspaces.get(bound);
+        otherWorkspaces.set(bound, { projects: [...other?.projects ?? [], project], activeProjectId: other?.activeProjectId ?? project.id });
+      }
+    }
+  } else {
+    otherWorkspaces.set(workspaceOwner, { projects, activeProjectId });
+    next = otherWorkspaces.get(owner) ?? { projects: [], activeProjectId: null };
+    otherWorkspaces.delete(owner);
+  }
+  workspaceOwner = owner;
+  const shown = next.projects.length ? next.projects : [createStarterProject()];
+  const active = shown.find(({ id }) => id === next.activeProjectId)?.id ?? shown[0].id;
+  projectsSeen = shown;
+  setV13Projects(shown, active);
+  // Also clears undo, so Undo cannot bring back a project that was just put away.
+  if (active !== activeProjectId) selectV13Project(active);
+  void saveV13Workspace().catch(() => undefined);
+}
 
 function invalidateSync() {
   clearTimeout(syncTimer);
@@ -506,10 +584,19 @@ function startSync() {
     scheduleSync();
   });
   subscribeApiSession(() => {
+    // Signing out puts this account's projects away at once. A new or restored session swaps them only when
+    // prepareSync learns whose it is, so restoring a session at launch never hides them.
+    if (workspaceOwner && !hasStorageSession()) showWorkspace('');
     invalidateSync();
     scheduleSync();
   });
-  if (Platform.OS === 'web' && typeof window !== 'undefined') window.addEventListener('online', scheduleSync);
+  // Back online, or the tab or app in front again: pull the latest projects, at most once a minute.
+  const refresh = () => {
+    if (Date.now() - lastPull >= 60_000) syncOwner = undefined;
+    scheduleSync();
+  };
+  AppState.addEventListener('change', (state) => { if (state === 'active') refresh(); });
+  if (Platform.OS === 'web' && typeof window !== 'undefined') window.addEventListener('online', refresh);
   scheduleSync();
 }
 
@@ -590,6 +677,8 @@ async function prepareSync(isCurrent: () => boolean) {
     const rows = await listV13CloudProjects();
     if (!isCurrent()) return;
     syncOwner = JSON.stringify([getApiBase(), owner]);
+    lastPull = Date.now();
+    showWorkspace(syncOwner);
     applyCloudProjects(rows, syncOwner);
     await saveV13Workspace();
   }

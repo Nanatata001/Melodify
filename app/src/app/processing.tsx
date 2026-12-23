@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useI18n, type I18n } from '@/lib/v13/i18n';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { AccessibilityInfo, Modal, Pressable, ScrollView, View } from 'react-native';
+import { AccessibilityInfo, Modal, Platform, Pressable, ScrollView, View } from 'react-native';
 
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
@@ -9,7 +9,6 @@ import { Mascot } from '@/components/ui/mascot';
 import { Bob, ProgressBar, Pulse } from '@/components/ui/motion';
 import { Card, Notice, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
-import { RouteDialog } from '@/components/ui/route-dialog';
 import { TopBar } from '@/components/ui/top-bar';
 import { useLayout } from '@/hooks/use-layout';
 import { needsCheck } from '@/lib/music';
@@ -26,17 +25,37 @@ type Status = 'running' | 'done' | 'error';
 
 export default function Processing() {
   const { t } = useI18n();
+  const { C } = useTheme();
   const { sectionId } = useLocalSearchParams<{ sectionId?: string }>();
+  const web = Platform.OS === 'web';
   const close = () => {
     if (!sectionId || getState()?.activeJob?.sectionId === sectionId) clearActiveJob?.();
     if (router.canGoBack()) router.back();
     else router.replace('/');
   };
+  // Web: the progress card is the whole popup over the dimmed app; a sheet behind it only doubled the box.
+  if (web) {
+    return (
+      <View role="dialog" aria-modal accessibilityLabel={t('btnUploadTop')} style={{ flex: 1 }}>
+        <ProcessingJob sectionId={sectionId} />
+      </View>
+    );
+  }
   return (
-    <RouteDialog title={t('btnUploadTop')} maxWidth={640} onClose={close}>
+    <View style={{ flex: 1, backgroundColor: C.bg }}>
       <TopBar safeTop title={t('btnUploadTop')} onBack={close} />
       <ProcessingJob sectionId={sectionId} />
-    </RouteDialog>
+    </View>
+  );
+}
+
+/** Native: a full screen. Web: the card alone, centred over the scrim. */
+function Frame({ children }: { children: React.ReactNode }) {
+  if (Platform.OS !== 'web') return <Screen edges={['bottom']}>{children}</Screen>;
+  return (
+    <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: S.lg }}>
+      <View testID="route-panel" style={{ width: '100%', maxWidth: 560 }}>{children}</View>
+    </ScrollView>
   );
 }
 
@@ -203,7 +222,7 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
   if (!section) {
     const expired = startedSignedIn && !hasToken();
     return (
-      <Screen dialog edges={['bottom']}>
+      <Frame>
         <Card>
           <Mascot size={96} mood="oops" />
           <T v="h2">{t(expired ? 'errSignAgain' : 'processingTranscriptionJobNotFound')}</T>
@@ -211,7 +230,7 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
             : <T v="small" muted>{t('processingThisJobMayHaveBeen')}</T>}
           <Button label={t('processingBackToHome')} onPress={() => router.replace('/')} />
         </Card>
-      </Screen>
+      </Frame>
     );
   }
 
@@ -258,7 +277,7 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
   };
 
   return (
-    <Screen dialog edges={['bottom']}>
+    <Frame>
       <Card style={{ alignItems: 'center', width: '100%', maxWidth: isCompact ? undefined : 560, alignSelf: 'center' }}>
         <Bob active={status === 'running'}><Mascot size={96} mood={mood} /></Bob>
         <T v="h2" center accessibilityRole="header">
@@ -362,6 +381,6 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
           </View>
         </Modal>
       ) : null}
-    </Screen>
+    </Frame>
   );
 }

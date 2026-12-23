@@ -7,10 +7,15 @@ const note = (start: number, end: number, pitch: number): Note => ({ start, end,
 describe("same-string legato (pipeline.same_string / tag_legato)", () => {
   const phin = resolveProfile("phin", "yai");
   it("resolves the tuning's open strings and max fret", () => {
+    const noi = resolveProfile("phin", "yai", "noi");
+    expect(noi.range).toEqual([50, 86]);
+    expect(noi.doPc).toBe(10);
     expect(phin.strings).toEqual([64, 57, 52]);
     expect(phin.maxFret).toBe(24); // fret 15 on scale frets = 24 semitones
   });
   it("checks one string can play both pitches", () => {
+    expect(sameString(67, 68, phin.strings, phin.maxFret, phin.fretSteps)).toBe(false);
+    expect(sameString(67, 69, phin.strings, phin.maxFret, phin.fretSteps)).toBe(true);
     expect(sameString(64, 66, phin.strings, phin.maxFret)).toBe(true);
     expect(sameString(88, 90, phin.strings, phin.maxFret)).toBe(false);
     expect(sameString(50, 52, phin.strings, phin.maxFret)).toBe(false);

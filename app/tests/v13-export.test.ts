@@ -29,6 +29,17 @@ test('light accent meets WCAG AA contrast against the light background', () => {
 });
 
 describe('v13 MusicXML & TAB exporters', () => {
+  test('simultaneous notes advance once, including across a barline', () => {
+    const sheet = compositionItemsToSheet([
+      { id: 'a', type: 'note', midi: 60, dur: 2, startMs: 1500 },
+      { id: 'b', type: 'note', midi: 64, dur: 2, startMs: 1500 },
+      { id: 'c', type: 'note', midi: 67, dur: 1, startMs: 3000 },
+    ], { bpm: 120, instrument: 'guitar', tuning: 'standard' });
+    const notes = exportSheetToMusicXml(sheet).split('<note>').slice(1);
+    expect(notes.map(n => n.startsWith('<chord/>'))).toEqual([false, false, true, false, true, false, false]);
+    expect(notes[5]).toContain('<rest/><duration>4</duration>');
+  });
+
   test('exportSheetToMusicXml emits paired start/stop hammer-on, pull-off, and wavy-line tags', () => {
     const sheet = compositionItemsToSheet(
       [

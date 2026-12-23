@@ -40,8 +40,8 @@ function itemLabel({ item }: ScoreEntry) {
 }
 
 export const ScorePaper = memo(function ScorePaper({
-  project, entries, paper, zoom, sections, compact, activeId, selectedId, onMetadataChange,
-  onAdd, onFirstNote, onSelect, onRemove, onHoverPitch, children,
+  project, entries, paper, zoom, sections, compact, activeId, activeBar, selectedId, loopBars, onMetadataChange,
+  onAdd, onFirstNote, onSelect, onRemove, onHoverPitch, onPressBar, children,
 }: {
   project: StudioProject;
   entries: ScoreEntry[];
@@ -50,26 +50,33 @@ export const ScorePaper = memo(function ScorePaper({
   sections: ScoreSections;
   compact: boolean;
   activeId?: string;
+  activeBar?: number;
   selectedId: string | null;
+  loopBars?: [number, number] | null;
   onMetadataChange: (field: 'title' | 'composer' | 'lyrics', value: string) => void;
-  onAdd: (midi: number) => void;
+  /** edit mode only: a click on the staff places a note */
+  onAdd?: (midi: number) => void;
   onFirstNote: () => void;
   onSelect: (entry: ScoreEntry) => void;
   onRemove: (id: string) => void;
   onHoverPitch?: (midi: number | null) => void;
+  /** practice: tap a bar number to loop it */
+  onPressBar?: (bar: number) => void;
   children: ReactNode;
 }) {
   const { t } = useI18n();
   const [width, setWidth] = useState(0);
+  const [metaOpen, setMetaOpen] = useState(false);
+  const [stampsOpen, setStampsOpen] = useState(false);
   const staffNumber = sections.indexOf('staff') + 1;
   const thaiBarsNumber = sections.indexOf('thai-bars') + 1;
   const stampsNumber = sections.indexOf('stamps') + 1;
   const textTabNumber = sections.indexOf('text-tab') + 1;
   const textTab = useMemo(() => {
     if (!textTabNumber) return [];
-    const { open } = resolveTuning(project.instrument, project.tuning);
+    const { open } = resolveTuning(project.instrument, project.tuning, project.capo);
     return buildTextTab(entries, Object.values(open), !paper);
-  }, [entries, textTabNumber, paper, project.instrument, project.tuning]);
+  }, [entries, textTabNumber, paper, project.instrument, project.tuning, project.capo]);
   const metaFields = [['title', 'scoreTitlePlaceholder'], ['composer', 'scoreComposerPlaceholder']] as const;
   const keyLabel = scoreKeys.find(([id]) => id === project.musicalKey)?.[1] ?? 'keyPhinOpt';
   const thaiNotes = thaiBarsNumber ? entries.filter(({ item }) => item.type !== 'chord').slice(0, 16) : [];
@@ -111,6 +118,14 @@ export const ScorePaper = memo(function ScorePaper({
             <Text style={[scoreStyles.mono, ink]}>{t(keyLabel)} · {project.bpm || '—'} BPM</Text>
           </View>
         )}
+        {compact && !paper && !metaOpen ? (
+          <Pressable nativeID="score-meta" accessibilityRole="button" accessibilityLabel={t('scoreEditTitle')}
+            onPress={() => setMetaOpen(true)} style={[scoreStyles.inset, styles.input, { minHeight: 44, justifyContent: 'center' }]}>
+            <Text numberOfLines={1} style={[scoreStyles.title, !project.title && { color: T.text3 }]}>
+              {[project.title || t('scoreTitlePlaceholder'), project.composer].filter(Boolean).join(' · ')}
+            </Text>
+          </Pressable>
+        ) : (
         <View nativeID="score-meta" style={{ flexDirection: compact ? 'column' : 'row', gap: 10 }}>
           {metaFields.map(([field, label]) => (
             <TextInput key={field} value={project[field]} accessibilityLabel={t(label)}
@@ -120,10 +135,12 @@ export const ScorePaper = memo(function ScorePaper({
                 field === 'title' && { fontSize: 18, fontFamily: F.bold }]} />
           ))}
         </View>
+        )}
         {staffNumber > 0 && (
           <ScoreSection id="staff" number={staffNumber} label={t('secStaff')} paper={paper}>
             <ScoreStaff entries={entries} bpm={project.bpm} paper={paper} width={width} zoom={zoom}
-              activeId={activeId} selectedId={selectedId} onAdd={onAdd} onHoverPitch={onHoverPitch} />
+              activeId={activeId} activeBar={activeBar} selectedId={selectedId} loopBars={loopBars}
+              onAdd={onAdd} onHoverPitch={onHoverPitch} onPressBar={onPressBar} onSelect={onSelect} />
           </ScoreSection>
         )}
         {thaiBarsNumber > 0 && (
@@ -152,7 +169,9 @@ export const ScorePaper = memo(function ScorePaper({
         )}
         {stampsNumber > 0 && (
           <ScoreSection id="stamps" number={stampsNumber} label={t('secStamps')} paper={paper}>
-            {entries.length ? (
+            {!paper && entries.length > 32 && !stampsOpen ? (
+              <ScoreButton label={t('scoreShowNotes', { count: entries.length })} onPress={() => setStampsOpen(true)} />
+            ) : entries.length ? (
               !paper && entries.length > 40 ? (
                 <FlatList horizontal data={entries} keyExtractor={({ item }) => item.id}
                   contentContainerStyle={styles.stampList} keyboardShouldPersistTaps="handled"

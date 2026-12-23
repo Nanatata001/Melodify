@@ -230,3 +230,16 @@ test('delayed audio attachment cannot write into a different account with the sa
   await pending;
   expect(store.getState().sections[id].audioKey).not.toBe('private-key');
 });
+
+test('a wipe that leaves data on the device says what stayed, after clearing the rest', async () => {
+  const section = { id: 's', projectId: 'p', notes: [], origNotes: [], audioUri: 'file://kept', audioKey: 'kept' };
+  mockRead.mockResolvedValue(JSON.stringify({ serverBase: mockBase, projects: {}, sections: {}, workspaces: {
+    [`guest:${mockBase}`]: { projects: { p: { id: 'p', name: 'Work', sectionIds: ['s'], instrument: 'phin' } },
+      sections: { s: section }, lastSectionId: null, draft: { projectId: null } },
+  } }));
+  mockForgetAudio.mockRejectedValueOnce(new Error('disk busy'));
+  const store = require('../src/state/store') as typeof import('../src/state/store');
+  await store.hydrateState();
+  await expect(store.wipeLocalData()).rejects.toMatchObject({ parts: ['audio'] });
+  expect(store.getState().sections).toEqual({});
+});

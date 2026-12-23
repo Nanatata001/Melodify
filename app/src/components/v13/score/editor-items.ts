@@ -60,6 +60,7 @@ export function insertNoteAfter(items: CompositionItem[], bpm: number, selectedI
     stringIdx: item.stringIdx,
     fret: item.fret,
     fingerLocked: item.fingerLocked,
+    userEdited: true,
     tag: null,
     startMs: item.endMs,
     endMs: item.endMs + duration,
@@ -75,6 +76,7 @@ export function insertNoteAfter(items: CompositionItem[], bpm: number, selectedI
     const offset = followsSelected(entry) ? shift : 0;
     next[entry.index] = {
       ...entry.item,
+      ...(entry.item.type === 'note' && offset ? { userEdited: true } : {}),
       startMs: entry.item.startMs + offset,
       endMs: entry.item.endMs + offset,
     };
@@ -97,6 +99,7 @@ export function mergeTremoloRun(items: CompositionItem[], bpm: number, selectedI
   const merged: NoteItem = {
     ...(items[first.index] as NoteItem),
     tremolo: true,
+    userEdited: true,
     dur: run.reduce((sum, { item }) => sum + (Number.isFinite(item.dur) ? item.dur : 1), 0),
     startMs: first.item.startMs,
     endMs: run[run.length - 1].item.endMs,

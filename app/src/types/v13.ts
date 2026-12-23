@@ -49,6 +49,11 @@ export type CompositionItem =
        * the rest of the phrase around it.
        */
       fingerLocked?: boolean;
+      userEdited?: boolean;
+      part?: number | null;
+      voiceRole?: 'pair' | null;
+      legatoGroupId?: number | null;
+      legatoCluster?: boolean | null;
       tag?: 'h' | 'p' | '~' | null;
       slide?: boolean;
       accent?: boolean;
@@ -92,6 +97,18 @@ export interface StudioClip {
   uri?: string | null;
   peaks: number[];
   synthNotes: number[] | null;
+  /** Right-click colours; unset follows the layer colour. */
+  labelColor?: string;
+  waveColor?: string;
+}
+
+/** A file in the Studio's Files panel (like Audition's): imported once, dragged onto tracks as clips. */
+export interface StudioMedia {
+  id: string;
+  name: string;
+  uri?: string | null;
+  duration: number;
+  peaks: number[];
 }
 
 export interface StudioLayer {
@@ -114,6 +131,8 @@ export type RefVideo =
       mediaId: string;
       title: string;
       uri?: string;
+      /** where transport time 0 sits inside the file, seconds (a clip cut from a longer video) */
+      startSec?: number;
     }
   | {
       type: 'link';
@@ -139,7 +158,12 @@ export interface StudioProject {
   refVideo: RefVideo | null;
   videoHidden?: boolean;
   updatedAt: number;
+  scoreRevision?: number;
+  scoreEdited?: boolean;
+  capo?: number;
   layers: StudioLayer[];
+  /** Files panel: imported files not (or not only) on a track yet. */
+  media?: StudioMedia[];
   compositionItems: CompositionItem[];
   /** Synced RN Note[] representation for legacy/shared components & cloud snapshots. */
   notes?: Note[];
@@ -160,6 +184,8 @@ export interface V13Prefs {
   sameLayerPushSnap: boolean;
   /** Home "getting started" card was dismissed. */
   coachDismissed?: boolean;
+  /** Practice: share of the score area given to the reference video (0..1); kept across reloads. */
+  practiceSplit?: number;
 }
 
 export interface EqSettings {
@@ -201,6 +227,10 @@ export interface V13UiState {
   scaleLock: ScaleLockId;
   /** Hand-position preference for Smart Fingering (Auto / Open 0-4 / Mid 5-8 / High 9-12). */
   fingeringPref?: FingeringPreference;
+  /** Score input tool shown in edit mode. */
+  scoreInput?: 'neck' | 'piano' | 'pad';
+  /** Practice metronome: one-bar count-in, then a click on every beat. */
+  metronome?: boolean;
 }
 
 export interface V13StoreState {

@@ -185,7 +185,7 @@ export function ExportForm({ defaultName, printMode, onPrintModeChange, onExport
 }
 
 const styles = StyleSheet.create({
-  form: { flex: 1, gap: 14 },
+  form: { flexGrow: 1, gap: 14 },
   heading: { gap: 4 },
   title: { color: T.text, fontFamily: F.bold, fontSize: 21 },
   description: { color: T.text2, fontFamily: F.regular, fontSize: 13, lineHeight: 19 },

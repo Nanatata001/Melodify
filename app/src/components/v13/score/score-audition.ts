@@ -1,4 +1,5 @@
 import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
+import * as Haptics from 'expo-haptics';
 import { useCallback, useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
 
@@ -6,6 +7,11 @@ import { toneUri } from '@/lib/demo-audio';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
 import { getV13State } from '@/state/v13-store';
 import type { StudioInstrument } from '@/types/v13';
+
+/** Light tick when a note is placed; native only (browsers have no haptics). */
+export function placeTick() {
+  if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+}
 
 export function useScoreAudition(instrument: StudioInstrument) {
   const voices = useRef(new Map<number, AudioPlayer>());

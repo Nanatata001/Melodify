@@ -12,7 +12,7 @@ from melodify.pipeline import (
     same_string,
     tag_legato,
 )
-from melodify.profiles import resolve
+from melodify.profiles import load_profile, resolve
 
 PHIN = resolve("phin", "yai", None)  # strings E4 A3 E3, reach 24 semitones (fret 15)
 
@@ -31,6 +31,14 @@ def test_same_string_helper():
 
 def _no_pluck_pair(a: int, b: int) -> list[Note]:
     return [Note(0, 10, a, 0.8), Note(10, 20, b, 0.8)]
+
+
+def test_phin_legato_requires_real_frets():
+    steps = load_profile("phin")["fret_steps"]
+    for pitch, tag in [(68, None), (69, "h")]:
+        notes = _no_pluck_pair(67, pitch)
+        tag_legato(notes, np.array([]), PipelineConfig(), None, PHIN["strings"], PHIN["max_fret"], fret_steps=steps)
+        assert notes[1].tag == tag
 
 
 def test_tag_legato_skips_impossible_pairs():
@@ -222,6 +230,13 @@ def test_note_gate_drops_only_quiet_short_notes():
     kept = note_gate(notes, 0.35, 80, FPS)  # 80 ms = 6.9 frames
     assert [n.pitch for n in kept] == [62, 64, 65]
     assert PipelineConfig().note_gate is False
+
+
+def test_noi_tuning_preserves_low_d_and_selects_noi_scale():
+    noi = resolve("phin", "yai", "noi")
+    assert noi["lai"] == "noi" and noi["do_pc"] == 10
+    assert noi["range"] == (50, 86)
+    assert fold_range([Note(0, 10, 50, 0.8)], *noi["range"])[0].pitch == 50
 
 
 def test_fold_range_moves_octaves_and_drops_unreachable():

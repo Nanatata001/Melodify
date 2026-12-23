@@ -30,7 +30,7 @@ const LINE_WIDTH = 78;
 /** Export ASCII TAB (string 1 on top, bars split by |) plus the Thai 8-room table as plain text (.txt). */
 export function exportSheetToTabText(
   sheet: BridgeSheet,
-  project: Pick<StudioProject, 'title' | 'bpm' | 'instrument' | 'strings' | 'tuning'>,
+  project: Pick<StudioProject, 'title' | 'bpm' | 'instrument' | 'strings' | 'tuning' | 'capo'>,
   opts?: TabTextExportOptions,
 ): string {
   const includeThai = opts?.includeThai ?? true;
@@ -45,6 +45,7 @@ export function exportSheetToTabText(
     project.title || 'Melodify Score',
     `${guitar ? 'กีตาร์' : 'พิณ'} ${open.length} สาย · ${project.bpm ? `${project.bpm} BPM · 4/4` : 'Free-Time'}`,
     `ตั้งสาย (Tuning): ${open.map((midi, i) => `${i + 1}=${noteName(midi)}`).join('  ')}`,
+    ...(guitar && project.capo ? [`Capo ${project.capo}`] : []),
     '='.repeat(64),
     '',
   ];

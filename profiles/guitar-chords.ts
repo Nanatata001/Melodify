@@ -48,3 +48,38 @@ function fitChord<P extends { string: number; fret: number }>(options: P[][], pr
   visit(0, 0, Infinity, 0, 0, []);
   return best;
 }
+
+/**
+ * Every string-disjoint way to place simultaneous notes (string bitmask, most constrained note first),
+ * within `budget` search steps. A note is left null only when no complete placement was found.
+ */
+export function chordAssignments<P extends { string: number; fret: number }>(
+  options: readonly (readonly P[])[],
+  budget = 256,
+): { picks: (P | null)[][]; expansions: number } {
+  const order = options.map((_, i) => i).sort((a, b) => options[a].length - options[b].length);
+  const picks: (P | null)[][] = [];
+  const path: (P | null)[] = options.map(() => null);
+  let best = 0;
+  let expansions = 0;
+  const visit = (k: number, used: number, placed: number) => {
+    if (expansions >= budget) return;
+    expansions++;
+    if (k === order.length) {
+      if (placed > best) { best = placed; picks.length = 0; }
+      if (placed === best) picks.push([...path]);
+      return;
+    }
+    const i = order[k];
+    for (const position of options[i]) {
+      const bit = 1 << position.string;
+      if (used & bit) continue;
+      path[i] = position;
+      visit(k + 1, used | bit, placed + 1);
+    }
+    path[i] = null;
+    if (placed + order.length - k - 1 >= best) visit(k + 1, used, placed);
+  };
+  visit(0, 0, 0);
+  return { picks, expansions };
+}

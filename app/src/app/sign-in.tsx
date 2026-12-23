@@ -1,22 +1,20 @@
 import { router, useLocalSearchParams, type Href } from 'expo-router';
-import { useState } from 'react';
-import { Platform, View } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { useI18n } from '@/lib/v13/i18n';
 import { GoogleButton } from '@/components/account/google-button';
 import { ProfileAvatar } from '@/components/account/profile-avatar';
 import { SignInReadiness } from '@/components/account/sign-in-readiness';
-import { Button } from '@/components/ui/button';
-import { decorative, Icon } from '@/components/ui/icon';
-import { Notice, Row, Screen, Stack } from '@/components/ui/primitives';
+import { Button, IconButton } from '@/components/ui/button';
+import { Notice, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
-import { RouteDialog } from '@/components/ui/route-dialog';
-import { TopBar } from '@/components/ui/top-bar';
+import { MelodyLogo } from '@/components/v13/shell/melody-logo';
 import { signIn, signOut, useStore } from '@/state/store';
-import { R, S } from '@/theme/tokens';
+import { F, R, S } from '@/theme/tokens';
 import { GlassCard } from '@/components/v13/glass/primitives';
 import { V13_DARK } from '@/theme/v13-tokens';
-import { useTheme, useThemedStyles } from '@/theme/use-theme';
+import { useThemedStyles } from '@/theme/use-theme';
 
 function resolveReturnTarget(from?: string, projectId?: string): Href | null {
   if (!from) return null;
@@ -31,13 +29,12 @@ function resolveReturnTarget(from?: string, projectId?: string): Href | null {
 
 export default function SignIn() {
   const { t } = useI18n();
-  const { C } = useTheme();
+
   const styles = useThemedStyles((colors) => ({
     glass: { gap: S.md, backgroundColor: V13_DARK.glassModal, borderColor: V13_DARK.borderStrong },
-    page: { paddingTop: S.xl, gap: S.lg },
+    profile: { alignItems: 'center', gap: S.xs, paddingVertical: S.sm },
     login: { padding: S.xl, gap: S.xl, borderRadius: R.lg },
     title: { fontSize: 27, lineHeight: 38 },
-    appIcon: { width: 38, height: 38, borderRadius: R.sm, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center', marginBottom: S.xs },
   }));
   const { from, projectId } = useLocalSearchParams<{ from?: string; projectId?: string }>();
   const user = useStore((s) => s.user);
@@ -62,32 +59,26 @@ export default function SignIn() {
   if (user && returnTarget) {
     const isNew = from === 'new' || from === '/new';
     return (
-      <RouteDialog title={user ? t('accountManageAccount') : t('btnLogin')} maxWidth={540} onClose={goBack}>
-        <TopBar safeTop title={t('accountManageAccount')} maxWidth={540} onBack={goBack} />
-        <Screen dialog edges={[]} maxWidth={540} contentStyle={styles.page}>
-          <GlassCard elevated style={styles.glass}>
-            <T v="h1" accessibilityRole="header">{t('accountSignedIn')}</T>
-            <Button label={isNew ? t('accountBackToTranscription') : t('accountReturnToPreviousScreen')} iconRight="right" onPress={goBack} />
-          </GlassCard>
-        </Screen>
-      </RouteDialog>
+      <AuthFrame onBack={goBack}>
+        <GlassCard elevated style={[styles.glass, styles.login]}>
+          <T v="h1" accessibilityRole="header">{t('accountSignedIn')}</T>
+          <Button label={isNew ? t('accountBackToTranscription') : t('accountReturnToPreviousScreen')} iconRight="right" onPress={goBack} />
+        </GlassCard>
+      </AuthFrame>
     );
   }
 
   return (
-    <RouteDialog title={user ? t('accountManageAccount') : t('btnLogin')} maxWidth={540} onClose={goBack}>
-      <TopBar safeTop title={user ? t('accountManageAccount') : t('btnLogin')} maxWidth={440} onBack={goBack} />
-      <Screen dialog edges={[]} maxWidth={440} contentStyle={styles.page}>
+    <AuthFrame onBack={goBack}>
         {authError ? <Notice tone="err">{t('accountCouldNotSignOutTry')}</Notice> : null}
         {user ? (
-          <GlassCard elevated style={styles.glass}>
-            <Row gap={S.md}>
-              <ProfileAvatar user={user} size={56} />
-              <View style={{ flex: 1 }}>
-                <T v="h3">{user.name}</T>
-                <T v="small" muted>{user.email}</T>
-              </View>
-            </Row>
+          <GlassCard elevated style={[styles.glass, styles.login]}>
+            <T v="small" muted accessibilityRole="header">{t('accountManageAccount')}</T>
+            <View style={styles.profile}>
+              <ProfileAvatar user={user} size={88} />
+              <T v="h2" center>{user.name}</T>
+              <T v="small" muted center>{user.email}</T>
+            </View>
             <Button label={t('authLogoutBtn')} kind="ghost" busy={signingOut} disabled={signingOut} onPress={async () => {
               setSigningOut(true);
               setAuthError(false);
@@ -98,7 +89,6 @@ export default function SignIn() {
         ) : (
           <GlassCard elevated style={[styles.glass, styles.login]}>
             <Stack gap={S.sm}>
-              <View style={styles.appIcon} {...decorative}><Icon name="music" color={C.primaryInk} size={21} /></View>
               <T v="h1" accessibilityRole="header" style={styles.title}>{t('accountSignInToMelodify')}</T>
               <T v="small" muted>{serverBase
                 ? t('accountUseYourGoogleAccountTo')
@@ -117,7 +107,62 @@ export default function SignIn() {
             )}
           </GlassCard>
         )}
-      </Screen>
-    </RouteDialog>
+    </AuthFrame>
   );
 }
+
+/**
+ * A real sign-in page: on wide screens a brand panel beside a vertically centred form; on phones the brand
+ * sits above the form. Replaces the old top bar + small card pinned to the top.
+ */
+function AuthFrame({ onBack, children }: { onBack: () => void; children: ReactNode }) {
+  const { t } = useI18n();
+  const { width } = useWindowDimensions();
+  const wide = width >= 900;
+  return (
+    <View style={frame.root}>
+      <ScrollView contentContainerStyle={[frame.scroll, wide && frame.row]} keyboardShouldPersistTaps="handled">
+        {wide ? (
+          <View style={frame.hero}>
+            <View style={frame.heroCopy}>
+              <MelodyLogo size={72} />
+              <Text style={frame.brand}>Melody</Text>
+              <Text style={frame.heroTitle}>{t('heroTitle')}</Text>
+              <Text style={frame.heroSub}>{t('heroSub')}</Text>
+            </View>
+          </View>
+        ) : null}
+        <View style={frame.side}>
+          {!wide ? (
+            <View style={frame.mini}>
+              <MelodyLogo size={56} />
+              <Text style={frame.brand}>Melody</Text>
+            </View>
+          ) : null}
+          <View style={frame.form}>{children}</View>
+        </View>
+      </ScrollView>
+      <View style={frame.back}><IconButton icon="left" label={t('sectionBack')} onPress={onBack} /></View>
+    </View>
+  );
+}
+
+const GLOW = 'radial-gradient(ellipse at 30% 35%, rgba(212,168,87,0.22) 0%, rgba(212,168,87,0.06) 38%, transparent 70%)';
+const frame = StyleSheet.create({
+  root: { flex: 1, backgroundColor: V13_DARK.bg },
+  scroll: { flexGrow: 1 },
+  row: { flexDirection: 'row' },
+  hero: {
+    flex: 1.1, justifyContent: 'center', padding: 64, backgroundColor: V13_DARK.bgDeep,
+    borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: V13_DARK.border,
+    ...({ experimental_backgroundImage: GLOW, backgroundImage: GLOW } as object),
+  },
+  heroCopy: { maxWidth: 480, gap: S.md },
+  brand: { color: V13_DARK.text, fontFamily: F.bold, fontSize: 34, letterSpacing: -0.5 },
+  heroTitle: { color: V13_DARK.text, fontFamily: F.bold, fontSize: 22, lineHeight: 32 },
+  heroSub: { color: V13_DARK.text2, fontFamily: F.regular, fontSize: 15, lineHeight: 24 },
+  side: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: S.lg, paddingVertical: 72, gap: S.xl },
+  mini: { alignItems: 'center', gap: S.sm },
+  form: { width: '100%', maxWidth: 440, gap: S.lg },
+  back: { position: 'absolute', top: S.md, left: S.md },
+});

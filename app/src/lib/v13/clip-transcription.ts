@@ -11,7 +11,8 @@ import {
   setPendingTranscription,
   type PendingTranscription,
 } from '@/lib/v13/storage';
-import { addV13Layer, getActiveV13Project, getV13State, updateActiveV13Project } from '@/state/v13-store';
+import { applySmartFingering } from '@/lib/v13/score-bridge';
+import { addV13Layer, createV13Project, getActiveV13Project, getV13State, updateActiveV13Project } from '@/state/v13-store';
 
 /** Put a finished transcription into its project; false when that project is no longer open. */
 export async function applyClipTranscription(
@@ -31,21 +32,34 @@ export async function applyClipTranscription(
   const stemClip = stemLayer?.clips[0];
   if (stemClip?.uri && stemClip.mediaId) stemClip.uri = await keepRemoteMedia(stemClip.uri, stemClip.mediaId);
 
-  if (getActiveV13Project()?.id !== job.projectId) return false;
-  updateActiveV13Project((p): ProjectWithCorrectionHistory => ({
-    ...p,
+  const active = getActiveV13Project();
+  if (active?.id !== job.projectId) return false;
+  const tuning = job.tuning || active.tuning;
+  const capo = job.instrument === 'guitar' ? job.capo ?? active.capo ?? 0 : 0;
+  // The result lands already fingered; a repeat of this job's own result is skipped.
+  const compositionItems = applySmartFingering(res.items, {
+    instrument: job.instrument, tuning, capo, bpm: res.bpm, preference: getV13State().ui.fingeringPref,
+  });
+  const fields = {
     bpm: res.bpm,
     instrument: job.instrument,
-    tuning: job.tuning || p.tuning,
+    tuning,
+    capo,
     strings: job.instrument === 'guitar' ? 6 : 3,
     lastJobId: res.jobId,
     // The local file first: the server copy needs a signed-in owner and expires after 180 days.
-    sourceAudioUri: job.clipUri || res.sourceAudioUrl || p.sourceAudioUri,
-    separatedAudioUri: stemClip?.uri ?? p.separatedAudioUri,
-    compositionItems: res.items,
+    sourceAudioUri: job.clipUri || res.sourceAudioUrl || active.sourceAudioUri,
+    separatedAudioUri: stemClip?.uri ?? active.separatedAudioUri,
+    compositionItems,
     rawEvents,
-    editOps: [],
-  }));
+  };
+  if (active.lastJobId === res.jobId && active.compositionItems.length) return true;
+  // Edited (before or since the job started): keep the user's score and open the result as a new project instead.
+  if (active.scoreEdited || (job.scoreRevision !== undefined && (active.scoreRevision ?? 0) !== job.scoreRevision)) {
+    createV13Project({ ...fields, title: `${active.title} (2)`, musicalKey: active.musicalKey, lai: active.lai });
+  } else {
+    updateActiveV13Project((p): ProjectWithCorrectionHistory => ({ ...p, ...fields, editOps: [] }), { transcription: true });
+  }
   if (stemLayer) addV13Layer(stemLayer);
   return true;
 }
@@ -55,8 +69,10 @@ const resuming = new Set<string>();
 /** Finish jobs that were still queued when the app was closed or reloaded. */
 export function resumePendingTranscriptions(): void {
   if (!hasToken()) return;
+  const shown = new Set(getV13State().projects.map((p) => p.id));
   for (const job of getPendingTranscriptions()) {
-    if (resuming.has(job.queueId)) continue;
+    // Another account's job (its projects are set aside) waits until that account is back on screen.
+    if (resuming.has(job.queueId) || !shown.has(job.projectId)) continue;
     resuming.add(job.queueId);
     void resumeOne(job).finally(() => resuming.delete(job.queueId));
   }
@@ -68,7 +84,8 @@ async function resumeOne(job: PendingTranscription): Promise<void> {
     const res = await pollTranscription(job.queueId, job.consentStoreAudio, (st) => {
       if (st.status === 'done') rawEvents = st.result?.result.events;
     });
-    await applyClipTranscription(job, res, rawEvents);
+    // Another project is open: keep the finished job so it applies when its project is shown.
+    if (!await applyClipTranscription(job, res, rawEvents)) return;
   } catch (err) {
     // Offline, signed out or server down: keep the job and try again on the next load or sign-in.
     if (isRetryable(err)) return;
@@ -81,7 +98,8 @@ async function resumeOne(job: PendingTranscription): Promise<void> {
   await setPendingTranscription(job.queueId, null).catch(() => undefined);
 }
 
-function isRetryable(err: unknown): boolean {
+/** Offline, signed out or server down: the queued job may still finish, so keep it for a later resume. */
+export function isRetryable(err: unknown): boolean {
   if (err instanceof TypeError) return true;
   const message = err instanceof Error ? err.message : '';
   return /\((401|403|5\d\d)\)|session changed/i.test(message);

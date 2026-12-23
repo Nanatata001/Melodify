@@ -3,19 +3,20 @@ import { router, useFocusEffect } from 'expo-router';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import { Icon } from '@/components/ui/icon';
+import { FadeIn } from '@/components/ui/motion';
 import { GlassIconButton, GlassMoreMenu, GlassSegmented } from '@/components/v13/glass/controls';
 import { GlassButton, GlassModal } from '@/components/v13/glass/primitives';
 import { deleteScoreItem, recordScoreEdit } from '@/components/v13/score/editor-items';
-import { useScoreAudition } from '@/components/v13/score/score-audition';
+import { placeTick, useScoreAudition } from '@/components/v13/score/score-audition';
 import { ScoreButton, ScoreSelect, scoreStyles } from '@/components/v13/score/score-controls';
 import { ScoreEditorPanel, useNoteMutations } from '@/components/v13/score/score-editor-panel';
-import { useFollowPlayhead } from '@/components/v13/score/score-follow';
+import { barAt, revealBar, useFollowPlayhead } from '@/components/v13/score/score-follow';
 import { ScoreShortcutsModal } from '@/components/v13/score/score-shortcuts-modal';
-import { loopBar, ScoreTransport } from '@/components/v13/score/score-transport';
+import { loopBar, ScoreTransport, useClipWave } from '@/components/v13/score/score-transport';
 import { ScoreInputs } from '@/components/v13/score/score-inputs';
 import {
-  buildScoreItems, chordPitches, createScoreDemo, scoreSections,
-  scoreDurations, scoreFilters, scoreKeys, scoreShortcut, type ScoreEntry,
+  buildScoreItems, chordPitches, createScoreDemo, scoreSections, scoreView,
+  scoreDurations, scoreKeys, scoreShortcut, type ScoreEntry,
 } from '@/components/v13/score/score-model';
 import { ScorePaper, ScoreSection } from '@/components/v13/score/score-paper';
 import { ScorePlaybackSettings, seekScorePlayback, stopScorePlayback, useScorePlayback } from '@/components/v13/score/score-playback-bar';
@@ -24,6 +25,8 @@ import { scoreStrings } from '@/components/v13/score/strings';
 import { TabEngraving } from '@/components/v13/score/tab-engraving';
 import { TabGuideModal } from '@/components/v13/score/tab-guide-modal';
 import { Thai8RoomTable } from '@/components/v13/score/thai-8room-table';
+import { VideoDock } from '@/components/v13/studio/video-dock';
+import { PracticeSplit } from '@/components/v13/score/practice-split';
 import { useI18n } from '@/lib/v13/i18n';
 import { fretForSemitones } from '@/lib/music';
 import { applySmartFingering, compositionItemsToSheet, resolveTuning } from '@/lib/v13/score-bridge';
@@ -63,7 +66,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
   const [showTools, setToolsOpen] = useState(false);
-  const toolsOpen = mobile && showTools;
+  const toolsOpen = showTools;
   const [confirmReplace, setConfirmReplace] = useState<'clear' | 'demo' | null>(null);
   const [deletedSnapshot, setDeletedSnapshot] = useState<StudioProject>();
   const [toastText, setToastText] = useState('');
@@ -80,14 +83,15 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   const practice = ui.scoreMode === 'practice';
   const sidePanel = viewport.width >= SIDE_PANEL_MIN;
   const guitar = project.instrument === 'guitar';
+  const view = scoreView(ui.scoreViewFilter, guitar);
   const compact = width < 740;
   const preference = ui.fingeringPref ?? 'auto';
 
   const sheet = useMemo(() => compositionItemsToSheet(project.compositionItems, {
     bpm: project.bpm, instrument: project.instrument, tuning: project.tuning,
-    strings: project.strings, musicalKey: project.musicalKey, fingeringPref: preference,
+    strings: project.strings, musicalKey: project.musicalKey, fingeringPref: preference, capo: project.capo,
   }), [project, preference]);
-  const tuning = useMemo(() => resolveTuning(project.instrument, project.tuning), [project.instrument, project.tuning]);
+  const tuning = useMemo(() => resolveTuning(project.instrument, project.tuning, project.capo), [project.instrument, project.tuning, project.capo]);
   const strings = useMemo(() => Object.values(tuning.open), [tuning]);
   const entries = useMemo(() => buildScoreItems(project.compositionItems, sheet), [project.compositionItems, sheet]);
   const selected = entries.find(({ item }) => item.id === selectedId);
@@ -100,8 +104,9 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   const noteEntries = useMemo(() => entries.filter(({ item }) => item.type === 'note'), [entries]);
   const unsureEntries = useMemo(() => noteEntries.filter(({ item }) => item.type === 'note' && item.unsure), [noteEntries]);
   const selectedNoteIndex = selected?.note?.index ?? null;
-  const mutations = useNoteMutations(project, canEdit ? selectedNoteIndex : null);
+  const mutations = useNoteMutations(project, canEdit ? selectedNoteIndex : null, sheet);
   const clip = project.layers.flatMap((layer) => layer.clips).find((c) => c.peaks?.length);
+  const wave = useClipWave(clip);
   const durationSec = Math.max(entries.reduce((end, e) => Math.max(end, e.endMs), 0) / 1000, clip?.duration ?? 0);
 
   const appendItem = useCallback((item: CompositionItem) => {
@@ -111,13 +116,15 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   }, []);
 
   const addNote = useCallback((midi: number, position?: { stringIdx: number; fret: number }) => {
-    appendItem({ id: newItemId(), type: 'note', midi, dur: duration, ...position, fingerLocked: position ? true : undefined });
+    appendItem({ id: newItemId(), type: 'note', midi, dur: duration, userEdited: true, ...position, fingerLocked: position ? true : undefined });
     audition([midi]);
+    placeTick();
   }, [appendItem, audition, duration]);
 
   const addChord = useCallback((chord: string) => {
     appendItem({ id: newItemId(), type: 'chord', chord, dur: duration });
     audition(chordPitches(chord));
+    placeTick();
   }, [appendItem, audition, duration]);
 
   const selectEntry = useCallback((entry: ScoreEntry) => {
@@ -169,25 +176,25 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
 
   const setTuning = useCallback((id: string) => {
     if (id === tuning.id) return;
-    const next = resolveTuning(project.instrument, id);
+    const next = resolveTuning(project.instrument, id, project.capo);
     updateActiveV13Project((p) => ({
       ...p,
       tuning: id,
       lai: id === 'Gm' ? 'noi' : id === 'Am' ? 'yai' : p.lai,
       // Preserve pitch and keep the chosen string wherever that string still has the pitch.
       compositionItems: p.compositionItems.map((item) => {
-        if (item.type !== 'note' || item.stringIdx === undefined) return item;
+        if (item.type !== 'note' || item.stringIdx === undefined || item.fingerLocked) return item; // a locked note keeps its place and shows unresolved
         const fret = fretForSemitones(item.midi - next.open[item.stringIdx + 1], p.instrument === 'phin');
         return fret >= 0 && fret <= next.maxFret
           ? { ...item, fret }
           : { ...item, stringIdx: undefined, fret: undefined, fingerLocked: undefined };
       }),
     }));
-  }, [project.instrument, tuning.id]);
+  }, [project.instrument, project.capo, tuning.id]);
 
   const smartFingering = () => {
     const before = project.compositionItems;
-    const after = applySmartFingering(before, { instrument: project.instrument, tuning: project.tuning, preference });
+    const after = applySmartFingering(before, { instrument: project.instrument, tuning: project.tuning, capo: project.capo, bpm: project.bpm, preference });
     const changed = after.filter((item, i) => item !== before[i]).length;
     const locked = before.filter((item) => item.type === 'note' && item.fingerLocked).length;
     if (changed) updateActiveV13Project((p) => ({ ...p, compositionItems: after }));
@@ -346,24 +353,27 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
       <GlassButton label={t('scoreAddRest')} variant="ghost" onPress={() => appendItem({ id: newItemId(), type: 'rest', dur: duration })} />
     </>
   );
-  const viewTools = (
-    <>
-      <ScoreSelect label={t(scoreStrings.layers)} value={allFormats ? 'allFormats' : ui.scoreViewFilter}
-        options={[
-          ['all', t('scoreViewRecommended', 'มุมมองแนะนำ')],
-          ...scoreFilters.map(([id, key]) => [id, t(key)] as const),
-          ['allFormats', t('viewAll')],
-        ]}
-        onChange={(filter) => {
-          setAllFormats(filter === 'allFormats');
-          patchV13Ui({ scoreViewFilter: filter === 'allFormats' ? 'all' : filter });
+  const sections = scoreSections(view, allFormats, paper, canEdit);
+  const zoomControl = sections.includes('staff') && (
+    <View style={scoreStyles.row}>
+      <GlassIconButton style={styles.touch} icon={<Icon name="zoom-out" size={17} color={T.text} />} label={t(scoreStrings.zoomOut)}
+        disabled={zoom <= 80} onPress={() => setZoom((value) => value - 10)} />
+      <Text style={scoreStyles.mono}>{zoom}%</Text>
+      <GlassIconButton style={styles.touch} icon={<Icon name="zoom-in" size={17} color={T.text} />} label={t(scoreStrings.zoomIn)}
+        disabled={zoom >= 140} onPress={() => setZoom((value) => value + 10)} />
+    </View>
+  );
+  const viewBar = !paper && (
+    <View style={[scoreStyles.row, styles.viewBar]}>
+      <GlassSegmented label={t(scoreStrings.layers)} value={allFormats ? 'allFormats' : view} style={styles.segment}
+        options={([['staff', 'scoreViewStaff'], ['tab', 'scoreViewTab'], ['thai', 'scoreViewThai'], ['allFormats', 'scoreViewAll']] as const)
+          .map(([key, label]) => ({ key, label: t(label) }))}
+        onChange={(next) => {
+          setAllFormats(next === 'allFormats');
+          if (next !== 'allFormats') patchV13Ui({ scoreViewFilter: next });
         }} />
-      <View style={scoreStyles.row}>
-        <ScoreButton label="−" accessibilityLabel={t(scoreStrings.zoomOut)} disabled={zoom <= 80} onPress={() => setZoom((value) => value - 10)} />
-        <Text style={scoreStyles.mono}>{zoom}%</Text>
-        <ScoreButton label="+" accessibilityLabel={t(scoreStrings.zoomIn)} disabled={zoom >= 140} onPress={() => setZoom((value) => value + 10)} />
-      </View>
-    </>
+      {!mobile && zoomControl}
+    </View>
   );
   const fingering = <GlassButton label={t('scoreSmartFingering')} variant="primary" disabled={!sheet.notes.length} onPress={smartFingering} />;
   const more = (
@@ -378,7 +388,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
     ]} />
   );
   const editorProps = {
-    project, selectedNoteIndex, onChangeSelected: setSelectedId, onRemove: removeItem, review,
+    project, sheet, selectedNoteIndex, onChangeSelected: setSelectedId, onRemove: removeItem, review,
     onMerged: () => {
       setDeletedSnapshot(getV13State().undoStack.at(-1));
       setToastText(t('scoreMergedTremolo', 'รวมเป็นกรอปิ๊กแล้ว'));
@@ -386,13 +396,79 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   };
   const editing = canEdit && !!sheet.notes.length;
   const sheetEditor = editing && !sidePanel && selected?.item.type === 'note';
+  // Practice splits the area between score and clip; the divider sets which side is bigger.
+  const videoSplit = practice && !!project.refVideo && !project.videoHidden;
   const loopBars = useV13Store((s) => {
     const barSec = project.bpm > 0 ? 240 / project.bpm : 2;
     const { loopOn, loopA, loopB } = s.transport;
     return loopOn ? `${Math.floor(loopA / barSec + 1e-6)}:${Math.max(0, Math.ceil(loopB / barSec - 1e-6) - 1)}` : '';
   });
+  const loopRange = useMemo(() => (loopBars ? loopBars.split(':').map(Number) as [number, number] : null), [loopBars]);
+  const pressBar = useCallback((bar: number) => loopBar(bar, project.bpm), [project.bpm]);
   const unsureButton = unsureEntries.length > 0 && !paper && (
     <GlassButton variant="secondary" label={t('scoreNextUnsure', { count: unsureEntries.length })} onPress={() => nextUnsure()} />
+  );
+  const body = (
+    <View style={styles.body}>
+      <ScrollView style={styles.screen} contentContainerStyle={[styles.content, mobile && styles.mobileContent]} keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}>
+        <View style={styles.workspace} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+          {!mobile && (
+            <View style={[scoreStyles.card, scoreStyles.row, styles.header]}>
+              <GlassSegmented label={t('navScore')} value={ui.scoreMode} style={styles.segment}
+                options={modeOptions}
+                onChange={(scoreMode) => patchV13Ui({ scoreMode })} />
+              <View style={scoreStyles.row}>
+                {canEdit && undoRedo}
+                <ScoreButton label={toolsLabel} tone="goldSoft" onPress={() => setToolsOpen(true)} />
+                <GlassButton label={t('btnPrintA4')} onPress={print} />
+              </View>
+            </View>
+          )}
+
+          {!mobile && canEdit && (
+            <View style={[scoreStyles.card, scoreStyles.row, styles.toolbar]}>
+              {noteTools}
+              {fingering}
+              <GlassButton label={t('scoreDelLast')} variant="ghost" disabled={!lastItem} onPress={removeLast} />
+              {more}
+            </View>
+          )}
+
+          {(practice || unsureButton) && (
+            <View style={[scoreStyles.row, styles.hint]}>
+              <Text style={[scoreStyles.muted, { flex: 1 }]}>
+                {practice ? t('scorePracticeHint') : selected ? '' : t('scorePickNote')}
+              </Text>
+              {unsureButton}
+            </View>
+          )}
+
+          {!!status && !toolsOpen && <Text accessibilityLiveRegion="polite" style={scoreStyles.muted}>{status}</Text>}
+          {viewBar}
+          <ScoreDocument
+            project={project} sheet={sheet} entries={entries} paper={paper} compact={compact}
+            zoom={zoom} selectedId={selectedId} selectedIndex={selectedNoteIndex}
+            sections={sections} displayMode={ui.tabDisplayMode}
+            onMetadataChange={setMetadata} onAdd={canEdit ? addNote : undefined} onFirstNote={addOpenNote}
+            onSelect={selectEntry} onRemove={removeItem}
+            onPressBar={practice ? pressBar : undefined} loopBars={practice ? loopRange : null}
+          />
+          {canEdit && (
+            <ScoreInputs guitar={guitar} tuning={tuning.id} strings={strings} scaleLock={ui.scaleLock} root={sheet.doPc}
+              input={ui.scoreInput ?? 'neck'} onInput={(scoreInput) => patchV13Ui({ scoreInput })}
+              onTune={setTuning} onScale={(scaleLock) => patchV13Ui({ scaleLock })} onNote={addNote} onChord={addChord} />
+          )}
+        </View>
+      </ScrollView>
+      {editing && sidePanel && (
+        <View testID="edit-panel" style={styles.sidePanel}>
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sidePanelContent}>
+            <ScoreEditorPanel {...editorProps} onClose={selected ? () => setSelectedId(null) : undefined} />
+          </ScrollView>
+        </View>
+      )}
+    </View>
   );
   return (
     <View style={styles.screen}>
@@ -413,84 +489,43 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
         </View>
       )}
       <FollowPlayhead bpm={project.bpm} enabled={!paper} />
-      <View style={styles.body}>
-        <ScrollView style={styles.screen} contentContainerStyle={[styles.content, mobile && styles.mobileContent]} keyboardShouldPersistTaps="handled">
-          <View style={styles.workspace} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
-            {!mobile && (
-              <View style={[scoreStyles.card, scoreStyles.row, styles.header]}>
-                <GlassSegmented label={t('navScore')} value={ui.scoreMode} style={styles.segment}
-                  options={modeOptions}
-                  onChange={(scoreMode) => patchV13Ui({ scoreMode })} />
-                <View style={scoreStyles.row}>
-                  {canEdit && undoRedo}
-                  <ScoreButton label={toolsLabel} tone="goldSoft" onPress={() => setToolsOpen(true)} />
-                  <GlassButton label={t('btnPrintA4')} onPress={print} />
-                </View>
-              </View>
-            )}
-
-            {!mobile && canEdit && (
-              <View style={[scoreStyles.card, scoreStyles.row, styles.toolbar]}>
-                {noteTools}
-                {fingering}
-                <GlassButton label={t('scoreDelLast')} variant="ghost" disabled={!lastItem} onPress={removeLast} />
-                {more}
-              </View>
-            )}
-
-            {(practice || unsureButton) && (
-              <View style={[scoreStyles.row, styles.hint]}>
-                <Text style={[scoreStyles.muted, { flex: 1 }]}>
-                  {practice ? t('scorePracticeHint') : selected ? '' : t('scorePickNote')}
-                </Text>
-                {unsureButton}
-              </View>
-            )}
-
-            {!!status && !toolsOpen && <Text accessibilityLiveRegion="polite" style={scoreStyles.muted}>{status}</Text>}
-            <ScoreDocument
-              project={project} sheet={sheet} entries={entries} paper={paper} compact={compact}
-              zoom={zoom} selectedId={selectedId} selectedIndex={selectedNoteIndex}
-              sections={scoreSections(ui.scoreViewFilter, allFormats, paper)} displayMode={ui.tabDisplayMode}
-              onMetadataChange={setMetadata} onAdd={addNote} onFirstNote={addOpenNote}
-              onSelect={selectEntry} onRemove={removeItem}
-              onPressBar={practice ? (bar) => loopBar(bar, project.bpm) : undefined}
-              loopBars={practice && loopBars ? loopBars.split(':').map(Number) as [number, number] : null}
-            />
-            {canEdit && (
-              <ScoreInputs guitar={guitar} tuning={tuning.id} strings={strings} scaleLock={ui.scaleLock} root={sheet.doPc}
-                onTune={setTuning} onScale={(scaleLock) => patchV13Ui({ scaleLock })} onNote={addNote} onChord={addChord} />
-            )}
-          </View>
-        </ScrollView>
-        {editing && sidePanel && (
-          <View testID="edit-panel" style={styles.sidePanel}>
-            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sidePanelContent}>
-              <ScoreEditorPanel {...editorProps} onClose={selected ? () => setSelectedId(null) : undefined} />
-            </ScrollView>
-          </View>
-        )}
-      </View>
+      {practice && project.videoHidden && !!project.refVideo && (
+        <View style={styles.videoTop}>
+          <VideoDock refVideo={project.refVideo} hidden />
+        </View>
+      )}
+      {videoSplit ? (
+        <PracticeSplit vertical={!sidePanel} video={(height) => <VideoDock refVideo={project.refVideo} hidden={false} height={height} />}>
+          {body}
+        </PracticeSplit>
+      ) : body}
       {!paper && (
         <View testID="score-footer" style={styles.footer}>
           {sheetEditor ? (
             <View style={styles.sheet}>
-              <Pressable accessibilityRole="button" accessibilityState={{ expanded: sheetExpanded }}
-                accessibilityLabel={t(sheetExpanded ? 'scoreSheetCollapse' : 'scoreSheetExpand')}
-                onPress={() => setSheetExpanded((open) => !open)} style={styles.grip}>
-                <View style={styles.gripBar} />
-              </Pressable>
+              <View style={scoreStyles.row}>
+                <Pressable accessibilityRole="button" accessibilityState={{ expanded: sheetExpanded }}
+                  accessibilityLabel={t(sheetExpanded ? 'scoreSheetCollapse' : 'scoreSheetExpand')}
+                  onPress={() => setSheetExpanded((open) => !open)} style={[styles.grip, { flex: 1 }]}>
+                  <View style={styles.gripBar} />
+                </Pressable>
+                <ScoreButton label={t(sheetExpanded ? 'scoreLessOptions' : 'scoreMoreOptions')} tone="goldSoft"
+                  onPress={() => setSheetExpanded((open) => !open)} />
+              </View>
               {sheetExpanded ? (
-                <ScrollView style={{ maxHeight: viewport.height * 0.55 }} keyboardShouldPersistTaps="handled">
-                  <ScoreEditorPanel {...editorProps} onClose={() => setSelectedId(null)} />
-                </ScrollView>
+                <FadeIn>
+                  <ScrollView style={{ maxHeight: viewport.height * 0.55 }} keyboardShouldPersistTaps="handled">
+                    <ScoreEditorPanel {...editorProps} onClose={() => setSelectedId(null)} />
+                  </ScrollView>
+                </FadeIn>
               ) : (
                 <ScoreEditorPanel {...editorProps} variant="compact" onClose={() => setSelectedId(null)} />
               )}
             </View>
           ) : (
             <ScoreTransport bpm={project.bpm} durationSec={durationSec} playing={playing} canPlay={canPlay}
-              onToggle={togglePlayback} practice={practice} guitar={guitar} compact={mobile} peaks={clip?.peaks} />
+              onToggle={togglePlayback} practice={practice} guitar={guitar} compact={mobile} wave={wave}
+              onSeek={(sec) => revealBar(barAt(sec, project.bpm))} />
           )}
         </View>
       )}
@@ -509,7 +544,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
         <GlassModal visible title={toolsLabel} onClose={() => setToolsOpen(false)}>
           <ScrollView style={{ maxHeight: viewport.height * 0.65 }} contentContainerStyle={styles.workspace}
             keyboardShouldPersistTaps="handled">
-            {canEdit && (
+            {mobile && canEdit && (
               <>
                 <Text accessibilityRole="header" style={scoreStyles.title}>{t('scoreToolsNotes', 'โน้ต')}</Text>
                 <View style={scoreStyles.row}>
@@ -518,26 +553,30 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
                 </View>
               </>
             )}
-            <Text accessibilityRole="header" style={scoreStyles.title}>{t('scoreToolsView', 'มุมมอง')}</Text>
-            <View style={scoreStyles.row}>
-              <ScoreSelect label={t('navScore')} value={ui.scoreMode} options={modeOptions.map(({ key, label }) => [key, label] as const)}
-                onChange={(scoreMode) => patchV13Ui({ scoreMode })} />
-              <GlassButton label={t('btnPrintA4')} onPress={() => { setToolsOpen(false); print(); }} />
-              {canEdit && viewTools}
-            </View>
+            {mobile && (
+              <>
+                <Text accessibilityRole="header" style={scoreStyles.title}>{t('scoreToolsView', 'มุมมอง')}</Text>
+                <View style={scoreStyles.row}>
+                  <ScoreSelect label={t('navScore')} value={ui.scoreMode} options={modeOptions.map(({ key, label }) => [key, label] as const)}
+                    onChange={(scoreMode) => patchV13Ui({ scoreMode })} />
+                  <GlassButton label={t('btnPrintA4')} onPress={() => { setToolsOpen(false); print(); }} />
+                </View>
+              </>
+            )}
             {canEdit && (
               <>
                 <Text accessibilityRole="header" style={scoreStyles.title}>Smart Fingering</Text>
                 <View style={scoreStyles.row}>
-                  {fingering}
+                  {mobile && fingering}
                   <ScoreSelect label={t('scoreFingerPosition')} value={preference}
                     options={fingerOptions.map(({ key, label }) => [key, label] as const)} onChange={setPreference} />
                 </View>
               </>
             )}
+            {mobile && !paper && zoomControl}
             <Text accessibilityRole="header" style={scoreStyles.title}>{t('scoreToolsPlayback', 'การเล่น')}</Text>
             <View style={scoreStyles.row}><ScorePlaybackSettings guitar={guitar} mobile /></View>
-            {canEdit && more}
+            {mobile && canEdit && more}
             {!!status && <Text accessibilityLiveRegion="polite" style={scoreStyles.muted}>{status}</Text>}
           </ScrollView>
         </GlassModal>
@@ -587,10 +626,14 @@ function ScoreDocument({ sheet, selectedIndex, displayMode, onPressBar, loopBars
     if (entry) onSelect(entry);
   };
   const tabNumber = sections.indexOf('engraving') + 1;
+  const thaiNumber = sections.indexOf('thai-table') + 1;
   const time = !paper && transport.playing ? transport.currentTimeSec : -1;
   const offset = !paper && transport.playing ? transport.offsetMs : 0;
+  // The bar under the playhead stays marked while paused too, so the reader always sees where ▶ starts.
+  const cursor = !paper && (transport.playing || transport.currentTimeSec > 0);
+  const activeBar = cursor ? Math.floor(Math.max(0, playhead) / (240000 / (project.bpm > 0 ? project.bpm : 108))) : -1;
   return (
-    <ScorePaper {...props} activeId={active?.item.id}>
+    <ScorePaper {...props} activeId={active?.item.id} activeBar={activeBar} loopBars={loopBars} onPressBar={paper ? undefined : onPressBar}>
       {tabNumber > 0 && (
         <ScoreSection id="engraving" number={tabNumber} label={t('tabOnly')} paper={paper}>
           {!paper && (
@@ -602,15 +645,17 @@ function ScoreDocument({ sheet, selectedIndex, displayMode, onPressBar, loopBars
               ))}
             </View>
           )}
-          <TabEngraving sheet={sheet} paper={paper} items={project.compositionItems} openMidi={Object.values(resolveTuning(project.instrument, project.tuning).open)} displayMode={displayMode}
+          <TabEngraving sheet={sheet} paper={paper} items={project.compositionItems} openMidi={Object.values(resolveTuning(project.instrument, project.tuning, project.capo).open)} displayMode={displayMode}
             currentTimeSec={time} offsetMs={offset} selectedNoteIndex={paper ? null : selectedIndex}
             onSelectNote={paper ? undefined : selectNote} onPressBar={paper ? undefined : onPressBar} loopBars={loopBars} />
         </ScoreSection>
       )}
-      <ScoreSection id="thai-table" number={sections.indexOf('thai-table') + 1} label={t('thaiTable')} paper={paper}>
-        <Thai8RoomTable sheet={sheet} paper={paper} currentTimeSec={time} offsetMs={offset}
-          selectedNoteIndex={paper ? null : selectedIndex} onPressCell={paper ? undefined : selectNote} />
-      </ScoreSection>
+      {thaiNumber > 0 && (
+        <ScoreSection id="thai-table" number={thaiNumber} label={t('thaiTable')} paper={paper}>
+          <Thai8RoomTable sheet={sheet} paper={paper} currentTimeSec={time} offsetMs={offset}
+            selectedNoteIndex={paper ? null : selectedIndex} onPressCell={paper ? undefined : selectNote} />
+        </ScoreSection>
+      )}
     </ScorePaper>
   );
 }
@@ -631,6 +676,7 @@ const styles = StyleSheet.create({
     gap: 12, paddingVertical: 6, paddingHorizontal: 10,
   },
   workspace: { width: '100%', gap: 12 },
+  viewBar: { justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 },
   header: { justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 11 },
   segment: { flexWrap: 'wrap', maxWidth: '100%' },
   toolbar: { padding: 10, borderRadius: 14 },
@@ -641,6 +687,7 @@ const styles = StyleSheet.create({
     borderColor: T.border, backgroundColor: T.glassModal,
   },
   sidePanelContent: { padding: 12 },
+  videoTop: { paddingHorizontal: 12, paddingTop: 8 },
   footer: {
     borderTopWidth: 1, borderTopColor: T.border, backgroundColor: T.bg,
     paddingHorizontal: 10, paddingVertical: 8,

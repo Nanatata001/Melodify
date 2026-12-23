@@ -12,13 +12,17 @@
  * - `musicalKey` decides where ด (do) sits via `DO_MIDI_BY_KEY`.
  * - Em tuning is E4–B3–E3 (string 1 = 64, string 2 = 59, string 3 = 52).
  */
-import { fretForSemitones, MAX_FRET_BY, OPEN, semitonesForFret, SOLF, TUNINGS } from '@/lib/music';
+import { resolveCapo, MAX_FRET_BY, OPEN, semitonesForFret, SOLF, TUNINGS } from '@/lib/music';
 import {
-  solveFingering,
+  boxRange,
+  type FingeringPosition,
   type FingerNumber,
   type FingeringInput,
   type FingeringPreference,
 } from '@/lib/v13/fingering';
+import { onsetGroups } from '@/lib/strings';
+import { solveGuitarFingering } from './fingering-guitar';
+import { solvePhinFingering } from './fingering-phin';
 import type { CompositionItem, MusicalKeyId, StudioProject } from '@/types/v13';
 
 /** A mapped note plus the fields the sheet renderers consume. */
@@ -77,6 +81,7 @@ export interface BridgeSheet {
 }
 
 export interface CompositionItemsToSheetOptions {
+  capo?: number;
   bpm?: number;
   doMidi?: number;
   instrument?: string;
@@ -95,7 +100,7 @@ export const mod12 = (x: number) => ((x % 12) + 12) % 12;
 
 /** Semitone offset of ด relative to C4 (MIDI 60) for each studio key. */
 const DO_MIDI_BY_KEY: Record<string, number> = {
-  phin_pentatonic: 69,
+  phin_pentatonic: 60,
   C_major: 60,
   D_major: 62,
   E_major: 64,
@@ -187,91 +192,111 @@ function normalizeInstrument(instrument?: string): 'phin' | 'guitar' {
  * Resolve a studio tuning id (Am/Gm/Em/yai/noi/standard/…) to open strings.
  * Unknown ids fall back to the instrument default instead of throwing.
  */
-export function resolveTuning(instrument?: string, tuning?: string): ResolvedTuning {
+export function resolveTuning(instrument?: string, tuning?: string, capo?: number): ResolvedTuning {
   const inst = normalizeInstrument(instrument);
   const alias = tuning ? TUNING_ALIASES[tuning] ?? tuning : undefined;
   const direct = alias ? BRIDGE_TUNINGS[`${inst}:${alias}`] : undefined;
-  if (alias && direct) {
-    return { id: alias, open: direct, maxFret: MAX_FRET_BY[inst] };
-  }
-  const fallbackId = inst === 'guitar' ? 'standard' : 'Am';
-  const fallback = BRIDGE_TUNINGS[`${inst}:${fallbackId}`] ?? OPEN;
-  return { id: fallbackId, open: fallback, maxFret: MAX_FRET_BY[inst] };
-}
-
-/** Strings that carry the melody (profiles/*.json melody_strings). */
-function melodyStringsFor(open: Record<number, number>): number[] {
-  return Object.keys(open).length <= 3 ? [1, 2] : [1, 2, 3];
-}
-
-/** Fingering input for a note item; `lock` keeps its explicit string/fret as a fixed point. */
-function fingeringInput(it: NoteItem, lock: boolean): FingeringInput {
-  const hasString = typeof it.stringIdx === 'number' && Number.isFinite(it.stringIdx);
-  return {
-    midi: it.midi,
-    tag: it.tag ?? null,
-    slide: it.slide === true,
-    lockString: lock && hasString ? (it.stringIdx as number) + 1 : null,
-    lockFret: lock && hasString && typeof it.fret === 'number' ? it.fret : null,
-  };
+  const id = alias && direct ? alias : inst === 'guitar' ? 'standard' : 'Am';
+  const open = BRIDGE_TUNINGS[`${inst}:${id}`] ?? OPEN;
+  const offset = resolveCapo(inst, capo);
+  return { id, open: offset ? Object.fromEntries(Object.entries(open).map(([n, pitch]) => [n, pitch + offset])) : open,
+    maxFret: MAX_FRET_BY[inst] - offset };
 }
 
 export interface SmartFingeringOptions {
   instrument?: string;
   tuning?: string;
+  capo?: number;
+  bpm?: number;
   preference?: FingeringPreference;
+  stats?: { expansions: number };
 }
 
-/**
- * Smart Fingering (เรียงนิ้วอัตโนมัติ): re-finger every note item that the user has not locked, keeping
- * locked notes (`fingerLocked`) as anchors. Notes are solved in time order; non-note items and the
- * item order are kept. Returns new items (unchanged items keep their identity).
- */
+interface Pending {
+  item: NoteItem;
+  startMs: number;
+  endMs: number;
+  seq: number;
+}
+
+/** Shown placements, fingered per chord like the solver: distinct fingers in fret order, one finger across a shared index fret. */
+function cachedPositions(inputs: FingeringInput[], groups: number[][]): (FingeringPosition | null)[] {
+  const out: (FingeringPosition | null)[] = inputs.map(() => null);
+  for (const group of groups) {
+    const fretted = group.filter(k => inputs[k].lockString! > 0 && inputs[k].lockFret! > 0)
+      .sort((a, b) => inputs[a].lockFret! - inputs[b].lockFret! || inputs[b].lockString! - inputs[a].lockString!);
+    const low = fretted.length ? inputs[fretted[0]].lockFret! : 0;
+    const box = low <= 4 ? 0 : low;
+    const [lo] = boxRange(box);
+    let prev = 0;
+    let prevFret = -1;
+    for (const k of fretted) {
+      const fret = inputs[k].lockFret!;
+      const finger = fret === lo && prevFret === lo ? prev : Math.min(4, Math.max(prev + 1, fret - lo + 1, 1));
+      out[k] = { string: inputs[k].lockString!, fret, box, finger: finger as FingerNumber };
+      prev = finger;
+      prevFret = fret;
+    }
+    for (const k of group) {
+      const { lockString: string, lockFret: fret } = inputs[k];
+      if (!out[k] && string! > 0 && fret != null) out[k] = { string: string!, fret, box, finger: 0 };
+    }
+  }
+  return out;
+}
+
+function positionsFor(ordered: Pending[], opts: SmartFingeringOptions, display: boolean) {
+  const phin = normalizeInstrument(opts.instrument) === 'phin';
+  const { open, maxFret } = resolveTuning(opts.instrument, opts.tuning, opts.capo);
+  const result: (FingeringPosition | null)[] = ordered.map(() => null);
+  const parts = new Map<number, number[]>();
+  ordered.forEach(({ item }, i) => {
+    const part = item.part ?? 0;
+    if (!parts.has(part)) parts.set(part, []);
+    parts.get(part)!.push(i);
+  });
+  for (const indices of parts.values()) {
+    const inputs: FingeringInput[] = indices.map(i => {
+      const { item, startMs, endMs } = ordered[i];
+      const string = (item.stringIdx ?? -2) + 1;
+      const fret = item.fret ?? -1;
+      const valid = Number.isInteger(fret) && fret >= 0 && fret <= maxFret &&
+        open[string] + semitonesForFret(fret, phin) === item.midi;
+      const lock = item.fingerLocked || (valid && (display || item.userEdited));
+      return { ...item, startMs, endMs, lockString: lock ? (valid ? string : -1) : null, lockFret: lock ? fret : null };
+    });
+    if (display) {
+      for (const group of onsetGroups(inputs, true)) {
+        const used = new Set<number>();
+        for (const k of group.sort((a,b) => Number(!!ordered[indices[b]].item.fingerLocked) - Number(!!ordered[indices[a]].item.fingerLocked))) {
+          const n = inputs[k];
+          if (n.lockString == null) continue;
+          if (used.has(n.lockString)) {
+            // A string plays one note: the later lock shows unresolved (its stored choice stays in the data).
+            if (ordered[indices[k]].item.fingerLocked) n.lockString = -1;
+            else n.lockString = n.lockFret = null;
+          } else used.add(n.lockString);
+        }
+      }
+    }
+    const cached = display && inputs.every(n => n.lockString != null);
+    const solved = cached ? cachedPositions(inputs, onsetGroups(inputs, true)) : (phin ? solvePhinFingering : solveGuitarFingering)(inputs, { open, maxFret, preference: opts.preference, stats: opts.stats });
+    indices.forEach((i,k) => { result[i] = inputs[k].lockString === -1 ? null : solved[k]; });
+  }
+  return result;
+}
+
 export function applySmartFingering(items: CompositionItem[], opts: SmartFingeringOptions = {}): CompositionItem[] {
-  const tuning = resolveTuning(opts.instrument, opts.tuning);
-  const isPhin = normalizeInstrument(opts.instrument) === 'phin';
-  const noteIdx = items
-    .map((it, i) => ({ it, i }))
-    .filter((x): x is { it: NoteItem; i: number } => x.it.type === 'note')
-    .sort((a, b) => (a.it.startMs ?? 0) - (b.it.startMs ?? 0) || a.i - b.i);
-  const positions = solveFingering(
-    noteIdx.map(({ it }) => fingeringInput(it, it.fingerLocked === true)),
-    {
-      open: tuning.open,
-      maxFret: tuning.maxFret,
-      phinFrets: isPhin,
-      melodyStrings: melodyStringsFor(tuning.open),
-      preference: opts.preference ?? 'auto',
-    },
-  );
+  const { ordered } = timeline(items, opts.bpm);
+  const positions = positionsFor(ordered, opts, false);
   const next = [...items];
-  noteIdx.forEach(({ it, i }, k) => {
-    const pos = positions[k];
-    if (!pos) return;
-    if (it.stringIdx === pos.string - 1 && it.fret === pos.fret) return;
-    // A locked note keeps its string; only a saved fret that no longer sounds its pitch is corrected.
-    if (it.fingerLocked && it.stringIdx !== pos.string - 1) return;
-    next[i] = { ...it, stringIdx: pos.string - 1, fret: pos.fret };
+  ordered.forEach(({ item, seq }, i) => {
+    if (item.fingerLocked) return;
+    const pos = positions[i];
+    const stringIdx = pos ? pos.string - 1 : undefined;
+    if (item.stringIdx !== stringIdx || item.fret !== pos?.fret) next[seq] = { ...item, stringIdx, fret: pos?.fret };
   });
   return next;
-}
-
-/** The string that plays `midi` with the lowest fret (closest playable when out of range). */
-function defaultString(midi: number, open: Record<number, number>, maxFret: number, phin: boolean): number {
-  const strings = Object.keys(open).map(Number);
-  const playable = strings.filter((s) => {
-    const f = fretForSemitones(midi - open[s], phin);
-    return Number.isFinite(f) && f >= 0 && f <= maxFret;
-  });
-  if (playable.length) {
-    return playable.reduce((best, s) => (midi - open[s] < midi - open[best] ? s : best));
-  }
-  const top = semitonesForFret(maxFret, phin);
-  const miss = (s: number) => {
-    const semis = midi - open[s];
-    return semis < 0 ? -semis : semis > top ? semis - top : 0.5;
-  };
-  return strings.reduce((best, s) => (miss(s) < miss(best) ? s : best));
 }
 
 /** Common durations win when a measured length is within tolerance. */
@@ -335,37 +360,8 @@ function freeTimeLines(notes: BridgeMappedNote[]): number[][] {
   return lines;
 }
 
-/**
- * Convert Studio composition items into a Melodify sheet.
- *
- * Timed (`bpm > 0`): one bar grid of four beats, note onsets taken from
- * `startMs` when present and the running beat cursor otherwise.
- * Free-Time (`bpm` missing/0): sequential timing plus phrase lines.
- *
- * Chord items are kept in `sheet.chords` at the cursor position but never move it.
- */
-export function compositionItemsToSheet(
-  items: CompositionItem[],
-  opts: CompositionItemsToSheetOptions = {},
-): BridgeSheet {
-  const bpm =
-    typeof opts.bpm === 'number' && Number.isFinite(opts.bpm) && opts.bpm > 0 ? opts.bpm : 0;
-  const timed = bpm > 0;
-  const beatMs = timed ? 60000 / bpm : 60000 / 108; // free-time reference pulse
-  const keyDo = doMidiForKey(opts.musicalKey);
-  const doMidi = Number.isFinite(opts.doMidi) ? Math.round(opts.doMidi as number) : keyDo ?? 60;
-  const tuning = resolveTuning(opts.instrument, opts.tuning);
-  const isPhin = normalizeInstrument(opts.instrument) === 'phin';
-  const doPc = mod12(doMidi);
-  const scale = MAJOR.map((k) => (doPc + k) % 12);
-
-  interface Pending {
-    item: NoteItem;
-    startMs: number;
-    endMs: number;
-    seq: number;
-  }
-
+function timeline(items: CompositionItem[], bpm?: number) {
+  const beatMs = 60000 / (bpm && bpm > 0 ? bpm : 108);
   const pending: Pending[] = [];
   const chords: BridgeChord[] = [];
   let cursorMs = 0;
@@ -395,25 +391,41 @@ export function compositionItemsToSheet(
         ? Math.max(startMs + 1, endRaw)
         : startMs + stepMs;
     if (item.type === 'note') pending.push({ item, startMs, endMs, seq });
-    cursorMs = Math.max(cursorMs + stepMs, endMs);
+    cursorMs = Math.max(cursorMs, endMs);
     maxEndMs = Math.max(maxEndMs, endMs);
   });
 
   // Chronological order keeps bars, lines and playhead anchors sane.
   const ordered = [...pending].sort((a, b) => a.startMs - b.startMs || a.seq - b.seq);
 
-  // One phrase-level solve: explicit strings (user edits, saved fingerings) are fixed points and the
-  // remaining notes are fingered around them instead of greedily, note by note.
-  const solved = solveFingering(
-    ordered.map((p) => fingeringInput(p.item, true)),
-    {
-      open: tuning.open,
-      maxFret: tuning.maxFret,
-      phinFrets: isPhin,
-      melodyStrings: melodyStringsFor(tuning.open),
-      preference: opts.fingeringPref ?? 'auto',
-    },
-  );
+  return { ordered, chords, maxEndMs };
+}
+
+/**
+ * Convert Studio composition items into a Melodify sheet.
+ *
+ * Timed (`bpm > 0`): one bar grid of four beats, note onsets taken from
+ * `startMs` when present and the running beat cursor otherwise.
+ * Free-Time (`bpm` missing/0): sequential timing plus phrase lines.
+ *
+ * Chord items are kept in `sheet.chords` at the cursor position but never move it.
+ */
+export function compositionItemsToSheet(
+  items: CompositionItem[],
+  opts: CompositionItemsToSheetOptions = {},
+): BridgeSheet {
+  const bpm =
+    typeof opts.bpm === 'number' && Number.isFinite(opts.bpm) && opts.bpm > 0 ? opts.bpm : 0;
+  const timed = bpm > 0;
+  const beatMs = timed ? 60000 / bpm : 60000 / 108; // free-time reference pulse
+  const keyDo = doMidiForKey(opts.musicalKey);
+  const doMidi = Number.isFinite(opts.doMidi) ? Math.round(opts.doMidi as number) : keyDo ?? 60;
+  const tuning = resolveTuning(opts.instrument, opts.tuning, opts.capo);
+  const doPc = mod12(doMidi);
+  const scale = MAJOR.map((k) => (doPc + k) % 12);
+
+  const { ordered, chords, maxEndMs } = timeline(items, bpm);
+  const solved = positionsFor(ordered, { ...opts, preference: opts.fingeringPref }, true);
 
   const notes: BridgeMappedNote[] = ordered.map((p, index) => {
     const it = p.item;
@@ -423,19 +435,9 @@ export function compositionItemsToSheet(
     const syllable = SOLF[degree];
     const thai = formatThaiOctave(syllable, octave);
     const tag = it.tag ?? null;
-    const explicitString = typeof it.stringIdx === 'number' ? it.stringIdx + 1 : null;
     const pos = solved[index];
-    const string = explicitString ?? pos?.string ?? defaultString(it.midi, tuning.open, tuning.maxFret, isPhin);
-    const semis = it.midi - (tuning.open[string] ?? Number.NaN);
-    // A saved fret is trusted only while it still sounds this pitch (older phin saves counted semitones).
-    const storedOk = typeof it.fret === 'number' && semitonesForFret(it.fret, isPhin) === semis;
-    const fretRaw = storedOk
-      ? (it.fret as number)
-      : pos && pos.string === string
-        ? pos.fret
-        : fretForSemitones(semis, isPhin);
-    const fret = Number.isFinite(fretRaw) ? fretRaw : null;
-    const matchesFingering = pos?.string === string && pos.fret === fret;
+    const string = pos?.string ?? null;
+    const fret = pos?.fret ?? null;
     return {
       index,
       start_ms: p.startMs,
@@ -450,8 +452,8 @@ export function compositionItemsToSheet(
       inScale: true,
       string,
       fret,
-      box: matchesFingering ? pos.box : null,
-      finger: matchesFingering ? pos.finger : null,
+      box: pos?.box ?? null,
+      finger: pos?.finger ?? null,
       thai,
       unsure: it.unsure != null,
       unsureReason: it.unsure,
@@ -581,7 +583,7 @@ function sheetMatchesProject(
 
 type SyncableProject = Pick<
   StudioProject,
-  'compositionItems' | 'bpm' | 'musicalKey' | 'instrument' | 'tuning' | 'strings'
+  'compositionItems' | 'bpm' | 'musicalKey' | 'instrument' | 'tuning' | 'strings' | 'capo'
 >;
 
 /**
@@ -597,6 +599,7 @@ export function syncProjectSheet(project: SyncableProject, cached?: BridgeSheet 
     musicalKey: project.musicalKey,
     instrument: project.instrument,
     tuning: project.tuning,
+    capo: project.capo,
   });
 }
 

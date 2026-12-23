@@ -11,6 +11,8 @@ import * as wav from '@/lib/v13/export-wav';
 import { translate } from '@/lib/v13/i18n';
 import { getActiveV13Project, resetV13Store } from '@/state/v13-store';
 
+jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+
 const t = (key: string, fallback?: string) => translate('th', key, fallback);
 
 beforeEach(resetV13Store);

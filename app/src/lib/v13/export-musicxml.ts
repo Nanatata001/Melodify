@@ -52,7 +52,7 @@ const NOTE_VALUES = [
 
 export function exportSheetToMusicXml(
   sheet: BridgeSheet,
-  opts: { title?: string; composer?: string; stringsCount?: number } = {},
+  opts: { title?: string; composer?: string; stringsCount?: number; capo?: number } = {},
 ): string {
   const title = escapeXml(opts.title || 'Melodify Score');
   const composer = escapeXml(opts.composer || 'Melodify Studio v1.3');
@@ -71,6 +71,7 @@ export function exportSheetToMusicXml(
   type Note = BridgeSheet['notes'][number];
   type Fragment = {
     note: Note | null;
+    chord: boolean;
     value: (typeof NOTE_VALUES)[number];
     first: boolean;
     last: boolean;
@@ -78,31 +79,38 @@ export function exportSheetToMusicXml(
   const measures: Fragment[][] = [[]];
   let cursor = 0;
 
-  const pack = (note: Note | null, duration: number) => {
-    let remaining = duration;
-    while (remaining > 0) {
+  type Voice = { note: Note | null; duration: number };
+  const pack = (voices: Voice[]) => {
+    let elapsed = 0;
+    while (voices.length) {
       const measureIndex = Math.floor(cursor / measureCapacity);
       const available = measureCapacity - (cursor % measureCapacity);
+      const remaining = Math.min(...voices.map(v => v.duration)) - elapsed;
       const value = NOTE_VALUES.find(([length]) => length <= Math.min(available, remaining))!;
       const [length] = value;
-      (measures[measureIndex] ??= []).push({
-        note,
-        value,
-        first: duration === remaining,
-        last: length === remaining,
-      });
+      const measure = measures[measureIndex] ??= [];
+      voices.forEach(({ note, duration }, i) => measure.push({
+        note, value, chord: i > 0, first: elapsed === 0, last: elapsed + length === duration,
+      }));
       cursor += length;
-      remaining -= length;
+      elapsed += length;
+      voices = voices.filter(v => v.duration > elapsed);
     }
   };
-  for (const note of sheet.notes) {
-    const onset = Math.round(note.start_ms * divisions / msPerQuarter);
-    const end = Math.round(note.end_ms * divisions / msPerQuarter);
-    if (!Number.isFinite(onset) || !Number.isFinite(end)) continue;
-    pack(null, onset - cursor);
-    pack(note, Math.max(1, end - onset));
+  for (let i = 0; i < sheet.notes.length;) {
+    const start = sheet.notes[i].start_ms;
+    const onset = Math.round(start * divisions / msPerQuarter);
+    const voices: Voice[] = [];
+    do {
+      const note = sheet.notes[i++];
+      const end = Math.round(note.end_ms * divisions / msPerQuarter);
+      if (Number.isFinite(onset) && Number.isFinite(end)) voices.push({ note, duration: Math.max(1, end - onset) });
+    } while (i < sheet.notes.length && sheet.notes[i].start_ms === start);
+    if (!voices.length) continue;
+    if (onset > cursor) pack([{ note: null, duration: onset - cursor }]);
+    pack(voices);
   }
-  if (cursor === 0) pack(null, measureCapacity);
+  if (cursor === 0) pack([{ note: null, duration: measureCapacity }]);
 
   // A tag sits on the note reached by the technique (ร(h)): the arc starts on the note before it.
   const nextNote = new Map(sheet.notes.map((n, i) => [n, sheet.notes[i + 1]]));
@@ -119,14 +127,14 @@ export function exportSheetToMusicXml(
         <clef><sign>TAB</sign><line>${Math.ceil(stringsCount / 2)}</line></clef>
         <staff-details>
           <staff-lines>${stringsCount}</staff-lines>
-          ${staffTuning}
+          ${staffTuning}${opts.capo ? `<capo>${opts.capo}</capo>` : ''}
         </staff-details>
       </attributes>
       <sound tempo="${bpm}"/>`
           : '';
 
       const noteNodes = mNotes
-        .map(({ note: n, value: [duration, type, dotted], first, last }) => {
+        .map(({ note: n, value: [duration, type, dotted], first, last, chord }) => {
           const rhythm = `<type>${type}</type>${dotted ? '<dot/>' : ''}`;
           if (!n) return `<note><rest/><duration>${duration}</duration>${rhythm}</note>`;
           const techParts: string[] = [];
@@ -152,7 +160,7 @@ export function exportSheetToMusicXml(
             ornParts.length ? `<ornaments>${ornParts.join('')}</ornaments>` : ''
           }${techParts.length ? `<technical>${techParts.join('')}</technical>` : ''}</notations>`;
 
-          return `<note>
+          return `<note>${chord ? '<chord/>' : ''}
         <pitch>${pitchXml(n.midi)}</pitch>
         <duration>${duration}</duration>
         ${ties.map((tie) => `<tie type="${tie}"/>`).join('')}

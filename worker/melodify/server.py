@@ -605,6 +605,10 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                 except Exception:
                     log.exception("audio retention sweep failed")
                 try:
+                    _prune_media()
+                except OSError:
+                    log.exception("media retention sweep failed")
+                try:
                     deletion.resume_all()
                 except Exception:
                     log.error("account deletion periodic resume failed")
@@ -1184,16 +1188,23 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
 
     def _prune_media() -> None:
         now = time.time()
+        live = set()
         for token, (path, expires) in list(media_links.items()):
             if expires < now:
                 media_links.pop(token, None)
-                shutil.rmtree(path.parent, ignore_errors=True)
+            else:
+                live.add(path.parent)
         for job_id, job in list(media_jobs.items()):
             if job["created"] < now - MEDIA_JOB_TTL_S:
                 media_jobs.pop(job_id, None)
+        # Downloaded files may retain the source timestamp. Date each preview by its directory.
+        for folder in media_dir.glob("*"):
+            if folder not in live and folder.is_dir() and folder.stat().st_mtime < now - MEDIA_LINK_TTL_S:
+                shutil.rmtree(folder, ignore_errors=True)
 
     def _start_media_job(owner: str, work: Callable[[], tuple[Path, dict]], background: BackgroundTasks) -> str:
-        _prune_media()
+        if not rate_limiter.check_and_record(owner):
+            raise HTTPException(429, "Rate limit exceeded")
         job_id = uuid.uuid4().hex
         job = {"owner": owner, "status": "pending", "created": time.time()}
         media_jobs[job_id] = job
@@ -1236,8 +1247,6 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
     @app.post("/api/media/fetch", status_code=202)
     async def api_media_fetch(body: MediaFetchIn, request: Request, background: BackgroundTasks):
         owner = request.state.user_email
-        if not rate_limiter.check_and_record(owner):
-            raise HTTPException(429, "Rate limit exceeded")
         url = body.url
         name = filename_from_url(url)
 

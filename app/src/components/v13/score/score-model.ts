@@ -10,22 +10,22 @@ export const scoreKeys = [
 ] as const satisfies readonly (readonly [MusicalKeyId, string])[];
 
 export const scoreDurations = [
-  [1, 'scoreDurQuarter'], [0.5, 'scoreDurEighth'], [2, 'scoreDurHalf'], [4, 'scoreDurWhole'],
+  [0.5, 'scoreDurEighth'], [1, 'scoreDurQuarter'], [2, 'scoreDurHalf'], [4, 'scoreDurWhole'],
 ] as const;
 
-export const scoreFilters = [
-  ['staff', 'viewStaff'], ['tab', 'viewTab'], ['thai', 'viewThai'],
-] as const satisfies readonly (readonly [ScoreViewFilter, string])[];
+/** The view a project opens in: TAB for guitar, the staff with Thai syllables for phin. */
+export const scoreView = (filter: ScoreViewFilter, guitar: boolean) => (filter === 'all' ? (guitar ? 'tab' : 'staff') : filter);
 
-export function scoreSections(filter: ScoreViewFilter, allFormats: boolean, paper: boolean) {
+/** One notation at a time on screen (a whole song in three notations is a lot of scrolling); paper prints them all. */
+export function scoreSections(view: Exclude<ScoreViewFilter, 'all'>, allFormats: boolean, paper: boolean, edit: boolean) {
   const full = paper || allFormats;
   const sections = [
-    ['staff', full || filter === 'all' || filter === 'staff'],
-    ['thai-bars', full || filter !== 'all'],
-    ['stamps', full || filter !== 'thai'],
-    ['text-tab', full || filter === 'tab'],
-    ['engraving', full || filter === 'all' || filter === 'tab'],
-    ['thai-table', true],
+    ['staff', full || view === 'staff'],
+    ['thai-bars', full],
+    ['stamps', full || edit],
+    ['text-tab', full],
+    ['engraving', full || view === 'tab'],
+    ['thai-table', full || view === 'thai'],
     ['lyrics', true],
   ] as const;
   return sections.filter(([, visible]) => visible).map(([id]) => id);
@@ -45,6 +45,7 @@ export const scaleLocks = {
 
 const pitches = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 export const pitchName = (midi: number) => `${pitches[mod12(midi)]}${Math.floor(midi / 12) - 1}`;
+// shortcut: non-C keys still differ between fixed-do chips and key-relative editor names; unify when keys are reworked.
 // The reference input tools and basic paper sections use fixed-do labels.
 export const thaiPitch = (midi: number) => noteToThai(midi, 60, 'thai');
 

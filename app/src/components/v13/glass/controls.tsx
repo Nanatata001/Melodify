@@ -4,9 +4,10 @@
  * - `GlassIconButton`: icon-only action with an accessible label (toolbars, undo/redo).
  * - `GlassMoreMenu`: "···" button that tucks rare or destructive actions into a menu.
  */
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
+import { isTouchDevice } from '@/theme/layout';
 import { F } from '@/theme/tokens';
 import { V13_DARK as G } from '@/theme/v13-tokens';
 
@@ -45,13 +46,26 @@ export function GlassIconButton({ icon, label, onPress, disabled, active, tone, 
   tone?: 'danger';
   style?: StyleProp<ViewStyle>;
 }) {
+  // Touch screens have no hover, so a long press shows the label for a moment.
+  const [tip, setTip] = useState(false);
+  useEffect(() => {
+    if (!tip) return;
+    const id = setTimeout(() => setTip(false), 1500);
+    return () => clearTimeout(id);
+  }, [tip]);
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, selected: active }}
+      onLongPress={isTouchDevice() ? () => setTip(true) : undefined}
       // `title` gives a native tooltip on react-native-web; ignored on iOS/Android.
       {...({ title: label } as object)}
       disabled={disabled} onPress={onPress} hitSlop={4}
       style={({ hovered }: Hover) => [s.icon, active && s.segOn, hovered && !disabled && s.hover, tone === 'danger' && { borderColor: G.danger }, disabled && { opacity: 0.4 }, style]}>
       {icon}
+      {tip && (
+        <View pointerEvents="none" style={s.tipWrap}>
+          <Text numberOfLines={1} style={s.tip}>{label}</Text>
+        </View>
+      )}
     </Pressable>
   );
 }
@@ -85,6 +99,8 @@ export function GlassMoreMenu({ label, items, style }: {
 }
 
 const s = StyleSheet.create({
+  tipWrap: { position: 'absolute', bottom: '100%', left: -60, right: -60, marginBottom: 6, alignItems: 'center' },
+  tip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, overflow: 'hidden', backgroundColor: G.glassModal, borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong, color: G.text, fontFamily: F.semibold, fontSize: 12 },
   seg: { flexDirection: 'row', padding: 3, gap: 2, borderRadius: 12, backgroundColor: G.glass1, borderWidth: StyleSheet.hairlineWidth, borderColor: G.border, alignSelf: 'flex-start' },
   segItem: { minHeight: 36, paddingHorizontal: 12, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
   segOn: { backgroundColor: G.accentSoft, borderColor: G.accentBorder, borderWidth: StyleSheet.hairlineWidth },

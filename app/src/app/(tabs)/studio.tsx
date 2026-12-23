@@ -1,6 +1,7 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { friendlyError } from '@/lib/v13/friendly-error';
 import { router } from 'expo-router';
+import { useIsFocused } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
@@ -9,13 +10,14 @@ import { GlassModal } from '@/components/v13/glass/primitives';
 import { CassetteDeck } from '@/components/v13/studio/cassette-deck';
 import { StudioControls } from '@/components/v13/studio/studio-controls';
 import { ClipEditor, LayerEditor, StudioTools } from '@/components/v13/studio/studio-editors';
-import { splitStudioClip, studioEnd } from '@/components/v13/studio/studio-math';
+import { StudioFiles } from '@/components/v13/studio/studio-files';
+import { clipFromMedia, splitStudioClip, studioEnd, studioMediaList } from '@/components/v13/studio/studio-math';
 import {
   canImportStudioFile, decodeStudioAsset, isStudioVideo, keepStudioAsset, studioId, useRestoreStudioMedia,
   type StudioAsset,
 } from '@/components/v13/studio/studio-media';
-import { StudioEmptyZone, StudioOverview } from '@/components/v13/studio/studio-overview';
-import { useStudioPlayback } from '@/components/v13/studio/studio-playback';
+import { StudioOverview } from '@/components/v13/studio/studio-overview';
+import { useStudioKeys, useStudioPlayback } from '@/components/v13/studio/studio-playback';
 import { StudioTimeline } from '@/components/v13/studio/studio-timeline';
 import { studioStyles } from '@/components/v13/studio/studio-ui';
 import { TranscribeClipModal } from '@/components/v13/studio/transcribe-clip-modal';
@@ -25,10 +27,11 @@ import {
   addV13Layer, getActiveV13Project, getV13State, patchV13Transport, patchV13Ui, selectV13Project,
   updateActiveV13Project, useV13Store,
 } from '@/state/v13-store';
-import type { StudioClip, StudioProject } from '@/types/v13';
+import type { StudioClip, StudioMedia, StudioProject } from '@/types/v13';
 
 type Dialog = 'tools' | 'layer' | 'clip' | 'record';
 type ImportMode = 'clip' | 'transcribe' | 'video' | 'record';
+type Place = { layerId: string; sec: number };
 
 let rulerInitialized = false;
 
@@ -66,6 +69,7 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
   const clip = layer?.clips.find((item) => item.id === selectedClipId);
   const playback = useStudioPlayback(project, setPlaybackNotice);
   const { stop } = playback;
+  useStudioKeys(project, playback, useIsFocused() && !dialog && !transcription);
   useRestoreStudioMedia(project);
 
   const switchTape = useCallback((delta: -1 | 1) => {
@@ -76,7 +80,21 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
     selectV13Project(projects[(current + delta + projects.length) % projects.length].id);
   }, [project.id, stop]);
 
-  const importAsset = async (asset: StudioAsset, mode: ImportMode, recordedAt?: number) => {
+  /** Put a Files-panel item on a track as a new clip (default: selected track, at the playhead). */
+  const placeMedia = (item: StudioMedia, place?: Place) => {
+    const active = getActiveV13Project();
+    if (active?.id !== project.id) return;
+    const target = active.layers.find((l) => l.id === (place?.layerId ?? getV13State().ui.selectedLayerId)) ?? active.layers[0];
+    if (!target) return;
+    const nextClip = clipFromMedia(item, place?.sec ?? getV13State().transport.currentTimeSec, studioId('clip'));
+    updateActiveV13Project((p) => ({
+      ...p, layers: p.layers.map((l) => l.id === target.id ? { ...l, clips: [...l.clips, nextClip] } : l),
+    }));
+    patchV13Ui({ selectedLayerId: target.id, selectedClipId: nextClip.id });
+    setNotice(t('clipAdded', { name: item.name }));
+  };
+
+  const importAsset = async (asset: StudioAsset, mode: ImportMode, recordedAt?: number, place?: Place) => {
     const mediaId = studioId('med');
     const video = isStudioVideo(asset);
     const uri = await keepStudioAsset(mediaId, asset);
@@ -91,19 +109,26 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
       updateActiveV13Project((p) => ({ ...p, refVideo, videoHidden: false }));
       return;
     }
+    const item: StudioMedia = { id: mediaId, name: asset.name, uri, duration: decoded.duration || 20, peaks: decoded.peaks };
+    const withMedia = (p: StudioProject): StudioProject => ({
+      ...p, media: [...(p.media ?? []), item], sourceAudioUri: p.sourceAudioUri ?? uri,
+      refVideo: refVideo ?? p.refVideo, videoHidden: refVideo ? false : p.videoHidden,
+    });
+    if (mode === 'clip') {
+      // Files panel: an import waits in the list until it is dragged onto a track, unless it was dropped on one.
+      updateActiveV13Project(withMedia, { recordUndo: !place });
+      if (place) placeMedia(item, place);
+      else setNotice(t('studioFileImported', { name: asset.name }));
+      return;
+    }
     const existing = active.layers.find((l) => l.id === getV13State().ui.selectedLayerId) ?? active.layers[0];
     const created = !existing || mode === 'transcribe' || mode === 'record'
       ? addV13Layer({ name: asset.name.replace(/\.[^.]+$/, '') }) : null;
     const target = created ?? existing;
     if (!target) return;
-    const nextClip: StudioClip = {
-      id: studioId('clip'), name: asset.name, startSec: recordedAt ?? 0,
-      duration: decoded.duration || 20, trimStart: 0, gain: 1, stretchRate: 1,
-      fadeIn: false, fadeOut: false, mediaId, uri, peaks: decoded.peaks, synthNotes: null,
-    };
+    const nextClip = clipFromMedia(item, recordedAt ?? 0, studioId('clip'));
     updateActiveV13Project((p) => ({
-      ...p, sourceAudioUri: p.sourceAudioUri ?? uri,
-      refVideo: refVideo ?? p.refVideo, videoHidden: refVideo ? false : p.videoHidden,
+      ...withMedia(p),
       layers: p.layers.map((l) => l.id === target.id ? { ...l, clips: [...l.clips, nextClip] } : l),
     }), { recordUndo: !created });
     patchV13Ui({ selectedLayerId: target.id, selectedClipId: nextClip.id });
@@ -137,17 +162,20 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
     if (!result.canceled && result.assets[0]) await importAsset(result.assets[0], mode);
   });
 
-  const drop = (files: File[]) => runImport(async () => {
+  const drop = (files: File[], place?: Place) => runImport(async () => {
     const media = files.filter((file) => canImportStudioFile({ name: file.name, mimeType: file.type }));
     if (!media.length) {
       if (files.length) setNotice(t('importFailed'));
       return;
     }
+    let at = place?.sec ?? 0;
     for (const file of media) {
       if (getActiveV13Project()?.id !== project.id) break;
       const uri = URL.createObjectURL(file);
       try {
-        await importAsset({ name: file.name, mimeType: file.type, uri }, 'clip');
+        // Several files dropped on a track go end to end, as in Audition.
+        await importAsset({ name: file.name, mimeType: file.type, uri }, 'clip', undefined, place && { ...place, sec: at });
+        if (place) at += getActiveV13Project()?.media?.at(-1)?.duration ?? 0;
       } catch (error) {
         URL.revokeObjectURL(uri);
         throw error;
@@ -193,7 +221,7 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
         <View style={!stacked && styles.deckColumn}>
           <CassetteDeck project={project} compact={compact} onSwitch={switchTape} />
         </View>
-        <StudioControls project={project} layer={layer} compact={compact} busy={busy} hasClip={Boolean(clip)}
+        <StudioControls project={project} layer={layer} compact={compact} busy={busy} hasClip={Boolean(clip)} noAudio={empty}
           playback={playback} moreOpen={dialog === 'tools'} onMore={() => setDialog('tools')}
           onAdd={() => {
             const next = addV13Layer();
@@ -201,11 +229,18 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
           }} onEditLayer={() => setDialog('layer')} onEditClip={() => setDialog('clip')}
           onRecord={() => { playback.stop(false); setDialog('record'); }} onSplit={split} />
       </View>
-      <StudioOverview project={project} compact={compact} busy={busy} hideDrop={empty}
-        onSeek={playback.seek} onPick={() => void pick('clip')} onDrop={(files) => void drop(files)} />
-      {empty ? <StudioEmptyZone compact={compact} busy={busy} onPick={() => void pick('clip')} onDrop={(files) => void drop(files)} />
-        : <StudioTimeline project={project} compact={compact} onSeek={playback.seek}
-        onEditLayer={() => setDialog('layer')} onEditClip={() => setDialog('clip')} />}
+      <StudioOverview project={project} compact={compact} onSeek={playback.seek} />
+      <StudioFiles project={project} compact={compact} busy={busy}
+        onImport={() => void pick('clip')} onDropFiles={(files) => void drop(files)}
+        onPlace={(item) => placeMedia(item)}
+        onRemove={(item) => updateActiveV13Project((p) => ({ ...p, media: p.media?.filter((m) => m.id !== item.id) }))} />
+      <StudioTimeline project={project} compact={compact} onSeek={playback.seek} onScrub={playback.scrub}
+        onDropMedia={(id, place) => {
+          const item = studioMediaList(project).find((m) => m.id === id);
+          if (item) placeMedia(item, place);
+        }}
+        onDropFiles={(files, place) => void drop(files, place)}
+        onEditLayer={() => setDialog('layer')} onEditClip={() => setDialog('clip')} />
       {(notice || playbackNotice) && <Text accessibilityLiveRegion="polite" style={studioStyles.label}>{notice ?? t(playbackNotice ?? '')}</Text>}
       <VideoDock refVideo={project.refVideo} hidden={project.videoHidden}
         videoOnly={!project.sourceAudioUri && project.layers.every((item) => !item.clips.length)} />

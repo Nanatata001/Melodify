@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { router, Tabs, usePathname } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
-import type { ComponentProps } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import type { ComponentProps, ComponentRef, Ref } from 'react';
+import { Animated, Modal, ScrollView, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ProfileAvatar } from '@/components/account/profile-avatar';
 import { Icon, type IconName } from '@/components/ui/icon';
+import { useReducedMotion } from '@/components/ui/motion';
+import { HomeTour, tourTarget } from '@/components/v13/home/home-tour';
 import { MelodyLogo } from '@/components/v13/shell/melody-logo';
 import { openV13Upload } from '@/components/v13/shell/upload-bus';
 import { useLayout } from '@/hooks/use-layout';
@@ -13,11 +16,11 @@ import { panicStopV13, useV13Shortcuts } from '@/hooks/use-v13-shortcuts';
 import { subscribeApiSession } from '@/lib/api';
 import { resumePendingTranscriptions } from '@/lib/v13/clip-transcription';
 import { LANG_LABELS, SUPPORTED_LANGS, useI18n } from '@/lib/v13/i18n';
-import { saveV13Workspace } from '@/lib/v13/storage';
-import { subscribeV13 } from '@/state/v13-store';
+import { loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
+import { getV13State, subscribeV13, useV13Store } from '@/state/v13-store';
 import { useStore } from '@/state/store';
-import { F } from '@/theme/tokens';
-import { V13_DARK as G } from '@/theme/v13-tokens';
+import { F, shadowsFor } from '@/theme/tokens';
+import { V13_DARK as G, V13_GOLD_AURA } from '@/theme/v13-tokens';
 
 /** Friend's v1.3 "Apple Glass" shell: top bar with 4 workspace tabs + bottom status bar. Settings lives behind the gear. */
 const TABS: { name: string; key: string; icon: IconName }[] = [
@@ -42,21 +45,32 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
   const inline = width >= 1200;
   const phone = width < PHONE_MAX;
   const user = useStore((s) => s.user);
-  const [langOpen, setLangOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const save = useSaveState();
+  // Stop-all only while something plays: idle, it is a mystery square crowding the phone bar.
+  const playing = useV13Store((st) => st.transport.playing);
+  const [boxes, setBoxes] = useState<Record<string, Box>>({});
+  const pill = useRef<ComponentRef<typeof View>>(null);
 
   const nav = (
     <View role="tablist" style={[s.nav, !inline && s.navCompact]}>
+      <NavPill ref={pill} box={boxes[state.routes[state.index]?.key]} />
       {state.routes.map((route, index) => {
         const tab = TABS.find((x) => x.name === route.name);
         if (!tab) return null;
         const selected = index === state.index;
         return (
-          <Pressable key={route.key} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
-            style={({ hovered }: PressState) => [s.tab, isCompact && s.tabCompact, selected ? s.tabOn : hovered && s.tabHover]}
-            onPress={() => {
+          <Pressable key={route.key} ref={tourTarget(route.name)} accessibilityRole="tab"
+            onLayout={(e) => { const { x, width: w } = e.nativeEvent.layout; setBoxes((b) => (b[route.key]?.x === x && b[route.key]?.w === w ? b : { ...b, [route.key]: { x, w } })); }} accessibilityState={{ selected }} aria-selected={selected}
+            style={({ hovered }: PressState) => [s.tab, isCompact && s.tabCompact, !selected && hovered && s.tabHover]}
+            onPress={(ev) => {
               const e = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-              if (!selected && !e.defaultPrevented) navigateToTab(route.key);
+              if (selected || e.defaultPrevented) return;
+              if (Platform.OS !== 'web') { navigateToTab(route.key); return; }
+              // Move the pill straight in the DOM so its transition starts now, not after the next screen's render;
+              // the screen switch waits two frames so the first frame of the slide paints.
+              slidePill(pill.current, ev.currentTarget);
+              requestAnimationFrame(() => requestAnimationFrame(() => navigateToTab(route.key)));
             }}>
             {!isCompact && <Icon name={tab.icon} size={15} color={selected ? G.text : G.text2} />}
             <Text numberOfLines={1} style={[s.tabText, selected && s.tabTextOn]}>{tab.key === 'navScore' ? t('navScoreShort', 'โน้ต') : t(tab.key)}</Text>
@@ -78,7 +92,7 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
         </Pressable>
         {inline && nav}
         <View style={[s.right, isCompact && { gap: 5 }]}>
-          <Pressable accessibilityRole="button" accessibilityLabel={t('btnUploadTop')} onPress={openV13Upload} style={({ hovered }: PressState) => [s.cta, isCompact && { paddingHorizontal: 10, minWidth: 40, minHeight: 40, justifyContent: 'center' }, hovered && { backgroundColor: G.accentHover }]}>
+          <Pressable ref={tourTarget('upload')} accessibilityRole="button" accessibilityLabel={t('btnUploadTop')} onPress={openV13Upload} style={({ hovered }: PressState) => [s.cta, isCompact && { paddingHorizontal: 10, minWidth: 40, minHeight: 40, justifyContent: 'center' }, hovered && { backgroundColor: G.accentHover }]}>
             <Icon name="upload" size={15} color={G.accentInk} />
             {width >= 360 && <Text style={[s.ctaText, isCompact && { fontSize: 12 }]}>{t('btnUploadTop')}</Text>}
           </Pressable>
@@ -89,40 +103,108 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
               </Text>
             </View>
           )}
-          <IconBtn label={t('btnPanicStop')} onPress={panicStopV13} danger>
+          {playing && <IconBtn label={t('btnPanicStop')} onPress={panicStopV13} danger>
             <View style={s.stopGlyph} />
-            {inline && <Text style={s.iconBtnText}>{t('btnPanicShort', 'หยุด')}</Text>}
+            <Text style={s.iconBtnText}>{t('btnPanicShort', 'หยุด')}</Text>
+          </IconBtn>}
+          {/* One button for account, settings and language: three pills crowded the bar on phones. */}
+          <View ref={tourTarget('menu')} collapsable={false}>
+          <IconBtn label={user ? `${user.name} · ${t('accountMenu')}` : t('accountMenu')} onPress={() => setMenuOpen(true)}>
+            {user ? <ProfileAvatar user={user} size={24} /> : <Icon name="user" size={15} color={G.text2} />}
+            {!phone && user && <Text numberOfLines={1} style={[s.iconBtnText, { maxWidth: 120 }]}>{user.name}</Text>}
+            <Icon name="down" size={12} color={G.text3} />
           </IconBtn>
-          <IconBtn label="Language" onPress={() => setLangOpen(true)}>
-            <Text style={s.iconBtnText}>{lang.toUpperCase()}</Text>
-          </IconBtn>
-          <IconBtn label={user ? user.name : t('btnLogin')} onPress={() => router.push('/sign-in')}>
-            <Icon name="user" size={15} color={G.text2} />
-            {inline && <Text numberOfLines={1} style={[s.iconBtnText, { maxWidth: 120 }]}>{user ? user.name : t('btnLogin')}</Text>}
-          </IconBtn>
-          <IconBtn label={t('btnSettings')} onPress={() => router.navigate('/account')}>
-            <Icon name="settings" size={15} color={G.text2} />
-          </IconBtn>
+          </View>
         </View>
       </View>
       {!inline && !phone && nav}
 
-      <Modal accessibilityLabel="Language" visible={langOpen} transparent animationType="fade" onRequestClose={() => setLangOpen(false)}>
-        <Pressable style={s.scrim} onPress={() => setLangOpen(false)} accessibilityLabel={t('btnClose')}>
-          <View role="radiogroup" accessibilityLabel="Language" style={[s.menu, { top: insets.top + 60 }]}>
-            {SUPPORTED_LANGS.map((code) => (
-              <Pressable key={code} accessibilityRole="radio" accessibilityState={{ checked: code === lang }}
-                onPress={() => { setLang(code); setLangOpen(false); }}
-                style={({ hovered }: PressState) => [s.menuItem, (code === lang || hovered) && { backgroundColor: G.accentSoft }]}>
-                <Text style={[s.menuText, code === lang && { color: G.accent }]}>{LANG_LABELS[code].label.replace(/ \(.*\)$/, '')}</Text>
-                <Text style={[s.mono, s.menuCode]}>{code.toUpperCase()}</Text>
-              </Pressable>
-            ))}
+      <Modal visible={menuOpen} transparent animationType="fade" onRequestClose={() => setMenuOpen(false)}>
+        <Pressable style={s.scrim} onPress={() => setMenuOpen(false)} accessibilityLabel="Close">
+          <View style={[s.menu, { top: insets.top + 60 }]}>
+            {user && (
+              <View style={s.menuHead}>
+                <ProfileAvatar user={user} size={36} />
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Text numberOfLines={1} style={s.menuText}>{user.name}</Text>
+                  {!!user.email && <Text numberOfLines={1} style={s.menuSub}>{user.email}</Text>}
+                </View>
+              </View>
+            )}
+            <MenuItem icon="user" label={user ? t('accountManageAccount') : t('btnLogin')}
+              onPress={() => { setMenuOpen(false); router.push('/sign-in'); }} />
+            <MenuItem icon="settings" label={t('btnSettings')}
+              onPress={() => { setMenuOpen(false); router.navigate('/account'); }} />
+            <Text style={s.menuLabel}>{t('settingsSecLanguage')}</Text>
+            <View accessibilityRole="radiogroup" accessibilityLabel={t('settingsSecLanguage')} style={s.langGrid}>
+              {SUPPORTED_LANGS.map((code) => (
+                <Pressable key={code} accessibilityRole="radio" accessibilityState={{ checked: code === lang }}
+                  onPress={() => { setLang(code); setMenuOpen(false); }}
+                  style={({ hovered }: PressState) => [s.langItem, (code === lang || hovered) && { backgroundColor: G.accentSoft }]}>
+                  <Text numberOfLines={1} style={[s.menuText, code === lang && { color: G.accent }]}>{LANG_LABELS[code].label.replace(/ \(.*\)$/, '')}</Text>
+                </Pressable>
+              ))}
+            </View>
           </View>
         </Pressable>
       </Modal>
     </View>
   );
+}
+
+type Box = { x: number; w: number };
+
+/** The selected-tab highlight, sliding between tabs instead of jumping. */
+function NavPill({ box, ref }: { box?: Box; ref: Ref<ComponentRef<typeof View>> }) {
+  return Platform.OS === 'web' ? <CssPill box={box} ref={ref} /> : <SpringPill box={box} />;
+}
+
+/** Web only: point the pill at a pressed tab element (both are DOM nodes under react-native-web). */
+function slidePill(pill: unknown, tab: unknown) {
+  if (!(pill instanceof HTMLElement) || !(tab instanceof HTMLElement)) return;
+  pill.style.transform = `translateX(${tab.offsetLeft}px)`;
+  pill.style.width = `${tab.offsetWidth}px`;
+}
+
+/**
+ * Web: a CSS transform transition runs on the compositor, so a busy screen switch can't stutter it.
+ * Always mounted (hidden until measured): a remounted element would jump instead of slide.
+ */
+function CssPill({ box, ref }: { box?: Box; ref: Ref<ComponentRef<typeof View>> }) {
+  const reduce = useReducedMotion();
+  // Keep the last measured spot while a tab is briefly unmeasured, so the pill never snaps back to 0.
+  const [last, setLast] = useState(box);
+  if (box && (box.x !== last?.x || box.w !== last?.w)) setLast(box);
+  const at = box ?? last;
+  const ease = 'cubic-bezier(0.22, 1.15, 0.36, 1)';
+  return (
+    <View ref={ref} pointerEvents="none" style={[s.tabOn, s.pill, {
+      left: 0, width: at?.w ?? 0, opacity: at ? 1 : 0, transform: [{ translateX: at?.x ?? 0 }],
+      ...(reduce || !at ? null : { transitionProperty: 'transform, width', transitionDuration: '320ms', transitionTimingFunction: ease, willChange: 'transform' }),
+    } as object]} />
+  );
+}
+
+function SpringPill({ box }: { box?: Box }) {
+  const reduce = useReducedMotion();
+  const [x] = useState(() => new Animated.Value(0));
+  const [w] = useState(() => new Animated.Value(0));
+  const [o] = useState(() => new Animated.Value(0));
+  const placed = useRef(false);
+  useEffect(() => {
+    if (!box) return;
+    if (!placed.current || reduce) {
+      x.setValue(box.x);
+      w.setValue(box.w);
+      o.setValue(1);
+      placed.current = true;
+      return;
+    }
+    // width can't use the native driver; the bar is tiny, so JS-driven is fine.
+    const spring = { useNativeDriver: false, speed: 18, bounciness: 6 };
+    Animated.parallel([Animated.spring(x, { ...spring, toValue: box.x }), Animated.spring(w, { ...spring, toValue: box.w })]).start();
+  }, [box, reduce, x, w, o]);
+  return <Animated.View pointerEvents="none" style={[s.tabOn, s.pill, { left: x, width: w, opacity: o }]} />;
 }
 
 function BottomTabs() {
@@ -136,7 +218,7 @@ function BottomTabs() {
         const selected = tab.name === current;
         const color = selected ? G.accent : G.text2;
         return (
-          <Pressable key={tab.name} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
+          <Pressable key={tab.name} ref={tourTarget(tab.name)} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
             onPress={() => { if (!selected) router.navigate(tab.name === 'index' ? '/' : (`/${tab.name}` as '/studio')); }}
             style={s.bottomTab}>
             <Icon name={tab.icon} size={20} color={color} />
@@ -154,6 +236,16 @@ function IconBtn({ label, onPress, danger, children }: { label: string; onPress:
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={isCompact ? 5 : 4}
       style={({ hovered }: PressState) => [s.iconBtn, isCompact && { minWidth: 40, minHeight: 40, paddingHorizontal: 0 }, hovered && { borderColor: danger ? G.danger : G.borderStrong }]}>
       {children}
+    </Pressable>
+  );
+}
+
+function MenuItem({ icon, label, onPress }: { icon: IconName; label: string; onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
+      style={({ hovered }: PressState) => [s.menuItem, hovered && { backgroundColor: G.accentSoft }]}>
+      <Icon name={icon} size={15} color={G.text2} />
+      <Text style={s.menuText}>{label}</Text>
     </Pressable>
   );
 }
@@ -180,6 +272,7 @@ function StatusBar({ onShortcuts }: { onShortcuts: () => void }) {
   const { bottom } = useSafeAreaInsets();
   const save = useSaveState();
   const wide = useWindowDimensions().width >= 600; // phones have no keyboard for shortcuts
+  if (!wide && !(save && !save.ok)) return null; // compact: idle bar is noise; keep it for a failed save
   return (
     <View style={[s.status, { paddingBottom: bottom + 6 }]}>
       <Text accessibilityLiveRegion="polite" style={[s.statusText, save && !save.ok && { color: G.danger }]}>
@@ -194,9 +287,11 @@ function StatusBar({ onShortcuts }: { onShortcuts: () => void }) {
   );
 }
 
-// Only shortcuts the app really handles (see use-v13-shortcuts.ts); Esc closes any modal via onRequestClose.
+// Only shortcuts the app really handles (use-v13-shortcuts.ts, Studio's useStudioKeys); Esc closes any modal via onRequestClose.
 const SHORTCUTS: [string, string][] = [
-  ['scSpace', 'Space'], ['scUndo', 'Ctrl + Z'], ['scRedo', 'Ctrl + Y'], ['scEsc', 'Esc'], ['scPanic', 'Shift + Esc'], ['scHelp', '?'],
+  ['scSpace', 'Space'], ['scJkl', 'J / K / L'], ['scHomeEnd', 'Home / End'], ['scNudge', '← / →'], ['scEdges', '↑ / ↓'],
+  ['scInOut', 'I / O'], ['scClearInOut', 'Ctrl + Shift + X'],
+  ['scUndo', 'Ctrl + Z'], ['scRedo', 'Ctrl + Y'], ['scEsc', 'Esc'], ['scPanic', 'Shift + Esc'], ['scHelp', '?'],
 ];
 
 function ShortcutsModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
@@ -233,13 +328,23 @@ export default function TabLayout() {
   const toggleHelp = useCallback(() => setHelpOpen((v) => !v), []);
   useV13Shortcuts(true, toggleHelp);
   const phone = useWindowDimensions().width < PHONE_MAX;
+  const reduceMotion = useReducedMotion();
+  const path = usePathname();
+  // The tour waits for saved prefs, or it would flash for people who already closed it.
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     // Sessions are restored by the app store (real Google Sign-In only); no dev-login auto sign-in.
-    void resumePendingTranscriptions();
+    void loadV13Workspace().then(resumePendingTranscriptions, () => undefined).finally(() => setLoaded(true));
     const unsubSession = subscribeApiSession(resumePendingTranscriptions);
     let saveTimer: ReturnType<typeof setTimeout> | null = null;
+    // Playback patches transport.currentTimeSec every 35 ms; only restart the timer when a persisted slice changed.
+    const persisted = () => { const st = getV13State(); return [st.projects, st.activeProjectId, st.prefs, st.eq, st.transport.masterVol]; };
+    let last = persisted();
     const unsub = subscribeV13(() => {
+      const next = persisted();
+      if (next.every((v, i) => v === last[i])) return;
+      last = next;
       if (saveTimer) clearTimeout(saveTimer);
       saveTimer = setTimeout(() => void saveV13Workspace().then(() => markSave(true), () => markSave(false)), 600);
     });
@@ -254,7 +359,7 @@ export default function TabLayout() {
     <View style={s.root}>
       <Tabs
         tabBar={(props) => <TopBar {...props} />}
-        screenOptions={{ headerShown: false, tabBarPosition: 'top', sceneStyle: { backgroundColor: G.bg } }}
+        screenOptions={{ headerShown: false, tabBarPosition: 'top', sceneStyle: { backgroundColor: G.bg }, animation: reduceMotion ? 'none' : 'fade' }}
         screenLayout={({ children }) => <HideWhenBlurred>{children}</HideWhenBlurred>}>
         {TABS.map((tab) => <Tabs.Screen key={tab.name} name={tab.name} />)}
         <Tabs.Screen name="account" />
@@ -262,6 +367,7 @@ export default function TabLayout() {
       {phone && <BottomTabs />}
       <StatusBar onShortcuts={toggleHelp} />
       <ShortcutsModal visible={helpOpen} onClose={() => setHelpOpen(false)} />
+      {loaded && path === '/' && <HomeTour />}
     </View>
   );
 }
@@ -277,6 +383,7 @@ const s = StyleSheet.create({
   navCompact: { alignSelf: 'stretch', justifyContent: 'space-between' },
   tab: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 34, borderRadius: 999 },
   tabCompact: { flex: 1, justifyContent: 'center', paddingHorizontal: 6, minHeight: 44 },
+  pill: { position: 'absolute', top: 4, bottom: 4, borderRadius: 999 },
   tabOn: { backgroundColor: G.glass3, borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong },
   tabHover: { backgroundColor: G.glass2 },
   tabText: { color: G.text2, fontFamily: F.semibold, fontSize: 13 },
@@ -285,7 +392,7 @@ const s = StyleSheet.create({
   bottomTab: { flex: 1, minHeight: 56, alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 6 },
   bottomText: { fontFamily: F.semibold, fontSize: 11 },
   right: { flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 'auto' },
-  cta: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 36, borderRadius: 999, backgroundColor: G.accent },
+  cta: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 36, borderRadius: 999, backgroundColor: G.accent, ...V13_GOLD_AURA },
   ctaText: { color: G.accentInk, fontFamily: F.bold, fontSize: 13 },
   savePillBad: { backgroundColor: G.dangerSoft, borderColor: G.danger },
   savePill: { paddingHorizontal: 10, minHeight: 32, justifyContent: 'center', borderRadius: 999, backgroundColor: G.okSoft, borderWidth: StyleSheet.hairlineWidth, borderColor: G.ok },
@@ -295,10 +402,15 @@ const s = StyleSheet.create({
   iconBtnText: { color: G.text2, fontFamily: F.semibold, fontSize: 13 },
   stopGlyph: { width: 10, height: 10, borderRadius: 2, borderWidth: 1.6, borderColor: G.text2 },
   scrim: { flex: 1 },
-  menu: { position: 'absolute', right: 16, minWidth: 180, padding: 6, borderRadius: 14, backgroundColor: G.glassModal, borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong },
-  menuItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 16, paddingHorizontal: 12, minHeight: 44, borderRadius: 10 },
+  // glassModal made opaque: at 92% the page's text showed through the menu.
+  menu: { position: 'absolute', right: 16, width: 248, padding: 6, borderRadius: 14, backgroundColor: 'rgb(18, 21, 29)', borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong, ...shadowsFor(true).shadow2 },
+  menuHead: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 10, marginBottom: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: G.border },
+  menuItem: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, minHeight: 40, borderRadius: 10 },
   menuText: { color: G.text, fontFamily: F.semibold, fontSize: 14 },
-  menuCode: { color: G.text3, fontSize: 11 },
+  menuSub: { color: G.text3, fontFamily: F.regular, fontSize: 12 },
+  menuLabel: { color: G.text3, fontFamily: F.semibold, fontSize: 12, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 6, marginTop: 4, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: G.border },
+  langGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
+  langItem: { width: '48.5%', flexGrow: 1, minHeight: 40, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10 },
   status: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 6, backgroundColor: G.glassBar, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: G.border },
   statusText: { flex: 1, color: G.text3, fontFamily: F.regular, fontSize: 12 },
   statusLink: { color: G.text2, fontFamily: F.semibold, fontSize: 12 },

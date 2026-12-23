@@ -29,6 +29,17 @@ export function defaultLatencyMs(): number {
   return cached;
 }
 
+/**
+ * Tap-along calibration: ms from each click being played to the user's tap, as the median of taps 3–8
+ * (the first two only find the beat). Tap i answers click i. Null when fewer than three of those taps came.
+ */
+export function tapAlongOffsetMs(clickTimes: number[], tapTimes: number[]): number | null {
+  const offsets = tapTimes.slice(2, 8).map((tap, i) => tap - clickTimes[i + 2]).filter(Number.isFinite).sort((a, b) => a - b);
+  if (offsets.length < 3) return null;
+  const mid = offsets.length >> 1;
+  return Math.round(offsets.length % 2 ? offsets[mid] : (offsets[mid - 1] + offsets[mid]) / 2);
+}
+
 /** The delay in use: the saved value, or the device default. */
 export const effectiveLatencyMs = (saved: number | null) => saved ?? defaultLatencyMs();
 

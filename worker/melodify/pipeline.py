@@ -46,7 +46,7 @@ from .legato import (
 )
 from .events import PhinLai, PitchContourEvent, TranscriptionResult
 from .speech import mask_speech, normalize_loudness, speech_intervals
-from .profiles import resolve
+from .profiles import load_profile, resolve
 from .tremolo import collapse_tremolo, group_legato_chains
 
 log = logging.getLogger(__name__)
@@ -608,15 +608,17 @@ def _model_plucked(n: Note, onset_gram: np.ndarray | None, thresh: float) -> boo
     return onset_gram is not None and _model_onset_strength(n, onset_gram) >= thresh
 
 
-def same_string(a: int, b: int, strings: list[int], max_fret: int) -> bool:
+def same_string(a: int, b: int, strings: list[int], max_fret: int, fret_steps: list[int] | None = None) -> bool:
     """One string (open MIDI pitch) can play both pitches within frets 0..max_fret."""
     lo, hi = min(a, b), max(a, b)
-    return any(s <= lo and hi <= s + max_fret for s in strings)
+    return any(s <= lo and hi <= s + max_fret
+               and (fret_steps is None or (lo - s in fret_steps and hi - s in fret_steps)) for s in strings)
 
 
-def _step_allowed(a: Note, b: Note, cfg: PipelineConfig, strings: list[int] | None, max_fret: int | None) -> bool:
+def _step_allowed(a: Note, b: Note, cfg: PipelineConfig, strings: list[int] | None, max_fret: int | None,
+                  fret_steps: list[int] | None) -> bool:
     step = abs(b.pitch - a.pitch)
-    one_string = bool(strings) and max_fret is not None and same_string(a.pitch, b.pitch, strings, max_fret)
+    one_string = bool(strings) and max_fret is not None and same_string(a.pitch, b.pitch, strings, max_fret, fret_steps)
     if strings and max_fret is not None and not one_string:
         return False
     return step <= 4 or (one_string and step <= cfg.legato_max_step_same_string)
@@ -627,7 +629,7 @@ def tag_legato(notes: list[Note], onsets: np.ndarray, cfg: PipelineConfig, onset
                reattack: np.ndarray | None = None, hfc: np.ndarray | None = None,
                times: np.ndarray | None = None, sr: int = 22050,
                transient_feats: TransientFeatures | None = None,
-               contour: np.ndarray | None = None) -> list[Note]:
+               contour: np.ndarray | None = None, fret_steps: list[int] | None = None) -> list[Note]:
     """Fail-closed OR-veto legato v2 tagger for 2-4 note single-pluck H/P chains.
 
     Any strong pick/re-attack/slide cue vetoes H/P (no 0.35 sensor-disagreement auto-tagging).
@@ -657,7 +659,7 @@ def tag_legato(notes: list[Note], onsets: np.ndarray, cfg: PipelineConfig, onset
             or b.tremolo
             or a.tag == "~"
             or b.tag == "~"
-            or not _step_allowed(a, b, cfg, strings, max_fret)
+            or not _step_allowed(a, b, cfg, strings, max_fret, fret_steps)
             or b.start - a.end > gap
         ):
             chain_pitches = [b.pitch]
@@ -668,7 +670,8 @@ def tag_legato(notes: list[Note], onsets: np.ndarray, cfg: PipelineConfig, onset
             chain_pitches = [b.pitch]
             continue
         if strings and max_fret is not None:
-            if not valid_chain_strings(candidate_chain, strings, max_fret, max_reach=cfg.legato_max_step_same_string):
+            valid = valid_chain_strings(candidate_chain, strings, max_fret, max_reach=cfg.legato_max_step_same_string)
+            if not any(fret_steps is None or all(p - strings[i] in fret_steps for p in candidate_chain) for i in valid):
                 chain_pitches = [b.pitch]
                 continue
 
@@ -731,7 +734,7 @@ def tag_legato(notes: list[Note], onsets: np.ndarray, cfg: PipelineConfig, onset
 
 
 def _tag_legato_model(notes, cfg, strings, max_fret, y, sr, times, model, hfc=None,
-                      onsets=None, reattack=None, onset_gram=None):
+                      onsets=None, reattack=None, onset_gram=None, fret_steps=None):
     """Fail-closed second opinion on rule-tagged H/P: the experimental classifier may only
     remove a tag (its scores are not calibrated, so it never adds one below legato_min_conf)."""
     from .legato_model import features, predict
@@ -742,7 +745,7 @@ def _tag_legato_model(notes, cfg, strings, max_fret, y, sr, times, model, hfc=No
             continue
         if a.tremolo or b.tremolo or a.tag == "~":
             continue
-        if not _step_allowed(a, b, cfg, strings, max_fret) or b.start - a.end > cfg.legato_gap_ms / 1000 * FPS:
+        if not _step_allowed(a, b, cfg, strings, max_fret, fret_steps) or b.start - a.end > cfg.legato_gap_ms / 1000 * FPS:
             continue
         if min(a.start, a.end, b.start) < 0 or max(a.start, a.end, b.start) >= len(times):
             continue
@@ -982,13 +985,14 @@ def transcribe(wav: Path, instrument: str = "phin", lai: str | None = None, tuni
             notes = merge_vibrato(notes, onsets, cfg, contour=out["contour"])
         if cfg.legato:
             strings = prof["strings"] if cfg.legato_same_string else None
+            fret_steps = load_profile(instrument).get("fret_steps")
             notes = tag_legato(
                 notes, onsets, cfg, out["onset"], strings, prof["max_fret"], reattack, hfc, times, sr,
-                transient_feats=transient_feats, contour=out["contour"],
+                transient_feats=transient_feats, contour=out["contour"], fret_steps=fret_steps,
             )
             if legato_classifier is not None:
                 notes = _tag_legato_model(notes, cfg, strings, prof["max_fret"], y, sr, times,
-                                          legato_classifier, hfc, onsets, reattack, out["onset"])
+                                          legato_classifier, hfc, onsets, reattack, out["onset"], fret_steps)
             notes = group_legato_chains(notes, beat_ms, times=times)
         lap("tags")
         last = len(times) - 1

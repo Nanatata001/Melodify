@@ -21,6 +21,7 @@ import { V13_DARK, V13_RADIUS, V13_SPACE } from '@/theme/v13-tokens';
 import type { CompositionItem, TabDisplayMode } from '@/types/v13';
 
 import { pitchName } from './score-model';
+import { slotOf, SLOTS_PER_BAR } from './staff-layout';
 import { scoreStrings } from './strings';
 
 export interface TabEngravingProps {
@@ -44,6 +45,8 @@ const ROW_BARS = 4;
 const STRING_GAP = 16;
 const CLEF_W = 54;
 const BAR_W = 190;
+const ROW_W = ROW_BARS * BAR_W;
+const TAB_GAP = 21; // narrowest room between neighbouring fret numbers
 const PAD_X = 30; // room for the string names left of the staff
 
 export function TabEngraving({
@@ -87,40 +90,49 @@ export function TabEngraving({
   const stemY2 = stemY1 + 18;
   const rowH = stemY2 + 24;
 
-  // Group notes into measures (4 beats per measure or 8 notes per bar in free-time)
+  // 4/4 bars on the staff's 16th grid (free time: 2 s bars); a bar widens until its fret numbers stop colliding.
   const bars = useMemo(() => {
-    const notes = sheet.notes;
-    if (!notes.length) return [{ barIndex: 0, startMs: 0, endMs: 2000, notes: [] as typeof notes }];
-    const msPerBar = sheet.bpm && sheet.bpm > 0 ? (60000 / sheet.bpm) * 4 : 2000;
-    const grouped = new Map<number, typeof notes>();
-    for (const n of notes) {
-      const b = Math.max(0, Math.floor(n.start_ms / msPerBar));
-      const arr = grouped.get(b) ?? [];
-      arr.push(n);
-      grouped.set(b, arr);
+    const bpm = sheet.bpm && sheet.bpm > 0 ? sheet.bpm : 120;
+    const msPerBar = 240000 / bpm;
+    type Placed = (typeof sheet.notes)[number] & { slot: number };
+    const grouped = new Map<number, Placed[]>();
+    for (const n of sheet.notes) {
+      const slot = slotOf(n.start_ms, bpm);
+      const b = Math.floor(slot / SLOTS_PER_BAR);
+      grouped.set(b, [...(grouped.get(b) ?? []), { ...n, slot: slot % SLOTS_PER_BAR }]);
     }
-    const maxBar = Math.max(...grouped.keys(), 3);
-    const out: { barIndex: number; startMs: number; endMs: number; notes: typeof notes }[] = [];
-    for (let b = 0; b <= maxBar; b++) {
-      out.push({
+    const maxBar = Math.max(...grouped.keys(), sheet.notes.length ? 3 : 0);
+    return Array.from({ length: maxBar + 1 }, (_, b) => {
+      const notes = grouped.get(b) ?? [];
+      const slots = [...new Set(notes.map((n) => n.slot))].sort((x, y) => x - y);
+      const gap = slots.reduce((min, slot, i) => Math.min(min, (slots[i + 1] ?? SLOTS_PER_BAR) - slot), SLOTS_PER_BAR);
+      return {
         barIndex: b,
         startMs: b * msPerBar,
         endMs: (b + 1) * msPerBar,
-        notes: grouped.get(b) ?? [],
-      });
-    }
-    return out;
+        notes,
+        width: Math.max(BAR_W, 24 + (SLOTS_PER_BAR * TAB_GAP) / gap),
+      };
+    });
   }, [sheet]);
 
   const rows = useMemo(() => {
     const out: (typeof bars)[] = [];
-    for (let i = 0; i < bars.length; i += ROW_BARS) {
-      out.push(bars.slice(i, i + ROW_BARS));
+    let used = 0;
+    for (const bar of bars) {
+      const row = out[out.length - 1];
+      if (row && row.length < ROW_BARS && used + bar.width <= ROW_W) {
+        row.push(bar);
+        used += bar.width;
+      } else {
+        out.push([bar]);
+        used = bar.width;
+      }
     }
     return out;
   }, [bars]);
 
-  const svgWidth = PAD_X * 2 + CLEF_W + ROW_BARS * BAR_W;
+  const svgWidth = PAD_X * 2 + CLEF_W + ROW_W;
   const drawWidth = paper && viewportWidth > 0 ? Math.min(svgWidth, viewportWidth) : svgWidth;
 
   return (
@@ -137,11 +149,15 @@ export function TabEngraving({
           {rows.map((rowBars, rowIdx) => {
             const isFirstRow = rowIdx === 0;
             const isLastRow = rowIdx === rows.length - 1;
-            const contentRight = PAD_X + CLEF_W + rowBars.length * BAR_W;
+            const natural = rowBars.reduce((total, bar) => total + bar.width, 0);
+            const stretch = isLastRow ? 1 : ROW_W / natural;
+            const widths = rowBars.map((bar) => bar.width * stretch);
+            const lefts = widths.map((_, i) => PAD_X + CLEF_W + widths.slice(0, i).reduce((total, w) => total + w, 0));
+            const contentRight = lefts[lefts.length - 1] + widths[widths.length - 1];
             const rowHitboxes: { index: number; x: number; y: number; label: string }[] = [];
 
             return (
-              <View key={`row-${rowIdx}`} nativeID={`score-tab-row-${rowIdx}`}
+              <View key={`row-${rowIdx}`} nativeID={`score-tab-bar-${rowBars[0].barIndex}`}
                 style={{ position: 'relative', width: drawWidth, height: rowH * drawWidth / svgWidth }}>
                 <Svg width={drawWidth} height={rowH * drawWidth / svgWidth} viewBox={`0 0 ${svgWidth} ${rowH}`}>
                 {/* Crisp white paper background */}
@@ -213,26 +229,30 @@ export function TabEngraving({
 
                 {/* Bars & Notes */}
                 {rowBars.map((bar, localIdx) => {
-                  const barX = PAD_X + CLEF_W + localIdx * BAR_W;
-                  const barRight = barX + BAR_W;
+                  const barX = lefts[localIdx];
+                  const barW = widths[localIdx];
+                  const barRight = barX + barW;
                   const isFinalBar = isLastRow && localIdx === rowBars.length - 1;
                   const barSpanMs = Math.max(1, bar.endMs - bar.startMs);
 
                   // Playhead inside this bar
                   const hasPlayhead = !reduceMotion && playheadMs >= bar.startMs && playheadMs <= bar.endMs;
                   const playheadX = hasPlayhead
-                    ? barX + 10 + ((playheadMs - bar.startMs) / barSpanMs) * (BAR_W - 20)
+                    ? barX + 10 + ((playheadMs - bar.startMs) / barSpanMs) * (barW - 20)
                     : null;
 
                   // Rhythmic beam groups (pairs/groups of 4 eighth/sixteenth notes)
                   const noteCoords = bar.notes.map((n) => {
-                    const frac = Math.min(0.95, Math.max(0.05, (n.start_ms - bar.startMs) / barSpanMs));
-                    const x = barX + 12 + frac * (BAR_W - 24);
+                    const x = barX + 12 + ((n.slot + 0.5) / SLOTS_PER_BAR) * (barW - 24);
                     const sIdx = Math.min(nStrings - 1, Math.max(0, (n.string ?? 1) - 1));
                     const y = topPad + sIdx * STRING_GAP;
                     const item = noteItems[n.index];
                     return { n, x, y, item };
                   });
+
+                  // One Thai syllable per chord: its highest note.
+                  const labelOf = new Map<number, (typeof noteCoords)[number]['n']>();
+                  for (const { n } of noteCoords) if ((labelOf.get(n.slot)?.midi ?? -1) < n.midi) labelOf.set(n.slot, n);
 
                   const beatMs = sheet.bpm ? 60000 / sheet.bpm : 60000 / 108;
                   const beamable = (coord: (typeof noteCoords)[number]) =>
@@ -279,7 +299,9 @@ export function TabEngraving({
 
                       {noteCoords.slice(1).map((current, index) => {
                         const previous = noteCoords[index];
-                        if (!beamable(previous) || !beamable(current) || current.n.start_ms - previous.n.end_ms > 5) return null;
+                        // Beams group the notes of one beat, as in standard notation.
+                        if (!beamable(previous) || !beamable(current) || current.n.start_ms - previous.n.end_ms > 5
+                          || Math.floor(previous.n.slot / 4) !== Math.floor(current.n.slot / 4)) return null;
                         return <Line
                           key={current.n.index}
                           x1={previous.x}
@@ -346,7 +368,7 @@ export function TabEngraving({
                         return (
                           <G key={`n-${n.index}`}>
                             {/* Thai solfege in dedicated upper lane above all markers */}
-                            {displayMode === 'tab_thai' ? (
+                            {displayMode === 'tab_thai' && labelOf.get(n.slot) === n ? (
                               <SvgText
                                 x={x}
                                 y={26}
@@ -472,7 +494,7 @@ export function TabEngraving({
                   <Pressable key={`bar-hit-${bar.barIndex}`} accessibilityRole="button"
                     accessibilityLabel={t("tpLoopBar", { bar: bar.barIndex + 1 })} accessibilityState={{ selected: inLoop }}
                     onPress={() => onPressBar(bar.barIndex)}
-                    style={[styles.barHitbox, inLoop && styles.barHitboxOn, { left: (PAD_X + CLEF_W + localIdx * BAR_W) * scale, width: BAR_W * scale }]} />
+                    style={[styles.barHitbox, inLoop && styles.barHitboxOn, { left: lefts[localIdx] * scale, width: widths[localIdx] * scale }]} />
                 );
               }) : null}
               {onSelectNote

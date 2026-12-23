@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { FadeIn } from '@/components/ui/motion';
 import { GlassIconButton, GlassSegmented } from '@/components/v13/glass/controls';
 import { GlassButton } from '@/components/v13/glass/primitives';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
 import { useI18n } from '@/lib/v13/i18n';
-import { getV13State, patchV13Transport, useV13Store } from '@/state/v13-store';
+import { getV13State, patchV13Transport, patchV13Ui, useV13Store } from '@/state/v13-store';
 import type { AudioSourceMode, StudioProject } from '@/types/v13';
 
 import { ScoreButton, ScoreSelect, scoreStyles } from './score-controls';
@@ -32,12 +33,29 @@ export function seekScorePlayback(sec: number) {
   void v13AudioEngine.seek(at);
 }
 
+const BEATS_PER_BAR = 4;
+const CLICK_MIDI = [96, 84]; // bar-start accent, other beats
+
 export function useScorePlayback(
   project: StudioProject, entries: ScoreEntry[], audition: (pitches: number[], duration: number) => void, onError: () => void,
 ) {
   const playing = useV13Store((s) => s.transport.playing);
   const source = useV13Store((s) => s.transport.audioSource);
   const uri = audioUri(project, source);
+  const metronome = useV13Store((s) => !!s.ui.metronome);
+  const countIn = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const beatMs = 60000 / (project.bpm || 108);
+  const cancelCountIn = () => { countIn.current.forEach(clearTimeout); countIn.current = []; };
+  useEffect(() => cancelCountIn, []);
+  // shortcut: setInterval clicks drift a few ms against the synth loop; move to a shared clock if tight sync is needed
+  useEffect(() => {
+    if (!playing || !metronome) return;
+    let beat = 0;
+    const click = () => audition([CLICK_MIDI[beat++ % BEATS_PER_BAR ? 1 : 0]], 0.05);
+    click();
+    const timer = setInterval(click, beatMs / getV13State().transport.speed);
+    return () => clearInterval(timer);
+  }, [playing, metronome, beatMs, audition]);
   const clip = uri ? project.layers.flatMap((layer) => layer.clips).find((clip) => clip.uri === uri) : undefined;
 
   useEffect(() => v13AudioEngine.onTimeUpdate((sec) => {
@@ -106,7 +124,17 @@ export function useScorePlayback(
       patchV13Transport({ playing: false });
       return;
     }
+    if (countIn.current.length) { cancelCountIn(); return; }
     if (!uri && !entries.some(({ item }) => item.type !== 'rest')) return;
+    if (!metronome) { start(); return; }
+    const gap = beatMs / transport.speed;
+    countIn.current = Array.from({ length: BEATS_PER_BAR }, (_, i) =>
+      setTimeout(() => audition([CLICK_MIDI[i ? 1 : 0]], 0.05), i * gap));
+    countIn.current.push(setTimeout(() => { countIn.current = []; start(); }, BEATS_PER_BAR * gap));
+  };
+
+  const start = () => {
+    const transport = getV13State().transport;
     patchV13Transport({ playing: true });
     if (uri) {
       void v13AudioEngine.play({
@@ -138,6 +166,7 @@ export function ScorePlaybackSettings({ guitar, mobile }: {
   const [advanced, setAdvanced] = useState(false);
   const advancedLabel = t('scorePlaybackAdvanced', 'ขั้นสูง');
   const transport = useV13Store((s) => s.transport);
+  const metronome = useV13Store((s) => !!s.ui.metronome);
   const time = Math.max(0, Math.floor(transport.currentTimeSec));
   const sourceOptions: [AudioSourceMode, string][] = [
     ['original', t('originalAudio')], ['separated', t(guitar ? 'separatedGuitar' : 'separatedPhin')], ['synth', t('synthAudio')],
@@ -168,12 +197,14 @@ export function ScorePlaybackSettings({ guitar, mobile }: {
         <GlassSegmented label={t('practiceSpeedLbl')} options={speeds} value={String(transport.speed)} style={styles.speed}
           onChange={setSpeed} />
       )}
+      <ScoreButton label={t('scoreMetronome')} selected={metronome} tone={metronome ? 'goldSoft' : 'plain'}
+        onPress={() => patchV13Ui({ metronome: !metronome })} />
       <Pressable accessibilityRole="button" accessibilityLabel={advancedLabel} aria-expanded={advanced}
         onPress={() => setAdvanced((open) => !open)} style={styles.disclosure}>
         <Text style={scoreStyles.title}>{advancedLabel} {advanced ? '⌃' : '⌄'}</Text>
       </Pressable>
       {advanced && (
-        <View style={[scoreStyles.row, styles.advanced]}>
+        <FadeIn style={[scoreStyles.row, styles.advanced]}>
           <View style={scoreStyles.row}>
             <Text style={scoreStyles.muted}>{t('audioOffset')}</Text>
             <View style={styles.stepper}>
@@ -197,7 +228,7 @@ export function ScorePlaybackSettings({ guitar, mobile }: {
               </>
             )}
           </View>
-        </View>
+        </FadeIn>
       )}
     </>
   );

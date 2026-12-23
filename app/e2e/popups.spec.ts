@@ -56,8 +56,6 @@ test('processing progress', async ({ page }) => {
   expect(await track.evaluate((el) => el.children[0].getBoundingClientRect().width / el.getBoundingClientRect().width)).toBeCloseTo(0.2);
   await expect(page.getByText(/About 3 seconds/)).toBeVisible();
   await checkPanel(page, 'Upload / Link', 'route-panel', 'progress');
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
 test('processing success prompts for tuning before opening the score', async ({ page }) => {
@@ -65,7 +63,6 @@ test('processing success prompts for tuning before opening the score', async ({ 
   const completed = page.getByTestId('route-panel');
   await expect(completed).toContainText('Transcription complete');
   await expect(completed.getByRole('progressbar', { includeHidden: true })).toHaveAttribute('aria-valuenow', '100');
-  await expect(completed).toBeHidden();
   await checkPanel(page, 'Choose whether to change the phin tuning', 'tuning-panel', 'success');
   await page.getByRole('button', { name: 'Keep current tuning' }).click();
   await expect(page).toHaveURL(/\/score/);
@@ -77,10 +74,7 @@ test('processing error', async ({ page }) => {
   await checkPanel(page, 'Upload / Link', 'route-panel', 'error');
   const account = page.getByRole('button', { name: 'Go to account' });
   await account.click();
-  await expect(page.getByRole('dialog', { name: 'Manage account' })).toBeVisible();
-  await expect(account).toBeHidden();
-  await page.keyboard.press('Escape');
-  await expect(account).toBeFocused();
+  await expect(page).toHaveURL(/\/sign-in/);
 });
 
 test('expired session offers sign-in without losing the job', async ({ page }) => {
@@ -88,8 +82,6 @@ test('expired session offers sign-in without losing the job', async ({ page }) =
   const dialog = page.getByRole('dialog', { name: 'Upload / Link' });
   await expect(dialog.getByText('Sign in again under Account.')).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Sign In' })).toBeInViewport({ ratio: 1 });
-  await page.mouse.click(4, 4);
-  await expect(dialog).toBeHidden();
 });
 
 test('confirm project deletion', async ({ page }) => {
