@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { PanResponder, Platform, StyleSheet, View, type KeyDownEvent, type ViewStyle } from 'react-native';
 
 import { useI18n } from '@/lib/v13/i18n';
-import { patchV13Ui, useV13Store } from '@/state/v13-store';
+import { patchV13Prefs, useV13Store } from '@/state/v13-store';
 import { V13_DARK as T } from '@/theme/v13-tokens';
 
 const HIT = 36;
@@ -42,7 +42,7 @@ function createPan(setDrag: (ratio: number | null) => void) {
     },
     onPanResponderRelease: () => {
       end();
-      if (next !== start) patchV13Ui({ practiceSplit: next / Math.max(1, live.total) });
+      if (next !== start) patchV13Prefs({ practiceSplit: next / Math.max(1, live.total) });
     },
     onPanResponderTerminate: end,
   });
@@ -56,7 +56,8 @@ export function PracticeSplit({ vertical, video, children }: {
   children: ReactNode;
 }) {
   const { t } = useI18n();
-  const ratio = useV13Store((s) => s.ui.practiceSplit ?? 0.4);
+  // Restored from storage, so guard against a bad value.
+  const ratio = useV13Store((s) => (Number.isFinite(s.prefs.practiceSplit) ? s.prefs.practiceSplit! : 0.4));
   const [box, setBox] = useState({ width: 0, height: 0 });
   const [drag, setDrag] = useState<number | null>(null);
   const total = vertical ? box.height : box.width;
@@ -66,7 +67,7 @@ export function PracticeSplit({ vertical, video, children }: {
 
   const nudge = (d: number) => {
     if (!total) return;
-    patchV13Ui({ practiceSplit: splitSize(size / total + d, total, vertical) / total });
+    patchV13Prefs({ practiceSplit: splitSize(size / total + d, total, vertical) / total });
   };
   const onKeyDown = (e: KeyDownEvent) => {
     const { key } = e.nativeEvent;
