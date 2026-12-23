@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
+import { FadeIn } from '@/components/ui/motion';
 import { GlassBadge } from '@/components/v13/glass/primitives';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
 import { useI18n } from '@/lib/v13/i18n';
@@ -165,7 +166,7 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
     <ScoreButton label={glyph} accessibilityLabel={label} disabled={disabled} onPress={() => changeLoop(a, b)} />
   );
   const finePanel = fine ? (
-    <View style={styles.fine}>
+    <FadeIn style={styles.fine}>
       <View style={scoreStyles.row}>
         {nudge(t('tpAEarlier', 'เลื่อนจุดเริ่มวนไปก่อนครึ่งจังหวะ'), '‹', loopA <= 0, Math.max(0, loopA - step), loopB)}
         <Text style={scoreStyles.muted}>A</Text>
@@ -176,7 +177,7 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
         {nudge(t('tpBLater', 'เลื่อนจุดจบวนไปหลังครึ่งจังหวะ'), '›', loopB >= total, loopA, Math.min(total, loopB + step))}
       </View>
       <Text style={scoreStyles.muted}>{t('tpFineHint', 'เลื่อน A/B ทีละครึ่งจังหวะ หรือลากที่แถบด้านบน')}</Text>
-    </View>
+    </FadeIn>
   ) : null;
   const practiceLabel = t('tpPracticeControls', 'การควบคุมช่วงฝึก');
 

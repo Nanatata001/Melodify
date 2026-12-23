@@ -38,7 +38,16 @@ const uploadModalOptions = Platform.select({
 // Keyboard users need a visible focus ring; RN-web strips the browser default.
 if (Platform.OS === 'web' && typeof document !== 'undefined') {
   const style = document.createElement('style');
-  style.textContent = `:focus-visible{outline:2px solid ${V13_DARK.accent} !important;outline-offset:2px}`;
+  // One place for hover/press motion on every Pressable: hover colours ease in, presses dip. `scale` (not
+  // `transform`) so it composes with any transform a component sets itself.
+  const tap = ['button', 'tab', 'menuitem', 'radio', 'switch', 'checkbox', 'link'].map((r) => `[role="${r}"]`).join(',');
+  const pressing = tap.split(',').map((sel) => `${sel}:not([aria-disabled="true"]):active`).join(',');
+  style.textContent = [
+    `:focus-visible{outline:2px solid ${V13_DARK.accent} !important;outline-offset:2px}`,
+    `${tap}{transition:background-color 180ms ease,border-color 180ms ease,opacity 180ms ease,box-shadow 200ms ease,transform 220ms cubic-bezier(0.22,1.2,0.36,1),scale 160ms ease-out}`,
+    `${pressing}{scale:0.97}`,
+    `@media (prefers-reduced-motion: reduce){${tap}{transition:none !important;scale:none !important}}`,
+  ].join('\n');
   document.head.appendChild(style);
 }
 

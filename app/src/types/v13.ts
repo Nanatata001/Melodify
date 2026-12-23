@@ -131,6 +131,8 @@ export type RefVideo =
       mediaId: string;
       title: string;
       uri?: string;
+      /** where transport time 0 sits inside the file, seconds (a clip cut from a longer video) */
+      startSec?: number;
     }
   | {
       type: 'link';
@@ -227,6 +229,8 @@ export interface V13UiState {
   scoreInput?: 'neck' | 'piano' | 'pad';
   /** Practice metronome: one-bar count-in, then a click on every beat. */
   metronome?: boolean;
+  /** Practice: share of the score area given to the reference video (0..1). */
+  practiceSplit?: number;
 }
 
 export interface V13StoreState {

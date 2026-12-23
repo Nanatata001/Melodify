@@ -21,9 +21,11 @@ export interface VideoDockProps {
   refVideo: RefVideo | null;
   hidden?: boolean;
   videoOnly?: boolean;
+  /** picture height; default 190 */
+  height?: number;
 }
 
-function LocalVideoPlayer({ uri, videoOnly }: { uri: string; videoOnly: boolean }) {
+function LocalVideoPlayer({ uri, videoOnly, offset, height }: { uri: string; videoOnly: boolean; offset: number; height?: number }) {
   const { playing, speed, currentTimeSec, masterVol } = useV13Store((s) => s.transport);
   const player = useVideoPlayer(uri, (p) => {
     p.loop = false;
@@ -31,7 +33,7 @@ function LocalVideoPlayer({ uri, videoOnly }: { uri: string; videoOnly: boolean 
   });
   const { status } = useEvent(player, 'statusChange', { status: player.status });
   const ready = status === 'readyToPlay';
-  const target = ready ? Math.min(Math.max(0, currentTimeSec), player.duration) : 0;
+  const target = ready ? Math.min(Math.max(0, currentTimeSec + offset), player.duration) : 0;
   const shouldPlay = ready && playing && target < player.duration;
 
   useEffect(() => {
@@ -58,9 +60,10 @@ function LocalVideoPlayer({ uri, videoOnly }: { uri: string; videoOnly: boolean 
   useEventListener(player, 'timeUpdate', ({ currentTime }) => {
     const transport = getV13State().transport;
     if (!videoOnly || !transport.playing || !player.playing) return;
-    const looped = transport.loopOn && transport.loopB > transport.loopA && currentTime >= transport.loopB;
-    if (looped) Reflect.set(player, 'currentTime', transport.loopA);
-    patchV13Transport({ currentTimeSec: looped ? transport.loopA : currentTime });
+    const sec = currentTime - offset;
+    const looped = transport.loopOn && transport.loopB > transport.loopA && sec >= transport.loopB;
+    if (looped) Reflect.set(player, 'currentTime', transport.loopA + offset);
+    patchV13Transport({ currentTimeSec: looped ? transport.loopA : Math.max(0, sec) });
   });
   useEventListener(player, 'playToEnd', () => {
     if (videoOnly) patchV13Transport({ playing: false, currentTimeSec: 0 });
@@ -69,13 +72,14 @@ function LocalVideoPlayer({ uri, videoOnly }: { uri: string; videoOnly: boolean 
     if (videoOnly && nextStatus === 'error') patchV13Transport({ playing: false });
   });
 
-  return <VideoView player={player} style={styles.video} nativeControls={false} contentFit="contain" playsInline />;
+  return <VideoView player={player} style={[styles.video, height ? { height } : null]} nativeControls={false} contentFit="contain" playsInline />;
 }
 
-function LocalVideo({ video, videoOnly, color }: {
+function LocalVideo({ video, videoOnly, color, height }: {
   video: Extract<RefVideo, { type: 'local' }>;
   videoOnly: boolean;
   color: string;
+  height?: number;
 }) {
   const { t } = useI18n();
   const [restoredUri, setRestoredUri] = useState<string | null | undefined>();
@@ -104,12 +108,12 @@ function LocalVideo({ video, videoOnly, color }: {
     if (videoOnly && missing && playing) patchV13Transport({ playing: false });
   }, [missing, playing, videoOnly]);
 
-  if (uri) return <LocalVideoPlayer uri={uri} videoOnly={videoOnly} />;
+  if (uri) return <LocalVideoPlayer uri={uri} videoOnly={videoOnly} offset={video.startSec ?? 0} height={height} />;
   if (needsRestore && restoredUri === undefined) return null;
   return <Text style={[styles.linkText, { color }]}>{t('videoMissing')}</Text>;
 }
 
-export function VideoDock({ refVideo, hidden, videoOnly = false }: VideoDockProps) {
+export function VideoDock({ refVideo, hidden, videoOnly = false, height }: VideoDockProps) {
   const { t } = useI18n();
   const { isDark } = useTheme();
   const T: V13Colors = isDark ? (V13_DARK as unknown as V13Colors) : V13_LIGHT;
@@ -148,6 +152,7 @@ export function VideoDock({ refVideo, hidden, videoOnly = false }: VideoDockProp
           video={refVideo}
           videoOnly={videoOnly}
           color={T.text2}
+          height={height}
         />
       ) : (
         <View style={[styles.linkBox, { backgroundColor: T.bgDeep, borderColor: T.border }]}>

@@ -11,6 +11,7 @@ import { confirmAction } from '@/components/share/confirm';
 import { getCommunityProfile, hasToken, type CommunityProfile } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
+import { FadeIn } from '@/components/ui/motion';
 import { Badge, Card, Divider, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { LocalDataNotCleared, type LocalDataPart } from '@/lib/v13/storage';
@@ -222,7 +223,7 @@ export default function Account() {
           </View>
           <Icon name={advanced ? 'up' : 'down'} color={C.muted} size={20} />
         </Pressable>
-        {advanced ? <ServerCard embedded /> : null}
+        {advanced ? <FadeIn><ServerCard embedded /></FadeIn> : null}
       </Card>
 
       <Card>
