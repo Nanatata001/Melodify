@@ -28,17 +28,22 @@ export function transcriptionProjectFields(section: Section, instrument: Instrum
   })), bpm);
 
   const originals = new Map(section.origNotes?.map(note => [note.id, note]));
-  const { open } = resolveTuning(instrument, tuning, capo);
+  const { open, maxFret } = resolveTuning(instrument, tuning, capo);
   for (const [index, item] of items.entries()) {
     const note = section.notes[index];
     if (item.type !== 'note') continue;
     const original = originals.get(note.id);
-    if (arrange && originals.size && JSON.stringify(original) !== JSON.stringify(note)) {
+    const edited = arrange && originals.size && JSON.stringify(original) !== JSON.stringify(note);
+    if (edited) {
       item.userEdited = true;
       item.stringIdx = note.s - 1;
       const fret = fretForSemitones(note.midi - open[note.s], instrument === 'phin');
       if (Number.isFinite(fret)) item.fret = fret;
       if (original && original.s !== note.s) item.fingerLocked = true;
+    } else if (!arrange) {
+      // Legacy placements stay as chosen; only ones that still sound the note are kept.
+      const fret = fretForSemitones(note.midi - open[note.s], instrument === 'phin');
+      if (Number.isFinite(fret) && fret >= 0 && fret <= maxFret) { item.stringIdx = note.s - 1; item.fret = fret; }
     }
   }
   const compositionItems = !arrange ? items : applySmartFingering(items, { instrument, tuning, bpm, capo, preference: getV13State().ui.fingeringPref });

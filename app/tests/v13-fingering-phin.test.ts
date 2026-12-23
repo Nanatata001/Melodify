@@ -115,4 +115,39 @@ describe('phin DP fingering', () => {
     // shortcut: loose bound because parallel jest workers share the CPU.
     expect(runs[2]).toBeLessThan(1500);
   });
+
+  it('keeps a playable subset of a chord that overstretches (Yai 53 + 88)', () => {
+    const opts = optsFor('Am');
+    const notes: FingeringInput[] = [{ midi: 53, startMs: 0, endMs: 400 }, { midi: 88, startMs: 0, endMs: 400 }];
+    const out = solvePhinFingering(notes, opts);
+    expectValid(notes, opts, out);
+    expect(out.filter(Boolean)).toHaveLength(1);
+  });
+
+  it('avoids cutting a held string when another one fits, and still places an unavoidable cut', () => {
+    const opts = optsFor('Am');
+    const held: FingeringInput[] = [{ midi: 57, startMs: 0, endMs: 1000 }, { midi: 59, startMs: 100, endMs: 600 }];
+    const a = solvePhinFingering(held, opts);
+    expectValid(held, opts, a);
+    expect(a[1]!.string).not.toBe(a[0]!.string);
+    const drone: FingeringInput[] = [{ midi: 52, startMs: 0, endMs: 1000 }, { midi: 53, startMs: 100, endMs: 600 }];
+    expect(solvePhinFingering(drone, opts).every(Boolean)).toBe(true);
+  });
+
+  it('keeps the hand anchor for a reachable hammer-on and gives it a new finger (Yai 71 -> 74)', () => {
+    const opts = optsFor('Am');
+    const notes: FingeringInput[] = [{ midi: 71, startMs: 0, endMs: 100 }, { midi: 74, startMs: 100, endMs: 200, tag: 'h' }];
+    const out = solvePhinFingering(notes, opts);
+    expect(out[1]!.box).toBe(out[0]!.box);
+    expect(out[1]!.finger).not.toBe(out[0]!.finger);
+  });
+
+  it('stays fast on 60 heavily overlapping attacks', () => {
+    const opts = optsFor('Am');
+    const notes: FingeringInput[] = Array.from({ length: 60 }, (_, i) => ({ midi: 64, startMs: i * 50, endMs: i * 50 + 10000 }));
+    const t = performance.now();
+    const out = solvePhinFingering(notes, opts);
+    expect(performance.now() - t).toBeLessThan(500); // shortcut: loose bound for shared CI CPUs, target ~100 ms
+    expectValid(notes, opts, out);
+  });
 });

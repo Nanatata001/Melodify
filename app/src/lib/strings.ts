@@ -67,8 +67,10 @@ export type StringInput = {
 
 type GroupState = { pos: (Pos | null)[]; rep: Pos; emit: number; span: number };
 
-type OnsetNote = { startMs?: number; tag?: string | null; legatoGroupId?: number | null };
+type OnsetNote = { startMs?: number; endMs?: number; tag?: string | null; legatoGroupId?: number | null };
 
+/** End time when it is a real duration, else Infinity (unknown: never proves the notes are apart). */
+const knownEnd = (n: OnsetNote) => (n.endMs !== undefined && n.startMs !== undefined && n.endMs > n.startMs ? n.endMs : Infinity);
 const isLegatoNote = (n: OnsetNote) => n.tag === 'h' || n.tag === 'p';
 
 /** Consecutive notes starting within SIMULTANEOUS_MS of the group's first note (single notes when untimed or not grouped). */
@@ -80,8 +82,11 @@ export function onsetGroups(notes: OnsetNote[], grouped: boolean): number[][] {
     if (grouped && start !== undefined && !isLegatoNote(notes[i])) {
       const seenLegatoGroups = new Set<number>();
       if (notes[i].legatoGroupId != null) seenLegatoGroups.add(notes[i].legatoGroupId!);
+      let groupEnd = knownEnd(notes[i]); // latest end in the group: a note starting after it is a separate attack
       while (end < notes.length && (notes[end].startMs ?? Infinity) - start <= SIMULTANEOUS_MS) {
         const next = notes[end];
+        if (next.startMs! >= groupEnd) break;
+        groupEnd = Math.max(groupEnd, knownEnd(next));
         if (isLegatoNote(next)) break;
         if (next.legatoGroupId != null && seenLegatoGroups.has(next.legatoGroupId)) break;
         if (next.legatoGroupId != null) seenLegatoGroups.add(next.legatoGroupId);
