@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { FadeIn } from '@/components/ui/motion';
 import { GlassIconButton, GlassSegmented } from '@/components/v13/glass/controls';
 import { GlassButton } from '@/components/v13/glass/primitives';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
@@ -203,7 +204,7 @@ export function ScorePlaybackSettings({ guitar, mobile }: {
         <Text style={scoreStyles.title}>{advancedLabel} {advanced ? '⌃' : '⌄'}</Text>
       </Pressable>
       {advanced && (
-        <View style={[scoreStyles.row, styles.advanced]}>
+        <FadeIn style={[scoreStyles.row, styles.advanced]}>
           <View style={scoreStyles.row}>
             <Text style={scoreStyles.muted}>{t('audioOffset')}</Text>
             <View style={styles.stepper}>
@@ -227,7 +228,7 @@ export function ScorePlaybackSettings({ guitar, mobile }: {
               </>
             )}
           </View>
-        </View>
+        </FadeIn>
       )}
     </>
   );

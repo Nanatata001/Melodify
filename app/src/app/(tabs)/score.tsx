@@ -3,6 +3,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import { Icon } from '@/components/ui/icon';
+import { FadeIn } from '@/components/ui/motion';
 import { GlassIconButton, GlassMoreMenu, GlassSegmented } from '@/components/v13/glass/controls';
 import { GlassButton, GlassModal } from '@/components/v13/glass/primitives';
 import { deleteScoreItem, recordScoreEdit } from '@/components/v13/score/editor-items';
@@ -512,9 +513,11 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
                   onPress={() => setSheetExpanded((open) => !open)} />
               </View>
               {sheetExpanded ? (
-                <ScrollView style={{ maxHeight: viewport.height * 0.55 }} keyboardShouldPersistTaps="handled">
-                  <ScoreEditorPanel {...editorProps} onClose={() => setSelectedId(null)} />
-                </ScrollView>
+                <FadeIn>
+                  <ScrollView style={{ maxHeight: viewport.height * 0.55 }} keyboardShouldPersistTaps="handled">
+                    <ScoreEditorPanel {...editorProps} onClose={() => setSelectedId(null)} />
+                  </ScrollView>
+                </FadeIn>
               ) : (
                 <ScoreEditorPanel {...editorProps} variant="compact" onClose={() => setSelectedId(null)} />
               )}

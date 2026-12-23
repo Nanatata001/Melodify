@@ -17,7 +17,7 @@ import { convertResult } from '@/lib/server-result';
 import { applyPhinLai, isAbort, queueProgress, STEP_KEYS, stepsFor, transcribeSection, type PhinLaiSuggestion, type Progress } from '@/lib/transcribe';
 import { importTranscribedSection } from '@/lib/v13/transcription-import';
 import { clearActiveJob, getState, resetDraft, setActiveJob, setServer, updateSection, useStore, useSectionContext } from '@/state/store';
-import { R, S, shadowsFor } from '@/theme/tokens';
+import { S, shadowsFor } from '@/theme/tokens';
 import { V13_DARK, V13_RADIUS } from '@/theme/v13-tokens';
 import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
@@ -33,12 +33,29 @@ export default function Processing() {
     if (router.canGoBack()) router.back();
     else router.replace('/');
   };
+  // Web: the progress card is the whole popup over the dimmed app; a sheet behind it only doubled the box.
+  if (web) {
+    return (
+      <View role="dialog" aria-modal accessibilityLabel={t('btnUploadTop')} style={{ flex: 1 }}>
+        <ProcessingJob sectionId={sectionId} />
+      </View>
+    );
+  }
   return (
-    <View role={web ? 'dialog' : undefined} aria-modal accessibilityLabel={t('btnUploadTop')}
-      style={{ flex: 1, width: '100%', alignSelf: 'center', backgroundColor: C.bg, ...(web && { maxWidth: 640, marginTop: S.lg, borderTopLeftRadius: R.lg, borderTopRightRadius: R.lg, overflow: 'hidden' }) }}>
+    <View style={{ flex: 1, backgroundColor: C.bg }}>
       <TopBar safeTop title={t('btnUploadTop')} onBack={close} />
       <ProcessingJob sectionId={sectionId} />
     </View>
+  );
+}
+
+/** Native: a full screen. Web: the card alone, centred over the scrim. */
+function Frame({ children }: { children: React.ReactNode }) {
+  if (Platform.OS !== 'web') return <Screen edges={['bottom']}>{children}</Screen>;
+  return (
+    <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: S.lg }}>
+      <View style={{ width: '100%', maxWidth: 560 }}>{children}</View>
+    </ScrollView>
   );
 }
 
@@ -203,14 +220,14 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
 
   if (!section) {
     return (
-      <Screen edges={['bottom']}>
+      <Frame>
         <Card>
           <Mascot size={96} mood="oops" />
           <T v="h2">{t('processingTranscriptionJobNotFound')}</T>
           <T v="small" muted>{t('processingThisJobMayHaveBeen')}</T>
           <Button label={t('processingBackToHome')} onPress={() => router.replace('/')} />
         </Card>
-      </Screen>
+      </Frame>
     );
   }
 
@@ -257,7 +274,7 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
   };
 
   return (
-    <Screen edges={['bottom']}>
+    <Frame>
       <Card style={{ alignItems: 'center', width: '100%', maxWidth: isCompact ? undefined : 560, alignSelf: 'center' }}>
         <Bob active={status === 'running'}><Mascot size={96} mood={mood} /></Bob>
         <T v="h2" center accessibilityRole="header">
@@ -360,6 +377,6 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
           </View>
         </Modal>
       ) : null}
-    </Screen>
+    </Frame>
   );
 }
