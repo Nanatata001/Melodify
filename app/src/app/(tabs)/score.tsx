@@ -25,6 +25,7 @@ import { TabEngraving } from '@/components/v13/score/tab-engraving';
 import { TabGuideModal } from '@/components/v13/score/tab-guide-modal';
 import { Thai8RoomTable } from '@/components/v13/score/thai-8room-table';
 import { VideoDock } from '@/components/v13/studio/video-dock';
+import { PracticeSplit } from '@/components/v13/score/practice-split';
 import { useI18n } from '@/lib/v13/i18n';
 import { fretForSemitones } from '@/lib/music';
 import { applySmartFingering, compositionItemsToSheet, resolveTuning } from '@/lib/v13/score-bridge';
@@ -394,8 +395,8 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   };
   const editing = canEdit && !!sheet.notes.length;
   const sheetEditor = editing && !sidePanel && selected?.item.type === 'note';
-  // Practice leaves the side column free: the clip stays beside the score while it scrolls.
-  const videoSide = practice && sidePanel && !!project.refVideo && !project.videoHidden;
+  // Practice splits the area between score and clip; the divider sets which side is bigger.
+  const videoSplit = practice && !!project.refVideo && !project.videoHidden;
   const loopBars = useV13Store((s) => {
     const barSec = project.bpm > 0 ? 240 / project.bpm : 2;
     const { loopOn, loopA, loopB } = s.transport;
@@ -405,6 +406,68 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   const pressBar = useCallback((bar: number) => loopBar(bar, project.bpm), [project.bpm]);
   const unsureButton = unsureEntries.length > 0 && !paper && (
     <GlassButton variant="secondary" label={t('scoreNextUnsure', { count: unsureEntries.length })} onPress={() => nextUnsure()} />
+  );
+  const body = (
+    <View style={styles.body}>
+      <ScrollView style={styles.screen} contentContainerStyle={[styles.content, mobile && styles.mobileContent]} keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}>
+        <View style={styles.workspace} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+          {!mobile && (
+            <View style={[scoreStyles.card, scoreStyles.row, styles.header]}>
+              <GlassSegmented label={t('navScore')} value={ui.scoreMode} style={styles.segment}
+                options={modeOptions}
+                onChange={(scoreMode) => patchV13Ui({ scoreMode })} />
+              <View style={scoreStyles.row}>
+                {canEdit && undoRedo}
+                <ScoreButton label={toolsLabel} tone="goldSoft" onPress={() => setToolsOpen(true)} />
+                <GlassButton label={t('btnPrintA4')} onPress={print} />
+              </View>
+            </View>
+          )}
+
+          {!mobile && canEdit && (
+            <View style={[scoreStyles.card, scoreStyles.row, styles.toolbar]}>
+              {noteTools}
+              {fingering}
+              <GlassButton label={t('scoreDelLast')} variant="ghost" disabled={!lastItem} onPress={removeLast} />
+              {more}
+            </View>
+          )}
+
+          {(practice || unsureButton) && (
+            <View style={[scoreStyles.row, styles.hint]}>
+              <Text style={[scoreStyles.muted, { flex: 1 }]}>
+                {practice ? t('scorePracticeHint') : selected ? '' : t('scorePickNote')}
+              </Text>
+              {unsureButton}
+            </View>
+          )}
+
+          {!!status && !toolsOpen && <Text accessibilityLiveRegion="polite" style={scoreStyles.muted}>{status}</Text>}
+          {viewBar}
+          <ScoreDocument
+            project={project} sheet={sheet} entries={entries} paper={paper} compact={compact}
+            zoom={zoom} selectedId={selectedId} selectedIndex={selectedNoteIndex}
+            sections={sections} displayMode={ui.tabDisplayMode}
+            onMetadataChange={setMetadata} onAdd={canEdit ? addNote : undefined} onFirstNote={addOpenNote}
+            onSelect={selectEntry} onRemove={removeItem}
+            onPressBar={practice ? pressBar : undefined} loopBars={practice ? loopRange : null}
+          />
+          {canEdit && (
+            <ScoreInputs guitar={guitar} tuning={tuning.id} strings={strings} scaleLock={ui.scaleLock} root={sheet.doPc}
+              input={ui.scoreInput ?? 'neck'} onInput={(scoreInput) => patchV13Ui({ scoreInput })}
+              onTune={setTuning} onScale={(scaleLock) => patchV13Ui({ scaleLock })} onNote={addNote} onChord={addChord} />
+          )}
+        </View>
+      </ScrollView>
+      {editing && sidePanel && (
+        <View testID="edit-panel" style={styles.sidePanel}>
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sidePanelContent}>
+            <ScoreEditorPanel {...editorProps} onClose={selected ? () => setSelectedId(null) : undefined} />
+          </ScrollView>
+        </View>
+      )}
+    </View>
   );
   return (
     <View style={styles.screen}>
@@ -425,75 +488,16 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
         </View>
       )}
       <FollowPlayhead bpm={project.bpm} enabled={!paper} />
-      {practice && !videoSide && !!project.refVideo && (
+      {practice && project.videoHidden && !!project.refVideo && (
         <View style={styles.videoTop}>
-          <VideoDock refVideo={project.refVideo} hidden={project.videoHidden} height={mobile ? 180 : 220} />
+          <VideoDock refVideo={project.refVideo} hidden />
         </View>
       )}
-      <View style={styles.body}>
-        <ScrollView style={styles.screen} contentContainerStyle={[styles.content, mobile && styles.mobileContent]} keyboardShouldPersistTaps="handled">
-          <View style={styles.workspace} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
-            {!mobile && (
-              <View style={[scoreStyles.card, scoreStyles.row, styles.header]}>
-                <GlassSegmented label={t('navScore')} value={ui.scoreMode} style={styles.segment}
-                  options={modeOptions}
-                  onChange={(scoreMode) => patchV13Ui({ scoreMode })} />
-                <View style={scoreStyles.row}>
-                  {canEdit && undoRedo}
-                  <ScoreButton label={toolsLabel} tone="goldSoft" onPress={() => setToolsOpen(true)} />
-                  <GlassButton label={t('btnPrintA4')} onPress={print} />
-                </View>
-              </View>
-            )}
-
-            {!mobile && canEdit && (
-              <View style={[scoreStyles.card, scoreStyles.row, styles.toolbar]}>
-                {noteTools}
-                {fingering}
-                <GlassButton label={t('scoreDelLast')} variant="ghost" disabled={!lastItem} onPress={removeLast} />
-                {more}
-              </View>
-            )}
-
-            {(practice || unsureButton) && (
-              <View style={[scoreStyles.row, styles.hint]}>
-                <Text style={[scoreStyles.muted, { flex: 1 }]}>
-                  {practice ? t('scorePracticeHint') : selected ? '' : t('scorePickNote')}
-                </Text>
-                {unsureButton}
-              </View>
-            )}
-
-            {!!status && !toolsOpen && <Text accessibilityLiveRegion="polite" style={scoreStyles.muted}>{status}</Text>}
-            {viewBar}
-            <ScoreDocument
-              project={project} sheet={sheet} entries={entries} paper={paper} compact={compact}
-              zoom={zoom} selectedId={selectedId} selectedIndex={selectedNoteIndex}
-              sections={sections} displayMode={ui.tabDisplayMode}
-              onMetadataChange={setMetadata} onAdd={canEdit ? addNote : undefined} onFirstNote={addOpenNote}
-              onSelect={selectEntry} onRemove={removeItem}
-              onPressBar={practice ? pressBar : undefined} loopBars={practice ? loopRange : null}
-            />
-            {canEdit && (
-              <ScoreInputs guitar={guitar} tuning={tuning.id} strings={strings} scaleLock={ui.scaleLock} root={sheet.doPc}
-                input={ui.scoreInput ?? 'neck'} onInput={(scoreInput) => patchV13Ui({ scoreInput })}
-                onTune={setTuning} onScale={(scaleLock) => patchV13Ui({ scaleLock })} onNote={addNote} onChord={addChord} />
-            )}
-          </View>
-        </ScrollView>
-        {videoSide && (
-          <View style={styles.videoSide}>
-            <VideoDock refVideo={project.refVideo} hidden={false} height={Math.min(480, viewport.height * 0.6)} />
-          </View>
-        )}
-        {editing && sidePanel && (
-          <View testID="edit-panel" style={styles.sidePanel}>
-            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sidePanelContent}>
-              <ScoreEditorPanel {...editorProps} onClose={selected ? () => setSelectedId(null) : undefined} />
-            </ScrollView>
-          </View>
-        )}
-      </View>
+      {videoSplit ? (
+        <PracticeSplit vertical={!sidePanel} video={(height) => <VideoDock refVideo={project.refVideo} hidden={false} height={height} />}>
+          {body}
+        </PracticeSplit>
+      ) : body}
       {!paper && (
         <View testID="score-footer" style={styles.footer}>
           {sheetEditor ? (
@@ -680,7 +684,6 @@ const styles = StyleSheet.create({
     borderColor: T.border, backgroundColor: T.glassModal,
   },
   sidePanelContent: { padding: 12 },
-  videoSide: { width: 380, marginVertical: 12, marginRight: 12 },
   videoTop: { paddingHorizontal: 12, paddingTop: 8 },
   footer: {
     borderTopWidth: 1, borderTopColor: T.border, backgroundColor: T.bg,
