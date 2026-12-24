@@ -40,8 +40,10 @@ test('score entries keep their ids when the bridge sorts timed notes around chor
   const entries = buildScoreItems(items, compositionItemsToSheet(items, { bpm: 120 }));
 
   expect(entries.map(({ item, note, startMs }) => [item.id, note?.index ?? null, startMs])).toEqual([
-    ['late', 1, 1000], ['chord', null, 1500], ['rest', null, 1500], ['early', 0, 0], ['legacy', 2, 2250],
+    ['late', 1, 1000], ['chord', null, 1500], ['rest', null, 1500], ['early', 0, 0], ['legacy', 2, 1750],
   ]);
+  // The staff (entries) and the TAB (sheet notes) put every note at the same time.
+  for (const { note, startMs } of entries) if (note) expect(startMs).toBe(note.start_ms);
 });
 
 test('six-string text TAB uses the locked string and keeps the rest column', () => {

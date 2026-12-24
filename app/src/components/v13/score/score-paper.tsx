@@ -41,7 +41,7 @@ function itemLabel({ item }: ScoreEntry) {
 
 export const ScorePaper = memo(function ScorePaper({
   project, entries, paper, zoom, sections, compact, activeId, activeBar, selectedId, loopBars, onMetadataChange,
-  onAdd, onFirstNote, onSelect, onRemove, onHoverPitch, onPressBar, children,
+  noteBeats, onAdd, onFirstNote, onSelect, onRemove, onHoverPitch, onPressBar, children,
 }: {
   project: StudioProject;
   entries: ScoreEntry[];
@@ -54,8 +54,9 @@ export const ScorePaper = memo(function ScorePaper({
   selectedId: string | null;
   loopBars?: [number, number] | null;
   onMetadataChange: (field: 'title' | 'composer' | 'lyrics', value: string) => void;
-  /** edit mode only: a click on the staff places a note */
-  onAdd?: (midi: number) => void;
+  noteBeats?: number;
+  /** edit mode only: a click on the staff places a note there; without a slot it goes to the end */
+  onAdd?: (midi: number, slot?: number) => void;
   onFirstNote: () => void;
   onSelect: (entry: ScoreEntry) => void;
   onRemove: (id: string) => void;
@@ -140,7 +141,7 @@ export const ScorePaper = memo(function ScorePaper({
           <ScoreSection id="staff" number={staffNumber} label={t(onAdd ? 'secStaff' : 'scoreStaff')} paper={paper}>
             <ScoreStaff entries={entries} bpm={project.bpm} paper={paper} width={width} zoom={zoom}
               activeId={activeId} activeBar={activeBar} selectedId={selectedId} loopBars={loopBars}
-              onAdd={onAdd} onHoverPitch={onHoverPitch} onPressBar={onPressBar} onSelect={onSelect} />
+              noteBeats={noteBeats} onAdd={onAdd} onHoverPitch={onHoverPitch} onPressBar={onPressBar} onSelect={onSelect} />
           </ScoreSection>
         )}
         {thaiBarsNumber > 0 && (

@@ -43,7 +43,8 @@ export interface StaffSystemLayout {
   index: number;
   /** SVG width; wider than asked only when one bar cannot fit */
   width: number;
-  bars: { index: number; left: number; right: number }[];
+  /** `beats`: where each of the four beats starts */
+  bars: { index: number; left: number; right: number; beats: number[] }[];
   columns: PlacedColumn[];
   chords: { entry: ScoreEntry; x: number }[];
 }
@@ -81,10 +82,10 @@ export function staffColumns(entries: readonly ScoreEntry[], bpm: number): Staff
   return columns;
 }
 
-/** Bars packed into lines of at most four; full lines are justified to `width`. */
-export function layoutStaffSystems(entries: readonly ScoreEntry[], bpm: number, width: number): StaffSystemLayout[] {
+/** Bars packed into lines of at most four; full lines are justified to `width`. `blankBar` leaves an empty bar to write on in. */
+export function layoutStaffSystems(entries: readonly ScoreEntry[], bpm: number, width: number, blankBar = false): StaffSystemLayout[] {
   const columns = staffColumns(entries, bpm);
-  const barCount = Math.floor(columns[columns.length - 1].slot / SLOTS_PER_BAR) + 1;
+  const barCount = Math.floor(columns[columns.length - 1].slot / SLOTS_PER_BAR) + (blankBar && entries.length ? 2 : 1);
   const byBar = Array.from({ length: barCount }, () => [] as StaffColumn[]);
   for (const column of columns) byBar[Math.floor(column.slot / SLOTS_PER_BAR)].push(column);
   const chordsByBar = Array.from({ length: barCount }, () => [] as { entry: ScoreEntry; slot: number }[]);
@@ -132,11 +133,23 @@ export function layoutStaffSystems(entries: readonly ScoreEntry[], bpm: number, 
         placed.push({ ...column, bar, x: wholeRest ? (x + right) / 2 : xAt(column.slot) });
       }
       for (const { entry, slot } of chordsByBar[bar]) chords.push({ entry, x: xAt(slot) });
-      bars.push({ index: bar, left: x, right });
+      bars.push({ index: bar, left: x, right, beats: starts });
       x = right;
     }
     return { index, width: Math.max(width, x + RIGHT), bars, columns: placed, chords };
   });
+}
+
+/** The 16th-note slot under a press: the notes there, else the nearest beat of that bar (half beat for notes under a beat). */
+export function slotAtX({ bars, columns }: StaffSystemLayout, x: number, noteBeats: number): number {
+  const near = columns.find((column) => column.notes.length > 0 && Math.abs(column.x - x) <= MIN_COL / 2);
+  if (near) return near.slot;
+  const bar = bars.find(({ right }) => x < right) ?? bars[bars.length - 1];
+  const beat = Math.max(0, bar.beats.filter((start) => start <= x).length - 1);
+  const from = bar.beats[beat];
+  const inBeat = Math.max(0, (x - from) / ((bar.beats[beat + 1] ?? bar.right) - from));
+  const step = noteBeats < 1 ? 2 : 4;
+  return bar.index * SLOTS_PER_BAR + Math.min(SLOTS_PER_BAR - step, Math.round(((beat + inBeat) * 4) / step) * step);
 }
 
 /** Runs of notes shorter than a beat inside one beat; each run of two or more shares a beam. */

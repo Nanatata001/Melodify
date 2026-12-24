@@ -83,10 +83,10 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
   return (
     <View style={[s.bar, { paddingTop: insets.top + 8, paddingLeft: insets.left + (isCompact ? 12 : 16), paddingRight: insets.right + (isCompact ? 12 : 16) }]}>
       <View style={[s.row, isCompact && { gap: 8 }]}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Melody Studio" onPress={() => router.navigate('/')} style={s.brand}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Melodify" onPress={() => router.navigate('/')} style={s.brand}>
           <MelodyLogo size={34} />
           <View>
-            {width >= 400 && <Text style={s.brandName}>Melody</Text>}
+            {width >= 400 && <Text style={s.brandName}>Melodify</Text>}
             {!isCompact && <Text style={s.brandSub}>{t('brandSub')}</Text>}
           </View>
         </Pressable>

@@ -13,6 +13,7 @@ import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { Platform, ScrollView } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { ReportProblem } from '@/components/account/legal';
 import { Button } from '@/components/ui/button';
 import { DialogHost, showAlert } from '@/components/ui/dialog';
 import { Stack as VStack } from '@/components/ui/primitives';
@@ -183,6 +184,7 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
               }}
             />
             <Button label={t('processingBackToHome')} kind="ghost" icon="home" onPress={() => router.replace('/')} />
+            <ReportProblem />
           </VStack>
         </VStack>
       </GlassCard>

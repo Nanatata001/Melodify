@@ -9,7 +9,7 @@ import { V13_DARK as T } from '@/theme/v13-tokens';
 
 import { scoreStyles } from './score-controls';
 import { pitchName, thaiPitch, type ScoreEntry } from './score-model';
-import { beamGroups, layoutStaffSystems, type PlacedColumn, type StaffSystemLayout } from './staff-layout';
+import { beamGroups, layoutStaffSystems, slotAtX, type PlacedColumn, type StaffSystemLayout } from './staff-layout';
 import { scoreStrings, unsureStrings } from './strings';
 
 const PAPER_WIDTH = 1100;
@@ -124,14 +124,15 @@ interface SystemProps {
   loopA: number;
   loopB: number;
   last: boolean;
-  onAdd?: (midi: number) => void;
+  noteBeats: number;
+  onAdd?: (midi: number, slot?: number) => void;
   onHoverPitch?: (midi: number | null) => void;
   onPressBar?: (bar: number) => void;
   onSelect?: (entry: ScoreEntry) => void;
 }
 
 const StaffSystem = memo(function StaffSystem({
-  system, paper, scale, activeId, selectedId, activeBar, loopA, loopB, last, onAdd, onHoverPitch, onPressBar, onSelect,
+  system, paper, scale, activeId, selectedId, activeBar, loopA, loopB, last, noteBeats, onAdd, onHoverPitch, onPressBar, onSelect,
 }: SystemProps) {
   const { t } = useI18n();
   const { heads, stems, beams, numberY, top, labelY, height, stemX } = useMemo(() => engrave(system), [system]);
@@ -253,8 +254,10 @@ const StaffSystem = memo(function StaffSystem({
           onPress={({ nativeEvent }) => {
             // React Native Web dispatches a DOM click and native dispatches a responder event.
             const click = nativeEvent as unknown as MouseEvent;
-            const y = Platform.OS === 'web' ? (click.detail > 0 ? click.offsetY : undefined) : nativeEvent.locationY;
-            onAdd(y === undefined ? 64 : staffMidi(top + y / scale));
+            const web = Platform.OS === 'web';
+            if (web && !click.detail) return onAdd(64); // keyboard: no place was pointed at, so it goes to the end
+            const [x, y] = web ? [click.offsetX, click.offsetY] : [nativeEvent.locationX, nativeEvent.locationY];
+            onAdd(staffMidi(top + y / scale), slotAtX(system, x / scale, noteBeats));
           }}
           onPointerMove={Platform.OS === 'web' && onHoverPitch ? (event) => {
             const bounds = (event.currentTarget as unknown as HTMLElement).getBoundingClientRect();
@@ -302,7 +305,9 @@ interface StaffProps {
   activeBar?: number;
   selectedId: string | null;
   loopBars?: [number, number] | null;
-  onAdd?: (midi: number) => void;
+  /** length of the next note in beats; sets how finely a click on the staff snaps */
+  noteBeats?: number;
+  onAdd?: (midi: number, slot?: number) => void;
   onHoverPitch?: (midi: number | null) => void;
   onPressBar?: (bar: number) => void;
   /** tap a note (its top note in a chord) to select and hear it */
@@ -310,13 +315,14 @@ interface StaffProps {
 }
 
 export const ScoreStaff = memo(function ScoreStaff({
-  entries, bpm, paper, width, zoom, activeId, activeBar = -1, selectedId, loopBars, onAdd, onHoverPitch, onPressBar, onSelect,
+  entries, bpm, paper, width, zoom, activeId, activeBar = -1, selectedId, loopBars, noteBeats = 1, onAdd, onHoverPitch, onPressBar, onSelect,
 }: StaffProps) {
   const avail = Math.max(0, width - 22);
   // On screen the lines reflow to the card at the chosen zoom; paper keeps the A4 layout and scales it down.
   const units = paper || !avail ? PAPER_WIDTH : Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, avail / (zoom / 100))));
   const scale = paper ? Math.min(PAPER_WIDTH, Math.max(1, avail)) / PAPER_WIDTH : zoom / 100;
-  const systems = useMemo(() => layoutStaffSystems(entries, bpm, units), [entries, bpm, units]);
+  const writing = !paper && !!onAdd;
+  const systems = useMemo(() => layoutStaffSystems(entries, bpm, units, writing), [entries, bpm, units, writing]);
   const lineOf = useMemo(() => {
     const map = new Map<string, number>();
     for (const system of systems) {
@@ -337,7 +343,7 @@ export const ScoreStaff = memo(function ScoreStaff({
         activeId={mine(activeId)} selectedId={mine(selectedId)}
         activeBar={activeBar >= first && activeBar <= last ? activeBar : -1}
         loopA={looped ? loopBars[0] : -1} loopB={looped ? loopBars[1] : -1} last={system.index === systems.length - 1}
-        onAdd={paper ? undefined : onAdd} onHoverPitch={onHoverPitch} onPressBar={paper ? undefined : onPressBar}
+        noteBeats={noteBeats} onAdd={paper ? undefined : onAdd} onHoverPitch={onHoverPitch} onPressBar={paper ? undefined : onPressBar}
         onSelect={paper ? undefined : onSelect} />
     );
   });

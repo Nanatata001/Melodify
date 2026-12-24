@@ -92,12 +92,11 @@ test('the account menu opens settings and privacy, and its language choice switc
   await page.getByRole('button', { name: 'ตั้งค่า', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'การตั้งค่า', exact: true })).toBeVisible();
 
-  const openPrivacy = page.getByRole('button', { name: 'เปิดนโยบายความเป็นส่วนตัว', exact: true });
+  const openPrivacy = page.getByRole('link', { name: 'นโยบายความเป็นส่วนตัว', exact: true });
   await openPrivacy.click();
-  const privacyHeading = page.getByRole('heading', { name: 'นโยบายความเป็นส่วนตัว', exact: true });
-  await expect(privacyHeading).toBeVisible();
-  await page.getByRole('button', { name: 'ปิด', exact: true }).click();
-  await expect(privacyHeading).toBeHidden();
+  await expect(page).toHaveURL(/\/privacy$/);
+  await expect(page.getByRole('heading', { name: 'นโยบายความเป็นส่วนตัว', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'กลับ', exact: true }).click();
   await expectInsideViewport(page, openPrivacy);
 
   await page.getByRole('button', { name: 'บัญชีและการตั้งค่า', exact: true }).click();

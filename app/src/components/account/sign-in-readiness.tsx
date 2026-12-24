@@ -40,7 +40,7 @@ export function SignInReadiness({ compact = false }: { compact?: boolean }) {
   const readiness = describeSignInReadiness(health, { base, origin }, t);
   const problems = [...readiness.problems];
   if (unreachable) {
-    problems.unshift(t('accountCouldNotReachCheckThe', { v1: base }));
+    problems.unshift(isLocalServerUrl(base) ? t('accountCouldNotReachCheckThe', { v1: base }) : t('accountCouldNotReachTheServer'));
   }
   if (Platform.OS === 'android' && isLocalServerUrl(base)) {
     problems.unshift(t('accountGoogleSignInOnAndroid'));
