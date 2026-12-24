@@ -186,6 +186,8 @@ export interface V13Prefs {
   coachDismissed?: boolean;
   /** Practice: share of the score area given to the reference video (0..1); kept across reloads. */
   practiceSplit?: number;
+  /** Studio: the same share for its reference video. */
+  studioSplit?: number;
 }
 
 export interface EqSettings {
