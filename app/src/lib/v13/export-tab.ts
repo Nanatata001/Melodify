@@ -123,11 +123,36 @@ const PRINT_FONTS = {
   bold: "IBMPlexSansThai_700Bold, 'IBM Plex Sans Thai', 'Noto Sans Thai', Tahoma, sans-serif",
 };
 
-/** Export printable A4 HTML document with 3 modes and 1/N page footer for Web print / PDF. */
+// An A4 page in the sheet's own units: 720 across 186 mm, with 12 mm side and 14 mm top and bottom margins.
+const PAGE = { content: 720, width: (720 * 210) / 186, height: (720 * 297) / 186, side: (720 * 12) / 186, top: (720 * 14) / 186 };
+
+/** The printed score as one complete SVG per A4 page, shared by the PDF file and printing. */
+export function scorePages(sheet: BridgeSheet, project: StudioProject, mode: PdfPrintMode): string[] {
+  const blocks = renderScoreSheet(sheet, project, mode, { width: PAGE.content, fonts: PRINT_FONTS });
+  const room = PAGE.height - PAGE.top * 2;
+  const pages: string[][] = [[]];
+  let y = 0;
+  blocks.forEach((block, i) => {
+    const needed = block.height + (block.keepWithNext ? blocks[i + 1]?.height ?? 0 : 0);
+    if (y > 0 && y + needed > room) {
+      pages.push([]);
+      y = 0;
+    }
+    pages[pages.length - 1].push(block.svg.replace('<svg ', `<svg x="${PAGE.side.toFixed(2)}" y="${(PAGE.top + y).toFixed(2)}" overflow="visible" `));
+    y += block.height;
+  });
+  const foot = (x: number, anchor: string, value: string) =>
+    `<text x="${x.toFixed(2)}" y="${(PAGE.height - PAGE.top * 0.55).toFixed(2)}" text-anchor="${anchor}" font-size="11" font-family="${PRINT_FONTS.text}" fill="#5f646d">${value}</text>`;
+  return pages.map((page, i) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${PAGE.width.toFixed(2)} ${PAGE.height.toFixed(2)}" width="210mm" height="297mm">${page.join('')}${
+    foot(PAGE.side, 'start', 'Melodify')}${foot(PAGE.width - PAGE.side, 'end', `${i + 1} / ${pages.length}`)}</svg>`);
+}
+
+/** The same pages as one HTML document, for the print dialog and for devices that cannot make the PDF. */
 export function exportPrintableA4Html(
   sheet: BridgeSheet,
   project: StudioProject,
   mode: PdfPrintMode,
+  title = project.title,
 ): string {
   const esc = (s: string) =>
     s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -136,15 +161,17 @@ export function exportPrintableA4Html(
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>${esc(project.title)}</title>
+<title>${esc(title)}</title>
 <style>
-  @page { size: A4; margin: 14mm 12mm; @bottom-left { content: "Melodify"; font-size: 9pt; color: #5f646d; } @bottom-right { content: counter(page) " / " counter(pages); font-size: 9pt; } }
-  body { background: #fff; margin: 0 auto; max-width: 186mm; }
-  svg { display: block; width: 100%; height: auto; overflow: visible; break-inside: avoid; }
+  /* No page margin: the pages carry their own, and browsers then leave out their date and address lines. */
+  @page { size: A4; margin: 0; }
+  body { background: #fff; margin: 0; }
+  body > svg { display: block; margin: 0 auto; max-width: 100%; break-after: page; }
+  body > svg:last-child { break-after: auto; }
 </style>
 </head>
 <body>
-${renderScoreSheet(sheet, project, mode, { width: 720, fonts: PRINT_FONTS }).map((block) => block.svg).join('\n')}
+${scorePages(sheet, project, mode).join('\n')}
 </body>
 </html>`;
 }

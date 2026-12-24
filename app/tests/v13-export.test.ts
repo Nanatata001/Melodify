@@ -122,7 +122,7 @@ describe('v13 MusicXML & TAB exporters', () => {
 
     // Same marks a player expects on paper; the Thai letters and table appear only in their own modes.
     const html8 = exportPrintableA4Html(sheet, proj, 'thai_8room');
-    expect(html8).toContain('counter(page)');
+    expect(html8).toContain('1 / 1');
     expect(html8).toContain('ตั้งสายคีย์ Am มฺ ลฺ ม (E A E)');
     expect(html8).toContain('>-</text>');
     expect(html8).not.toContain('H = ตบสาย');

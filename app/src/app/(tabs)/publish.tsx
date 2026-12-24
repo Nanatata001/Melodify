@@ -28,7 +28,8 @@ import {
 import { resolveCapo } from '@/lib/music';
 import { exportSheetToMidi } from '@/lib/v13/export-midi';
 import { exportSheetToMusicXml } from '@/lib/v13/export-musicxml';
-import { exportPrintableA4Html, exportSheetToTabText } from '@/lib/v13/export-tab';
+import { printHtml, scorePagesToPdf } from '@/lib/v13/export-pdf';
+import { exportPrintableA4Html, exportSheetToTabText, scorePages } from '@/lib/v13/export-tab';
 import { exportProjectToWav, type WavLoudness } from '@/lib/v13/export-wav';
 import { useI18n } from '@/lib/v13/i18n';
 import { importMusicXml } from '@/lib/v13/import-musicxml';
@@ -165,39 +166,15 @@ export default function PublishScreen() {
           break;
         }
         case 'pdf': {
-          const win = Platform.OS === 'web' && typeof window !== 'undefined'
-            ? window.open('', '_blank', 'width=900,height=700')
-            : null;
-          try {
-            const html = exportPrintableA4Html(sheet, project, pdfPrintMode);
-            if (!win || win.closed) {
-              await save('html', html, 'text/html;charset=utf-8');
-              break;
-            }
-            win.document.open();
-            win.document.write(html);
-            win.document.close();
-            win.document.title = baseName;
-            // The new window has none of the app's web fonts; copy them so Thai octave dots print as previewed.
-            const appFonts = document.getElementById('expo-generated-fonts');
-            if (appFonts instanceof HTMLStyleElement) {
-              const fonts = win.document.createElement('style');
-              fonts.textContent = Array.from(appFonts.sheet?.cssRules ?? [], (rule) => rule.cssText)
-                .filter((rule) => rule.includes('IBMPlexSansThai')).join('\n');
-              win.document.head.append(fonts);
-              await Promise.race([
-                Promise.all(Array.from(win.document.fonts, (face) => face.load())),
-                new Promise((resolve) => setTimeout(resolve, 2000)),
-              ]).catch(() => undefined);
-              if (win.closed) break;
-            }
-            win.focus();
-            win.print();
-            setStatusMsg(t('printOpened'));
-          } catch (error) {
-            win?.close();
-            throw error;
+          if (Platform.OS === 'web') {
+            await save('pdf', await scorePagesToPdf(scorePages(sheet, project, pdfPrintMode), project.title), 'application/pdf');
+          } else {
+            await save('html', exportPrintableA4Html(sheet, project, pdfPrintMode), 'text/html;charset=utf-8');
           }
+          break;
+        }
+        case 'print': {
+          await printHtml(exportPrintableA4Html(sheet, project, pdfPrintMode, baseName));
           break;
         }
         case 'musicxml': {

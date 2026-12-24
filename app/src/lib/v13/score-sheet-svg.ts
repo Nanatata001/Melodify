@@ -12,7 +12,7 @@ import { PHIN_BODY_ART, PHIN_HEAD_ART } from '@/lib/v13/phin-art';
 import { buildThai8RoomGrid, formatThaiOctave, noteToThai, resolveTuning, type BridgeMappedNote, type BridgeSheet } from '@/lib/v13/score-bridge';
 import type { CompositionItem, PdfPrintMode, StudioProject } from '@/types/v13';
 
-export interface SheetBlock { svg: string; width: number; height: number }
+export interface SheetBlock { svg: string; width: number; height: number; keepWithNext?: boolean }
 export interface SheetFonts { text: string; bold: string }
 
 type NoteItem = Extract<CompositionItem, { type: 'note' }>;
@@ -339,7 +339,7 @@ export function renderScoreSheet(
       ]),
       line(width - 2, r ? -1 : 0, width - 2, 30, 1.8), line(left, 30, width - 2, 30, r === all.length - 1 ? 1.8 : 0.9), '</g>',
     ].join('')));
-    return thaiLane ? [block(30, text(2, 20, 'โน้ตไทย 8 ห้อง', 13, { bold: true })), ...rows] : rows;
+    return thaiLane ? [{ ...block(30, text(2, 20, 'โน้ตไทย 8 ห้อง', 13, { bold: true })), keepWithNext: true }, ...rows] : rows;
   };
 
   const legend = () => {

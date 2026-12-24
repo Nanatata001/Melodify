@@ -14,9 +14,9 @@ import { ExportPreview, type PaperFormat } from './export-preview';
 import { FormatIcon } from './format-icon';
 import { PUBLISH_COPY } from './strings';
 
-export type ExportFormat = 'pdf' | 'midi' | 'wav' | 'musicxml' | 'tab' | 'backup' | 'correction';
+export type ExportFormat = 'pdf' | 'print' | 'midi' | 'wav' | 'musicxml' | 'tab' | 'backup' | 'correction';
 
-type FormatChoice = Exclude<ExportFormat, 'pdf'> | PdfPrintMode;
+type FormatChoice = Exclude<ExportFormat, 'pdf' | 'print'> | PdfPrintMode;
 
 type Option<T extends string> = { id: T; label: string; disabled?: boolean };
 
@@ -138,7 +138,7 @@ export function ExportForm({ project, sheet, defaultName, printMode, onPrintMode
   const { t } = useI18n();
   const { width } = useWindowDimensions();
   const [filename, setFilename] = useState<string | null>(null);
-  const [format, setFormat] = useState<ExportFormat>('pdf');
+  const [format, setFormat] = useState<Exclude<ExportFormat, 'print'>>('pdf');
   const [loudness, setLoudness] = useState<WavLoudness>('none');
   const printLabel = Platform.OS === 'web' ? t('pubFmtPdf') : t(PUBLISH_COPY.printHtml);
   const wavLabel = t('pubFmtWav');
@@ -223,6 +223,10 @@ export function ExportForm({ project, sheet, defaultName, printMode, onPrintMode
           <GlassButton label={`${t('btnExportNow')} ${visual.short}`} variant="primary" fullWidth disabled={disabled}
             style={styles.exportButton} icon={<Icon name="download" size={15} color={T.accentInk} />}
             onPress={() => onExport(format, filename ?? defaultName ?? '', loudness)} />
+          {format === 'pdf' && Platform.OS === 'web' ? (
+            <GlassButton label={t('btnPrint')} fullWidth disabled={disabled} style={styles.exportButton}
+              onPress={() => onExport('print', filename ?? defaultName ?? '', loudness)} />
+          ) : null}
         </View>
       </View>
       {status !== null ? <Text accessibilityLiveRegion="polite" style={styles.description}>{status}</Text> : null}
