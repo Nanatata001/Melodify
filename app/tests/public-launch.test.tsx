@@ -1,6 +1,8 @@
 /// <reference types="jest" />
 import { render, screen } from '@testing-library/react-native';
+import { Platform } from 'react-native';
 
+import { shareUrl } from '@/components/share/confirm';
 import { SettingsCard } from '@/components/source/settings-card';
 import { MissingAudio } from '@/components/v13/studio/missing-audio';
 import { SUPPORTED_LANGS, translate } from '@/lib/v13/i18n';
@@ -36,4 +38,11 @@ test('a server that cannot separate instruments says so before anything is sent'
   expect(screen.getByText(translate('th', 'uploadNoSeparation'))).toBeTruthy();
   await view.rerender(<SettingsCard canSeparate />);
   expect(screen.queryByText(translate('th', 'uploadNoSeparation'))).toBeNull();
+});
+
+test('a share link opens on the site it was made on', () => {
+  jest.replaceProperty(Platform, 'OS', 'web');
+  Object.defineProperty(window, 'location', { value: { origin: 'https://site.example' }, configurable: true });
+  expect(shareUrl('abc')).toBe('https://site.example/s/abc');
+  jest.restoreAllMocks();
 });
