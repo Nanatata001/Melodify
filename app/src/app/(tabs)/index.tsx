@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ViewStyle } from 'react-native';
 
-import { Icon, type IconName } from '@/components/ui/icon';
+import { Icon } from '@/components/ui/icon';
 import { GlassButton, GlassCard, GlassModal } from '@/components/v13/glass/primitives';
 import { HomeHero } from '@/components/v13/home/home-hero';
 import { PROJECT_KEY_LABELS } from '@/components/v13/home/project-key';
@@ -37,7 +37,6 @@ export default function Home() {
   const { t, lang } = useI18n();
   const { width } = useWindowDimensions();
   const compact = width <= 768;
-  const stacked = width < 600;
   const projectWidth = compact ? '100%' : width <= 960 ? '50%' : '33.3333%';
   const projects = useV13Store((s) => s.projects);
   const activeProjectId = useV13Store((s) => getActiveV13Project(s)?.id);
@@ -61,33 +60,6 @@ export default function Home() {
   };
   const recentProjects = useMemo(() => [...projects].sort((a, b) => b.updatedAt - a.updatedAt), [projects]);
 
-  const createBlankScore = (instrument: 'phin' | 'guitar') => {
-    const guitar = instrument === 'guitar';
-    createV13Project({
-      title: t(guitar ? 'newGuitar' : 'newPhin'),
-      instrument,
-      strings: guitar ? 6 : 3,
-      tuning: guitar ? 'standard' : 'yai',
-      lai: guitar ? undefined : 'yai',
-      musicalKey: guitar ? 'C_major' : 'phin_pentatonic',
-      compositionItems: [],
-    });
-    goTo('score');
-  };
-
-  const openDemoScore = () => {
-    const demo = getV13State().projects.find((project) => project.id === DEMO_PROJECT_ID);
-    if (demo) selectV13Project(demo.id);
-    else createV13Project({ id: DEMO_PROJECT_ID, title: t('btnDemoPhin') });
-    goTo('score'); // the demo has no audio, so Studio would be an empty dropzone
-  };
-
-  const starters: { key: 'phin' | 'guitar' | 'demo'; label: string; icon: IconName; onPress: () => void }[] = [
-    { key: 'phin', label: t('phinBlank', 'พิณ 3 สาย (เปล่า)'), icon: 'music', onPress: () => createBlankScore('phin') },
-    { key: 'guitar', label: t('guitarBlank', 'กีตาร์ 6 สาย (เปล่า)'), icon: 'music', onPress: () => createBlankScore('guitar') },
-    { key: 'demo', label: t('homeOpenDemo', 'เปิดตัวอย่างลายพิณ'), icon: 'play', onPress: openDemoScore },
-  ];
-
   const playDemo = () => {
     const demo = getV13State().projects.find((project) => project.id === DEMO_PROJECT_ID);
     if (demo) selectV13Project(demo.id);
@@ -97,31 +69,13 @@ export default function Home() {
     goTo('score');
   };
 
-  const isStarter = (p: StudioProject) => p.title === t('starterTitle') && p.compositionItems.length === 6 && p.layers.every((l) => l.clips.length === 0);
-  const recentFirst = recentProjects.some((p) => p.id !== DEMO_PROJECT_ID && !isStarter(p));
   const dateFmt = new Intl.DateTimeFormat(DATE_LOCALE[lang] ?? lang, { dateStyle: 'medium' });
-  const startersBlock = (
-    <>
-        <Text accessibilityRole="header" style={styles.starterHeading}>{t('homeStartNew', 'เริ่มโปรเจกต์ใหม่')}</Text>
-        <View style={styles.starters}>
-          {starters.map(({ key, label, icon, onPress }) => (
-            <View key={key} style={[styles.starterCell, { width: stacked ? '100%' : '33.3333%' }]}>
-              <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
-                style={({ pressed, hovered }: HoverState) => [styles.starterPressable, styles.lift, hovered && styles.lifted, pressed && styles.pressed]}>
-                <GlassCard padding={12} radius={14} style={styles.starterCard}>
-                  <View style={styles.starterIcon}>
-                    <Icon name={icon} size={15} color={T.accent} />
-                  </View>
-                  <Text style={styles.starterLabel}>{label}</Text>
-                </GlassCard>
-              </Pressable>
-            </View>
-          ))}
-        </View>
-    </>
-  );
-  const recentBlock = (
-    <>
+
+  return (
+    <View style={styles.scroll}>
+    <ScrollView style={styles.scroll}>
+      <View style={[styles.content, compact && styles.compactContent]}>
+        <HomeHero compact={compact} onDemo={playDemo} />
         <View style={styles.projectsHeader}>
           <Text accessibilityRole="header" style={styles.featureTitle}>{t('recentProjects')}</Text>
         </View>
@@ -193,15 +147,6 @@ export default function Home() {
             })}
           </View>
         )}
-    </>
-  );
-
-  return (
-    <View style={styles.scroll}>
-    <ScrollView style={styles.scroll}>
-      <View style={[styles.content, compact && styles.compactContent]}>
-        <HomeHero compact={compact} onDemo={playDemo} />
-        {recentFirst ? <>{recentBlock}{startersBlock}</> : <>{startersBlock}{recentBlock}</>}
       </View>
 
       <GlassModal testID="delete-panel" title={t('homeDeleteTitle')} visible={Boolean(pendingDelete)} onClose={() => setPendingDelete(null)}>
@@ -236,12 +181,6 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   content: { width: '100%', maxWidth: 1460, alignSelf: 'center', paddingTop: 14, paddingHorizontal: 18, paddingBottom: 60 },
   compactContent: { paddingTop: 10, paddingHorizontal: 10, paddingBottom: 54 },
-  starterHeading: {
-    color: T.text, fontFamily: F.semibold, fontSize: 15, marginTop: 18, marginBottom: 8,
-  },
-  starters: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -5, rowGap: 8 },
-  starterCell: { paddingHorizontal: 5 },
-  starterPressable: { flex: 1, minHeight: 44 },
   pressed: { opacity: 0.72 },
   // The prototype's .home-tile:hover: a 3 px lift on a springy curve that overshoots a little (the "bounce").
   lift: Platform.select<ViewStyle>({
@@ -249,12 +188,6 @@ const styles = StyleSheet.create({
     default: {},
   }),
   lifted: { transform: [{ translateY: -3 }, { scale: 1.01 }] },
-  starterCard: { flex: 1, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  starterIcon: {
-    width: 30, height: 30, borderRadius: 9, borderWidth: 1, borderColor: T.border,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)', alignItems: 'center', justifyContent: 'center',
-  },
-  starterLabel: { flex: 1, color: T.text, fontFamily: F.semibold, fontSize: 13.5 },
   featureTitle: { color: T.text, fontFamily: F.semibold, fontSize: 15, flexShrink: 1 },
   featureDescription: { color: T.text2, fontFamily: F.regular, fontSize: 12.5, lineHeight: 18 },
   projectsHeader: {

@@ -11,6 +11,7 @@ import { CassetteDeck } from '@/components/v13/studio/cassette-deck';
 import { StudioControls } from '@/components/v13/studio/studio-controls';
 import { ClipEditor, LayerEditor, StudioTools } from '@/components/v13/studio/studio-editors';
 import { StudioFiles } from '@/components/v13/studio/studio-files';
+import { StudioImport } from '@/components/v13/studio/studio-import';
 import { clipFromMedia, splitStudioClip, studioEnd, studioMediaList } from '@/components/v13/studio/studio-math';
 import {
   canImportStudioFile, decodeStudioAsset, isStudioVideo, keepStudioAsset, studioId, useRestoreStudioMedia,
@@ -29,7 +30,7 @@ import {
 } from '@/state/v13-store';
 import type { StudioClip, StudioMedia, StudioProject } from '@/types/v13';
 
-type Dialog = 'tools' | 'layer' | 'clip' | 'record';
+type Dialog = 'tools' | 'layer' | 'clip' | 'record' | 'import';
 type ImportMode = 'clip' | 'transcribe' | 'video' | 'record';
 type Place = { layerId: string; sec: number };
 
@@ -183,6 +184,16 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
     }
   });
 
+  /** The bytes are kept once per media id, so another project's file is shared, not copied. */
+  const reuse = (item: StudioMedia, from: StudioProject) => {
+    const video = from.refVideo?.type === 'local' && from.refVideo.mediaId === item.id ? from.refVideo : null;
+    updateActiveV13Project((p) => ({
+      ...p, media: [...(p.media ?? []), item], sourceAudioUri: p.sourceAudioUri ?? item.uri,
+      refVideo: video ?? p.refVideo, videoHidden: video ? false : p.videoHidden,
+    }));
+    setNotice(t('studioFileImported', { name: item.name }));
+  };
+
   const split = () => {
     const sec = getV13State().transport.currentTimeSec;
     const candidate = clip ?? layer?.clips.find((c) => c.startSec < sec && c.startSec + c.duration > sec);
@@ -231,7 +242,7 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
       </View>
       <StudioOverview project={project} compact={compact} onSeek={playback.seek} />
       <StudioFiles project={project} compact={compact} busy={busy}
-        onImport={() => void pick('clip')} onDropFiles={(files) => void drop(files)}
+        onImport={() => setDialog('import')} onDropFiles={(files) => void drop(files)}
         onPlace={(item) => placeMedia(item)}
         onRemove={(item) => updateActiveV13Project((p) => ({ ...p, media: p.media?.filter((m) => m.id !== item.id) }))} />
       <StudioTimeline project={project} compact={compact} onSeek={playback.seek} onScrub={playback.scrub}
@@ -248,6 +259,9 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
       {dialog === 'tools' && <StudioTools onClose={close} busy={busy} hasVideo={Boolean(project.refVideo)} videoHidden={project.videoHidden}
         onToggleVideo={() => { toggleVideo(); close(); }} onTranscribe={clip ? transcribe : undefined}
         onImport={() => { close(); void pick('transcribe'); }} onVideo={() => { close(); void pick('video'); }} />}
+      {dialog === 'import' && <StudioImport project={project} onClose={close}
+        onPick={() => { close(); void pick('clip'); }} onDropFiles={(files) => { close(); void drop(files); }}
+        onReuse={(item, from) => { close(); reuse(item, from); }} />}
       {dialog === 'layer' && layer && <LayerEditor key={layer.id} layer={layer} canDelete={project.layers.length > 1} onClose={close} />}
       {dialog === 'clip' && clip && layer && <ClipEditor key={clip.id} project={project} layer={layer}
         clip={clip} onClose={close} onTranscribe={transcribe} />}
