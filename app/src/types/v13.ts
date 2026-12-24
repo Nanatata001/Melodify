@@ -161,6 +161,8 @@ export interface StudioProject {
   scoreRevision?: number;
   scoreEdited?: boolean;
   capo?: number;
+  /** Practice: note ids where a phrase starts, once the user has moved the automatic cuts. */
+  phraseCuts?: string[];
   layers: StudioLayer[];
   /** Files panel: imported files not (or not only) on a track yet. */
   media?: StudioMedia[];
