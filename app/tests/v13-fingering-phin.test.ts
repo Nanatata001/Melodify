@@ -150,4 +150,50 @@ describe('phin DP fingering', () => {
     expect(performance.now() - t).toBeLessThan(500); // shortcut: loose bound for shared CI CPUs, target ~100 ms
     expectValid(notes, opts, out);
   });
+
+  it('does not force one string on a pull-off the hand cannot hold there', () => {
+    const opts = optsFor('Am');
+    // A4 locked on string 2 fret 7, then B3: fret 2 there is five frets away, so it crosses to string 3.
+    const notes: FingeringInput[] = [
+      { midi: 69, startMs: 0, endMs: 150, lockString: 2 }, { midi: 59, startMs: 150, endMs: 300, tag: 'p' },
+    ];
+    const out = solvePhinFingering(notes, opts);
+    expectValid(notes, opts, out);
+    expect(out[1]).toMatchObject({ string: 3, fret: 5 });
+    // G4 then D4: the higher note is free, so it sits low on string 1 rather than at fret 7 on string 2.
+    const free: FingeringInput[] = [{ midi: 67, startMs: 0, endMs: 150 }, { midi: 62, startMs: 150, endMs: 300, tag: 'p' }];
+    const a = solvePhinFingering(free, opts);
+    expectValid(free, opts, a);
+    expect(a[0]).toMatchObject({ string: 1, fret: 3 });
+  });
+
+  it('keeps one hand position and rising fingers across a pull-off (string 2 fret 7 -> 4)', () => {
+    const opts = optsFor('Am');
+    const notes: FingeringInput[] = [
+      { midi: 67, startMs: 0, endMs: 150, lockString: 2 }, { midi: 62, startMs: 150, endMs: 300, tag: 'p' },
+    ];
+    const out = solvePhinFingering(notes, opts);
+    expectValid(notes, opts, out);
+    expect(out[0]).toMatchObject({ string: 2, fret: 7, box: 4, finger: 4 });
+    expect(out[1]).toMatchObject({ string: 2, fret: 4, box: 4, finger: 1 });
+  });
+
+  it('never inverts finger order inside one hand box', () => {
+    const opts = optsFor('Am');
+    const phrase = [67, 62, 69, 64, 60, 67, 65, 62, 57, 71, 74, 69, 62, 67];
+    const notes = seq(phrase, 150).map((n, i): FingeringInput => ({ ...n, tag: i % 2 ? (phrase[i] > phrase[i - 1] ? 'h' : 'p') : null }));
+    const out = solvePhinFingering(notes, opts);
+    expectValid(notes, opts, out);
+    for (let i = 1; i < out.length; i++) {
+      const a = out[i - 1]!, b = out[i]!;
+      if (a.box !== b.box || !a.fret || !b.fret) continue;
+      expect((b.finger - a.finger) * (b.fret - a.fret)).toBeGreaterThanOrEqual(0);
+    }
+    for (let i = 1; i < out.length; i++) {
+      const a = out[i - 1]!, b = out[i]!;
+      if (!notes[i].tag || a.string !== b.string || !a.fret || !b.fret) continue;
+      expect(Math.abs(a.fret - b.fret)).toBeLessThanOrEqual(3);
+      expect(b.box).toBe(a.box);
+    }
+  });
 });

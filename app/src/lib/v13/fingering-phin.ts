@@ -40,6 +40,12 @@ function shapesFor(group: number[], notes: FingeringInput[], opts: FingeringOpti
   return subsets.filter(s => s.length === most);
 }
 
+/** Widest h/p reach in frets: both fingers are down at once, so both frets must sit in one four-fret box. */
+const LEGATO_REACH = 3;
+const isHp = (n: FingeringInput) => n.tag === 'h' || n.tag === 'p';
+/** Open strings need no finger, so a pull-off to one (or a hammer from one) reaches any fret. */
+const holds = (a: number, b: number) => !a || !b || Math.abs(a - b) <= LEGATO_REACH;
+
 const MAX_STATES = 48; // shortcut: heavy overlap keeps only the cheapest histories, raise if real songs lose quality
 
 export function solvePhinFingering(notes: FingeringInput[], opts: FingeringOptions): (FingeringPosition | null)[] {
@@ -56,7 +62,7 @@ export function solvePhinFingering(notes: FingeringInput[], opts: FingeringOptio
       const melody = shape.reduce((a, b) => notes[a.index].midi >= notes[b.index].midi ? a : b);
       const frets = shape.map(p => p.fret).filter(Boolean);
       const note = notes[melody.index];
-      const legato = note.tag === 'h' || note.tag === 'p' || note.slide;
+      const hp = isHp(note);
       let local = 0;
       for (const p of shape) {
         local += 0.06 * p.fret + 0.3 * Math.max(0, p.fret - 7) + (p.fret === 0 ? -0.3 : 0);
@@ -76,13 +82,19 @@ export function solvePhinFingering(notes: FingeringInput[], opts: FingeringOptio
         const reach = frets.every(f => f >= lo && f < lo + 4);
         const anchor = !frets.length || (old && reach && !rested) ? previous.anchor : Math.min(...frets);
         const a = PHIN_FRET_STEPS[anchor], b = PHIN_FRET_STEPS[previous.anchor];
+        // h/p binds to the previous string only when one hand can reach it there; a slide travels, so it always does.
+        let legato = note.slide === true;
+        if (old && hp && !legato) {
+          const f = fretForSemitones(note.midi - opts.open[old.string], true);
+          legato = f <= opts.maxFret && holds(old.fret, f);
+        }
         if (old && !rested) {
           cost += (fast ? 1.75 : 1) * 0.30 * Math.abs(a - b) / (1 + (a + b) / 24);
           if (notes[old.index].midi === note.midi && (old.string !== melody.string || old.fret !== melody.fret)) cost += 2;
           if (old.string !== melody.string) {
             cost += legato ? 1000 : 0.6;
-          } else if (!legato && Math.abs(old.fret - melody.fret) > 4) {
-            cost += 4 + 0.5 * (Math.abs(old.fret - melody.fret) - 4);
+          } else if (!legato && Math.abs(old.fret - melody.fret) > (hp ? LEGATO_REACH : 4)) {
+            cost += 4 + 0.5 * Math.max(0, Math.abs(old.fret - melody.fret) - 4);
           }
         }
         const ends = previous.ends.map(end => end > start + 30 ? end : 0);
@@ -101,9 +113,26 @@ export function solvePhinFingering(notes: FingeringInput[], opts: FingeringOptio
     }
   }
   let tail: State | undefined = states.reduce((a, b) => a.cost <= b.cost ? a : b);
-  while (tail) {
-    for (const p of tail.shape) result[p.index] = { string: p.string, fret: p.fret, box: tail.anchor, finger: fingerFor(p.fret, tail.anchor) };
-    tail = tail.previous;
+  const path: State[] = [];
+  for (; tail?.melody; tail = tail.previous) path.unshift(tail);
+  const frettedOf = (s: State) => s.shape.map(p => p.fret).filter(Boolean);
+  for (let i = 0, end = 0; i < path.length; i = end) {
+    let frets = frettedOf(path[i]);
+    for (end = i + 1; end < path.length; end++) {
+      const a = path[end - 1].melody!, b = path[end].melody!;
+      const all = [...frets, ...frettedOf(path[end])];
+      if (!isHp(notes[b.index]) || a.string !== b.string || Math.max(...all) - Math.min(...all) > LEGATO_REACH) break;
+      frets = all;
+    }
+    // One h/p run is one hand position: if the anchors moved inside it, re-anchor on its lowest fret.
+    const run = path.slice(i, end);
+    const lo = run[0].anchor || 1;
+    const moved = run.some(s => s.anchor !== run[0].anchor) || frets.some(f => f < lo || f > lo + LEGATO_REACH);
+    const shared = run.length > 1 && frets.length && moved ? Math.min(...frets) : undefined;
+    for (const s of run) {
+      const box = shared ?? s.anchor;
+      for (const p of s.shape) result[p.index] = { string: p.string, fret: p.fret, box, finger: fingerFor(p.fret, box) };
+    }
   }
   return result;
 }

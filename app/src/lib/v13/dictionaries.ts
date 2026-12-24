@@ -162,8 +162,6 @@ const WORKSPACE: Record<string, readonly [string, string, string, string, string
   homeDescription: ["ถอดลายพิณและกีตาร์เป็นแท็บสากล + โน้ตไทย 8 ห้อง พร้อมสตูดิโอฝึกซ้อมหลายเลเยอร์", "Transcribe phin and guitar into TAB and Thai eight-room notation in a multitrack practice studio.", "在多轨工作室将泰国琴和吉他转录为指法谱及泰式八格谱。", "喺多軌工作室將泰國琴同結他轉成指法譜同泰式八格譜。", "佇多軌工作室共泰國琴佮吉他轉做指法譜佮泰式八格譜。", "ピンとギターをタブ譜やタイ式8小節譜に採譜し、マルチトラックで練習できます。"],
   phin3: ["พิณ 3 สาย", "3-string phin", "三弦泰国琴", "三弦泰國琴", "三絃泰國琴", "3弦ピン"],
   guitar6: ["กีตาร์ 6 สาย", "6-string guitar", "六弦吉他", "六弦結他", "六絃吉他", "6弦ギター"],
-  newGuitar: ["ลายกีตาร์ใหม่", "New guitar score", "新吉他谱", "新結他譜", "新吉他譜", "新しいギター譜"],
-  newPhin: ["ลายพิณใหม่", "New phin score", "新泰国琴谱", "新泰國琴譜", "新泰國琴譜", "新しいピン譜"],
   openScore: ["เปิดโน้ต", "Open score", "打开乐谱", "打開樂譜", "開樂譜", "楽譜を開く"],
   openStudio: ["สตูดิโอ", "Studio", "工作室", "工作室", "工作室", "スタジオ"],
   freeTime: ["จังหวะอิสระ", "Free time", "自由节拍", "自由拍子", "自由拍仔", "自由拍子"],

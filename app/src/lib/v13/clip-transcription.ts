@@ -2,8 +2,8 @@ import type { ProjectWithCorrectionHistory } from '@/components/v13/score/editor
 import type { PitchContourEvent } from '@/lib/api';
 import { hasToken } from '@/lib/api';
 import { showAlert } from '@/lib/dialog-queue';
-import { buildDemucsStemLayer, pollTranscription, type TranscribeClipResult } from '@/lib/v13/backend-bridge';
-import { friendlyError } from '@/lib/v13/friendly-error';
+import { buildDemucsStemLayer, pollTranscription, submitClipJob, type TranscribeClipResult } from '@/lib/v13/backend-bridge';
+import { friendlyError, isJobLost } from '@/lib/v13/friendly-error';
 import { translate } from '@/lib/v13/i18n';
 import {
   getPendingTranscriptions,
@@ -78,12 +78,47 @@ export function resumePendingTranscriptions(): void {
   }
 }
 
-async function resumeOne(job: PendingTranscription): Promise<void> {
+/** The server forgot the job: send the same clip and settings again and move the record to the new id. */
+async function resubmit(
+  job: PendingTranscription,
+  onStatus: Parameters<typeof submitClipJob>[1],
+  onMoved: (next: PendingTranscription) => void,
+): Promise<TranscribeClipResult> {
+  let current: PendingTranscription = { ...job, resubmitted: true };
+  // Saved before sending, so a reload cannot send it a third time.
+  await setPendingTranscription(job.queueId, current).catch(() => undefined);
+  return submitClipJob(
+    {
+      uri: job.clipUri, fileName: job.fileName || 'clip.wav', instrument: job.instrument, tuning: job.tuning, lai: job.lai,
+      capo: job.capo, separation: 'auto', consentAudio: true, consentStoreAudio: job.consentStoreAudio,
+    },
+    onStatus,
+    undefined,
+    (_cancel, queueId) => {
+      const oldId = current.queueId;
+      current = { ...current, queueId };
+      resuming.add(queueId);
+      onMoved(current);
+      void setPendingTranscription(oldId, null).catch(() => undefined);
+      void setPendingTranscription(queueId, current).catch(() => undefined);
+    },
+  );
+}
+
+async function resumeOne(original: PendingTranscription): Promise<void> {
+  let job = original;
   let rawEvents: PitchContourEvent[] | undefined;
   try {
-    const res = await pollTranscription(job.queueId, job.consentStoreAudio, (st) => {
+    const onStatus: Parameters<typeof submitClipJob>[1] = (st) => {
       if (st.status === 'done') rawEvents = st.result?.result.events;
-    });
+    };
+    let res: TranscribeClipResult;
+    try {
+      res = await pollTranscription(job.queueId, job.consentStoreAudio, onStatus);
+    } catch (err) {
+      if (job.resubmitted || !isJobLost(err)) throw err;
+      res = await resubmit(job, onStatus, (next) => { job = next; });
+    }
     // Another project is open: keep the finished job so it applies when its project is shown.
     if (!await applyClipTranscription(job, res, rawEvents)) return;
   } catch (err) {

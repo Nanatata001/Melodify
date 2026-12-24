@@ -21,6 +21,17 @@ export function studioMediaList(project: StudioProject): StudioMedia[] {
   return list;
 }
 
+/** Files of the other projects, newest project first: each once, still on this device, not already in `current`. */
+export function reusableMedia(projects: StudioProject[], current: StudioProject) {
+  const seen = new Set(studioMediaList(current).map((item) => item.id));
+  return projects.filter((p) => p.id !== current.id).sort((a, b) => b.updatedAt - a.updatedAt)
+    .map((from) => ({
+      from,
+      items: studioMediaList(from).filter((item) => item.uri && !seen.has(item.id) && seen.add(item.id)),
+    }))
+    .filter(({ items }) => items.length > 0);
+}
+
 export function clipFromMedia(item: StudioMedia, startSec: number, id: string): StudioClip {
   return {
     id, name: item.name, startSec: Math.max(0, startSec), duration: item.duration || 20, trimStart: 0, gain: 1,

@@ -31,13 +31,10 @@ beforeEach(() => {
 
 afterEach(() => jest.restoreAllMocks());
 
-test('Home creates a blank guitar project and confirms deletion from recent projects', async () => {
-  await render(<Home />);
-  await fireEvent.press(screen.getByRole('button', { name: t('guitarBlank') }));
-
+test('Home confirms deletion from recent projects and can undo it', async () => {
+  createV13Project({ title: 'เพลงของฉัน' });
   const project = getActiveV13Project();
-  expect(project).toMatchObject({ instrument: 'guitar', strings: 6, compositionItems: [] });
-  expect(router.push).toHaveBeenCalledWith('/score');
+  await render(<Home />);
 
   await fireEvent.press(screen.getByRole('button', { name: `${t('btnDelete')} ${project?.title}` }));
   expect(getActiveV13Project()?.id).toBe(project?.id);

@@ -1,5 +1,9 @@
 type T = (key: string, fallback?: string) => string;
 
+/** The server forgot a queued job (restart wipes its queue); the caller may submit it again, once. */
+export const jobLost = (message: string) => Object.assign(new Error(message), { name: 'QueueJobLost' });
+export const isJobLost = (err: unknown) => err instanceof Error && err.name === 'QueueJobLost';
+
 function statusOf(err: unknown): number | null {
   const e = err as { status?: unknown; statusCode?: unknown; message?: unknown } | null;
   const s = Number(e?.status ?? e?.statusCode);
