@@ -7,6 +7,7 @@ import { V13_DARK as T } from '@/theme/v13-tokens';
 
 const GROUPS = [
   ['kbGroupAll', [['Space', 'kbPlay'], ['N', 'kbNextUnsure'], ['Esc', 'kbDeselect'], ['?', 'kbHelp'], ['Ctrl+Z / Ctrl+Shift+Z', 'kbUndoRedo']]],
+  ['kbGroupPractice', [['← / →', 'kbPhraseStep'], ['L', 'phLoop']]],
   ['kbGroupSelected', [
     ['← / →', 'kbPrevNext'], ['↑ / ↓', 'kbSemitone'], ['1–6', 'kbString'], ['H / P / V', 'kbTag'],
     ['T', 'kbTremolo'], ['[ / ]', 'kbMove'], ['Enter', 'kbConfirm'], ['Delete', 'kbDelete'],

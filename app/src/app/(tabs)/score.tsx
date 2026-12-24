@@ -8,6 +8,8 @@ import { GlassIconButton, GlassMoreMenu, GlassSegmented } from '@/components/v13
 import { GlassButton, GlassModal } from '@/components/v13/glass/primitives';
 import { deleteScoreItem, recordScoreEdit } from '@/components/v13/score/editor-items';
 import { placeTick, useScoreAudition } from '@/components/v13/score/score-audition';
+import { PhraseBar, stepPhrase, togglePhraseLoop } from '@/components/v13/score/phrase-bar';
+import { phraseNotes, splitPhrases } from '@/components/v13/score/phrases';
 import { ScoreButton, ScoreSelect, scoreStyles } from '@/components/v13/score/score-controls';
 import { ScoreEditorPanel, useNoteMutations } from '@/components/v13/score/score-editor-panel';
 import { barAt, revealBar, useFollowPlayhead } from '@/components/v13/score/score-follow';
@@ -102,6 +104,8 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
     if (!playing) stopAudition();
   }, [playing, stopAudition]);
   const noteEntries = useMemo(() => entries.filter(({ item }) => item.type === 'note'), [entries]);
+  const sorted = useMemo(() => phraseNotes(entries), [entries]);
+  const phrases = useMemo(() => splitPhrases(sorted, project.bpm, project.phraseCuts), [sorted, project.bpm, project.phraseCuts]);
   const unsureEntries = useMemo(() => noteEntries.filter(({ item }) => item.type === 'note' && item.unsure), [noteEntries]);
   const selectedNoteIndex = selected?.note?.index ?? null;
   const mutations = useNoteMutations(project, canEdit ? selectedNoteIndex : null, sheet);
@@ -271,6 +275,13 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
       }
       if (event.code === 'Escape' && selected) { event.preventDefault(); setSelectedId(null); return; }
       if (event.code === 'KeyN' && unsureEntries.length) { event.preventDefault(); if (!event.repeat) nextUnsure(); return; }
+      if (practice && (event.code === 'ArrowLeft' || event.code === 'ArrowRight' || event.code === 'KeyL')) {
+        if (target instanceof HTMLElement && target.closest('[role="radio"], [role="tab"], [role="slider"]')) return;
+        event.preventDefault();
+        if (event.code === 'KeyL') { if (!event.repeat) togglePhraseLoop(phrases, project.bpm); }
+        else stepPhrase(phrases, event.code === 'ArrowLeft' ? -1 : 1, project.bpm);
+        return;
+      }
       if (!canEdit) return;
       // With a note selected the keys edit it (old purple editor); buttons and radios keep their own arrows.
       if (selected?.item.type === 'note' && !(target instanceof HTMLElement && target.closest('[role="radio"], [role="tab"], [role="slider"]'))) {
@@ -323,7 +334,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
     };
     document.addEventListener('keydown', keydown);
     return () => document.removeEventListener('keydown', keydown);
-  }, [addChord, addNote, canEdit, confirmReplace, guideOpen, guitar, mutations, nextUnsure, noteEntries, removeItem,
+  }, [addChord, addNote, canEdit, confirmReplace, guideOpen, guitar, mutations, nextUnsure, noteEntries, phrases, practice, project.bpm, removeItem,
     selectEntry, selected, shortcutsOpen, strings.length, togglePlayback, toolsOpen, tuning, unsureEntries.length]));
 
   const lastItem = project.compositionItems.at(-1);
@@ -523,9 +534,14 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
               )}
             </View>
           ) : (
+            <>
+            {practice && (
+              <PhraseBar notes={sorted} phrases={phrases} bpm={project.bpm} custom={!!project.phraseCuts} maxCardHeight={viewport.height * 0.35} />
+            )}
             <ScoreTransport bpm={project.bpm} durationSec={durationSec} playing={playing} canPlay={canPlay}
               onToggle={togglePlayback} practice={practice} guitar={guitar} compact={mobile} wave={wave}
               onSeek={(sec) => revealBar(barAt(sec, project.bpm))} />
+            </>
           )}
         </View>
       )}

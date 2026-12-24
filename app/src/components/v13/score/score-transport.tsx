@@ -29,7 +29,7 @@ const fmt = (sec: number) => {
 const fill = (text: string, values: Record<string, string | number>) =>
   text.replace(/\{(\w+)\}/g, (m, k: string) => String(values[k] ?? m));
 
-function applyLoop(loopOn: boolean, loopA: number, loopB: number) {
+export function applyLoop(loopOn: boolean, loopA: number, loopB: number) {
   v13AudioEngine.setLoop(loopOn, loopA, loopB);
   patchV13Transport({ loopOn, loopA, loopB });
 }
