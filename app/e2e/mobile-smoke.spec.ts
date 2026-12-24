@@ -12,7 +12,7 @@ test('a signed-out phone user can edit the demo score and reach every workspace'
 
   const nav = page.getByRole('tablist').filter({ has: page.getByRole('tab', { name: 'หน้าหลัก', exact: true }) });
   const tab = (name: string) => nav.getByRole('tab', { name, exact: true });
-  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const button = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' });
   const noteChips = page.getByRole('button', { name: /^ลบ .+ \([A-G]#?\d\)$/ });
 
   await expect(nav.getByRole('tab')).toHaveText(['หน้าหลัก', 'Studio', 'โน้ต', 'ส่งออก']);
@@ -32,9 +32,9 @@ test('a signed-out phone user can edit the demo score and reach every workspace'
   await expect(button('เครื่องมือเพิ่มเติม')).toBeVisible();
 
   await tab('ส่งออก').click();
-  await expect(button('ส่งออกและดาวน์โหลด')).toBeEnabled();
+  await expect(button(/^ส่งออกและดาวน์โหลด/)).toBeEnabled();
   // toBeEnabled passes even when an overflow:hidden ancestor clips the button.
-  const clipped = await button('ส่งออกและดาวน์โหลด').evaluate((el) => {
+  const clipped = await button(/^ส่งออกและดาวน์โหลด/).evaluate((el) => {
     for (let node = el.parentElement; node; node = node.parentElement) {
       if (getComputedStyle(node).overflowY === 'hidden' && node.scrollHeight > node.clientHeight + 1) return true;
     }

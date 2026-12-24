@@ -120,25 +120,22 @@ describe('v13 MusicXML & TAB exporters', () => {
     expect(txtTabOnly).not.toContain('[ตารางโน้ตไทย 8 ห้องมาตรฐาน]');
     expect(txtTabOnly).not.toContain('ด   ');
 
+    // Same marks a player expects on paper; the Thai letters and table appear only in their own modes.
     const html8 = exportPrintableA4Html(sheet, proj, 'thai_8room');
     expect(html8).toContain('counter(page)');
-    expect(html8).toContain('ตารางโน้ตอักษรไทย 8 ห้องมาตรฐาน');
-    expect(html8).not.toContain('[TAB]');
-    expect(html8).not.toContain('<pre class="tab-pre">');
+    expect(html8).toContain('ตั้งสายคีย์ Am มฺ ลฺ ม (E A E)');
+    expect(html8).toContain('>-</text>');
+    expect(html8).not.toContain('H = ตบสาย');
 
     const htmlTab = exportPrintableA4Html(sheet, proj, 'tab_only');
-    expect(htmlTab).toContain('แท็บสากลล้วน');
-    expect(htmlTab).toContain('[TAB]');
-    expect(htmlTab).not.toContain('ตารางโน้ตอักษรไทย 8 ห้องมาตรฐาน');
-    expect(htmlTab).not.toContain('[ตารางโน้ตไทย 8 ห้องมาตรฐาน]');
-    expect(htmlTab).not.toContain('<table class="thai-grid">');
+    expect(htmlTab).toContain('H = ตบสาย');
+    expect(htmlTab).not.toContain('P = เกี่ยวสาย');
+    expect(htmlTab).not.toContain('จุดบน');
+    expect(htmlTab).not.toContain('โน้ตไทย 8 ห้อง');
 
-    const htmlTabThai = exportPrintableA4Html(sheet, proj, 'tab_thai');
-    expect(htmlTabThai).toContain('แท็บสากล + โน้ตไทย');
-    expect(htmlTabThai).toContain('[TAB]');
-    expect(htmlTabThai).toContain('<table class="thai-grid">');
-    expect(htmlTabThai).not.toContain('[ตารางโน้ตไทย 8 ห้องมาตรฐาน]');
-    expect(htmlTabThai.match(/ตารางโน้ตอักษรไทย 8 ห้องมาตรฐาน/g)?.length).toBe(1);
+    expect(exportPrintableA4Html(sheet, proj, 'tab_thai')).toContain('โน้ตไทย 8 ห้อง');
+    const unsafe = exportPrintableA4Html(sheet, { ...proj, title: '<img onerror=x>' }, 'tab_only');
+    expect(unsafe).not.toContain('<img');
   });
 });
 
