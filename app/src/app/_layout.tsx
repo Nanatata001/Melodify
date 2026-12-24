@@ -21,6 +21,7 @@ import { warmUpServer } from '@/lib/api';
 import { listenForWebErrors, reportClientError } from '@/lib/v13/error-report';
 import { migrateLegacyProjects } from '@/lib/v13/legacy-migration';
 import { loadV13Workspace } from '@/lib/v13/storage';
+import { claimAutoReload, isStaleBundleError } from '@/lib/v13/stale-bundle';
 import { hydrateState } from '@/state/store';
 import { S } from '@/theme/tokens';
 import { GlassCard } from '@/components/v13/glass/primitives';
@@ -144,16 +145,10 @@ export default function RootLayout() {
   );
 }
 
-const CHUNK_RELOAD_KEY = 'melodify_chunk_reload_at';
-
-function isChunkError(err: Error): boolean {
-  return err.name === 'AsyncRequireError' || err.name === 'ChunkLoadError' || /Loading (?:module|chunk).*failed/i.test(err.message);
-}
-
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   const { t } = useI18n();
   const route = `/${useSegments().join('/')}`;
-  const chunk = isChunkError(error);
+  const chunk = isStaleBundleError(error);
 
   useEffect(() => {
     void reportClientError(error, route);
@@ -163,11 +158,7 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   useEffect(() => {
     if (!chunk || Platform.OS !== 'web' || typeof window === 'undefined') return;
     try {
-      const last = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) || '0');
-      if (Date.now() - last > 15_000) {
-        window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
-        window.location.reload();
-      }
+      if (claimAutoReload(window.sessionStorage, Date.now())) window.location.reload();
     } catch {}
   }, [chunk]);
 

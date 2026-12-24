@@ -58,6 +58,9 @@ export type PendingTranscription = {
   consentStoreAudio: boolean;
   clipUri: string;
   clipDuration: number;
+  fileName?: string;
+  /** Set once the server lost this job and it was sent again, so that happens only once. */
+  resubmitted?: boolean;
 };
 let pendingTranscriptions: PendingTranscription[] = [];
 /** One account's (or the signed-out user's) projects, set aside on this device while someone else uses it. */

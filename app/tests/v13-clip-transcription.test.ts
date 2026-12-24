@@ -1,5 +1,6 @@
 import { hasToken } from '@/lib/api';
-import { pollTranscription } from '@/lib/v13/backend-bridge';
+import { pollTranscription, submitClipJob } from '@/lib/v13/backend-bridge';
+import { jobLost } from '@/lib/v13/friendly-error';
 import { applyClipTranscription, resumePendingTranscriptions } from '@/lib/v13/clip-transcription';
 import { getPendingTranscriptions, setPendingTranscription, type PendingTranscription } from '@/lib/v13/storage';
 import { createV13Project, getActiveV13Project, getV13State, resetV13Store, selectV13Project, updateActiveV13Project } from '@/state/v13-store';
@@ -9,6 +10,7 @@ jest.mock('@/lib/dialog-queue', () => ({ showAlert: jest.fn() }));
 jest.mock('@/lib/v13/backend-bridge', () => ({
   ...jest.requireActual('@/lib/v13/backend-bridge'),
   pollTranscription: jest.fn(),
+  submitClipJob: jest.fn(),
 }));
 jest.mock('@/lib/v13/storage', () => ({
   getPendingTranscriptions: jest.fn(),
@@ -83,4 +85,24 @@ describe('a finished transcription never costs the user their work', () => {
     await flush();
     expect(setPendingTranscription).not.toHaveBeenCalled();
   });
+});
+
+test('a resumed job the server forgot is sent again once and its record moves to the new id', async () => {
+  resetV13Store();
+  const job: PendingTranscription = {
+    queueId: 'old', projectId: getActiveV13Project()!.id, instrument: 'phin', tuning: '', consentStoreAudio: false,
+    clipUri: 'file:///clip.wav', clipDuration: 5,
+  };
+  jest.mocked(setPendingTranscription).mockClear();
+  jest.mocked(getPendingTranscriptions).mockReturnValue([job]);
+  jest.mocked(pollTranscription).mockRejectedValueOnce(jobLost('(404)'));
+  jest.mocked(submitClipJob).mockImplementationOnce(async (_req, _progress, _signal, onQueued) => {
+    onQueued?.(async () => {}, 'new');
+    throw jobLost('(404)');
+  });
+  resumePendingTranscriptions();
+  await flush();
+  expect(submitClipJob).toHaveBeenCalledTimes(1);
+  expect(setPendingTranscription).toHaveBeenCalledWith('new', { ...job, queueId: 'new', resubmitted: true });
+  expect(jest.mocked(setPendingTranscription).mock.lastCall).toEqual(['new', null]);
 });

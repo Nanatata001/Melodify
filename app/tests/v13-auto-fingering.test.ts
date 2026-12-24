@@ -37,6 +37,14 @@ describe('displayed TAB of stored placements', () => {
     expect(notes.map(n => n.finger)).toEqual([2, 3, 1]);
   });
 
+  test('a stored phin pull-off 7 -> 4 on one string shares one box: fingers rise with the fret', () => {
+    const notes = compositionItemsToSheet([
+      note('g', 67, { startMs: 0, endMs: 250, stringIdx: 1, fret: 7 }),
+      note('d', 62, { startMs: 250, endMs: 500, stringIdx: 1, fret: 4, tag: 'p' }),
+    ], { instrument: 'phin', bpm: 100 }).notes;
+    expect(notes.map(n => [n.string, n.fret, n.finger])).toEqual([[2, 7, 4], [2, 4, 1]]);
+  });
+
   test('two locks on one string: the later one shows unresolved, the stored data stays', () => {
     const at = { startMs: 0, endMs: 500 };
     const items = [

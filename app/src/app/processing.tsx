@@ -12,6 +12,7 @@ import { T } from '@/components/ui/text';
 import { TopBar } from '@/components/ui/top-bar';
 import { useLayout } from '@/hooks/use-layout';
 import { needsCheck } from '@/lib/music';
+import { isJobLost } from '@/lib/v13/friendly-error';
 import { getApiBase, getConfiguredApiBase, hasToken, isDemoMode, isLocalServerUrl, isUnreachable, pollQueueJob, setQueueJobStartedHandler, type PhinLai, type QueueStatus } from '@/lib/api';
 import { convertResult } from '@/lib/server-result';
 import { applyPhinLai, isAbort, queueProgress, STEP_KEYS, stepsFor, transcribeSection, type PhinLaiSuggestion, type Progress } from '@/lib/transcribe';
@@ -148,7 +149,13 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
           const flaggedCount = c.notes.filter(needsCheck).length;
           if (!phinLai) AccessibilityInfo.announceForAccessibility(jobText('processingTranscriptionCompleteNotesToReview', { v1: c.notes.length, v2: flaggedCount }));
         })
-        .catch(handleErr);
+        .catch((e: unknown) => {
+          if (ctrl.signal.aborted || !isJobLost(e)) return handleErr(e);
+          // Same as the retry button: without the active job the next run submits the section again.
+          clearActiveJob?.();
+          setProg(null);
+          setAttempt((n) => n + 1);
+        });
     } else {
       const sec = curState?.sections[id];
       const proj = sec ? curState?.projects[sec.projectId] : undefined;
