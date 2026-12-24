@@ -58,6 +58,9 @@ export type PendingTranscription = {
   consentStoreAudio: boolean;
   clipUri: string;
   clipDuration: number;
+  fileName?: string;
+  /** Set once the server lost this job and it was sent again, so that happens only once. */
+  resubmitted?: boolean;
 };
 let pendingTranscriptions: PendingTranscription[] = [];
 /** One account's (or the signed-out user's) projects, set aside on this device while someone else uses it. */
@@ -646,7 +649,7 @@ function showConflictNotice() {
       notice.id = 'v13-cloud-conflict';
       notice.setAttribute('role', 'status');
       Object.assign(notice.style, {
-        position: 'fixed', zIndex: '1000', left: '16px', bottom: '24px',
+        position: 'fixed', zIndex: '1000', left: '16px', bottom: 'calc(88px + env(safe-area-inset-bottom))',
         maxWidth: 'calc(100% - 32px)', padding: '12px 16px', borderRadius: '12px',
         boxSizing: 'border-box', pointerEvents: 'none',
         backgroundColor: V13_DARK.glassModal, color: V13_DARK.text,

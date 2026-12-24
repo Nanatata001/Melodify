@@ -6,7 +6,7 @@
  * Auth: a real Google Sign-In session only (web cookie session or Android native session), also when
  * the server runs on localhost. The worker's old MELODIFY_DEV_LOGIN_EMAIL mock account is not used.
  */
-import { friendlyError } from '@/lib/v13/friendly-error';
+import { friendlyError, jobLost, isJobLost } from '@/lib/v13/friendly-error';
 import { currentText } from '@/lib/v13/i18n';
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
@@ -56,6 +56,10 @@ export type QueueStatus = {
   result?: { job_id: number; sha: string; cached: boolean; result: TranscriptionResult; suggested_phin_lai?: PhinLai };
   error?: string;
 };
+
+export function queueEtaSeconds(sec: number | null | undefined) {
+  return sec != null && Number.isFinite(sec) && sec >= 2 ? Math.round(sec) : null;
+}
 
 export type Health = {
   ok: boolean;
@@ -234,7 +238,7 @@ export function warmUpServer(url = base || googleApiBase): void {
 
 const WAKE_RETRY_STATUSES = new Set([502, 503, 504]);
 
-function waitDelay(ms: number, signal?: AbortSignal): Promise<void> {
+export function waitDelay(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       const e = new Error('cancelled');
@@ -317,6 +321,12 @@ async function json<T>(res: Response): Promise<T> {
     throw new Error(friendlyError({ status: res.status, message: msg }, currentText));
   }
   return res.json() as Promise<T>;
+}
+
+/** json() for a status poll: 404 there means the job is gone, not a bad address. */
+function pollJson(res: Response): Promise<unknown> {
+  if (res.status === 404) throw jobLost(friendlyError({ status: 404 }, currentText));
+  return json<unknown>(res);
 }
 
 function authed(path: string, init: RequestInit = {}) {
@@ -485,6 +495,10 @@ export function isYoutubeImportEnabled(health?: Health | null): boolean {
 type YoutubeJobResult = Partial<YoutubePreview> & { duration?: number; stream_url?: string };
 
 function youtubeError(status: number, code: string, msg: string): Error {
+  if (code === 'FILE_TOO_LARGE') return new Error(currentText('errTooLarge'));
+  if (code === 'INVALID_URL' || code === 'INVALID_YOUTUBE_URL') return new Error(currentText('uploadLinkInvalid'));
+  if (code === 'YOUTUBE_IMPORT_DISABLED' || code === 'YTDLP_UNAVAILABLE') return new Error(currentText('uploadThisServerHasNotEnabled'));
+  if (code === 'YOUTUBE_TOO_LONG') return new Error(currentText('uploadVideoTooLong'));
   const isBotCheck = code === 'YOUTUBE_BOT_CHECK'
     || /YOUTUBE_BOT_CHECK/i.test(msg)
     || ((status === 422 || status === 503) && /bot.?check|confirm you.?re not a bot|sign in to confirm/i.test(msg));
@@ -512,8 +526,7 @@ async function pollMediaJob(jobId: string, signal?: AbortSignal): Promise<Youtub
   const path = `/api/media/jobs/${jobId}`;
   const deadline = Date.now() + 5 * 60_000;
   while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    await waitDelay(1000, signal);
     const init: RequestInit = { signal, redirect: 'error' };
     const res = hasToken()
       ? await authed(path, init)
@@ -651,16 +664,24 @@ export async function transcribe(input: SubmitInput, onProgress: (s: QueueStatus
     eta_s: null,
   });
   const submitMaxAttempts = isLocalServerUrl(jobBase) ? 1 : 5;
-  const submitted = queueStatus(
-    await retryWhileWaking(() => request('/api/queue/jobs', { method: 'POST', body: fd, signal }), {
-      signal,
-      onWaking: notifyWaking,
-      maxAttempts: submitMaxAttempts,
-    }).then(json<unknown>),
-    true,
-  );
-  if (submitted.queue_id) onQueueJobStarted?.(submitted.queue_id);
-  return pollQueueStatus(submitted.queue_id!, submitted, onProgress, signal, jobToken, jobBase);
+  const submitAndPoll = async () => {
+    const submitted = queueStatus(
+      await retryWhileWaking(() => request('/api/queue/jobs', { method: 'POST', body: fd, signal }), {
+        signal,
+        onWaking: notifyWaking,
+        maxAttempts: submitMaxAttempts,
+      }).then(json<unknown>),
+      true,
+    );
+    if (submitted.queue_id) onQueueJobStarted?.(submitted.queue_id);
+    return pollQueueStatus(submitted.queue_id!, submitted, onProgress, signal, jobToken, jobBase);
+  };
+  try {
+    return await submitAndPoll();
+  } catch (err) {
+    if (!isJobLost(err)) throw err;
+    return submitAndPoll();
+  }
 }
 
 /** Resume polling an already-submitted queue job until it finishes. */
@@ -678,7 +699,7 @@ export async function pollQueueJob(
     }, {
       signal,
       maxAttempts: isLocalServerUrl(jobBase) ? 1 : 3,
-    }).then(json<unknown>),
+    }).then(pollJson),
   );
   return pollQueueStatus(queueId, initial, onProgress, signal, jobToken, jobBase);
 }
@@ -709,7 +730,7 @@ async function pollQueueStatus(
       await retryWhileWaking(() => request(`/api/queue/jobs/${encodeURIComponent(queueId)}`, { signal }), {
         signal,
         maxAttempts: isLocalServerUrl(jobBase) ? 1 : 3,
-      }).then(json<unknown>),
+      }).then(pollJson),
     );
   }
 }

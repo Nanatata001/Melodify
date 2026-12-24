@@ -168,3 +168,13 @@ Lai yai uses the pentatonic set ล ด ร ม ซ (A C D E G, A-minor pentaton
 
 ### Gaps
 - No source explicitly states "fixed do vs movable do" for phin. The fixed-do conclusion comes from the letter/pitch pairings. The tonal centres of ลายเซ and สุดสะแนน are not confirmed by a readable source.
+
+## 8. Primary evidence: phin teachers' on-screen sheets (viewed 2026-12-24)
+
+Frames from the project's own test clips (local folder `พิณเทส`, not in git). These fill part of the gaps in §3–§5.
+
+- อ้ายนัท สอนดีดพิณ, ลายมโหรีอีสาน (YouTube 93ev3xowTXY): a ruled table, 8 rooms per row, 4 letters per room, `-` for every empty beat, row numbers outside the left edge, dot above for high and below for low. A last row reads `2 - 5` (inferred: repeat rows 2–5). The current room is highlighted during playback.
+- Prachasan Saenpakdee, เต้ยโขง and ลำเพลิน (YouTube ju7MDKeGWXs, RyMJlw_oyaY, CeQBXYJ-vfM): Thai letters in phrase groups with no bar lines. Tuning is written low to high: `ตั้งสายคีย์ Am มฺลฺม`.
+- None of the four clips shows fret-number TAB. The three-line TAB in our export is guitar convention applied to phin, so the Thai letters stay the primary reading aid.
+
+Used by `app/src/lib/v13/score-sheet-svg.ts`.

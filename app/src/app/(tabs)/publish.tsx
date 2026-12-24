@@ -178,6 +178,19 @@ export default function PublishScreen() {
             win.document.write(html);
             win.document.close();
             win.document.title = baseName;
+            // The new window has none of the app's web fonts; copy them so Thai octave dots print as previewed.
+            const appFonts = document.getElementById('expo-generated-fonts');
+            if (appFonts instanceof HTMLStyleElement) {
+              const fonts = win.document.createElement('style');
+              fonts.textContent = Array.from(appFonts.sheet?.cssRules ?? [], (rule) => rule.cssText)
+                .filter((rule) => rule.includes('IBMPlexSansThai')).join('\n');
+              win.document.head.append(fonts);
+              await Promise.race([
+                Promise.all(Array.from(win.document.fonts, (face) => face.load())),
+                new Promise((resolve) => setTimeout(resolve, 2000)),
+              ]).catch(() => undefined);
+              if (win.closed) break;
+            }
             win.focus();
             win.print();
             setStatusMsg(t('printOpened'));
@@ -311,10 +324,12 @@ export default function PublishScreen() {
   return (
     <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
       <View style={[styles.content, width <= 768 && styles.compactContent]}>
-        <View style={[styles.grid, narrow && styles.stacked]}>
-          <View style={narrow ? styles.column : styles.formColumn}>
+        <View style={styles.grid}>
+          <View>
             <ExportForm
               key={project?.id ?? 'empty'}
+              project={project}
+              sheet={sheet}
               defaultName={defaultName}
               printMode={pdfPrintMode}
               onPrintModeChange={(mode) => patchV13Ui({ pdfPrintMode: mode })}
@@ -324,8 +339,8 @@ export default function PublishScreen() {
               status={statusMsg}
             />
           </View>
-          <View style={narrow ? styles.column : styles.summaryColumn}>
-            <GlassCard elevated style={narrow ? undefined : styles.fill}>
+          <View style={[styles.details, !narrow && styles.detailsWide]}>
+            <GlassCard elevated style={!narrow && styles.fill}>
               <Text accessibilityRole="header" style={styles.sectionTitle}>{t('pubSummaryTitle')}</Text>
               <View style={styles.summaryList}>
                 {summary.map(({ label, value, numeric }) => (
@@ -337,7 +352,7 @@ export default function PublishScreen() {
               </View>
             </GlassCard>
             {project && (
-              <GlassCard elevated style={styles.shareCard}>
+              <GlassCard elevated style={[styles.shareCard, !narrow && styles.fill]}>
                 <Text accessibilityRole="header" style={styles.sectionTitle}>{t('btnShareProject')}</Text>
                 {!user ? (
                   <>
@@ -424,12 +439,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18, paddingBottom: 60, gap: 16,
   },
   compactContent: { paddingTop: 10, paddingHorizontal: 10, paddingBottom: 54 },
-  grid: { flexDirection: 'row', gap: 16 },
-  stacked: { flexDirection: 'column' },
-  formColumn: { flex: 1.35, minWidth: 0, gap: 16 },
-  summaryColumn: { flex: 1, minWidth: 0, gap: 16 },
-  // Stacked columns take their content height: on web any numeric flex means basis 0 and they collapse.
-  column: { gap: 16 },
+  grid: { gap: 16 },
+  details: { gap: 16 },
+  detailsWide: { flexDirection: 'row' },
   sectionTitle: { color: T.text, fontSize: 16, fontFamily: F.bold },
   summaryList: { gap: 10, marginTop: 8 },
   summaryRow: {
@@ -448,7 +460,8 @@ const styles = StyleSheet.create({
   },
   shareInfo: { flex: 1, minWidth: 0, gap: 2 },
   shareMeta: { color: T.text2, fontFamily: F.regular, fontSize: 12 },
-  fill: { flex: 1 },
+  // Row layout only: stacked on web, any numeric flex means basis 0 and the card collapses.
+  fill: { flex: 1, minWidth: 0 },
   importCard: { gap: 12 },
   importButton: { alignSelf: 'flex-start', maxWidth: '100%' },
   importActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

@@ -222,11 +222,24 @@ interface Pending {
 /** Shown placements, fingered per chord like the solver: distinct fingers in fret order, one finger across a shared index fret. */
 function cachedPositions(inputs: FingeringInput[], groups: number[][]): (FingeringPosition | null)[] {
   const out: (FingeringPosition | null)[] = inputs.map(() => null);
+  // A hammer-on/pull-off run on one string that fits one box shares that box, as the solver plays it.
+  const runLow = new Map<number[], number>();
+  for (let g = 0; g < groups.length; g++) {
+    let end = g;
+    const one = (i: number) => groups[i].length === 1 ? inputs[groups[i][0]] : null;
+    while (end + 1 < groups.length && one(end) && one(end + 1) && (one(end + 1)!.tag === 'h' || one(end + 1)!.tag === 'p')
+      && one(end + 1)!.lockString === one(end)!.lockString) end++;
+    const frets = groups.slice(g, end + 1).map(gr => inputs[gr[0]].lockFret ?? 0).filter(fr => fr > 0);
+    if (end > g && frets.length && Math.max(...frets) - Math.min(...frets) <= 3) {
+      for (let i = g; i <= end; i++) runLow.set(groups[i], Math.min(...frets));
+    }
+    g = end;
+  }
   for (const group of groups) {
     const fretted = group.filter(k => inputs[k].lockString! > 0 && inputs[k].lockFret! > 0)
       .sort((a, b) => inputs[a].lockFret! - inputs[b].lockFret! || inputs[b].lockString! - inputs[a].lockString!);
-    const low = fretted.length ? inputs[fretted[0]].lockFret! : 0;
-    const box = low <= 4 ? 0 : low;
+    const low = runLow.get(group) ?? (fretted.length ? inputs[fretted[0]].lockFret! : 0);
+    const box = runLow.has(group) || low > 4 ? low : 0;
     const [lo] = boxRange(box);
     let prev = 0;
     let prevFret = -1;
@@ -621,10 +634,11 @@ export interface ThaiRoom {
 /** Rows of exactly 8 rooms; each room holds 4 subbeat cells. */
 export type Thai8RoomGrid = ThaiRoom[][];
 
-const dot = (): ThaiRoomCell => ({ text: '.', noteIndex: null });
+// Phin and Thai-music teachers write an empty beat as "-".
+const dash = (): ThaiRoomCell => ({ text: '-', noteIndex: null });
 
 function emptyRoom(): ThaiRoom {
-  return { tokens: [dot(), dot(), dot(), dot()] };
+  return { tokens: [dash(), dash(), dash(), dash()] };
 }
 
 function cellText(note: BridgeMappedNote): string {
@@ -652,7 +666,7 @@ export function buildThai8RoomGrid(sheet: BridgeSheet): Thai8RoomGrid {
         : Math.max(200, defaultBeatMs * Math.max(1, bar.cells.length));
       const beatDur = barDur / Math.max(1, bar.cells.length);
       bar.cells.forEach((cell, beatIdx) => {
-        const tokens = [dot(), dot(), dot(), dot()];
+        const tokens = [dash(), dash(), dash(), dash()];
         const beatStart = bar.startMs + beatIdx * beatDur;
         const notes = cell.notes
           .map((ni) => sheet.notes[ni])
@@ -685,14 +699,14 @@ export function buildThai8RoomGrid(sheet: BridgeSheet): Thai8RoomGrid {
     for (const n of ordered) {
       const beats = Math.max(0.5, (n.end_ms - n.start_ms) / beatMs);
       const steps = Math.max(1, Math.round(beats * 2));
-      for (let k = 0; k < steps - 1; k++) subbeats.push(dot());
+      for (let k = 0; k < steps - 1; k++) subbeats.push(dash());
       subbeats.push({ text: cellText(n), noteIndex: n.index });
     }
     const totalRooms = Math.max(THAI_ROOMS_PER_ROW, Math.ceil(subbeats.length / THAI_SUBBEATS_PER_ROOM));
     for (let r = 0; r < totalRooms; r++) {
       const tokens: ThaiRoomCell[] = [];
       for (let s = 0; s < THAI_SUBBEATS_PER_ROOM; s++) {
-        tokens.push(subbeats[r * THAI_SUBBEATS_PER_ROOM + s] ?? dot());
+        tokens.push(subbeats[r * THAI_SUBBEATS_PER_ROOM + s] ?? dash());
       }
       rooms.push({ tokens });
     }

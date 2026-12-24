@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { router, Tabs, usePathname } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
 import type { ComponentProps, ComponentRef, Ref } from 'react';
-import { Animated, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, Modal, ScrollView, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ProfileAvatar } from '@/components/account/profile-avatar';
@@ -96,8 +96,8 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
             <Icon name="upload" size={15} color={G.accentInk} />
             {width >= 360 && <Text style={[s.ctaText, isCompact && { fontSize: 12 }]}>{t('btnUploadTop')}</Text>}
           </Pressable>
-          {save && (inline || !save.ok) && (
-            <View accessibilityRole="text" aria-live="polite" style={[s.savePill, !save.ok && s.savePillBad]}>
+          {save && inline && (
+            <View role="status" aria-live="polite" style={[s.savePill, !save.ok && s.savePillBad]}>
               <Text style={[s.saveText, !save.ok && { color: G.danger }]}>
                 {save.ok ? `✓ ${t('footerSaved')} ` : `! ${t('footerSaveFailed')}`}{save.ok && <Text style={s.mono}>{save.at}</Text>}
               </Text>
@@ -275,7 +275,7 @@ function StatusBar({ onShortcuts }: { onShortcuts: () => void }) {
   if (!wide && !(save && !save.ok)) return null; // compact: idle bar is noise; keep it for a failed save
   return (
     <View style={[s.status, { paddingBottom: bottom + 6 }]}>
-      <Text numberOfLines={1} style={[s.statusText, save && !save.ok && { color: G.danger }]}>
+      <Text accessibilityLiveRegion="polite" style={[s.statusText, save && !save.ok && { color: G.danger }]}>
         {t('footerReady')}{save && !save.ok ? ` · ${t('footerSaveFailed')}` : ''}
       </Text>
       {Platform.OS === 'web' && wide && (
@@ -297,9 +297,10 @@ const SHORTCUTS: [string, string][] = [
 function ShortcutsModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const { t } = useI18n();
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal accessibilityLabel={t('shortcutsTitle')} visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={s.modalScrim}>
-        <View role="dialog" aria-modal accessibilityLabel={t('shortcutsTitle')} style={s.modal}>
+        <Pressable accessible={false} tabIndex={-1} style={StyleSheet.absoluteFill} onPress={onClose} />
+        <ScrollView style={s.modal}>
           <Text style={s.modalTitle}>{t('shortcutsTitle')}</Text>
           <Text style={s.modalSub}>{t('shortcutsSub')}</Text>
           {SHORTCUTS.map(([key, combo]) => (
@@ -308,10 +309,10 @@ function ShortcutsModal({ visible, onClose }: { visible: boolean; onClose: () =>
               <Text style={[s.mono, s.scKey]}>{combo}</Text>
             </View>
           ))}
-          <Pressable accessibilityRole="button" onPress={onClose} style={[s.cta, { alignSelf: 'flex-end', marginTop: 16 }]}>
+          <Pressable accessibilityRole="button" onPress={onClose} style={[s.cta, { minHeight: 44, alignSelf: 'flex-end', marginTop: 16 }]}>
             <Text style={s.ctaText}>{t('btnClose')}</Text>
           </Pressable>
-        </View>
+        </ScrollView>
       </View>
     </Modal>
   );
@@ -414,7 +415,7 @@ const s = StyleSheet.create({
   statusText: { flex: 1, color: G.text3, fontFamily: F.regular, fontSize: 12 },
   statusLink: { color: G.text2, fontFamily: F.semibold, fontSize: 12 },
   modalScrim: { flex: 1, backgroundColor: 'rgba(4, 5, 9, 0.72)', alignItems: 'center', justifyContent: 'center', padding: 16 },
-  modal: { width: '100%', maxWidth: 520, padding: 20, borderRadius: 20, backgroundColor: G.glassModal, borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong },
+  modal: { flexGrow: 0, maxHeight: '100%', width: '100%', maxWidth: 520, padding: 20, borderRadius: 20, backgroundColor: G.glassModal, borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong },
   modalTitle: { color: G.text, fontFamily: F.bold, fontSize: 18 },
   modalSub: { color: G.text2, fontFamily: F.regular, fontSize: 13, marginTop: 4, marginBottom: 12 },
   scRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: G.border },

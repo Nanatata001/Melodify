@@ -1,7 +1,7 @@
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, Switch, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 
 import { LANG_LABELS, SUPPORTED_LANGS, useI18n } from '@/lib/v13/i18n';
 import { ServerCard } from '@/components/account/server-card';
@@ -38,6 +38,7 @@ function CommunityRankCard() {
     let active = true;
     getCommunityProfile().then((result) => {
       if (!active) return;
+      if (typeof result?.rank?.name !== 'string') throw new Error(t('accountCouldNotLoadRank'));
       setProfile(result);
       setError(null);
       setLoadedFor(key);
@@ -272,6 +273,7 @@ export default function Account() {
 
       <Modal visible={privacyOpen} transparent animationType="fade" accessibilityLabel={t('accountPrivacyPolicy')} onRequestClose={() => setPrivacyOpen(false)}>
         <View style={styles.backdrop}>
+          <Pressable accessible={false} tabIndex={-1} style={StyleSheet.absoluteFill} onPress={() => setPrivacyOpen(false)} />
           <View style={styles.dialog} accessibilityViewIsModal>
             <Row style={{ justifyContent: 'space-between', alignSelf: 'stretch' }}>
               <T v="h2" accessibilityRole="header">{t('accountPrivacyPolicy')}</T>

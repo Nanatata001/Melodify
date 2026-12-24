@@ -6,11 +6,11 @@ const TOUCH_TARGET = 44;
 
 // v1.3 "Apple Glass" shell: four workspace tabs in the top bar; settings sits behind the gear.
 const destinations = [
-  { tab: 'หน้าหลัก', control: (p: Page) => p.getByRole('button', { name: 'กีตาร์ 6 สาย (เปล่า)', exact: true }) },
+  { tab: 'หน้าหลัก', control: (p: Page) => p.getByRole('button', { name: 'ฟังตัวอย่างลายพิณทันที', exact: true }) },
   { tab: 'Studio', control: (p: Page) => p.getByRole('button', { name: 'เครื่องมือเพิ่มเติม', exact: true }) },
   // On phones Smart Fingering lives in the Tools sheet; 'ลบตัวท้าย' is in the toolbar on every size.
   { tab: 'โน้ต', control: (p: Page) => p.getByRole('button', { name: 'ลบตัวท้าย', exact: true }) },
-  { tab: 'ส่งออก', control: (p: Page) => p.getByRole('button', { name: 'ส่งออกและดาวน์โหลด', exact: true }) },
+  { tab: 'ส่งออก', control: (p: Page) => p.getByRole('button', { name: /^ส่งออกและดาวน์โหลด/ }) },
 ];
 
 function navigation(page: Page) {

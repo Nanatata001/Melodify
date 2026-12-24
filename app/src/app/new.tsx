@@ -1,7 +1,7 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, TextInput, View } from 'react-native';
+import { Platform, TextInput, View } from 'react-native';
 
 import { useI18n } from '@/lib/v13/i18n';
 import { confirmAction } from '@/components/share/confirm';
@@ -9,17 +9,19 @@ import { ConsentCard } from '@/components/source/consent-card';
 import { RangePicker } from '@/components/source/range-picker';
 import { RecordPanel, type Recording } from '@/components/source/record-panel';
 import { SettingsCard } from '@/components/source/settings-card';
+import { SourceTabs, type SourceTab } from '@/components/source/source-tabs';
 import {
   MAX_FILE_BYTES, MAX_SEL, clampSel, defaultSel, estimateSec, isVideoFile, readDuration, stripExt,
 } from '@/components/source/source-utils';
 import { Button } from '@/components/ui/button';
-import { Icon, type IconName } from '@/components/ui/icon';
+import { Icon } from '@/components/ui/icon';
 import { Badge, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
+import { RouteDialog } from '@/components/ui/route-dialog';
 import { TopBar } from '@/components/ui/top-bar';
 import { useLayout } from '@/hooks/use-layout';
 import { fmtTime } from '@/lib/music';
-import { checkHealth, fetchMediaLink, hasToken, isYoutubeImportEnabled, previewYoutube, YoutubeBotCheckError } from '@/lib/api';
+import { checkHealth, fetchMediaLink, hasToken, isUnreachable, isYoutubeImportEnabled, previewYoutube, YoutubeBotCheckError } from '@/lib/api';
 import { keepAudio, restoreAudio } from '@/lib/audio-store';
 import { sendsWholeFile } from '@/lib/transcribe';
 import { clearPendingDraft, readPendingDraft, writePendingDraft } from '@/state/persistence';
@@ -27,11 +29,11 @@ import { addProject, addSection, getState, resetDraft, updateDraft, updateProjec
 import { isTouchDevice, MAX_W_READ, MAX_W_WORK } from '@/theme/layout';
 import { R, S, TOUCH, type Colors } from '@/theme/tokens';
 import { GlassCard } from '@/components/v13/glass/primitives';
-import { V13_DARK, V13_RADIUS } from '@/theme/v13-tokens';
+import { V13_DARK } from '@/theme/v13-tokens';
 import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
 type Source = Draft['source'];
-const TABS: { key: Source; icon: IconName; label: string }[] = [
+const TABS: SourceTab<Source>[] = [
   { key: 'file', icon: 'upload', label: 'uploadFile' },
   { key: 'youtube', icon: 'link', label: 'uploadLinkTab' },
   { key: 'record', icon: 'mic', label: 'btnRec' },
@@ -85,26 +87,6 @@ function Stepper({ current }: { current: 1 | 2 | 3 }) {
   );
 }
 
-function SourceTabs({ value, onChange }: { value: Source; onChange: (s: Source) => void }) {
-  const { t } = useI18n();
-  const { C } = useTheme();
-  const styles = useThemedStyles(makeStyles);
-  return (
-    <View accessibilityRole="tablist" accessibilityLabel={t('uploadAudioSource')} style={styles.tabs}>
-      {TABS.map((tab) => {
-        const on = tab.key === value;
-        return (
-          <Pressable key={tab.key} accessibilityRole="tab" accessibilityLabel={t(tab.label)} accessibilityState={{ selected: on }} aria-selected={on} onPress={() => onChange(tab.key)}
-            style={[styles.tab, on && { backgroundColor: V13_DARK.glass3 }]}>
-            <Icon name={tab.icon} size={16} color={on ? C.primaryInk : C.muted} />
-            <T v="smallBold" color={on ? C.primaryInk : C.ink} center>{t(tab.label)}</T>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-}
-
 export default function NewTranscription() {
   const { t } = useI18n();
   const { C } = useTheme();
@@ -121,6 +103,8 @@ export default function NewTranscription() {
   const user = useStore((s) => s.user);
   const [reading, setReading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const mediaRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => mediaRequest.current?.abort(), []);
   const [ytLoading, setYtLoading] = useState(false);
   const [ytError, setYtError] = useState<string | null>(null);
   const [ytBotCheck, setYtBotCheck] = useState(false);
@@ -317,6 +301,7 @@ export default function NewTranscription() {
   const eta = estimateSec(len);
 
   const fetchYoutubePreview = async () => {
+    if (ytLoading) return;
     const trimmed = youtubeUrl.trim();
     const isYoutube = isPlatformUrl(trimmed);
     let linkError: string | null = null;
@@ -329,32 +314,36 @@ export default function NewTranscription() {
     }
     setYtError(null);
     setYtBotCheck(false);
+    const ctrl = new AbortController();
+    mediaRequest.current = ctrl;
     setYtLoading(true);
     try {
       if (isYoutube) {
-        const preview = await previewYoutube(trimmed);
+        const preview = await previewYoutube(trimmed, ctrl.signal);
         const dur = preview.duration_s > 0 ? preview.duration_s : await readDuration(preview.audio_url);
-        setAudio(preview.audio_url, preview.title, dur, 'youtube', false);
+        if (!ctrl.signal.aborted) setAudio(preview.audio_url, preview.title, dur, 'youtube', false);
       } else {
         // A direct file link: the worker downloads it, then the app reads its length like a picked file.
-        const media = await fetchMediaLink(trimmed);
+        const media = await fetchMediaLink(trimmed, ctrl.signal);
         let dur: number;
         try {
           dur = await readDuration(media.audio_url);
         } catch {
           throw new Error(t('uploadLinkNotMedia', 'ลิงก์นี้ไม่ใช่ไฟล์เสียงหรือวิดีโอที่เปิดได้'));
         }
-        setAudio(media.audio_url, media.title, dur, 'youtube', isVideoFile(media.title, null));
+        if (!ctrl.signal.aborted) setAudio(media.audio_url, media.title, dur, 'youtube', isVideoFile(media.title, null));
       }
     } catch (e: unknown) {
+      if (ctrl.signal.aborted) return;
       if (e instanceof YoutubeBotCheckError) {
         setYtBotCheck(true);
         setYtError(null);
       } else {
         setYtBotCheck(false);
-        setYtError(e instanceof Error ? e.message : t('uploadCouldNotLoadTheYoutube'));
+        setYtError(isUnreachable(e) ? t('errNetwork') : e instanceof Error ? e.message : t('uploadCouldNotLoadTheYoutube'));
       }
     } finally {
+      mediaRequest.current = null;
       setYtLoading(false);
     }
   };
@@ -385,7 +374,8 @@ export default function NewTranscription() {
       {!audio && draft.audioHint ? (
         <Notice>{t('uploadYourSettingsAreSavedChoose')}</Notice>
       ) : null}
-      <SourceTabs value={draft.source} onChange={(s) => {
+      <SourceTabs tabs={TABS} label={t('uploadAudioSource')} value={draft.source} onChange={(s) => {
+        mediaRequest.current?.abort();
         setYtError(null);
         setYtBotCheck(false);
         updateDraft({ source: s });
@@ -401,6 +391,7 @@ export default function NewTranscription() {
             <>
               <T v="small" muted>{t('uploadPasteLinkHint', 'วางลิงก์จาก YouTube, Facebook, TikTok หรือลิงก์ไฟล์เสียง/วิดีโอโดยตรง (.mp3 .wav .m4a .mp4)')}</T>
               <TextInput
+                editable={!ytLoading}
                 value={youtubeUrl}
                 onChangeText={(text) => {
                   setYtError(null);
@@ -533,10 +524,9 @@ export default function NewTranscription() {
   ) : null;
 
   return (
-    <View role={Platform.OS === 'web' ? 'dialog' : undefined} aria-modal accessibilityLabel={t('btnUploadTop')}
-      style={[styles.modal, Platform.OS === 'web' && styles.webSheet]}>
+    <RouteDialog title={t('btnUploadTop')} maxWidth={MAX_W_WORK} onClose={() => router.canGoBack() ? router.back() : router.replace('/')}>
       <TopBar safeTop maxWidth={isExpanded ? MAX_W_WORK : MAX_W_READ} title={t('btnUploadTop')} overline={project ? project.name : undefined} />
-      <Screen edges={['bottom']} maxWidth={isExpanded ? MAX_W_WORK : MAX_W_READ} footer={footer}>
+      <Screen dialog edges={['bottom']} maxWidth={isExpanded ? MAX_W_WORK : MAX_W_READ} footer={footer}>
         <Stepper current={current} />
         {audio || draft.audioHint ? (
           <Notice tone="info" icon="file">
@@ -589,13 +579,11 @@ export default function NewTranscription() {
           </>
         )}
       </Screen>
-    </View>
+    </RouteDialog>
   );
 }
 
 const makeStyles = (C: Colors) => ({
-  modal: { flex: 1, backgroundColor: C.bg },
-  webSheet: { width: '100%' as const, maxWidth: MAX_W_WORK, alignSelf: 'center' as const, marginTop: S.lg, borderTopLeftRadius: R.lg, borderTopRightRadius: R.lg, overflow: 'hidden' as const },
   stepper: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, gap: S.sm },
   step: { flex: 1, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, minWidth: 0 },
   stepN: {
@@ -603,11 +591,6 @@ const makeStyles = (C: Colors) => ({
     alignItems: 'center' as const, justifyContent: 'center' as const, flexShrink: 0,
   },
   panel: { backgroundColor: V13_DARK.glassModal, gap: S.md },
-  tabs: { flexDirection: 'row' as const, gap: 4, padding: 3, backgroundColor: V13_DARK.bgDeep, borderWidth: 1, borderColor: V13_DARK.border, borderRadius: V13_RADIUS.pill },
-  tab: {
-    flex: 1, minWidth: 0, minHeight: TOUCH, borderRadius: V13_RADIUS.pill,
-    alignItems: 'center' as const, justifyContent: 'center' as const, gap: 3, padding: 4,
-  },
   drop: {
     alignItems: 'center' as const, gap: S.md, padding: S.lg, borderRadius: R.lg, borderWidth: 1.5, borderStyle: 'dashed' as const,
     borderColor: V13_DARK.borderStrong, backgroundColor: V13_DARK.bgDeep, minHeight: TOUCH,

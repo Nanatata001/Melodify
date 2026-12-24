@@ -10,6 +10,7 @@
  * - FastAPI `CorrectionIn` serverPayload (`raw_events`, `edited_events`, `edit_ops`, `meta`)
  * - Offline queue with `onJobComplete` callback
  */
+import { isJobLost, jobLost } from '@/lib/v13/friendly-error';
 import {
   CONSENT_VERSION,
   cloudStorageRequest,
@@ -25,10 +26,12 @@ import {
   setToken,
   setWebSession,
   verifyGoogleSession,
+  waitDelay,
   type Health,
   type PitchContourEvent,
   type QueueStatus,
 } from '@/lib/api';
+import { currentText } from '@/lib/v13/i18n';
 import { SharedLinkError } from '@/lib/share-api';
 import { getV13State } from '@/state/v13-store';
 import { V13_LAYER_COLORS } from '@/theme/v13-tokens';
@@ -97,7 +100,7 @@ export function getV13AuthHeaders(): Record<string, string> {
 /** Why Google Sign-In cannot work against the current server, or null when it can. */
 export interface SignInReadiness {
   ok: boolean;
-  /** Thai explanation shown on the sign-in / account screens. */
+  /** Localized explanation shown on the sign-in / account screens. */
   problems: string[];
 }
 
@@ -108,28 +111,28 @@ const GOOGLE_CLIENT_ID = (process.env.EXPO_PUBLIC_MELODIFY_GOOGLE_CLIENT_ID ?? '
  * MELODIFY_GOOGLE_CLIENT_ID (`auth_configured`), the configured API base, and the dev-login flag that
  * the app no longer uses.
  */
-export function describeSignInReadiness(health: Health | null, opts: { clientId?: string; base?: string; origin?: string } = {}): SignInReadiness {
+export function describeSignInReadiness(health: Health | null, opts: { clientId?: string; base?: string; origin?: string } = {}, t = currentText): SignInReadiness {
   const clientId = opts.clientId ?? GOOGLE_CLIENT_ID;
   const base = opts.base ?? getApiBase();
   const problems: string[] = [];
   if (!clientId) {
-    problems.push('แอปยังไม่มี EXPO_PUBLIC_MELODIFY_GOOGLE_CLIENT_ID ใน app/.env.local (ใช้ค่าเดียวกับ app/.env.production) แล้วรีสตาร์ต npx expo start');
+    problems.push(`${t('accountGoogleSignInIsNotDetail')} (EXPO_PUBLIC_MELODIFY_GOOGLE_CLIENT_ID)`);
   }
   if (base && getConfiguredApiBase() && base !== getConfiguredApiBase()) {
-    problems.push(`Google Sign-In ใช้ได้กับเซิร์ฟเวอร์ที่ตั้งใน EXPO_PUBLIC_MELODIFY_API_BASE (${getConfiguredApiBase()}) เท่านั้น`);
+    problems.push(`${t('errGoogleServer')} (${getConfiguredApiBase()})`);
   }
   if (health && health.auth_configured === false) {
-    problems.push('เซิร์ฟเวอร์ (worker) ยังไม่ได้ตั้ง MELODIFY_GOOGLE_CLIENT_ID ใน worker/.env ให้ตรงกับ Client ID ของแอป');
+    problems.push(t('accountGoogleSignInIsUnavailable'));
   }
+  const ok = problems.length === 0;
   if (health?.dev_login) {
-    problems.push('worker ยังเปิด MELODIFY_DEV_LOGIN_EMAIL อยู่ แอปไม่ใช้บัญชีทดสอบแล้ว ให้ลบค่านี้ออกจาก worker/.env');
+    problems.push(t('accountGoogleSignInIsRequired'));
   }
   if (base && isLocalServerUrl(base)) {
     const origin = opts.origin ?? 'http://localhost:8081';
-    problems.push(`ถ้าปุ่ม Google ขึ้น "origin_mismatch" ให้เพิ่ม ${origin} ใน Authorized JavaScript origins ของ OAuth Client ใน Google Cloud Console`);
+    problems.push(t('accountGoogleOriginMismatch', { v1: origin }));
   }
-  const blocking = problems.filter((p) => !p.startsWith('ถ้าปุ่ม Google') && !p.startsWith('worker ยังเปิด'));
-  return { ok: blocking.length === 0, problems };
+  return { ok, problems };
 }
 
 export async function signInWithGoogleCredential(
@@ -372,8 +375,20 @@ export function validateTranscribeRequest(req: TranscribeClipRequest): void {
   }
 }
 
-/** Submit clip to FastAPI /api/queue/jobs and poll until done. */
+/** Transcribe a clip; a job the server forgot mid-way is submitted again, once. */
 export async function transcribeClipOnBackend(
+  ...args: Parameters<typeof submitClipJob>
+): Promise<TranscribeClipResult> {
+  try {
+    return await submitClipJob(...args);
+  } catch (err) {
+    if (!isJobLost(err)) throw err;
+    return submitClipJob(...args);
+  }
+}
+
+/** Submit clip to FastAPI /api/queue/jobs and poll until done. */
+export async function submitClipJob(
   req: TranscribeClipRequest,
   onProgress?: (status: QueueStatus) => void,
   signal?: AbortSignal,
@@ -453,6 +468,7 @@ export async function pollTranscription(
     if (signal?.aborted) throw new Error('ยกเลิกการถอดเสียงแล้ว');
     if (Date.now() > deadline) throw Object.assign(new Error('Transcription timed out'), { name: 'TimeoutError' });
     const pollRes = await request('GET');
+    if (pollRes.status === 404) throw jobLost('ตรวจสถานะคิวไม่สำเร็จ (404)');
     if (!pollRes.ok) throw new Error(`ตรวจสถานะคิวไม่สำเร็จ (${pollRes.status})`);
     const status = (await pollRes.json()) as QueueStatus;
     if (session !== getSessionGeneration()) throw new Error('Transcription session changed');
@@ -474,7 +490,7 @@ export async function pollTranscription(
       const srcUrl = consentStoreAudio && sha ? `${base}/api/audio/${sha}` : null;
       return { jobId, bpm, items, separatedAudioUrl: sepUrl, sourceAudioUrl: srcUrl };
     }
-    await new Promise((r) => setTimeout(r, wait));
+    await waitDelay(wait, signal);
     wait = Math.min(wait * 1.5, 5000);
   }
 }
