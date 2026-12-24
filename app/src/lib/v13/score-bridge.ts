@@ -336,7 +336,8 @@ function buildBars(
 ): BridgeSheetBar[] {
   const beatMs = 60000 / bpm;
   const beatsPerBar = 4;
-  const beatOf = (ms: number) => Math.max(0, Math.floor(ms / beatMs + 1e-9));
+  // The staff's 16th-note grid: a note a few ms early still belongs to the beat it is on.
+  const beatOf = (ms: number) => Math.max(0, Math.floor(Math.round((ms / beatMs) * 4) / 4));
   let maxBeat = Math.ceil(extraBeats);
   for (const n of notes) maxBeat = Math.max(maxBeat, beatOf(n.start_ms) + 1);
   const nBars = Math.max(1, Math.ceil(maxBeat / beatsPerBar));

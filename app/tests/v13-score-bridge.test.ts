@@ -281,6 +281,13 @@ describe('buildThai8RoomGrid', () => {
     expect(grid[0][2].tokens.map((t) => t.text)).toEqual(['-', '-', '-', '-']);
   });
 
+  test('a note a few ms early stays in the room of its beat', () => {
+    // 112 BPM: beats 2 and 3 start at 1071.4 and 1607.1 ms, stored as whole ms; a recording is less exact still.
+    const items = [0, 536, 1071, 1607, 2100].map((startMs, i) => note(`n${i}`, 60, { startMs, endMs: startMs + 400 }));
+    const [row] = buildThai8RoomGrid(compositionItemsToSheet(items, { bpm: 112 }));
+    expect(row.map((room) => room.tokens.find((token) => token.noteIndex !== null)?.noteIndex)).toEqual([0, 1, 2, 3, 4, undefined, undefined, undefined]);
+  });
+
   test('buckets four notes of one beat across the four subbeats', () => {
     const items: CompositionItem[] = [60, 62, 64, 65].map((midi, i) =>
       note(`n${i}`, midi, { dur: 0.25, startMs: i * 125, endMs: (i + 1) * 125 }),
@@ -503,8 +510,8 @@ describe('Smart Fingering through the score bridge', () => {
 
     // fret-only's saved fret 12 does not sound F4 on string 1, so it is corrected to fret 1.
     expect(sheet.notes.map(({ finger }) => finger)).toEqual([0, 1, 1, 4]);
-    expect(buildTextTab(entries, strings, true)[0].split('\n')[0]).toBe('S1 (E4 ) |0-----1¹-1¹-|4⁴-');
-    expect(buildTextTab(entries, strings)[0].split('\n')[0]).toBe('S1 (E4 ) |0-----1--1--|4--');
+    expect(buildTextTab(entries, strings, 120, true)[0].split('\n')[0]).toBe('S1 (E4 ) |0-----1¹-1¹-|4⁴-');
+    expect(buildTextTab(entries, strings, 120)[0].split('\n')[0]).toBe('S1 (E4 ) |0-----1--1--|4--');
   });
 
   test('applySmartFingering rewrites the crammed string-2 TAB and keeps locked notes', () => {
