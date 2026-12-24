@@ -45,8 +45,8 @@ export function StudioTools({ onClose, onImport, onVideo, onTranscribe, onToggle
             const sec = getV13State().transport.currentTimeSec;
             loop(true, Math.min(loopA, Math.max(0, sec - 0.25)), Math.max(0.25, sec));
           }} />
-          <StudioButton compact label={masterVol === 0 ? t('mutedVolume') : `${t('studioMasterVol')} ${Math.round(masterVol * 100)}%`}
-            active={masterVol === 0} onPress={() => {
+          <StudioButton compact label={masterVol === 0 ? t('unmuteMaster') : `${t('studioMuteMaster')} · ${Math.round(masterVol * 100)}%`}
+            gold={masterVol === 0} onPress={() => {
               const volume = masterVol > 0 ? 0 : 0.82;
               v13AudioEngine.setMasterVolume(volume);
               patchV13Transport({ masterVol: volume });

@@ -39,6 +39,7 @@ export function StudioControls({ project, layer, compact, busy, hasClip, noAudio
   const [bpmDraft, setBpmDraft] = useState<string | null>(null);
   const [select, setSelect] = useState<'key' | 'instrument' | null>(null);
   const unit = t({ bars: 'unitBars', sec: 'unitSec', min: 'unitMin' }[timelineUnit]);
+  const keyName = t(KEYS[project.musicalKey] ?? KEYS.phin_pentatonic);
   const layerName = layer?.name ?? '—';
   const clipCount = t('studioClipCount', { n: layer?.clips.length ?? 0 });
   const taps = useRef<number[]>([]);
@@ -102,8 +103,8 @@ export function StudioControls({ project, layer, compact, busy, hasClip, noAudio
           <Readout label={t('studioZoomShort', { pct: zoomPct, unit })} name={`${t('zoom')} · ${unit}`} value={`${zoomPct}%`} onPress={onMore} />
         </View>
         <StudioGroup>
-          <StudioButton compact={compact} label={t(KEYS[project.musicalKey] ?? KEYS.phin_pentatonic)}
-            icon={`${t(KEYS[project.musicalKey] ?? KEYS.phin_pentatonic)}   ⌄`}
+          <StudioButton compact={compact} label={keyName}
+            icon={`${compact ? keyName.replace(/^[^:：]*[:：]\s*/, '').replace('Pentatonic', 'Pent.') : keyName}   ⌄`}
             onPress={() => setSelect('key')} style={[styles.select, compact && styles.compactKey]} />
           <View style={styles.bpm}>
             <Text style={studioStyles.mono}>BPM</Text>

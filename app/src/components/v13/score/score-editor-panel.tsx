@@ -9,6 +9,7 @@ import { useMemo } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 
 import { pitchName, scoreDurations } from './score-model';
+import { unsureStrings } from './strings';
 import { insertNoteAfter, mergeTremoloRun, recordScoreEdit, timeEditorItems, type NoteItem } from './editor-items';
 import {
   GlassBadge,
@@ -284,13 +285,7 @@ export function ScoreEditorPanel({
     onChangeSelected(id);
   };
 
-  const reason = note.unsure === 'pitch'
-    ? t('edUnsurePitch', 'ไม่มั่นใจโน้ต')
-    : note.unsure === 'technique'
-    ? t('edUnsureTechnique', 'ไม่มั่นใจเทคนิค')
-    : note.unsure === 'tremolo'
-    ? t('edUnsureTremolo', 'AI เดาว่ากรอปิ๊ก')
-    : null;
+  const reason = note.unsure ? t(unsureStrings[note.unsure]) : null;
 
   const confirmButton = note.unsure ? (
     <GlassButton
