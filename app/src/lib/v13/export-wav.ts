@@ -54,8 +54,8 @@ export function measureIntegratedLufs(channels: readonly Float32Array[]): number
   return lufs(mean(blocks.filter((power) => power > relativeGate)));
 }
 
-export function encodeWav(channels: readonly Float32Array[], loudness: WavLoudness): Uint8Array<ArrayBuffer> {
-  const frames = channels[0].length;
+/** Gain that reaches the loudness without passing its peak ceiling. */
+export function loudnessGain(channels: readonly Float32Array[], loudness: WavLoudness): number {
   let peak = 0;
   for (const channel of channels) {
     for (const sample of channel) peak = Math.max(peak, Math.abs(sample));
@@ -63,7 +63,12 @@ export function encodeWav(channels: readonly Float32Array[], loudness: WavLoudne
   const measured = loudness === 'minus14' ? measureIntegratedLufs(channels) : -Infinity;
   const targetGain = Number.isFinite(measured) ? 10 ** ((-14 - measured) / 20) : 1;
   const peakLimit = loudness === 'minus14' ? 10 ** (-1 / 20) : 1;
-  const gain = Math.min(targetGain, peakLimit / peak);
+  return Math.min(targetGain, peakLimit / peak);
+}
+
+export function encodeWav(channels: readonly Float32Array[], loudness: WavLoudness): Uint8Array<ArrayBuffer> {
+  const frames = channels[0].length;
+  const gain = loudnessGain(channels, loudness);
   const byteCount = frames * channels.length * 2;
   const bytes = new Uint8Array(44 + byteCount);
   const view = new DataView(bytes.buffer);
@@ -123,9 +128,8 @@ function scheduleNote(context: OfflineAudioContext, instrument: StudioInstrument
   oscillator.stop(start + Math.max(0.14, length + 0.02));
 }
 
-export async function exportProjectToWav(
-  project: StudioProject, sheet: Pick<BridgeSheet, 'notes'>, loudness: WavLoudness,
-): Promise<Uint8Array<ArrayBuffer>> {
+/** Mix the project down: its clips, else the source recording, else the notes. */
+export async function renderProjectAudio(project: StudioProject, sheet: Pick<BridgeSheet, 'notes'>): Promise<AudioBuffer> {
   const clips = project.layers.flatMap((layer) => layer.clips);
   const fallbackUri = clips.length ? null : project.sourceAudioUri;
   const notes = clips.length || fallbackUri ? [] : sheet.notes;
@@ -187,6 +191,12 @@ export async function exportProjectToWav(
     source.start(clip.startSec, clip.trimStart, clip.span);
   }
   for (const note of notes) scheduleNote(context, project.instrument, note);
-  const rendered = await context.startRendering();
+  return context.startRendering();
+}
+
+export async function exportProjectToWav(
+  project: StudioProject, sheet: Pick<BridgeSheet, 'notes'>, loudness: WavLoudness,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const rendered = await renderProjectAudio(project, sheet);
   return encodeWav([rendered.getChannelData(0), rendered.getChannelData(1)], loudness);
 }

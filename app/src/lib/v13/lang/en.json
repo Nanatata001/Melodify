@@ -670,5 +670,15 @@
   "tourReopen": "Open this tutorial again from this menu › Settings",
   "accountTutorial": "Tutorial",
   "accountTutorialSub": "Show the guided pop-ups on the home page again",
-  "accountTutorialBtn": "Open tutorial"
+  "accountTutorialBtn": "Open tutorial",
+  "publishVideo": "Vertical video with moving tab",
+  "pubDescVideo": "Moving tab, ready for social",
+  "publishVideoUnavailable": "Needs the web app in a recent Chrome, Edge or Safari",
+  "publishVideoFailed": "Could not make the video. Try a shorter part, or check the audio file.",
+  "publishVideoLength": "Part of the song",
+  "publishVideoFirst": "First {n} seconds",
+  "publishVideoLoop": "The loop set on the Score page",
+  "publishVideoAll": "Whole song",
+  "publishVideoHint": "Recorded in real time: a 30-second clip takes 30 seconds. Keep this page open until it finishes. Uses the same audio as the Score page.",
+  "publishVideoProgress": "Making the video {pct}%"
 }

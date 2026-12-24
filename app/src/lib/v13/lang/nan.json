@@ -670,5 +670,15 @@
   "tourReopen": "會當佇這个選單 › 設定 閣開這个教學",
   "accountTutorial": "使用教學",
   "accountTutorialSub": "佇首頁閣顯示引導提示",
-  "accountTutorialBtn": "開教學"
+  "accountTutorialBtn": "開教學",
+  "publishVideo": "直式影片，指法譜綴音樂行",
+  "pubDescVideo": "譜綴音樂行，會當囥社群",
+  "publishVideoUnavailable": "愛用新版 Chrome、Edge 抑是 Safari 開網頁版",
+  "publishVideoFailed": "無法度做影片。請揀較短的段，抑是檢查音訊檔。",
+  "publishVideoLength": "歌曲段落",
+  "publishVideoFirst": "頭 {n} 秒",
+  "publishVideoLoop": "樂譜頁設定的循環段",
+  "publishVideoAll": "規首歌",
+  "publishVideoHint": "照實際時間錄：30 秒的段愛 30 秒。做好進前請莫關這頁。聲音佮樂譜頁仝款。",
+  "publishVideoProgress": "當咧做影片 {pct}%"
 }

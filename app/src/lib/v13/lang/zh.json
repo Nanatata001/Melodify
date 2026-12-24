@@ -670,5 +670,15 @@
   "tourReopen": "可在此菜单 › 设置 中再次打开本教程",
   "accountTutorial": "使用教程",
   "accountTutorialSub": "在首页再次显示引导提示",
-  "accountTutorialBtn": "打开教程"
+  "accountTutorialBtn": "打开教程",
+  "publishVideo": "竖屏视频，指法谱随音乐滚动",
+  "pubDescVideo": "谱随音乐走，可发社交平台",
+  "publishVideoUnavailable": "需在新版 Chrome、Edge 或 Safari 中使用网页版",
+  "publishVideoFailed": "无法生成视频。请选短一些的片段，或检查音频文件。",
+  "publishVideoLength": "歌曲片段",
+  "publishVideoFirst": "前 {n} 秒",
+  "publishVideoLoop": "乐谱页设定的循环段",
+  "publishVideoAll": "整首歌",
+  "publishVideoHint": "实时录制：30 秒的片段需要 30 秒。完成前请保持此页面打开。声音与乐谱页相同。",
+  "publishVideoProgress": "正在生成视频 {pct}%"
 }

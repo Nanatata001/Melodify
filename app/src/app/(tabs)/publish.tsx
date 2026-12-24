@@ -29,11 +29,12 @@ import { resolveCapo } from '@/lib/music';
 import { exportSheetToMidi } from '@/lib/v13/export-midi';
 import { exportSheetToMusicXml } from '@/lib/v13/export-musicxml';
 import { exportPrintableA4Html, exportSheetToTabText } from '@/lib/v13/export-tab';
+import { exportProjectToVideo, videoFormat, videoRange, type VideoLength } from '@/lib/v13/export-video';
 import { exportProjectToWav, type WavLoudness } from '@/lib/v13/export-wav';
 import { useI18n } from '@/lib/v13/i18n';
 import { importMusicXml } from '@/lib/v13/import-musicxml';
 import { compositionItemsToSheet } from '@/lib/v13/score-bridge';
-import { createV13Project, getActiveV13Project, patchV13Ui, useV13Store } from '@/state/v13-store';
+import { createV13Project, getActiveV13Project, getV13State, patchV13Ui, useV13Store } from '@/state/v13-store';
 import { useStore } from '@/state/store';
 import { F } from '@/theme/tokens';
 import { V13_DARK as T } from '@/theme/v13-tokens';
@@ -47,6 +48,9 @@ export default function PublishScreen() {
   const serverBase = useStore((s) => s.serverBase);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [fileBusy, setFileBusy] = useState(false);
+  const [recording, setRecording] = useState<AbortController | null>(null);
+  const loopOn = useV13Store((s) => s.transport.loopOn);
+  const videoAvailable = useMemo(() => Platform.OS === 'web' && !!videoFormat(), []);
   const [shareBusy, setShareBusy] = useState(false);
   const [shareExpiry, setShareExpiry] = useState<'7' | '30' | 'never'>('7');
   const [shares, setShares] = useState<{ projectId: string; owner: typeof user; rows: V13ShareLink[] } | null>(null);
@@ -140,7 +144,7 @@ export default function PublishScreen() {
   const shareUrlFor = (share?: V13ShareLink) => share?.token ? `https://${shareUrl(share.token)}` : null;
   const newestShareUrl = shareUrlFor(projectShares[projectShares.length - 1]);
 
-  const exportProject = async (format: ExportFormat, filename: string, loudness: WavLoudness) => {
+  const exportProject = async (format: ExportFormat, filename: string, loudness: WavLoudness, videoLength: VideoLength) => {
     if (!project || !sheet || fileBusy) return;
     if (format === 'wav' && !wavAvailable) return;
     const baseName = exportBaseName(filename) || defaultName || 'melody_v13';
@@ -162,6 +166,24 @@ export default function PublishScreen() {
         }
         case 'wav': {
           await save('wav', await exportProjectToWav(project, sheet, loudness), 'audio/wav');
+          break;
+        }
+        case 'video': {
+          const { transport } = getV13State();
+          const abort = new AbortController();
+          setRecording(abort);
+          let shown = -1;
+          const video = await exportProjectToVideo({
+            project, sheet, source: transport.audioSource, offsetMs: transport.offsetMs, signal: abort.signal,
+            pickRange: (total) => videoRange(videoLength, total, transport),
+            barLabel: (n) => t('tpBar', { n }),
+            onProgress: (share) => {
+              const pct = Math.floor(share * 10) * 10;
+              if (pct !== shown) setStatusMsg(t(PUBLISH_COPY.videoProgress, { pct: shown = pct }));
+            },
+          });
+          if (video) await save(video.extension, video.bytes, video.mime);
+          else setStatusMsg(null);
           break;
         }
         case 'pdf': {
@@ -217,11 +239,14 @@ export default function PublishScreen() {
       }
     } catch (error) {
       setStatusMsg(format === 'wav' ? t(PUBLISH_COPY.wavFailed)
+        : format === 'video' ? t(PUBLISH_COPY.videoFailed)
         : friendlyError(error, t, t('exportFailed')));
     } finally {
       setFileBusy(false);
+      setRecording(null);
     }
   };
+  useEffect(() => () => recording?.abort(), [recording]);
 
   const createLink = async () => {
     if (!projectId || shareBusy) return;
@@ -318,8 +343,11 @@ export default function PublishScreen() {
               defaultName={defaultName}
               printMode={pdfPrintMode}
               onPrintModeChange={(mode) => patchV13Ui({ pdfPrintMode: mode })}
-              onExport={(format, filename, loudness) => void exportProject(format, filename, loudness)}
+              onExport={(...args) => void exportProject(...args)}
+              onCancel={recording ? () => recording.abort() : undefined}
               wavAvailable={wavAvailable}
+              videoAvailable={videoAvailable}
+              loopOn={loopOn}
               busy={fileBusy}
               status={statusMsg}
             />
