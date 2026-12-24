@@ -278,7 +278,7 @@ describe('buildThai8RoomGrid', () => {
     // One room per beat: the on-beat notes land in the right-most subbeat.
     expect(grid[0][0].tokens[3]).toMatchObject({ text: 'ด', noteIndex: 0 });
     expect(grid[0][1].tokens[3]).toMatchObject({ text: 'ร', noteIndex: 1 });
-    expect(grid[0][2].tokens.map((t) => t.text)).toEqual(['.', '.', '.', '.']);
+    expect(grid[0][2].tokens.map((t) => t.text)).toEqual(['-', '-', '-', '-']);
   });
 
   test('buckets four notes of one beat across the four subbeats', () => {
@@ -298,7 +298,7 @@ describe('buildThai8RoomGrid', () => {
     const grid = buildThai8RoomGrid(sheet);
     expect(grid).toHaveLength(1);
     // Two half-beat notes -> two dots followed by the syllable per beat.
-    expect(grid[0][0].tokens.map((t) => t.text)).toEqual(['.', 'ด', '.', 'ร']);
+    expect(grid[0][0].tokens.map((t) => t.text)).toEqual(['-', 'ด', '-', 'ร']);
     expect(grid[0][0].tokens[1].noteIndex).toBe(0);
     expect(grid[0][0].tokens[3].noteIndex).toBe(1);
   });

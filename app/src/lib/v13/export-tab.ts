@@ -7,6 +7,7 @@
  * - 'thai_8room' : ตารางโน้ตอักษรไทย 8 ห้องมาตรฐาน พร้อมเลขหน้า 1/N
  */
 import { buildThai8RoomGrid, formatThaiOctave, resolveTuning, type BridgeSheet } from '@/lib/v13/score-bridge';
+import { renderScoreSheet } from '@/lib/v13/score-sheet-svg';
 import type { PdfPrintMode, StudioProject } from '@/types/v13';
 
 export interface TabTextExportOptions {
@@ -117,65 +118,60 @@ export function exportSheetToTabText(
   return [...header, ...tabLines, ...thaiSection, ''].join('\n');
 }
 
-/** Export printable A4 HTML document with 3 modes and 1/N page footer for Web print / PDF. */
+const PRINT_FONTS = {
+  text: "IBMPlexSansThai_400Regular, 'IBM Plex Sans Thai', 'Noto Sans Thai', Tahoma, sans-serif",
+  bold: "IBMPlexSansThai_700Bold, 'IBM Plex Sans Thai', 'Noto Sans Thai', Tahoma, sans-serif",
+};
+
+// An A4 page in the sheet's own units: 720 across 186 mm, with 12 mm side and 14 mm top and bottom margins.
+const PAGE = { content: 720, width: (720 * 210) / 186, height: (720 * 297) / 186, side: (720 * 12) / 186, top: (720 * 14) / 186 };
+
+/** The printed score as one complete SVG per A4 page, shared by the PDF file and printing. */
+export function scorePages(sheet: BridgeSheet, project: StudioProject, mode: PdfPrintMode): string[] {
+  const blocks = renderScoreSheet(sheet, project, mode, { width: PAGE.content, fonts: PRINT_FONTS });
+  const room = PAGE.height - PAGE.top * 2;
+  const pages: string[][] = [[]];
+  let y = 0;
+  blocks.forEach((block, i) => {
+    const needed = block.height + (block.keepWithNext ? blocks[i + 1]?.height ?? 0 : 0);
+    if (y > 0 && y + needed > room) {
+      pages.push([]);
+      y = 0;
+    }
+    pages[pages.length - 1].push(block.svg.replace('<svg ', `<svg x="${PAGE.side.toFixed(2)}" y="${(PAGE.top + y).toFixed(2)}" overflow="visible" `));
+    y += block.height;
+  });
+  const foot = (x: number, anchor: string, value: string) =>
+    `<text x="${x.toFixed(2)}" y="${(PAGE.height - PAGE.top * 0.55).toFixed(2)}" text-anchor="${anchor}" font-size="11" font-family="${PRINT_FONTS.text}" fill="#5f646d">${value}</text>`;
+  return pages.map((page, i) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${PAGE.width.toFixed(2)} ${PAGE.height.toFixed(2)}" width="210mm" height="297mm">${page.join('')}${
+    foot(PAGE.side, 'start', 'Melodify')}${foot(PAGE.width - PAGE.side, 'end', `${i + 1} / ${pages.length}`)}</svg>`);
+}
+
+/** The same pages as one HTML document, for the print dialog and for devices that cannot make the PDF. */
 export function exportPrintableA4Html(
   sheet: BridgeSheet,
   project: StudioProject,
   mode: PdfPrintMode,
+  title = project.title,
 ): string {
   const esc = (s: string) =>
     s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const grid = buildThai8RoomGrid(sheet);
-
-  const thaiTableHtml = `
-    <h2>ตารางโน้ตอักษรไทย 8 ห้องมาตรฐาน</h2>
-    <table class="thai-grid">
-      <thead><tr><th>แถว</th>${Array.from({ length: 8 }, (_, i) => `<th>ห้อง ${i + 1}</th>`).join('')}</tr></thead>
-      <tbody>
-        ${grid
-          .map(
-            (row, rIdx) =>
-              `<tr><td class="rn">${rIdx + 1}</td>${row
-                .map((rm) => `<td>${rm.tokens.map((t) => esc(t.text)).join(' ')}</td>`)
-                .join('')}</tr>`,
-          )
-          .join('')}
-      </tbody>
-    </table>`;
-
-  const tabText =
-    mode === 'tab_only'
-      ? exportSheetToTabText(sheet, project, { includeThai: false, include8Room: false })
-      : exportSheetToTabText(sheet, project, { includeThai: true, include8Room: false });
-
-  const tabPreHtml = `
-    <h2>${mode === 'tab_thai' ? 'แท็บสากล + โน้ตไทย' : 'แท็บสากลล้วน'}</h2>
-    <pre class="tab-pre">${esc(tabText)}</pre>`;
-
-  const bodyContent =
-    mode === 'thai_8room' ? thaiTableHtml : mode === 'tab_thai' ? `${tabPreHtml}${thaiTableHtml}` : tabPreHtml;
-
   return `<!doctype html>
 <html lang="th">
 <head>
 <meta charset="utf-8"/>
-<title>${esc(project.title)}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>${esc(title)}</title>
 <style>
-  @page { size: A4; margin: 16mm; @bottom-right { content: counter(page) " / " counter(pages); font-size: 10pt; } }
-  body { font-family: 'Noto Sans Thai Looped', 'Noto Sans Thai', 'TH Sarabun New', sans-serif; color: #111; background: #fff; margin: 0; padding: 16px; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  .meta { color: #555; font-size: 12px; margin-bottom: 14px; }
-  h2 { font-size: 15px; margin: 14px 0 8px; border-bottom: 1px solid #cbd5e1; padding-bottom: 4px; }
-  table.thai-grid { width: 100%; border-collapse: collapse; font-size: 13px; }
-  table.thai-grid th, table.thai-grid td { border: 1px solid #334155; padding: 5px 4px; text-align: center; }
-  table.thai-grid th, table.thai-grid td.rn { background: #f1f5f9; font-weight: 700; }
-  pre.tab-pre { font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 1.5; white-space: pre-wrap; }
+  /* No page margin: the pages carry their own, and browsers then leave out their date and address lines. */
+  @page { size: A4; margin: 0; }
+  body { background: #fff; margin: 0; }
+  body > svg { display: block; margin: 0 auto; max-width: 100%; break-after: page; }
+  body > svg:last-child { break-after: auto; }
 </style>
 </head>
 <body>
-  <h1>${esc(project.title)}</h1>
-  <div class="meta">${esc(project.instrument)} · ${project.bpm ? `${project.bpm} BPM` : 'Free-Time'} · Melodify Studio v1.3</div>
-  ${bodyContent}
+${scorePages(sheet, project, mode).join('\n')}
 </body>
 </html>`;
 }

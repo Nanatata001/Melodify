@@ -624,10 +624,16 @@ type ScoreDocumentProps = Omit<React.ComponentProps<typeof ScorePaper>, 'activeI
 
 /** Own subscriber so the 60 fps playhead does not re-render the whole workspace. */
 function FollowPlayhead({ bpm, enabled }: { bpm: number; enabled: boolean }) {
+  const { t } = useI18n();
   const playing = useV13Store((s) => s.transport.playing);
   const sec = useV13Store((s) => s.transport.currentTimeSec);
-  useFollowPlayhead(enabled && playing, sec, bpm);
-  return null;
+  const { paused, resume } = useFollowPlayhead(enabled && playing, sec, bpm);
+  if (!paused) return null;
+  return (
+    <View style={styles.followPosition} pointerEvents="box-none">
+      <ScoreButton label={t('scoreFollowResume')} tone="goldSoft" onPress={resume} />
+    </View>
+  );
 }
 
 function ScoreDocument({ sheet, selectedIndex, displayMode, onPressBar, loopBars, ...props }: ScoreDocumentProps) {
@@ -687,6 +693,7 @@ const styles = StyleSheet.create({
   touch: { width: 44, height: 44 },
   toolsButton: { paddingHorizontal: 7, flexShrink: 1 },
   toastPosition: { marginHorizontal: 10, alignItems: 'center' },
+  followPosition: { position: 'absolute', left: 0, right: 0, bottom: 150, alignItems: 'center' },
   toast: {
     backgroundColor: T.glassModal, borderWidth: 1, borderColor: T.borderStrong, borderRadius: 14,
     gap: 12, paddingVertical: 6, paddingHorizontal: 10,

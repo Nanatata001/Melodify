@@ -10,7 +10,7 @@ const destinations = [
   { tab: 'Studio', control: (p: Page) => p.getByRole('button', { name: 'เครื่องมือเพิ่มเติม', exact: true }) },
   // On phones Smart Fingering lives in the Tools sheet; 'ลบตัวท้าย' is in the toolbar on every size.
   { tab: 'โน้ต', control: (p: Page) => p.getByRole('button', { name: 'ลบตัวท้าย', exact: true }) },
-  { tab: 'ส่งออก', control: (p: Page) => p.getByRole('button', { name: 'ส่งออกและดาวน์โหลด', exact: true }) },
+  { tab: 'ส่งออก', control: (p: Page) => p.getByRole('button', { name: /^ส่งออกและดาวน์โหลด/ }) },
 ];
 
 function navigation(page: Page) {

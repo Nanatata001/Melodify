@@ -183,7 +183,6 @@ const WORKSPACE: Record<string, readonly [string, string, string, string, string
   exportNoStorage: ["ไม่พบพื้นที่สำหรับส่งออกไฟล์", "No storage available for export", "没有可用于导出的存储空间", "冇可用嘅匯出儲存空間", "無通用的匯出儲存空間", "書き出し先がありません"],
   fileSaved: ["ส่งออก {name} เรียบร้อยแล้ว", "Exported {name}", "已导出 {name}", "已匯出 {name}", "已經匯出 {name}", "{name} を書き出しました"],
   exportFailed: ["ส่งออกไฟล์ไม่สำเร็จ", "Could not export file", "文件导出失败", "匯出檔案失敗", "無法度匯出檔案", "ファイルを書き出せませんでした"],
-  printOpened: ["เปิดหน้าต่างพิมพ์ PDF A4 แล้ว", "A4 print window opened", "已打开 A4 打印窗口", "已開啟 A4 列印視窗", "已經開 A4 列印視窗", "A4 印刷画面を開きました"],
   exportSummary: ["{notes} โน้ต · {tempo}", "Notes: {notes} · {tempo}", "{notes} 个音符 · {tempo}", "{notes} 粒音符 · {tempo}", "{notes} 粒音符 · {tempo}", "{notes} 音符 · {tempo}"],
   filesAndBackup: ["ไฟล์โน้ตสากล & สำรองข้อมูล", "Notation files and backups", "乐谱文件与备份", "樂譜檔案同備份", "樂譜檔案佮備份", "楽譜ファイルとバックアップ"],
   createShare: ["สร้างลิงก์แชร์", "Create share link", "创建分享链接", "建立分享連結", "建立分享連結", "共有リンクを作成"],

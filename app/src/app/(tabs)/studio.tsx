@@ -7,6 +7,7 @@ import { Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } fro
 
 import { RecordPanel } from '@/components/source/record-panel';
 import { GlassModal } from '@/components/v13/glass/primitives';
+import { PracticeSplit } from '@/components/v13/score/practice-split';
 import { CassetteDeck } from '@/components/v13/studio/cassette-deck';
 import { StudioControls } from '@/components/v13/studio/studio-controls';
 import { ClipEditor, LayerEditor, StudioTools } from '@/components/v13/studio/studio-editors';
@@ -36,21 +37,30 @@ type Place = { layerId: string; sec: number };
 
 let rulerInitialized = false;
 
+const isVideoOnly = (p: StudioProject) => !p.sourceAudioUri && p.layers.every((item) => !item.clips.length);
+
 export default function StudioScreen() {
   const { t } = useI18n();
   const project = useV13Store(getActiveV13Project);
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  // The workspace lays itself out for its own pane, which the video beside it can make narrower than the window.
+  const [pane, setPane] = useState<number | null>(null);
+  const paneWidth = pane ?? width;
+  const showVideo = project?.refVideo?.type === 'local' && !project.videoHidden;
   useEffect(() => {
     if (rulerInitialized) return;
     rulerInitialized = true;
     patchV13Ui({ timelineUnit: 'sec' });
   }, []);
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={[styles.content, width <= 768 && styles.mobileContent]}
-      keyboardShouldPersistTaps="handled">
-      {project ? <StudioWorkspace key={project.id} project={project} width={width} />
-        : <Text style={studioStyles.label}>{t('selectProject')}</Text>}
-    </ScrollView>
+    <PracticeSplit pref="studioSplit" vertical={width <= 960 && height > width}
+      video={showVideo ? (h) => <VideoDock refVideo={project.refVideo} hidden={false} videoOnly={isVideoOnly(project)} height={h} /> : null}>
+      <ScrollView style={styles.screen} contentContainerStyle={[styles.content, paneWidth <= 768 && styles.mobileContent]}
+        onLayout={(e) => setPane(e.nativeEvent.layout.width)} keyboardShouldPersistTaps="handled">
+        {project ? <StudioWorkspace key={project.id} project={project} width={paneWidth} />
+          : <Text style={studioStyles.label}>{t('selectProject')}</Text>}
+      </ScrollView>
+    </PracticeSplit>
   );
 }
 
@@ -224,7 +234,7 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
     updateActiveV13Project((p) => ({ ...p, videoHidden: !p.videoHidden }), { recordUndo: false });
   };
 
-  const empty = !project.refVideo && !project.sourceAudioUri && project.layers.every((item) => !item.clips.length);
+  const empty = !project.refVideo && isVideoOnly(project);
 
   return (
     <>
@@ -253,8 +263,9 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
         onDropFiles={(files, place) => void drop(files, place)}
         onEditLayer={() => setDialog('layer')} onEditClip={() => setDialog('clip')} />
       {(notice || playbackNotice) && <Text accessibilityLiveRegion="polite" style={studioStyles.label}>{notice ?? t(playbackNotice ?? '')}</Text>}
-      <VideoDock refVideo={project.refVideo} hidden={project.videoHidden}
-        videoOnly={!project.sourceAudioUri && project.layers.every((item) => !item.clips.length)} />
+      {(project.videoHidden || project.refVideo?.type !== 'local') && (
+        <VideoDock refVideo={project.refVideo} hidden={project.videoHidden} videoOnly={isVideoOnly(project)} />
+      )}
 
       {dialog === 'tools' && <StudioTools onClose={close} busy={busy} hasVideo={Boolean(project.refVideo)} videoHidden={project.videoHidden}
         onToggleVideo={() => { toggleVideo(); close(); }} onTranscribe={clip ? transcribe : undefined}

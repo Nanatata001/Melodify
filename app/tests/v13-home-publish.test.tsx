@@ -93,7 +93,7 @@ test('Publish exports MusicXML under the chosen filename and exposes the three r
   expect(choices.join(' ')).toMatch(/MIDI/);
   await fireEvent.press(screen.getByRole('radio', { name: /MusicXML/ }));
   await fireEvent.changeText(screen.getByLabelText(t('lblFileName')), 'ตัวอย่าง โน้ต.musicxml');
-  await fireEvent.press(screen.getByRole('button', { name: t('btnExportNow') }));
+  await fireEvent.press(screen.getByRole('button', { name: new RegExp('^' + t('btnExportNow')) }));
 
   await waitFor(() => expect(deliver).toHaveBeenCalledWith(
     'ตัวอย่าง_โน้ต.musicxml',

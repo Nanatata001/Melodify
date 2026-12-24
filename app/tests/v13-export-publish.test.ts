@@ -26,7 +26,7 @@ test('native Publish disables WAV with a reason and exports real MIDI', async ()
     .toContain(t('publishWavUnavailable', PUBLISH_COPY.wavUnavailable));
   await fireEvent.press(screen.getByRole('radio', { name: /MIDI/ }));
   await fireEvent.changeText(screen.getByLabelText(t('lblFileName')), 'demo.mid');
-  await fireEvent.press(screen.getByRole('button', { name: t('btnExportNow') }));
+  await fireEvent.press(screen.getByRole('button', { name: new RegExp('^' + t('btnExportNow')) }));
   await waitFor(() => expect(deliver).toHaveBeenCalledWith('demo.mid', expect.any(Uint8Array), 'audio/midi', expect.any(String)));
 });
 
@@ -42,13 +42,22 @@ test('web Publish passes the selected LUFS setting through to WAV export', async
     await fireEvent.press(screen.getByRole('radio', { name: t('pubFmtWav'), disabled: false }));
     await fireEvent.press(screen.getByRole('button', { name: new RegExp('^' + t('lblLoudness') + ',') }));
     await fireEvent.press(screen.getByRole('radio', { name: t('pubLoudStd') }));
-    await fireEvent.press(screen.getByRole('button', { name: t('btnExportNow') }));
+    await fireEvent.press(screen.getByRole('button', { name: new RegExp('^' + t('btnExportNow')) }));
     await waitFor(() => expect(deliver).toHaveBeenCalledWith(expect.stringMatching(/\.wav$/), bytes, 'audio/wav', expect.any(String)));
     expect(exportWav).toHaveBeenCalledWith(getActiveV13Project(), expect.any(Object), 'minus14');
   } finally {
     if (original) Object.defineProperty(globalThis, 'OfflineAudioContext', original);
     else Reflect.deleteProperty(globalThis, 'OfflineAudioContext');
   }
+});
+
+test('Publish previews the real score for paper formats only and names the format on the button', async () => {
+  await render(createElement(Publish));
+  await fireEvent.press(screen.getByRole('radio', { name: /\.txt/ }));
+  expect(screen.getByText(/Tuning/)).toBeTruthy();
+  await fireEvent.press(screen.getByRole('radio', { name: /MIDI/ }));
+  expect(screen.queryByText(/Tuning/)).toBeNull();
+  expect(screen.getByRole('button', { name: `${t('btnExportNow')} MIDI` })).toBeTruthy();
 });
 
 test('Publish imports MusicXML as a separate active project', async () => {

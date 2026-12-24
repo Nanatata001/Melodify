@@ -2,7 +2,7 @@
  * Melody Studio v1.3 — Standard 8-Room Thai Solfège Notation Table
  *
  * Renders the full song in standard 8 rooms per row × 4 sub-beats per room
- * ('.' for rests/sustains, นิคหิต/พินทุ octave marks, sharps #, repeat markers).
+ * ('-' for rests/sustains, นิคหิต/พินทุ octave marks, sharps #, repeat markers).
  * Highlights the active cell in real time and lets users tap any cell to audition/edit.
  */
 import { useMemo, useState } from 'react';
@@ -118,7 +118,7 @@ export function Thai8RoomTable({
                               style={[
                                 styles.subbeatText,
                                 ink,
-                                tok.text === '.' && styles.dotText,
+                                tok.text === '-' && styles.dotText,
                                 isPlaying && styles.playingText,
                                 isSelected && styles.playingText,
                               ]}
