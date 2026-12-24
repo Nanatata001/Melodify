@@ -786,6 +786,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             "auth_configured": bool(cfg.google_client_id and cfg.allowed_domain),
             "dev_login": bool(cfg.dev_login_email and not durable_sessions),
             "youtube_import_enabled": cfg.youtube_import_enabled,
+            "separation": separate.available(),
             "queue": app.state.queue.stats(),
             "device": device,
         }
