@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { router, Tabs, usePathname } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
-import type { ComponentProps } from 'react';
-import { Animated, Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import type { ComponentProps, ComponentRef, Ref } from 'react';
+import { Animated, Modal, ScrollView, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ProfileAvatar } from '@/components/account/profile-avatar';
 import { Icon, type IconName } from '@/components/ui/icon';
 import { useReducedMotion } from '@/components/ui/motion';
+import { HomeTour, tourTarget } from '@/components/v13/home/home-tour';
 import { MelodyLogo } from '@/components/v13/shell/melody-logo';
 import { openV13Upload } from '@/components/v13/shell/upload-bus';
 import { useLayout } from '@/hooks/use-layout';
@@ -49,21 +50,27 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
   // Stop-all only while something plays: idle, it is a mystery square crowding the phone bar.
   const playing = useV13Store((st) => st.transport.playing);
   const [boxes, setBoxes] = useState<Record<string, Box>>({});
+  const pill = useRef<ComponentRef<typeof View>>(null);
 
   const nav = (
     <View role="tablist" style={[s.nav, !inline && s.navCompact]}>
-      <NavPill box={boxes[state.routes[state.index]?.key]} />
+      <NavPill ref={pill} box={boxes[state.routes[state.index]?.key]} />
       {state.routes.map((route, index) => {
         const tab = TABS.find((x) => x.name === route.name);
         if (!tab) return null;
         const selected = index === state.index;
         return (
-          <Pressable key={route.key} accessibilityRole="tab"
+          <Pressable key={route.key} ref={tourTarget(route.name)} accessibilityRole="tab"
             onLayout={(e) => { const { x, width: w } = e.nativeEvent.layout; setBoxes((b) => (b[route.key]?.x === x && b[route.key]?.w === w ? b : { ...b, [route.key]: { x, w } })); }} accessibilityState={{ selected }} aria-selected={selected}
             style={({ hovered }: PressState) => [s.tab, isCompact && s.tabCompact, !selected && hovered && s.tabHover]}
-            onPress={() => {
+            onPress={(ev) => {
               const e = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-              if (!selected && !e.defaultPrevented) navigateToTab(route.key);
+              if (selected || e.defaultPrevented) return;
+              if (Platform.OS !== 'web') { navigateToTab(route.key); return; }
+              // Move the pill straight in the DOM so its transition starts now, not after the next screen's render;
+              // the screen switch waits two frames so the first frame of the slide paints.
+              slidePill(pill.current, ev.currentTarget);
+              requestAnimationFrame(() => requestAnimationFrame(() => navigateToTab(route.key)));
             }}>
             {!isCompact && <Icon name={tab.icon} size={15} color={selected ? G.text : G.text2} />}
             <Text numberOfLines={1} style={[s.tabText, selected && s.tabTextOn]}>{tab.key === 'navScore' ? t('navScoreShort', 'โน้ต') : t(tab.key)}</Text>
@@ -85,12 +92,12 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
         </Pressable>
         {inline && nav}
         <View style={[s.right, isCompact && { gap: 5 }]}>
-          <Pressable accessibilityRole="button" accessibilityLabel={t('btnUploadTop')} onPress={openV13Upload} style={({ hovered }: PressState) => [s.cta, isCompact && { paddingHorizontal: 10, minWidth: 40, minHeight: 40, justifyContent: 'center' }, hovered && { backgroundColor: G.accentHover }]}>
+          <Pressable ref={tourTarget('upload')} accessibilityRole="button" accessibilityLabel={t('btnUploadTop')} onPress={openV13Upload} style={({ hovered }: PressState) => [s.cta, isCompact && { paddingHorizontal: 10, minWidth: 40, minHeight: 40, justifyContent: 'center' }, hovered && { backgroundColor: G.accentHover }]}>
             <Icon name="upload" size={15} color={G.accentInk} />
             {width >= 360 && <Text style={[s.ctaText, isCompact && { fontSize: 12 }]}>{t('btnUploadTop')}</Text>}
           </Pressable>
-          {save && (inline || !save.ok) && (
-            <View accessibilityRole="text" aria-live="polite" style={[s.savePill, !save.ok && s.savePillBad]}>
+          {save && inline && (
+            <View role="status" aria-live="polite" style={[s.savePill, !save.ok && s.savePillBad]}>
               <Text style={[s.saveText, !save.ok && { color: G.danger }]}>
                 {save.ok ? `✓ ${t('footerSaved')} ` : `! ${t('footerSaveFailed')}`}{save.ok && <Text style={s.mono}>{save.at}</Text>}
               </Text>
@@ -101,11 +108,13 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
             <Text style={s.iconBtnText}>{t('btnPanicShort', 'หยุด')}</Text>
           </IconBtn>}
           {/* One button for account, settings and language: three pills crowded the bar on phones. */}
+          <View ref={tourTarget('menu')} collapsable={false}>
           <IconBtn label={user ? `${user.name} · ${t('accountMenu')}` : t('accountMenu')} onPress={() => setMenuOpen(true)}>
             {user ? <ProfileAvatar user={user} size={24} /> : <Icon name="user" size={15} color={G.text2} />}
             {!phone && user && <Text numberOfLines={1} style={[s.iconBtnText, { maxWidth: 120 }]}>{user.name}</Text>}
             <Icon name="down" size={12} color={G.text3} />
           </IconBtn>
+          </View>
         </View>
       </View>
       {!inline && !phone && nav}
@@ -145,8 +154,38 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
 
 type Box = { x: number; w: number };
 
-/** The selected-tab highlight, sliding between tabs on a spring instead of jumping. */
-function NavPill({ box }: { box?: Box }) {
+/** The selected-tab highlight, sliding between tabs instead of jumping. */
+function NavPill({ box, ref }: { box?: Box; ref: Ref<ComponentRef<typeof View>> }) {
+  return Platform.OS === 'web' ? <CssPill box={box} ref={ref} /> : <SpringPill box={box} />;
+}
+
+/** Web only: point the pill at a pressed tab element (both are DOM nodes under react-native-web). */
+function slidePill(pill: unknown, tab: unknown) {
+  if (!(pill instanceof HTMLElement) || !(tab instanceof HTMLElement)) return;
+  pill.style.transform = `translateX(${tab.offsetLeft}px)`;
+  pill.style.width = `${tab.offsetWidth}px`;
+}
+
+/**
+ * Web: a CSS transform transition runs on the compositor, so a busy screen switch can't stutter it.
+ * Always mounted (hidden until measured): a remounted element would jump instead of slide.
+ */
+function CssPill({ box, ref }: { box?: Box; ref: Ref<ComponentRef<typeof View>> }) {
+  const reduce = useReducedMotion();
+  // Keep the last measured spot while a tab is briefly unmeasured, so the pill never snaps back to 0.
+  const [last, setLast] = useState(box);
+  if (box && (box.x !== last?.x || box.w !== last?.w)) setLast(box);
+  const at = box ?? last;
+  const ease = 'cubic-bezier(0.22, 1.15, 0.36, 1)';
+  return (
+    <View ref={ref} pointerEvents="none" style={[s.tabOn, s.pill, {
+      left: 0, width: at?.w ?? 0, opacity: at ? 1 : 0, transform: [{ translateX: at?.x ?? 0 }],
+      ...(reduce || !at ? null : { transitionProperty: 'transform, width', transitionDuration: '320ms', transitionTimingFunction: ease, willChange: 'transform' }),
+    } as object]} />
+  );
+}
+
+function SpringPill({ box }: { box?: Box }) {
   const reduce = useReducedMotion();
   const [x] = useState(() => new Animated.Value(0));
   const [w] = useState(() => new Animated.Value(0));
@@ -179,7 +218,7 @@ function BottomTabs() {
         const selected = tab.name === current;
         const color = selected ? G.accent : G.text2;
         return (
-          <Pressable key={tab.name} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
+          <Pressable key={tab.name} ref={tourTarget(tab.name)} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
             onPress={() => { if (!selected) router.navigate(tab.name === 'index' ? '/' : (`/${tab.name}` as '/studio')); }}
             style={s.bottomTab}>
             <Icon name={tab.icon} size={20} color={color} />
@@ -236,7 +275,7 @@ function StatusBar({ onShortcuts }: { onShortcuts: () => void }) {
   if (!wide && !(save && !save.ok)) return null; // compact: idle bar is noise; keep it for a failed save
   return (
     <View style={[s.status, { paddingBottom: bottom + 6 }]}>
-      <Text numberOfLines={1} style={[s.statusText, save && !save.ok && { color: G.danger }]}>
+      <Text accessibilityLiveRegion="polite" style={[s.statusText, save && !save.ok && { color: G.danger }]}>
         {t('footerReady')}{save && !save.ok ? ` · ${t('footerSaveFailed')}` : ''}
       </Text>
       {Platform.OS === 'web' && wide && (
@@ -258,9 +297,10 @@ const SHORTCUTS: [string, string][] = [
 function ShortcutsModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const { t } = useI18n();
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal accessibilityLabel={t('shortcutsTitle')} visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={s.modalScrim}>
-        <View role="dialog" aria-modal accessibilityLabel={t('shortcutsTitle')} style={s.modal}>
+        <Pressable accessible={false} tabIndex={-1} style={StyleSheet.absoluteFill} onPress={onClose} />
+        <ScrollView style={s.modal}>
           <Text style={s.modalTitle}>{t('shortcutsTitle')}</Text>
           <Text style={s.modalSub}>{t('shortcutsSub')}</Text>
           {SHORTCUTS.map(([key, combo]) => (
@@ -269,10 +309,10 @@ function ShortcutsModal({ visible, onClose }: { visible: boolean; onClose: () =>
               <Text style={[s.mono, s.scKey]}>{combo}</Text>
             </View>
           ))}
-          <Pressable accessibilityRole="button" onPress={onClose} style={[s.cta, { alignSelf: 'flex-end', marginTop: 16 }]}>
+          <Pressable accessibilityRole="button" onPress={onClose} style={[s.cta, { minHeight: 44, alignSelf: 'flex-end', marginTop: 16 }]}>
             <Text style={s.ctaText}>{t('btnClose')}</Text>
           </Pressable>
-        </View>
+        </ScrollView>
       </View>
     </Modal>
   );
@@ -289,10 +329,13 @@ export default function TabLayout() {
   useV13Shortcuts(true, toggleHelp);
   const phone = useWindowDimensions().width < PHONE_MAX;
   const reduceMotion = useReducedMotion();
+  const path = usePathname();
+  // The tour waits for saved prefs, or it would flash for people who already closed it.
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     // Sessions are restored by the app store (real Google Sign-In only); no dev-login auto sign-in.
-    void loadV13Workspace().then(resumePendingTranscriptions, () => undefined);
+    void loadV13Workspace().then(resumePendingTranscriptions, () => undefined).finally(() => setLoaded(true));
     const unsubSession = subscribeApiSession(resumePendingTranscriptions);
     let saveTimer: ReturnType<typeof setTimeout> | null = null;
     // Playback patches transport.currentTimeSec every 35 ms; only restart the timer when a persisted slice changed.
@@ -324,6 +367,7 @@ export default function TabLayout() {
       {phone && <BottomTabs />}
       <StatusBar onShortcuts={toggleHelp} />
       <ShortcutsModal visible={helpOpen} onClose={() => setHelpOpen(false)} />
+      {loaded && path === '/' && <HomeTour />}
     </View>
   );
 }
@@ -371,7 +415,7 @@ const s = StyleSheet.create({
   statusText: { flex: 1, color: G.text3, fontFamily: F.regular, fontSize: 12 },
   statusLink: { color: G.text2, fontFamily: F.semibold, fontSize: 12 },
   modalScrim: { flex: 1, backgroundColor: 'rgba(4, 5, 9, 0.72)', alignItems: 'center', justifyContent: 'center', padding: 16 },
-  modal: { width: '100%', maxWidth: 520, padding: 20, borderRadius: 20, backgroundColor: G.glassModal, borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong },
+  modal: { flexGrow: 0, maxHeight: '100%', width: '100%', maxWidth: 520, padding: 20, borderRadius: 20, backgroundColor: G.glassModal, borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong },
   modalTitle: { color: G.text, fontFamily: F.bold, fontSize: 18 },
   modalSub: { color: G.text2, fontFamily: F.regular, fontSize: 13, marginTop: 4, marginBottom: 12 },
   scRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: G.border },

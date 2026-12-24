@@ -499,6 +499,7 @@
   "publishShareExpiresOn": "หมดอายุ",
   "navScoreShort": "โน้ต",
   "btnPanicShort": "หยุด",
+  "accountGoogleOriginMismatch": "หากพบ origin_mismatch ให้เพิ่ม {v1} ใน Authorized JavaScript origins ของ OAuth Client ใน Google Cloud Console",
   "accountCopyOrigin": "คัดลอก origin",
   "pubDescTabOnly": "ตารางแท็บพิณอย่างเดียว",
   "pubDescTabThai": "โน้ตไทยพร้อมแท็บพิณ",
@@ -542,6 +543,7 @@
   "uploadImportFromLink": "นำเข้าจากลิงก์",
   "uploadPasteLinkHint": "วางลิงก์จาก YouTube, Facebook, TikTok หรือลิงก์ไฟล์เสียง/วิดีโอโดยตรง (.mp3 .wav .m4a .mp4)",
   "uploadLinkLabel": "ลิงก์วิดีโอหรือไฟล์เสียง",
+  "uploadVideoTooLong": "วิดีโอยาวเกินไป ลองใช้คลิปที่สั้นลง",
   "uploadLinkInvalid": "ลิงก์ไม่ถูกต้อง ต้องขึ้นต้นด้วย http:// หรือ https://",
   "uploadLinkNotMedia": "ลิงก์นี้ไม่ใช่ไฟล์เสียงหรือวิดีโอที่เปิดได้",
   "rangeFormat": "รูปแบบเวลาไม่ถูกต้อง ใช้ mm:ss เช่น 01:30",
@@ -660,5 +662,12 @@
   "sectionNumber": "ท่อนที่ {n}",
   "errSignAgain": "กรุณาเข้าสู่ระบบใหม่ที่หน้าบัญชี",
   "errSendLogin": "กรุณาเข้าสู่ระบบที่หน้าบัญชีก่อนส่งเสียง",
-  "uploadSendingTo": "กำลังส่งเสียงไปที่ {server}"
+  "uploadSendingTo": "กำลังส่งเสียงไปที่ {server}",
+  "tourNext": "ถัดไป",
+  "tourBack": "ย้อนกลับ",
+  "tourPublish": "ส่งออกเป็น PDF, MusicXML หรือไฟล์เสียง",
+  "tourReopen": "เปิดบทแนะนำนี้อีกครั้งได้ที่เมนูนี้ › ตั้งค่า",
+  "accountTutorial": "บทแนะนำการใช้งาน",
+  "accountTutorialSub": "ดูป๊อปอัพแนะนำปุ่มต่าง ๆ ในหน้าแรกอีกครั้ง",
+  "accountTutorialBtn": "เปิดบทแนะนำ"
 }

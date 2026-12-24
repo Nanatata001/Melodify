@@ -1,7 +1,7 @@
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, Switch, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 
 import { LANG_LABELS, SUPPORTED_LANGS, useI18n } from '@/lib/v13/i18n';
 import { ServerCard } from '@/components/account/server-card';
@@ -19,6 +19,7 @@ import { clearPendingDraft } from '@/state/persistence';
 import { deleteAccountAndData, getState, recoverLegacyWorkspace, resetDraft, setShowVib, setState, signOut, useStore, wipeLocalData } from '@/state/store';
 import { S, shadowsFor, TOUCH } from '@/theme/tokens';
 import { GlassCard } from '@/components/v13/glass/primitives';
+import { patchV13Prefs } from '@/state/v13-store';
 import { V13_DARK, V13_RADIUS } from '@/theme/v13-tokens';
 import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
@@ -37,6 +38,7 @@ function CommunityRankCard() {
     let active = true;
     getCommunityProfile().then((result) => {
       if (!active) return;
+      if (typeof result?.rank?.name !== 'string') throw new Error(t('accountCouldNotLoadRank'));
       setProfile(result);
       setError(null);
       setLoadedFor(key);
@@ -237,6 +239,14 @@ export default function Account() {
         <Divider />
         <T v="bodyBold">{t('accountPreferences')}</T>
         <SwitchRow title={t('accountTips')} sub={t('accountShowShortTipsOnFirst')} label={t('accountToggleTips')} value={tips} onChange={(v) => setState({ tips: v })} />
+        <Row gap={S.sm} wrap style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <View style={{ flex: 1, minWidth: 160 }}>
+            <T v="bodyBold">{t('accountTutorial', 'บทแนะนำการใช้งาน')}</T>
+            <T v="small" muted>{t('accountTutorialSub', 'ดูป๊อปอัพแนะนำปุ่มต่าง ๆ ในหน้าแรกอีกครั้ง')}</T>
+          </View>
+          <Button label={t('accountTutorialBtn', 'เปิดบทแนะนำ')} kind="soft" icon="play"
+            onPress={() => { patchV13Prefs({ coachDismissed: false }); router.navigate('/'); }} />
+        </Row>
         <SwitchRow title={t('accountShowVibratoExperimental')} sub={t('accountShowAGreyWavyLine')} label={t('accountToggleVibratoDisplay')} value={showVib} onChange={setShowVib} />
         <Divider />
         <T v="bodyBold">{t('accountAudioSync')}</T>
@@ -263,6 +273,7 @@ export default function Account() {
 
       <Modal visible={privacyOpen} transparent animationType="fade" accessibilityLabel={t('accountPrivacyPolicy')} onRequestClose={() => setPrivacyOpen(false)}>
         <View style={styles.backdrop}>
+          <Pressable accessible={false} tabIndex={-1} style={StyleSheet.absoluteFill} onPress={() => setPrivacyOpen(false)} />
           <View style={styles.dialog} accessibilityViewIsModal>
             <Row style={{ justifyContent: 'space-between', alignSelf: 'stretch' }}>
               <T v="h2" accessibilityRole="header">{t('accountPrivacyPolicy')}</T>

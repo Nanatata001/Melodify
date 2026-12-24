@@ -649,7 +649,7 @@ function showConflictNotice() {
       notice.id = 'v13-cloud-conflict';
       notice.setAttribute('role', 'status');
       Object.assign(notice.style, {
-        position: 'fixed', zIndex: '1000', left: '16px', bottom: '24px',
+        position: 'fixed', zIndex: '1000', left: '16px', bottom: 'calc(88px + env(safe-area-inset-bottom))',
         maxWidth: 'calc(100% - 32px)', padding: '12px 16px', borderRadius: '12px',
         boxSizing: 'border-box', pointerEvents: 'none',
         backgroundColor: V13_DARK.glassModal, color: V13_DARK.text,

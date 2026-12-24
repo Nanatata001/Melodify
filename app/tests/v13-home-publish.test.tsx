@@ -1,13 +1,14 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { Platform } from 'react-native';
 
 import Home from '@/app/(tabs)/index';
 import Publish from '@/app/(tabs)/publish';
+import { HomeTour } from '@/components/v13/home/home-tour';
 import * as projectFiles from '@/components/v13/publish/project-files';
 import { translate } from '@/lib/v13/i18n';
 import { createV13Share, listV13Shares } from '@/lib/v13/backend-bridge';
-import { createV13Project, getActiveV13Project, getV13State, resetV13Store } from '@/state/v13-store';
+import { createV13Project, getActiveV13Project, getV13State, patchV13Prefs, resetV13Store } from '@/state/v13-store';
 import { setState } from '@/state/store';
 
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
@@ -47,11 +48,17 @@ test('Home creates a blank guitar project and confirms deletion from recent proj
   expect(getV13State().projects.find(({ id }) => id === project?.id)).toBeDefined();
 });
 
-test('Home coach card shows once and stays dismissed', async () => {
-  await render(<Home />);
-  await fireEvent.press(screen.getByRole('button', { name: t('homeCoachGotIt', 'เข้าใจแล้ว') }));
+test('Home tour steps through, closes for good, and reopens from settings', async () => {
+  await render(<HomeTour />);
+  for (let i = 0; i < 4; i++) await fireEvent.press(screen.getByRole('button', { name: t('tourNext') }));
+  await fireEvent.press(screen.getByRole('button', { name: t('homeCoachGotIt') }));
   expect(getV13State().prefs.coachDismissed).toBe(true);
-  expect(screen.queryByText(t('homeCoachTitle', 'เริ่มต้นใช้งาน'))).toBeNull();
+  expect(screen.queryByText(t('step1'))).toBeNull();
+
+  await act(() => patchV13Prefs({ coachDismissed: false }));
+  expect(await screen.findByText(t('step1'))).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: t('btnClose') }));
+  expect(getV13State().prefs.coachDismissed).toBe(true);
 });
 
 test('Home opens the demo in Score on native too', async () => {

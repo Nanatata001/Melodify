@@ -8,7 +8,7 @@
  * - Rolls back any newly added layer if transcription fails and stays in Studio with a clear error.
  */
 import { friendlyError } from '@/lib/v13/friendly-error';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -17,7 +17,7 @@ import {
   GlassModal,
   GlassPill,
 } from '@/components/v13/glass/primitives';
-import type { PitchContourEvent, QueueStatus } from '@/lib/api';
+import { queueEtaSeconds, type PitchContourEvent, type QueueStatus } from '@/lib/api';
 import { transcribeClipOnBackend } from '@/lib/v13/backend-bridge';
 import { applyClipTranscription, isRetryable } from '@/lib/v13/clip-transcription';
 import { getPendingTranscriptions, setPendingTranscription, type PendingTranscription } from '@/lib/v13/storage';
@@ -68,6 +68,12 @@ export function TranscribeClipModal({
   const [errorText, setErrorText] = useState<string | null>(null);
   const [resumesLater, setResumesLater] = useState(false);
 
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    request.current?.abort();
+    request.current = null;
+  }, []);
+
   const handleCancel = async () => {
     if (!cancelJob || cancelling) return;
     setCancelling(true);
@@ -95,6 +101,7 @@ export function TranscribeClipModal({
     setErrorText(null);
     setResumesLater(false);
     const controller = new AbortController();
+    request.current = controller;
 
     const project = getActiveV13Project();
     const projectId = project?.id;
@@ -149,6 +156,7 @@ export function TranscribeClipModal({
       onCompleted?.();
       onClose();
     } catch (err) {
+      if (!request.current) return;
       // Rollback any newly added layer so no orphan layer remains in Studio
       if (rollbackLayerId && getActiveV13Project()?.id === projectId) {
         removeV13Layer(rollbackLayerId, { recordUndo: false });
@@ -160,18 +168,20 @@ export function TranscribeClipModal({
       if (aborted) onClose();
       else setErrorText(friendlyError(err, t, t('transcribeFailed')));
     } finally {
-      if (pending && !keepPending) void setPendingTranscription((pending as PendingTranscription).queueId, null).catch(() => undefined);
+      if (pending && request.current && !keepPending) void setPendingTranscription((pending as PendingTranscription).queueId, null).catch(() => undefined);
+      request.current = null;
       setBusy(false);
       setProgress(null);
       setCancelJob(null);
     }
   };
 
+  const eta = queueEtaSeconds(progress?.eta_s);
   const stage = progress?.step ? TRANSCRIPTION_STEPS.indexOf(progress.step) + 1 : 0;
   const statusText = [
     lang === 'th' && progress?.step_th ? progress.step_th : t('transcribing'),
     progress?.position != null ? `#${progress.position}` : stage ? `${stage}/${TRANSCRIPTION_STEPS.length}` : null,
-    progress?.eta_s != null ? new Intl.NumberFormat(lang, { style: 'unit', unit: 'second' }).format(Math.ceil(progress.eta_s)) : null,
+    eta != null ? new Intl.NumberFormat(lang, { style: 'unit', unit: 'second' }).format(eta) : null,
   ].filter(Boolean).join(' · ');
 
   return (
@@ -179,6 +189,7 @@ export function TranscribeClipModal({
       visible={visible}
       onClose={() => {
         if (!busy) onClose();
+        else void handleCancel();
       }}
       title={t('btnTranscribeSelection')}
     >
@@ -242,7 +253,7 @@ export function TranscribeClipModal({
         </View>
 
         {busy ? <View accessibilityLiveRegion="polite"><GlassBadge label={statusText} tone="accent" /></View> : null}
-        {errorText ? <GlassBadge label={errorText} tone="danger" /> : null}
+        {errorText ? <View role="alert"><GlassBadge label={errorText} tone="danger" /></View> : null}
         {resumesLater ? <Text style={[styles.hint, { color: T.text2 }]}>{t('transcribeResumesLater')}</Text> : null}
 
         <View style={styles.actions}>

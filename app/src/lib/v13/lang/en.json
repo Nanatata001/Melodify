@@ -499,6 +499,7 @@
   "publishShareExpiresOn": "Expires",
   "navScoreShort": "Score",
   "btnPanicShort": "Stop",
+  "accountGoogleOriginMismatch": "For origin_mismatch, add {v1} to Authorized JavaScript origins for the OAuth client in Google Cloud Console.",
   "accountCopyOrigin": "Copy origin",
   "pubDescTabOnly": "Phin TAB table only",
   "pubDescTabThai": "Thai notation with phin TAB",
@@ -542,6 +543,7 @@
   "uploadImportFromLink": "Import from a link",
   "uploadPasteLinkHint": "Paste a link from YouTube, Facebook or TikTok, or a direct audio/video file link (.mp3 .wav .m4a .mp4)",
   "uploadLinkLabel": "Video or audio file link",
+  "uploadVideoTooLong": "This video is too long. Try a shorter clip.",
   "uploadLinkInvalid": "Invalid link. It must start with http:// or https://",
   "uploadLinkNotMedia": "This link is not an audio or video file that can be opened",
   "rangeFormat": "Use mm:ss, e.g. 01:30",
@@ -660,5 +662,12 @@
   "sectionNumber": "Section {n}",
   "errSignAgain": "Sign in again under Account.",
   "errSendLogin": "Sign in under Account before sending audio.",
-  "uploadSendingTo": "Sending audio to {server}"
+  "uploadSendingTo": "Sending audio to {server}",
+  "tourNext": "Next",
+  "tourBack": "Back",
+  "tourPublish": "Export as PDF, MusicXML or audio",
+  "tourReopen": "Open this tutorial again from this menu › Settings",
+  "accountTutorial": "Tutorial",
+  "accountTutorialSub": "Show the guided pop-ups on the home page again",
+  "accountTutorialBtn": "Open tutorial"
 }

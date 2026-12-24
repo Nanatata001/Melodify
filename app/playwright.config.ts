@@ -26,6 +26,10 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     serviceWorkers: 'block',
+    // Start with the first-run tour closed, so its overlay does not cover what the specs click.
+    storageState: { cookies: [], origins: [{ origin: 'http://127.0.0.1:4181', localStorage: [
+      { name: 'melodify.v13.workspace.v1', value: JSON.stringify({ prefs: { coachDismissed: true } }) },
+    ] }] },
   },
   projects: [
     {
@@ -51,7 +55,7 @@ export default defineConfig({
     })),
     ...RESPONSIVE_VIEWPORTS.filter((v) => v.name === 'phone-412x915' || v.name === 'desktop-1440x900').map((v) => ({
       name: `visual-${v.name}`,
-      testMatch: /visual\.spec\.ts/,
+      testMatch: /(visual|popups)\.spec\.ts/,
       use: { ...devices['Desktop Chrome'], viewport: { width: v.width, height: v.height }, isMobile: v.touch, hasTouch: v.touch },
     })),
   ],

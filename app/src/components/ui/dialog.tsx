@@ -3,7 +3,7 @@
  * and native Alert.alert with semantic UX tones matching the app's minimal design system.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Modal, Pressable, StyleSheet, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/ui/button';
 import { Icon, type IconName } from '@/components/ui/icon';
@@ -94,7 +94,7 @@ export function DialogHost() {
           style={StyleSheet.absoluteFill}
           onPress={handleCancel}
         />
-        <View style={styles.card} accessibilityViewIsModal>
+        <ScrollView style={styles.card} accessibilityViewIsModal keyboardShouldPersistTaps="handled">
           <View style={[styles.accentBar, { backgroundColor: meta.fg }]} />
           <Stack gap={S.md} style={styles.body}>
             <Row gap={S.md} style={{ alignItems: 'flex-start' }}>
@@ -139,7 +139,7 @@ export function DialogHost() {
               )}
             </Row>
           </Stack>
-        </View>
+        </ScrollView>
       </View>
     </Modal>
   );
@@ -156,6 +156,8 @@ const makeStyles = (C: Colors, isDark: boolean) => {
       padding: S.lg,
     },
     card: {
+      flexGrow: 0,
+      maxHeight: '100%',
       width: '100%' as const,
       maxWidth: 420,
       backgroundColor: V13_DARK.glassModal,
