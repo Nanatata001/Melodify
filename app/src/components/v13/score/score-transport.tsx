@@ -13,10 +13,10 @@ import { useI18n } from '@/lib/v13/i18n';
 import { getV13State, patchV13Transport, subscribeV13, useV13Store } from '@/state/v13-store';
 import { F, TOUCH } from '@/theme/tokens';
 import { V13_DARK as T, V13_RADIUS } from '@/theme/v13-tokens';
-import type { AudioSourceMode, StudioClip } from '@/types/v13';
+import type { StudioClip } from '@/types/v13';
 
 import { ScoreButton, scoreStyles } from './score-controls';
-import { seekScorePlayback, speeds, stopScorePlayback } from './score-playback-bar';
+import { seekScorePlayback, speeds, stopScorePlayback, useAudioSources } from './score-playback-bar';
 import { wavePath } from './wave-path';
 
 const H = 44;
@@ -72,7 +72,7 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
   const loopOn = useV13Store((s) => s.transport.loopOn);
   const loopA = useV13Store((s) => s.transport.loopA);
   const loopB = useV13Store((s) => s.transport.loopB);
-  const source = useV13Store((s) => s.transport.audioSource);
+  const { options: sources, source } = useAudioSources(guitar);
   const [fine, setFine] = useState(false);
   const [passes, setPasses] = useState({ key: '', n: 0 });
   const [touched, setTouched] = useState(false);
@@ -119,9 +119,6 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
     v13AudioEngine.setSpeed(next);
     patchV13Transport({ speed: next });
   };
-  const sources: [AudioSourceMode, string][] = [
-    ['original', t('originalAudio')], ['separated', t(guitar ? 'separatedGuitar' : 'separatedPhin')], ['synth', t('synthAudio')],
-  ];
   const sourceIndex = Math.max(0, sources.findIndex(([id]) => id === source));
   const nextSource = () => {
     if (getV13State().transport.playing) stopScorePlayback();
@@ -151,9 +148,9 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
     ? fill(t('tpLoopRound', 'วน ห้อง {bars} · รอบ {n}'), { bars, n: loopCount + 1 })
     : fill(t('tpLoop', 'วน ห้อง {bars}'), { bars });
   const fineLabel = t('tpFine', 'ปรับช่วงวน');
+  const loopChip = <ScoreButton label={loopLabel} selected={loopOn} tone={loopOn ? 'goldSoft' : 'plain'} onPress={toggleLoop} />;
   const actions = (
     <>
-      <ScoreButton label={loopLabel} selected={loopOn} tone={loopOn ? 'goldSoft' : 'plain'} onPress={toggleLoop} />
       <ScoreButton label={`‹ ${t('tpPrevRange', 'ช่วงก่อนหน้า')}`} disabled={loopA <= 0} onPress={() => moveRange(-1)} />
       <ScoreButton label={`${t('tpNextRange', 'ช่วงถัดไป')} ›`} disabled={loopB >= total - 1e-3} onPress={() => moveRange(1)} />
       <Pressable accessibilityRole="button" accessibilityLabel={fineLabel} accessibilityState={{ expanded: fine }}
@@ -199,14 +196,14 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
           <>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hScroll}
               accessibilityLabel={practiceLabel}>
-              {sourceChip}{speedChips}{actions}
+              {sourceChip}{loopChip}{speedChips}{actions}
             </ScrollView>
             {finePanel}
           </>
         ) : (
           <>
             <View style={scoreStyles.row} accessibilityLabel={practiceLabel}>
-              {sourceChip}{speedChips}{keyBadge}<View style={styles.gap} />{actions}
+              {sourceChip}{speedChips}{keyBadge}<View style={styles.gap} />{loopChip}{actions}
             </View>
             {finePanel}
           </>

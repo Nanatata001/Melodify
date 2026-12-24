@@ -93,6 +93,7 @@ function FormatGrid({ label, value, options, onChange, disabled }: {
               onPress={() => onChange(option.id)}
               style={({ pressed }) => [styles.card, { width: `${100 / columns - 2}%` }, checked && styles.selected, off && styles.off, pressed && styles.pressed]}>
               <Icon name={visual.icon} size={20} color={checked ? T.accent : T.text2} />
+              {checked && <View aria-hidden style={styles.check}><Icon name="check" size={16} color={T.accent} /></View>}
               <Text style={styles.cardTitle}>{visual.short}</Text>
               <Text style={styles.cardDesc}>{option.disabled ? t(PUBLISH_COPY.wavUnavailable) : t(visual.descKey, visual.desc)}</Text>
             </Pressable>
@@ -205,6 +206,7 @@ const styles = StyleSheet.create({
     minHeight: 88, borderWidth: 1, borderColor: T.border, borderRadius: 12, padding: 12, gap: 4,
     backgroundColor: 'rgba(10, 12, 18, 0.54)',
   },
+  check: { position: 'absolute', top: 12, right: 12 },
   cardTitle: { color: T.text, fontFamily: F.semibold, fontSize: 13.5 },
   cardDesc: { color: T.text2, fontFamily: F.regular, fontSize: 11.5, lineHeight: 16 },
   off: { opacity: 0.5 },

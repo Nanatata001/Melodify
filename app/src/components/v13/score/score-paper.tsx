@@ -137,7 +137,7 @@ export const ScorePaper = memo(function ScorePaper({
         </View>
         )}
         {staffNumber > 0 && (
-          <ScoreSection id="staff" number={staffNumber} label={t('secStaff')} paper={paper}>
+          <ScoreSection id="staff" number={staffNumber} label={t(onAdd ? 'secStaff' : 'scoreStaff')} paper={paper}>
             <ScoreStaff entries={entries} bpm={project.bpm} paper={paper} width={width} zoom={zoom}
               activeId={activeId} activeBar={activeBar} selectedId={selectedId} loopBars={loopBars}
               onAdd={onAdd} onHoverPitch={onHoverPitch} onPressBar={onPressBar} onSelect={onSelect} />

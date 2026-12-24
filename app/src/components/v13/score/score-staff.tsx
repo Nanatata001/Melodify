@@ -10,7 +10,7 @@ import { V13_DARK as T } from '@/theme/v13-tokens';
 import { scoreStyles } from './score-controls';
 import { pitchName, thaiPitch, type ScoreEntry } from './score-model';
 import { beamGroups, layoutStaffSystems, type PlacedColumn, type StaffSystemLayout } from './staff-layout';
-import { scoreStrings } from './strings';
+import { scoreStrings, unsureStrings } from './strings';
 
 const PAPER_WIDTH = 1100;
 const MIN_WIDTH = 320;
@@ -135,7 +135,8 @@ const StaffSystem = memo(function StaffSystem({
 }: SystemProps) {
   const { t } = useI18n();
   const { heads, stems, beams, numberY, top, labelY, height, stemX } = useMemo(() => engrave(system), [system]);
-  const line = paper ? '#4a5160' : '#3a4254';
+  const line = paper ? '#4a5160' : '#606b80'; // 3:1 or better on the dark card
+  const lineWidth = paper ? 1.2 : 1.6;
   const ink = paper ? '#14171e' : T.text;
   const accent = paper ? '#8a621c' : T.accent;
   const muted = paper ? '#5b6374' : T.text2;
@@ -153,13 +154,13 @@ const StaffSystem = memo(function StaffSystem({
             <Rect key={`now-${bar.index}`} x={bar.left + 2} y={numberY - 12} width={bar.right - bar.left - 4} height={labelY - numberY + 20}
               rx={8} fill={accent} opacity={0.1} />
           ))}
-          {staffLines.map((y) => <Line key={y} x1={20} x2={right} y1={y} y2={y} stroke={line} strokeWidth={1.2} />)}
+          {staffLines.map((y) => <Line key={y} x1={20} x2={right} y1={y} y2={y} stroke={line} strokeWidth={lineWidth} />)}
           {system.bars.map((bar, i) => last && i === system.bars.length - 1 ? (
             <G key={`bar-${bar.index}`}>
-              <Line x1={bar.right - 6} x2={bar.right - 6} y1={68} y2={124} stroke={line} strokeWidth={1.2} />
+              <Line x1={bar.right - 6} x2={bar.right - 6} y1={68} y2={124} stroke={line} strokeWidth={lineWidth} />
               <Line x1={bar.right - 1.5} x2={bar.right - 1.5} y1={68} y2={124} stroke={ink} strokeWidth={3} />
             </G>
-          ) : <Line key={`bar-${bar.index}`} x1={bar.right} x2={bar.right} y1={68} y2={124} stroke={line} strokeWidth={1.2} />)}
+          ) : <Line key={`bar-${bar.index}`} x1={bar.right} x2={bar.right} y1={68} y2={124} stroke={line} strokeWidth={lineWidth} />)}
           <Path d={CLEF} stroke={accent} strokeWidth={3} strokeLinecap="round" fill="none" />
           <Ellipse cx={40} cy={130} rx={3.5} ry={3.5} fill={accent} />
           {system.index === 0 && [92, 116].map((y) => <SvgText key={y} x={72} y={y} fill={muted} fontSize={18} fontFamily={F.numBold}>4</SvgText>)}
@@ -204,6 +205,7 @@ const StaffSystem = memo(function StaffSystem({
             const active = !paper && list.some(({ entry }) => entry.item.id === activeId);
             const selected = !paper && list.some(({ entry }) => entry.item.id === selectedId);
             const label = thaiPitch(column.notes[0].item.type === 'note' ? column.notes[0].item.midi : 0);
+            const unsure = !paper && list.some(({ entry }) => entry.item.type === 'note' && entry.item.unsure);
             const [highY, lowY] = [Math.min(...list.map(({ y }) => y)), Math.max(...list.map(({ y }) => y))];
             const sx = stem ? stemX(column, stem.up) : column.x;
             const dotX = column.x + 13 + (list.some(({ dx }) => dx > 0) ? 15 : 0);
@@ -218,7 +220,7 @@ const StaffSystem = memo(function StaffSystem({
                     <G key={entry.item.id}>
                       {Array.from({ length: ledgers }, (_, index) => {
                         const ly = y >= 138 ? 138 + index * 14 : 54 - index * 14;
-                        return <Line key={ly} x1={x - 13} x2={x + 13} y1={ly} y2={ly} stroke={line} />;
+                        return <Line key={ly} x1={x - 13} x2={x + 13} y1={ly} y2={ly} stroke={line} strokeWidth={paper ? 1 : lineWidth} />;
                       })}
                       {thaiPitch(midi).includes('#') && <SvgText x={column.x - 19} y={y + 5} fill={accent} fontSize={15}>♯</SvgText>}
                       <Ellipse cx={x} cy={y} rx={7.8} ry={5.6} transform={`rotate(-18 ${x} ${y})`}
@@ -237,7 +239,7 @@ const StaffSystem = memo(function StaffSystem({
                 })}
                 {active && <Rect x={column.x - 16} y={labelY - 14} width={32} height={19} rx={6} fill={accent} />}
                 <SvgText x={column.x} y={labelY} textAnchor="middle" fontFamily={F.semibold} fontSize={13}
-                  fill={active ? T.accentInk : accent}>{label}</SvgText>
+                  fill={active ? T.accentInk : accent}>{unsure ? `${label}?` : label}</SvgText>
               </G>
             );
           })}
@@ -268,7 +270,8 @@ const StaffSystem = memo(function StaffSystem({
         // one target per notehead so every note of a chord can be selected, by touch or screen reader
         return list.map(({ entry, midi, y, dx }) => (
           <Pressable key={`pick-${entry.item.id}`} accessibilityRole="button" hitSlop={list.length > 1 ? 0 : 4}
-            accessibilityLabel={t('scoreStaffNote', { bar: column.bar + 1, beat, note: `${thaiPitch(midi)} (${pitchName(midi)})` })}
+            accessibilityLabel={[t('scoreStaffNote', { bar: column.bar + 1, beat, note: `${thaiPitch(midi)} (${pitchName(midi)})` }),
+              entry.item.type === 'note' && entry.item.unsure && t(unsureStrings[entry.item.unsure])].filter(Boolean).join(' · ')}
             onPress={() => onSelect(entry)}
             style={[styles.pick, list.length > 1 && styles.pickChord, {
               left: (column.x + dx) * scale - 18, top: (y - top) * scale - (list.length > 1 ? 9 : 18),

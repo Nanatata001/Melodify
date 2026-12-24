@@ -123,7 +123,7 @@ export function Thai8RoomTable({
                                 isSelected && styles.playingText,
                               ]}
                             >
-                              {tok.text}
+                              {tok.text}{!paper && tok.noteIndex !== null && sheet.notes[tok.noteIndex]?.unsure ? '?' : ''}
                             </Text>
                           </Cell>
                         );
