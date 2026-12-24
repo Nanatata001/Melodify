@@ -70,8 +70,9 @@ export function GoogleButton() {
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [remember, setRemember] = useState(false);
-  const rememberChoice = useRef(false);
+  // On in local development only, so developers are not asked to sign in every day; users still choose.
+  const [remember, setRemember] = useState(__DEV__);
+  const rememberChoice = useRef(__DEV__);
 
   useEffect(() => {
     if (!clientId || !element.current) return;
