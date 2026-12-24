@@ -16,7 +16,8 @@ import { StudioButton, studioStyles } from './studio-ui';
 /** dataTransfer type for a Files-panel item dragged onto a track (see StudioTimeline's drop handler). */
 export const MEDIA_DRAG_TYPE = 'application/x-melodify-media';
 
-function dropTarget(child: ReactElement, busy: boolean, onDrop: (files: File[]) => void, setDragging: (on: boolean) => void) {
+/** Web drop zone for files from the computer; elsewhere just the child. */
+export function dropTarget(child: ReactElement, busy: boolean, onDrop: (files: File[]) => void, setDragging: (on: boolean) => void) {
   if (Platform.OS !== 'web') return child;
   return createElement('div', {
     onDragOver: (e: DragEvent<HTMLDivElement>) => {
