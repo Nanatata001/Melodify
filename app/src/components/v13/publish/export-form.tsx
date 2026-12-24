@@ -3,6 +3,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindow
 
 import { Icon, type IconName } from '@/components/ui/icon';
 import { GlassButton, GlassCard, GlassModal } from '@/components/v13/glass/primitives';
+import type { VideoLength } from '@/lib/v13/export-video';
 import type { WavLoudness } from '@/lib/v13/export-wav';
 import { useI18n } from '@/lib/v13/i18n';
 import { F } from '@/theme/tokens';
@@ -11,7 +12,7 @@ import type { PdfPrintMode } from '@/types/v13';
 
 import { PUBLISH_COPY } from './strings';
 
-export type ExportFormat = 'pdf' | 'midi' | 'wav' | 'musicxml' | 'tab' | 'backup' | 'correction';
+export type ExportFormat = 'pdf' | 'midi' | 'wav' | 'video' | 'musicxml' | 'tab' | 'backup' | 'correction';
 
 type FormatChoice = Exclude<ExportFormat, 'pdf'> | PdfPrintMode;
 
@@ -66,6 +67,7 @@ const FORMAT_VISUAL: Record<FormatChoice, { icon: IconName; short: string; descK
   thai_8room: { icon: 'file', short: 'PDF A4 · 8 ห้อง', descKey: 'pubDescThai8', desc: 'ตารางโน้ตไทย 8 ห้อง' },
   midi: { icon: 'keyboard', short: 'MIDI', descKey: 'pubDescMidi', desc: 'เปิดต่อในโปรแกรมแต่งเพลง' },
   wav: { icon: 'headphones', short: 'WAV', descKey: 'pubDescWav', desc: 'ไฟล์เสียงคุณภาพสูง' },
+  video: { icon: 'video', short: 'Video 9:16', descKey: 'pubDescVideo', desc: 'แท็บวิ่งตามเพลง ลงโซเชียลได้' },
   musicxml: { icon: 'music', short: 'MusicXML', descKey: 'pubDescMusicXml', desc: 'ส่งต่อโปรแกรมโน้ตเพลง' },
   tab: { icon: 'file', short: 'TXT', descKey: 'pubDescTab', desc: 'แท็บพิณเป็นข้อความ' },
   backup: { icon: 'folder', short: 'JSON', descKey: 'pubDescBackup', desc: 'สำรองทั้งโปรเจกต์' },
@@ -95,7 +97,7 @@ function FormatGrid({ label, value, options, onChange, disabled }: {
               <Icon name={visual.icon} size={20} color={checked ? T.accent : T.text2} />
               {checked && <View aria-hidden style={styles.check}><Icon name="check" size={16} color={T.accent} /></View>}
               <Text style={styles.cardTitle}>{visual.short}</Text>
-              <Text style={styles.cardDesc}>{option.disabled ? t(PUBLISH_COPY.wavUnavailable) : t(visual.descKey, visual.desc)}</Text>
+              <Text style={styles.cardDesc}>{option.disabled ? t(option.id === 'video' ? PUBLISH_COPY.videoUnavailable : PUBLISH_COPY.wavUnavailable) : t(visual.descKey, visual.desc)}</Text>
             </Pressable>
           );
         })}
@@ -104,12 +106,16 @@ function FormatGrid({ label, value, options, onChange, disabled }: {
   );
 }
 
-export function ExportForm({ defaultName, printMode, onPrintModeChange, onExport, wavAvailable, busy, status }: {
+export function ExportForm({ defaultName, printMode, onPrintModeChange, onExport, onCancel, wavAvailable, videoAvailable, loopOn, busy, status }: {
   defaultName: string | null;
   printMode: PdfPrintMode;
   onPrintModeChange: (mode: PdfPrintMode) => void;
-  onExport: (format: ExportFormat, name: string, loudness: WavLoudness) => void;
+  onExport: (format: ExportFormat, name: string, loudness: WavLoudness, videoLength: VideoLength) => void;
+  /** set while an export that can be stopped is running */
+  onCancel?: () => void;
   wavAvailable: boolean;
+  videoAvailable: boolean;
+  loopOn: boolean;
   busy: boolean;
   status: string | null;
 }) {
@@ -117,11 +123,13 @@ export function ExportForm({ defaultName, printMode, onPrintModeChange, onExport
   const [filename, setFilename] = useState<string | null>(null);
   const [format, setFormat] = useState<ExportFormat>('pdf');
   const [loudness, setLoudness] = useState<WavLoudness>('none');
+  const [videoLength, setVideoLength] = useState<VideoLength>(loopOn ? 'loop' : '30');
   const printLabel = Platform.OS === 'web' ? t('pubFmtPdf') : t(PUBLISH_COPY.printHtml);
   const wavLabel = t('pubFmtWav');
   const wavUnavailable = t(PUBLISH_COPY.wavUnavailable);
   const formats: Option<FormatChoice>[] = [
     { id: 'wav', label: wavAvailable ? wavLabel : `${wavLabel} · ${wavUnavailable}`, disabled: !wavAvailable },
+    { id: 'video', label: videoAvailable ? t(PUBLISH_COPY.video) : `${t(PUBLISH_COPY.video)} · ${t(PUBLISH_COPY.videoUnavailable)}`, disabled: !videoAvailable },
     { id: 'midi', label: t('pubFmtMidi') },
     { id: 'tab_only', label: `${printLabel} · ${t('tabOnly')}` },
     { id: 'tab_thai', label: `${printLabel} · ${t('tabThai')}` },
@@ -176,9 +184,20 @@ export function ExportForm({ defaultName, printMode, onPrintModeChange, onExport
         <Select label={t('lblLoudness')} value={loudness} onChange={setLoudness}
           options={loudnessOptions} disabled={disabled || !wavAvailable} />
       ) : null}
-      <GlassButton label={t('btnExportNow')} variant="primary" fullWidth disabled={disabled}
+      {format === 'video' ? (
+        <>
+          <Select label={t(PUBLISH_COPY.videoLength)} value={videoLength} onChange={setVideoLength} disabled={disabled} options={[
+            ...(loopOn ? [{ id: 'loop' as const, label: t(PUBLISH_COPY.videoLoop) }] : []),
+            { id: '30', label: t(PUBLISH_COPY.videoFirst, { n: 30 }) },
+            { id: '60', label: t(PUBLISH_COPY.videoFirst, { n: 60 }) },
+            { id: 'all', label: t(PUBLISH_COPY.videoAll) },
+          ]} />
+          <Text style={styles.description}>{t(PUBLISH_COPY.videoHint)}</Text>
+        </>
+      ) : null}
+      {onCancel ? <GlassButton label={t('btnCancel')} variant="secondary" fullWidth onPress={onCancel} /> : <GlassButton label={t('btnExportNow')} variant="primary" fullWidth disabled={disabled}
         style={styles.exportButton} icon={<Icon name="download" size={15} color={T.accentInk} />}
-        onPress={() => onExport(format, filename ?? defaultName ?? '', loudness)} />
+        onPress={() => onExport(format, filename ?? defaultName ?? '', loudness, videoLength)} />}
       {status !== null ? <Text accessibilityLiveRegion="polite" style={styles.description}>{status}</Text> : null}
       {defaultName === null ? <Text style={styles.description}>{t('selectProject')}</Text> : null}
     </GlassCard>

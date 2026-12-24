@@ -670,5 +670,15 @@
   "tourReopen": "เปิดบทแนะนำนี้อีกครั้งได้ที่เมนูนี้ › ตั้งค่า",
   "accountTutorial": "บทแนะนำการใช้งาน",
   "accountTutorialSub": "ดูป๊อปอัพแนะนำปุ่มต่าง ๆ ในหน้าแรกอีกครั้ง",
-  "accountTutorialBtn": "เปิดบทแนะนำ"
+  "accountTutorialBtn": "เปิดบทแนะนำ",
+  "publishVideo": "วิดีโอแนวตั้ง แท็บวิ่งตามเพลง",
+  "pubDescVideo": "แท็บวิ่งตามเพลง ลงโซเชียลได้",
+  "publishVideoUnavailable": "ทำได้บนเว็บที่ใช้ Chrome, Edge หรือ Safari รุ่นใหม่",
+  "publishVideoFailed": "ทำวิดีโอไม่สำเร็จ ลองช่วงที่สั้นลง หรือตรวจไฟล์เสียง",
+  "publishVideoLength": "ช่วงของเพลง",
+  "publishVideoFirst": "{n} วินาทีแรก",
+  "publishVideoLoop": "ช่วงที่วนอยู่ในหน้าโน้ต",
+  "publishVideoAll": "ทั้งเพลง",
+  "publishVideoHint": "บันทึกตามเวลาจริง: คลิป 30 วินาทีใช้เวลา 30 วินาที เปิดหน้านี้ค้างไว้จนเสร็จ ใช้เสียงเดียวกับหน้าโน้ต",
+  "publishVideoProgress": "กำลังทำวิดีโอ {pct}%"
 }

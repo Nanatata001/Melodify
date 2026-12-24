@@ -670,5 +670,15 @@
   "tourReopen": "可以喺呢個選單 › 設定 再開返呢個教學",
   "accountTutorial": "使用教學",
   "accountTutorialSub": "喺首頁再顯示引導提示",
-  "accountTutorialBtn": "開啟教學"
+  "accountTutorialBtn": "開啟教學",
+  "publishVideo": "直向影片，指法譜跟音樂走",
+  "pubDescVideo": "譜跟音樂走，可以放上社交平台",
+  "publishVideoUnavailable": "要用新版 Chrome、Edge 或 Safari 開網頁版",
+  "publishVideoFailed": "整唔到影片。試下揀短啲嘅片段，或者檢查音訊檔。",
+  "publishVideoLength": "歌曲片段",
+  "publishVideoFirst": "頭 {n} 秒",
+  "publishVideoLoop": "樂譜頁設定嘅循環段",
+  "publishVideoAll": "成首歌",
+  "publishVideoHint": "實時錄製：30 秒嘅片段要 30 秒。完成之前請開住呢頁。聲音同樂譜頁一樣。",
+  "publishVideoProgress": "整緊影片 {pct}%"
 }

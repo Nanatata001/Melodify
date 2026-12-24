@@ -670,5 +670,15 @@
   "tourReopen": "このメニュー › 設定 からいつでもチュートリアルを再表示できます",
   "accountTutorial": "チュートリアル",
   "accountTutorialSub": "ホームの案内ポップアップをもう一度表示します",
-  "accountTutorialBtn": "チュートリアルを開く"
+  "accountTutorialBtn": "チュートリアルを開く",
+  "publishVideo": "縦動画（TAB が曲に合わせて動く）",
+  "pubDescVideo": "動く TAB、SNS 向け",
+  "publishVideoUnavailable": "新しい Chrome・Edge・Safari の Web 版が必要です",
+  "publishVideoFailed": "動画を作成できませんでした。短い範囲を選ぶか、音声ファイルを確認してください。",
+  "publishVideoLength": "曲の範囲",
+  "publishVideoFirst": "最初の {n} 秒",
+  "publishVideoLoop": "楽譜ページのループ範囲",
+  "publishVideoAll": "曲全体",
+  "publishVideoHint": "実時間で録画します（30 秒の動画に 30 秒）。終わるまでこのページを開いておいてください。音声は楽譜ページと同じです。",
+  "publishVideoProgress": "動画を作成中 {pct}%"
 }
