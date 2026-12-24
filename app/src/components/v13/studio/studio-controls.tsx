@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Icon } from '@/components/ui/icon';
 import { GlassIconButton } from '@/components/v13/glass/controls';
@@ -38,7 +38,9 @@ export function StudioControls({ project, layer, compact, busy, hasClip, noAudio
 
   const [bpmDraft, setBpmDraft] = useState<string | null>(null);
   const [select, setSelect] = useState<'key' | 'instrument' | null>(null);
-  const zoomText = t('studioZoomShort', { pct: zoomPct, unit: t({ bars: 'unitBars', sec: 'unitSec', min: 'unitMin' }[timelineUnit]) });
+  const unit = t({ bars: 'unitBars', sec: 'unitSec', min: 'unitMin' }[timelineUnit]);
+  const layerName = layer?.name ?? '—';
+  const clipCount = t('studioClipCount', { n: layer?.clips.length ?? 0 });
   const taps = useRef<number[]>([]);
 
   const setBpm = (value: number) => {
@@ -92,6 +94,13 @@ export function StudioControls({ project, layer, compact, busy, hasClip, noAudio
           <GlassIconButton icon={<Text style={styles.glyph}>⏭</Text>} label={t('btnFf')} disabled={noAudio} onPress={() => shift(2)} />
           <StudioButton compact={compact} round label={t('btnRec')} icon={`●  ${t('btnRec')}`} onPress={onRecord} disabled={busy} />
         </StudioGroup>
+        <View style={styles.readouts}>
+          <Readout label={`${t('activeLayerLbl')}: ${layerName} (${clipCount})`} dot={layer?.color} value={layerName} name={clipCount} />
+          <Readout label={t(clipEdgeMode === 'trim' ? 'btnEdgeTrim' : 'btnEdgeStretch')} name={t('studioEdgeLbl')}
+            value={t(clipEdgeMode === 'trim' ? 'studioEdgeTrimShort' : 'studioEdgeStretchShort')}
+            onPress={() => patchV13Ui({ clipEdgeMode: clipEdgeMode === 'trim' ? 'stretch' : 'trim' })} />
+          <Readout label={t('studioZoomShort', { pct: zoomPct, unit })} name={`${t('zoom')} · ${unit}`} value={`${zoomPct}%`} onPress={onMore} />
+        </View>
         <StudioGroup>
           <StudioButton compact={compact} label={t(KEYS[project.musicalKey] ?? KEYS.phin_pentatonic)}
             icon={`${t(KEYS[project.musicalKey] ?? KEYS.phin_pentatonic)}   ⌄`}
@@ -106,16 +115,6 @@ export function StudioControls({ project, layer, compact, busy, hasClip, noAudio
               }} />
             <StudioButton compact={compact} small label={t('studioTapBpm')} onPress={tapBpm} style={styles.tap} />
           </View>
-        </StudioGroup>
-      </View>
-      <View style={[styles.bar, styles.status]}>
-        <Text style={[studioStyles.label, styles.activeLayer]} numberOfLines={1}>{t('activeLayerLbl')}: <Text style={styles.accent}>{layer ? `${layer.name} (${t('studioClipCount', { n: layer.clips.length })})` : '—'}</Text></Text>
-        <StudioGroup>
-          <StudioButton compact={compact} small round active label={t(clipEdgeMode === 'trim' ? 'btnEdgeTrim' : 'btnEdgeStretch')}
-            icon={t(clipEdgeMode === 'trim' ? 'studioEdgeTrimShort' : 'studioEdgeStretchShort')}
-            onPress={() => patchV13Ui({ clipEdgeMode: clipEdgeMode === 'trim' ? 'stretch' : 'trim' })} style={styles.mode} />
-          <StudioButton compact={compact} small round label={zoomText}
-            icon={zoomText} onPress={onMore} style={styles.mode} />
         </StudioGroup>
       </View>
       <View style={styles.bar}>
@@ -145,18 +144,38 @@ export function StudioControls({ project, layer, compact, busy, hasClip, noAudio
   );
 }
 
+/** A value with its small name under it, so one sweep along the row reads the values alone, like a DAW's LCD. */
+function Readout({ label, value, name, dot, onPress }: {
+  label: string; value: string; name: string; dot?: string; onPress?: () => void;
+}) {
+  const copy = (
+    <>
+      <Text numberOfLines={1} style={[styles.value, onPress && styles.mode]}>{dot && <Text style={{ color: dot }}>●  </Text>}{value}</Text>
+      <Text numberOfLines={1} style={styles.name}>{name}</Text>
+    </>
+  );
+  if (!onPress) return <View accessible role="group" accessibilityLabel={label} style={[styles.readout, styles.layer]}>{copy}</View>;
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
+      style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [styles.readout, (pressed || hovered) && styles.hover]}>
+      {copy}
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
-  panel: { flex: 1, minWidth: 0, padding: 12, gap: 8, justifyContent: 'center' },
+  panel: { flex: 1, minWidth: 0, padding: 12, gap: 8, justifyContent: 'space-evenly' },
   bar: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center', justifyContent: 'space-between' },
-  status: {
-    paddingHorizontal: 9, minHeight: 27, backgroundColor: '#0a0c1270',
-    borderWidth: 1, borderColor: '#ffffff0f', borderRadius: 9,
-  },
-  activeLayer: { flexShrink: 1 },
+  // Takes the free middle of the transport row; the row wraps rather than squeeze this below 240 px.
+  readouts: { flexDirection: 'row', alignItems: 'center', flexGrow: 1, flexShrink: 1, flexBasis: 240, gap: 4 },
+  readout: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8, borderRadius: 10 },
+  layer: { flexShrink: 1, maxWidth: 260 },
+  hover: { backgroundColor: T.glass2 },
+  value: { color: T.text, fontFamily: F.semibold, fontSize: 14 },
+  mode: { color: T.text2 },
+  name: { color: T.text3, fontFamily: F.regular, fontSize: 12 },
   tools: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   glyph: { color: T.text, fontFamily: F.semibold, fontSize: 15 },
-  accent: { color: T.accent, fontFamily: F.semibold },
-  mode: { backgroundColor: 'transparent', borderColor: 'transparent', paddingHorizontal: 4 },
   select: { backgroundColor: '#0a0c1290', paddingHorizontal: 13, minHeight: 40 },
   compactKey: { maxWidth: 186, minHeight: 44 },
   bpm: {
