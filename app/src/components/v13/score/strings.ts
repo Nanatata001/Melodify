@@ -1,3 +1,6 @@
+/** Why the AI flagged a note, by its `unsure` value. */
+export const unsureStrings = { pitch: 'edUnsurePitch', technique: 'edUnsureTechnique', tremolo: 'edUnsureTremolo' } as const;
+
 export const scoreStrings = {
   key: 'scoreKeyLabel',
   duration: 'scoreNoteDuration',

@@ -6,7 +6,7 @@ import { GlassIconButton, GlassSegmented } from '@/components/v13/glass/controls
 import { GlassButton } from '@/components/v13/glass/primitives';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
 import { useI18n } from '@/lib/v13/i18n';
-import { getV13State, patchV13Transport, patchV13Ui, useV13Store } from '@/state/v13-store';
+import { getActiveV13Project, getV13State, patchV13Transport, patchV13Ui, useV13Store } from '@/state/v13-store';
 import type { AudioSourceMode, StudioProject } from '@/types/v13';
 
 import { ScoreButton, ScoreSelect, scoreStyles } from './score-controls';
@@ -19,6 +19,19 @@ function audioUri(project: StudioProject, source: AudioSourceMode) {
   const original = project.sourceAudioUri ?? project.layers[0]?.clips[0]?.uri ?? null;
   if (source === 'synth') return null;
   return source === 'separated' ? project.separatedAudioUri ?? original : original;
+}
+
+/** Audio sources to offer. A leftover "separated" choice shows as the original, which is what audioUri plays. */
+export function useAudioSources(guitar: boolean) {
+  const { t } = useI18n();
+  const separated = useV13Store((s) => !!getActiveV13Project(s)?.separatedAudioUri);
+  const source = useV13Store((s) => s.transport.audioSource);
+  const options: [AudioSourceMode, string][] = [
+    ['original', t('originalAudio')],
+    ...(separated ? [['separated', t(guitar ? 'separatedGuitar' : 'separatedPhin')] as [AudioSourceMode, string]] : []),
+    ['synth', t('synthAudio')],
+  ];
+  return { options, source: separated || source !== 'separated' ? source : 'original' as const };
 }
 
 export function stopScorePlayback() {
@@ -168,9 +181,7 @@ export function ScorePlaybackSettings({ guitar, mobile }: {
   const transport = useV13Store((s) => s.transport);
   const metronome = useV13Store((s) => !!s.ui.metronome);
   const time = Math.max(0, Math.floor(transport.currentTimeSec));
-  const sourceOptions: [AudioSourceMode, string][] = [
-    ['original', t('originalAudio')], ['separated', t(guitar ? 'separatedGuitar' : 'separatedPhin')], ['synth', t('synthAudio')],
-  ];
+  const { options: sourceOptions, source } = useAudioSources(guitar);
   const setLoop = (loopOn: boolean, loopA: number, loopB: number) => {
     v13AudioEngine.setLoop(loopOn, loopA, loopB);
     patchV13Transport({ loopOn, loopA, loopB });
@@ -184,9 +195,9 @@ export function ScorePlaybackSettings({ guitar, mobile }: {
   return (
     <>
       <Text style={styles.clock}>{Math.floor(time / 60)}:{String(time % 60).padStart(2, '0')}</Text>
-      <ScoreSelect label={t(scoreStrings.audioSource)} value={transport.audioSource} options={sourceOptions}
+      <ScoreSelect label={t(scoreStrings.audioSource)} value={source} options={sourceOptions}
         onChange={(audioSource) => {
-          if (audioSource === transport.audioSource) return;
+          if (audioSource === source) return;
           if (transport.playing) stopScorePlayback();
           patchV13Transport({ audioSource });
         }} />

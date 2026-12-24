@@ -22,7 +22,7 @@ import type { CompositionItem, TabDisplayMode } from '@/types/v13';
 
 import { pitchName } from './score-model';
 import { slotOf, SLOTS_PER_BAR } from './staff-layout';
-import { scoreStrings } from './strings';
+import { scoreStrings, unsureStrings } from './strings';
 
 export interface TabEngravingProps {
   sheet: BridgeSheet;
@@ -362,6 +362,7 @@ export function TabEngraving({
                           y,
                           label: [thai, t('fretNumber', { number: fretLabel }),
                             finger && t(scoreStrings.scoreTabFingerNumber, { number: finger }),
+                            !paper && n.unsureReason && t(unsureStrings[n.unsureReason]),
                           ].filter(Boolean).join(' · '),
                         });
 
@@ -434,6 +435,9 @@ export function TabEngraving({
                             >
                               {fretLabel}
                             </SvgText>
+                            {!paper && n.unsure && n.fret !== null && (
+                              <SvgText x={x + 9} y={y + 10} fill={V13_DARK.warn} fontSize={10} fontFamily={F.bold}>?</SvgText>
+                            )}
                             {finger && (
                               <SvgText x={x + 9} y={y - 5} fill={V13_DARK.accent} fontSize={8} fontFamily={F.numBold}>
                                 {finger}
