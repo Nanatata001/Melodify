@@ -34,8 +34,8 @@ const openMidi = Object.values(resolveTuning('phin', 'yai').open);
 
 beforeEach(async () => { await act(async () => resetV13Store()); });
 
-describe('playback redraws only the row being played', () => {
-  test('TAB: 24 of the 64 notes a row, and a note still ringing keeps its row live', async () => {
+describe('playback redraws only what changed', () => {
+  test('TAB: a tick moves the playhead alone; a row (24 of the 64 notes) redraws when a note of it starts or ends', async () => {
     const tab = (sec: number) => (
       <TabEngraving sheet={sheet} items={items} openMidi={openMidi} displayMode="tab_only" currentTimeSec={sec} offsetMs={0} selectedNoteIndex={null} />
     );
@@ -45,11 +45,13 @@ describe('playback redraws only the row being played', () => {
       await view.rerender(tab(sec));
       return drawn.mock.calls.length;
     };
-    expect(await notesDrawn(10.1)).toBe(24); // row 2 only
+    const before = JSON.stringify(view.toJSON());
+    expect(await notesDrawn(10.1)).toBe(0); // same note
+    expect(JSON.stringify(view.toJSON())).not.toBe(before); // yet the playhead moved
+    expect(await notesDrawn(10.3)).toBe(24); // next note, row 2 only
     expect(await notesDrawn(8.5)).toBe(48); // note 0, on row 1, sounds until 9 s
-    expect(await notesDrawn(8.6)).toBe(48);
+    expect(await notesDrawn(8.6)).toBe(0);
     expect(await notesDrawn(9.5)).toBe(48); // clears row 1's highlight
-    expect(await notesDrawn(9.6)).toBe(24);
   });
 
   test('Thai table marks the playing cell and clears it again', async () => {

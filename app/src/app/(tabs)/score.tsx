@@ -654,13 +654,26 @@ function FollowPlayhead({ bpm, enabled }: { bpm: number; enabled: boolean }) {
   );
 }
 
+/** The playback clock for one table (-1 when stopped), so its ticks stay inside that table. */
+function PlaybackTime({ off, children }: { off: boolean; children: (sec: number, offsetMs: number) => React.ReactNode }) {
+  const sec = useV13Store((s) => (off || !s.transport.playing ? -1 : s.transport.currentTimeSec));
+  const offsetMs = useV13Store((s) => (off || !s.transport.playing ? 0 : s.transport.offsetMs));
+  return children(sec, offsetMs);
+}
+
 function ScoreDocument({ sheet, selectedIndex, displayMode, onPressBar, loopBars, ...props }: ScoreDocumentProps) {
   const { t } = useI18n();
-  const transport = useV13Store((s) => s.transport);
   const { paper, project, entries, sections, onSelect } = props;
-  const playhead = transport.currentTimeSec * 1000 + transport.offsetMs;
-  const active = !paper && transport.playing ? entries.find(({ item, startMs, endMs }) =>
-    item.type !== 'chord' && startMs <= playhead && endMs > playhead) : undefined;
+  // Only the sounding note and its bar, not the time itself: the page redraws when they change, not on every tick.
+  const marksNotes = !paper && sections.some((id) => id === 'staff' || id === 'thai-bars' || id === 'stamps');
+  const activeId = useV13Store(({ transport: { playing, currentTimeSec, offsetMs } }) => {
+    const playhead = currentTimeSec * 1000 + offsetMs;
+    return !marksNotes || !playing ? undefined : entries.find(({ item, startMs, endMs }) =>
+      item.type !== 'chord' && startMs <= playhead && endMs > playhead)?.item.id;
+  });
+  // The bar under the playhead stays marked while paused too, so the reader always sees where ▶ starts.
+  const activeBar = useV13Store(({ transport: { playing, currentTimeSec, offsetMs } }) => (marksNotes && (playing || currentTimeSec > 0)
+    ? Math.floor(Math.max(0, currentTimeSec * 1000 + offsetMs) / (240000 / (project.bpm > 0 ? project.bpm : 108))) : -1));
   const latest = useRef(entries);
   useEffect(() => { latest.current = entries; }, [entries]);
   // Stable across edits, or every line would redraw with it.
@@ -672,13 +685,8 @@ function ScoreDocument({ sheet, selectedIndex, displayMode, onPressBar, loopBars
     [project.instrument, project.tuning, project.capo]);
   const tabNumber = sections.indexOf('engraving') + 1;
   const thaiNumber = sections.indexOf('thai-table') + 1;
-  const time = !paper && transport.playing ? transport.currentTimeSec : -1;
-  const offset = !paper && transport.playing ? transport.offsetMs : 0;
-  // The bar under the playhead stays marked while paused too, so the reader always sees where ▶ starts.
-  const cursor = !paper && (transport.playing || transport.currentTimeSec > 0);
-  const activeBar = cursor ? Math.floor(Math.max(0, playhead) / (240000 / (project.bpm > 0 ? project.bpm : 108))) : -1;
   return (
-    <ScorePaper {...props} activeId={active?.item.id} activeBar={activeBar} loopBars={loopBars} onPressBar={paper ? undefined : onPressBar}>
+    <ScorePaper {...props} activeId={activeId} activeBar={activeBar} loopBars={loopBars} onPressBar={paper ? undefined : onPressBar}>
       {tabNumber > 0 && (
         <ScoreSection id="engraving" number={tabNumber} label={t('tabOnly')} paper={paper}>
           {!paper && (
@@ -690,15 +698,19 @@ function ScoreDocument({ sheet, selectedIndex, displayMode, onPressBar, loopBars
               ))}
             </View>
           )}
-          <TabEngraving sheet={sheet} paper={paper} items={project.compositionItems} openMidi={openMidi} displayMode={displayMode}
-            currentTimeSec={time} offsetMs={offset} selectedNoteIndex={paper ? null : selectedIndex}
-            onSelectNote={paper ? undefined : selectNote} onPressBar={paper ? undefined : onPressBar} loopBars={loopBars} />
+          <PlaybackTime off={paper}>{(time, offset) => (
+            <TabEngraving sheet={sheet} paper={paper} items={project.compositionItems} openMidi={openMidi} displayMode={displayMode}
+              currentTimeSec={time} offsetMs={offset} selectedNoteIndex={paper ? null : selectedIndex}
+              onSelectNote={paper ? undefined : selectNote} onPressBar={paper ? undefined : onPressBar} loopBars={loopBars} />
+          )}</PlaybackTime>
         </ScoreSection>
       )}
       {thaiNumber > 0 && (
         <ScoreSection id="thai-table" number={thaiNumber} label={t('thaiTable')} paper={paper}>
-          <Thai8RoomTable sheet={sheet} paper={paper} currentTimeSec={time} offsetMs={offset}
-            selectedNoteIndex={paper ? null : selectedIndex} onPressCell={paper ? undefined : selectNote} />
+          <PlaybackTime off={paper}>{(time, offset) => (
+            <Thai8RoomTable sheet={sheet} paper={paper} currentTimeSec={time} offsetMs={offset}
+              selectedNoteIndex={paper ? null : selectedIndex} onPressCell={paper ? undefined : selectNote} />
+          )}</PlaybackTime>
         </ScoreSection>
       )}
     </ScorePaper>
