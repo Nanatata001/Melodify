@@ -1,6 +1,6 @@
 import { getApiBase } from '@/lib/api';
 import { midiToHz } from '@/lib/music';
-import { resolvePlayableClips } from '@/lib/v13/audio-engine';
+import { connectClip, createEq, resolvePlayableClips } from '@/lib/v13/audio-engine';
 import { getV13AuthHeaders } from '@/lib/v13/backend-bridge';
 import type { BridgeSheet } from '@/lib/v13/score-bridge';
 import type { StudioInstrument, StudioProject } from '@/types/v13';
@@ -166,11 +166,14 @@ export async function renderProjectAudio(project: StudioProject, sheet: Pick<Bri
     if (clip.uri === missingUri) throw new Error('Missing audio');
     const buffer = await decode(clip.uri);
     const span = Math.min(clip.duration * clip.stretchRate, buffer.duration - clip.trimStart);
-    return { buffer, span, startSec: clip.startSec, trimStart: clip.trimStart, stretchRate: clip.stretchRate, gain: clip.gain };
+    return { ...clip, buffer, span };
   }));
   if (fallbackUri) {
     const buffer = await decode(fallbackUri);
-    sources.push({ buffer, span: buffer.duration, startSec: 0, gain: 1, trimStart: 0, stretchRate: 1 });
+    sources.push({
+      layerId: '', clipId: '', uri: fallbackUri, buffer, span: buffer.duration, duration: buffer.duration,
+      startSec: 0, gain: 1, trimStart: 0, stretchRate: 1,
+    });
   }
   let seconds = 0;
   for (const clip of clips) seconds = Math.max(seconds, clip.startSec + clip.duration);
@@ -181,14 +184,18 @@ export async function renderProjectAudio(project: StudioProject, sheet: Pick<Bri
     throw new Error('Invalid WAV duration');
   }
   const context = new OfflineAudioContext(2, frames, WAV_SAMPLE_RATE);
+  let out: AudioNode = context.destination;
+  if (project.eq) {
+    const eq = createEq(context, out);
+    eq.set(project.eq);
+    out = eq.input;
+  }
   for (const clip of sources) {
     if (clip.span <= 0) continue;
     const source = context.createBufferSource();
-    const gain = context.createGain();
     source.buffer = clip.buffer;
     source.playbackRate.value = clip.stretchRate;
-    gain.gain.value = clip.gain;
-    source.connect(gain).connect(context.destination);
+    connectClip(context, source, clip, out, { when: clip.startSec });
     source.start(clip.startSec, clip.trimStart, clip.span);
   }
   for (const note of notes) scheduleNote(context, project.instrument, note);

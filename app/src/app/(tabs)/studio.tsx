@@ -12,6 +12,7 @@ import { CassetteDeck } from '@/components/v13/studio/cassette-deck';
 import { StudioControls } from '@/components/v13/studio/studio-controls';
 import { MissingAudio } from '@/components/v13/studio/missing-audio';
 import { ClipEditor, LayerEditor, StudioTools } from '@/components/v13/studio/studio-editors';
+import { StudioEffects } from '@/components/v13/studio/studio-effects';
 import { StudioFiles } from '@/components/v13/studio/studio-files';
 import { StudioImport } from '@/components/v13/studio/studio-import';
 import { clipFromMedia, splitStudioClip, studioEnd, studioMediaList } from '@/components/v13/studio/studio-math';
@@ -26,6 +27,7 @@ import { studioStyles } from '@/components/v13/studio/studio-ui';
 import { TranscribeClipModal } from '@/components/v13/studio/transcribe-clip-modal';
 import { VideoDock } from '@/components/v13/studio/video-dock';
 import { onWidth } from '@/hooks/use-layout';
+import { applyClipFx, joinClips, type ClipFx, type RenderedClip } from '@/lib/v13/clip-fx';
 import { useI18n } from '@/lib/v13/i18n';
 import {
   addV13Layer, getActiveV13Project, getV13State, patchV13Transport, patchV13Ui, selectV13Project,
@@ -36,6 +38,10 @@ import type { StudioClip, StudioMedia, StudioProject } from '@/types/v13';
 type Dialog = 'tools' | 'layer' | 'clip' | 'record' | 'import';
 type ImportMode = 'clip' | 'transcribe' | 'video' | 'record';
 type Place = { layerId: string; sec: number };
+
+const FX_TAGS: Record<ClipFx, string> = {
+  denoise: 'DeNoise', compress: 'Comp', reverse: 'Rev', reverb: 'Reverb', normalize: 'Norm', pitch: 'Pitch',
+};
 
 let rulerInitialized = false;
 
@@ -150,7 +156,7 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
     else setNotice(mode === 'record' ? t('toastRecSaved') : t('clipAdded', { name: asset.name }));
   };
 
-  const runImport = async (operation: () => Promise<void>) => {
+  const runImport = async (operation: () => Promise<void>, failed = t('importFailed')) => {
     if (importing.current) return;
     importing.current = true;
     setBusy(true);
@@ -159,7 +165,7 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
     try {
       await operation();
     } catch (error) {
-      setNotice(friendlyError(error, t, t('importFailed')));
+      setNotice(friendlyError(error, t, failed));
     } finally {
       importing.current = false;
       setBusy(false);
@@ -223,6 +229,54 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
   };
 
   const close = () => setDialog(null);
+
+  /** Keep a rendered clip as a new file and put it in place of `sources`, unless they changed meanwhile. */
+  const replaceClips = async (sources: StudioClip[], rendered: RenderedClip, patch: Partial<StudioClip>) => {
+    const mediaId = studioId('med');
+    const blob = new Blob([rendered.wav], { type: 'audio/wav' });
+    const uri = await keepStudioAsset(mediaId, { uri: URL.createObjectURL(blob), name: `${mediaId}.wav` });
+    const current = getActiveV13Project()?.layers.find((l) => l.id === layer?.id)?.clips ?? [];
+    const same = (a: StudioClip) => current.some((b) => b.id === a.id && b.uri === a.uri && b.trimStart === a.trimStart
+      && b.duration === a.duration && b.stretchRate === a.stretchRate);
+    if (!sources.every(same)) throw new Error(t('studioFxFailed'));
+    const [first, ...rest] = sources;
+    updateActiveV13Project((p) => ({
+      ...p,
+      // The original file stays in the Files panel; earlier effect steps are reached with undo.
+      media: [...(p.media ?? []), ...studioMediaList(p).filter((m) => !p.media?.some((kept) => kept.id === m.id)
+        && sources.some((c) => !c.fxTag && c.mediaId === m.id))],
+      layers: p.layers.map((l) => l.id !== layer?.id ? l : {
+        ...l, clips: l.clips.filter((c) => !rest.some((r) => r.id === c.id)).map((c) => c.id !== first.id ? c : {
+          ...c, mediaId, uri, trimStart: 0, stretchRate: 1, duration: rendered.duration, peaks: rendered.peaks, ...patch,
+        }),
+      }),
+    }));
+  };
+  const applyFx = (fx: ClipFx, semitones = 0, sampleOffset = 0, strength = 20) => {
+    if (!clip) return;
+    close();
+    void runImport(async () => {
+      setNotice(t('studioFxWorking'));
+      const tag = fx === 'pitch' ? `${FX_TAGS.pitch} ${semitones > 0 ? '+' : ''}${semitones}` : FX_TAGS[fx];
+      const rendered = await applyClipFx(project, clip, fx, semitones, sampleOffset, strength);
+      await replaceClips([clip], rendered, { fxTag: [clip.fxTag, tag].filter(Boolean).join(' · ') });
+      setNotice(t('toastFxApplied'));
+    }, t('studioFxFailed'));
+  };
+  const join = () => {
+    if (!layer || layer.clips.length < 2) return;
+    const clips = [...layer.clips].sort((a, b) => a.startSec - b.startSec);
+    close();
+    void runImport(async () => {
+      setNotice(t('studioFxWorking'));
+      const { startSec, ...rendered } = await joinClips(project, clips);
+      await replaceClips(clips, rendered, {
+        startSec, gain: 1, fadeIn: false, fadeOut: false, silenced: false, fxTag: 'Join',
+      });
+      patchV13Ui({ selectedLayerId: layer.id, selectedClipId: clips[0].id });
+      setNotice(t('toastJoined'));
+    }, t('studioFxFailed'));
+  };
   const transcribe = () => {
     if (!clip) return;
     playback.stop(false);
@@ -272,11 +326,13 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
 
       {dialog === 'tools' && <StudioTools onClose={close} busy={busy} hasVideo={Boolean(project.refVideo)} videoHidden={project.videoHidden}
         onToggleVideo={() => { toggleVideo(); close(); }} onTranscribe={clip ? transcribe : undefined}
-        onImport={() => { close(); void pick('transcribe'); }} onVideo={() => { close(); void pick('video'); }} />}
+        onImport={() => { close(); void pick('transcribe'); }} onVideo={() => { close(); void pick('video'); }}>
+        <StudioEffects project={project} layer={layer} clip={clip} busy={busy} onFx={applyFx} onJoin={join} />
+      </StudioTools>}
       {dialog === 'import' && <StudioImport project={project} onClose={close}
         onPick={() => { close(); void pick('clip'); }} onDropFiles={(files) => { close(); void drop(files); }}
         onReuse={(item, from) => { close(); reuse(item, from); }} />}
-      {dialog === 'layer' && layer && <LayerEditor key={layer.id} layer={layer} canDelete={project.layers.length > 1} onClose={close} />}
+      {dialog === 'layer' && layer && <LayerEditor key={layer.id} project={project} layer={layer} onClose={close} />}
       {dialog === 'clip' && clip && layer && <ClipEditor key={clip.id} project={project} layer={layer}
         clip={clip} onClose={close} onTranscribe={transcribe} />}
       {dialog === 'record' && <GlassModal visible title={t('btnRec')} onClose={close}>
