@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 
-import { v13AudioEngine } from '@/lib/v13/audio-engine';
+import { fadeSeconds, v13AudioEngine } from '@/lib/v13/audio-engine';
 import { PREVIEW_SEC, renderFxPreview, type ClipFx } from '@/lib/v13/clip-fx';
 import { useI18n } from '@/lib/v13/i18n';
 import { updateActiveV13Project, useV13Store } from '@/state/v13-store';
 import type { EqSettings, StudioClip, StudioLayer, StudioProject } from '@/types/v13';
 
+import { crossfadeStudioClips } from './studio-math';
 import { StudioButton, StudioGroup, StudioSlider, studioStyles } from './studio-ui';
 
 const FX: [ClipFx, string][] = [
@@ -82,6 +83,7 @@ export function StudioEffects({ project, layer, clip, busy, onFx, onJoin, onPaus
       ...l, clips: l.clips.map((c) => c.id === clip?.id ? { ...c, ...patch } : c),
     }),
   }));
+  const crossfaded = crossfadeStudioClips(layer?.clips ?? [], clip?.id);
   const saveEq = (next?: EqSettings) => {
     setLive(null);
     updateActiveV13Project((p) => ({ ...p, eq: next }));
@@ -94,8 +96,16 @@ export function StudioEffects({ project, layer, clip, busy, onFx, onJoin, onPaus
         <StudioButton compact label={t('studioFadeIn')} active={clip?.fadeIn} disabled={!clip} onPress={() => patchClip({ fadeIn: !clip?.fadeIn })} />
         <StudioButton compact label={t('studioFadeOut')} active={clip?.fadeOut} disabled={!clip} onPress={() => patchClip({ fadeOut: !clip?.fadeOut })} />
         <StudioButton compact label={t('btnFxSilence')} active={clip?.silenced} disabled={!clip} onPress={() => patchClip({ silenced: !clip?.silenced })} />
+        <StudioButton compact label={t('studioCrossfade')} disabled={!crossfaded} onPress={() => updateActiveV13Project((p) => ({
+          ...p, layers: p.layers.map((l) => l.id === layer?.id && crossfaded ? { ...l, clips: crossfaded } : l),
+        }))} />
         {web && <StudioButton compact label={t('btnJoinClips')} disabled={busy || (layer?.clips.length ?? 0) < 2} onPress={onJoin} />}
       </StudioGroup>
+      {clip?.fadeIn && <FadeSlider key={`in-${clip.id}`} label={t('studioFadeIn')} duration={clip.duration} value={clip.fadeInSec}
+        onChange={(fadeInSec) => patchClip({ fadeInSec })} />}
+      {clip?.fadeOut && <FadeSlider key={`out-${clip.id}`} label={t('studioFadeOut')} duration={clip.duration} value={clip.fadeOutSec}
+        onChange={(fadeOutSec) => patchClip({ fadeOutSec })} />}
+      {clip && !crossfaded && <Text style={studioStyles.label}>{t('studioCrossfadeHint')}</Text>}
       {!web ? <Text style={studioStyles.label}>{t('studioFxWebOnly')}</Text> : (
         <>
           <Text style={studioStyles.label}>{t('toolGrpFx')} · {clip?.name ?? '—'}</Text>
@@ -143,6 +153,20 @@ export function StudioEffects({ project, layer, clip, busy, onFx, onJoin, onPaus
         </>
       )}
     </>
+  );
+}
+
+function FadeSlider({ label, duration, value, onChange }: {
+  label: string; duration: number; value?: number; onChange: (sec: number) => void;
+}) {
+  const [live, setLive] = useState<number | null>(null);
+  const seconds = fadeSeconds(duration, value);
+  return (
+    <View style={styles.row}>
+      <Text style={[studioStyles.label, styles.name]}>{label} · {(live ?? seconds).toFixed(2)} s</Text>
+      <StudioSlider label={label} value={seconds} min={0.05} max={Math.min(10, duration)} step={0.05}
+        onLive={setLive} onChange={(sec) => { setLive(null); onChange(sec); }} />
+    </View>
   );
 }
 

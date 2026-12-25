@@ -109,6 +109,23 @@ export function pushStudioClips(clips: StudioClip[], id: string): StudioClip[] {
   return clips.map((clip) => moved.has(clip.id) ? { ...clip, startSec: moved.get(clip.id)! } : clip);
 }
 
+/** Fade `id` and the clips it partly overlaps into each other, over exactly the overlap. Null when none do. */
+export function crossfadeStudioClips(clips: StudioClip[], id?: string): StudioClip[] | null {
+  const anchor = clips.find((clip) => clip.id === id);
+  if (!anchor) return null;
+  const patches = new Map<string, Partial<StudioClip>>();
+  const patch = (clip: StudioClip, next: Partial<StudioClip>) => patches.set(clip.id, { ...patches.get(clip.id), ...next });
+  for (const other of clips) {
+    const [first, second] = anchor.startSec < other.startSec ? [anchor, other] : [other, anchor];
+    const overlap = first.startSec + first.duration - second.startSec;
+    // A clip that sits wholly inside another is layered on purpose, not a join.
+    if (overlap < 0.01 || first.startSec === second.startSec || overlap >= second.duration) continue;
+    patch(first, { fadeOut: true, fadeOutSec: overlap });
+    patch(second, { fadeIn: true, fadeInSec: overlap });
+  }
+  return patches.size ? clips.map((clip) => ({ ...clip, ...patches.get(clip.id) })) : null;
+}
+
 export type ClipDrag = 'move' | 'left' | 'right';
 
 export function dragStudioClip(clip: StudioClip, mode: 'trim' | 'stretch', edge: ClipDrag, delta: number): StudioClip {

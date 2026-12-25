@@ -89,6 +89,9 @@ export interface StudioClip {
   stretchRate: number;
   fadeIn: boolean;
   fadeOut: boolean;
+  /** Fade lengths; unset means the short default (see fadeSeconds). */
+  fadeInSec?: number;
+  fadeOutSec?: number;
   silenced?: boolean;
   reversed?: boolean;
   fxTag?: string;

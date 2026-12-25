@@ -713,6 +713,8 @@
   "toastJoined": "クリップを1つに結合しました",
   "studioFadeIn": "フェードイン",
   "studioFadeOut": "フェードアウト",
+  "studioCrossfade": "クロスフェード",
+  "studioCrossfadeHint": "クロスフェード：「押し出し＆吸着」をオフにし、同じトラックのクリップを一部重ねてください",
   "studioPitch": "ピッチ変更",
   "btnApply": "適用",
   "studioFxWorking": "音声を処理中… 長いクリップは少し時間がかかります",

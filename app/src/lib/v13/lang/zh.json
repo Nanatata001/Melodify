@@ -713,6 +713,8 @@
   "toastJoined": "已将片段无缝拼接为完整音轨",
   "studioFadeIn": "淡入",
   "studioFadeOut": "淡出",
+  "studioCrossfade": "交叉淡化",
+  "studioCrossfadeHint": "交叉淡化：先关闭“推开 + 贴合”，再拖动同一音轨的片段使其部分重叠",
   "studioPitch": "改变音高",
   "btnApply": "应用",
   "studioFxWorking": "正在处理音频…较长的片段需要一点时间",

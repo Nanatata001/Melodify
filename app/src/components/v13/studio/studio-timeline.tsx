@@ -323,7 +323,7 @@ function ClipBlock({ clip, layer, scale, compact, mode, selected, onSelect, onEd
   const width = Math.max(44, (draggedClip ?? clip).duration * scale);
   const showGear = width >= (compact ? 92 : 65);
   const waveWidth = Math.max(16, width - 21);
-  const { duration: clipDuration, fadeIn, fadeOut, silenced } = clip;
+  const { duration: clipDuration, fadeIn, fadeOut, fadeInSec, fadeOutSec, silenced } = clip;
   const infrared = layer.waveMode === 'infrared';
   const waves = useMemo(() => {
     const count = Math.max(1, Math.floor(waveWidth / 3)); // one bar per 3 px
@@ -331,14 +331,14 @@ function ClipBlock({ clip, layer, scale, compact, mode, selected, onSelect, onEd
     const draw = (color: string, only?: (peak: number) => boolean) => [color, wavePath(
       clip.peaks.length ? clip.peaks : syntheticPeaks(clip.id, 42), {
         count, step, bar: Math.min(4, step - 1), height: 22, gain: 19, min: 3, radius: 1, only,
-        level: (at) => (silenced ? 0 : fadeLevel({ duration: clipDuration, fadeIn, fadeOut }, at * clipDuration)),
+        level: (at) => (silenced ? 0 : fadeLevel({ duration: clipDuration, fadeIn, fadeOut, fadeInSec, fadeOutSec }, at * clipDuration)),
       })] as const;
     return infrared ? [
       draw('#e07a5f', (peak) => peak > 0.72),
       draw('#d4a857', (peak) => peak > 0.45 && peak <= 0.72),
       draw('#6c8ebf', (peak) => peak <= 0.45),
     ] : [draw(waveColor)];
-  }, [clip.peaks, clip.id, waveWidth, clipDuration, fadeIn, fadeOut, silenced, infrared, waveColor]);
+  }, [clip.peaks, clip.id, waveWidth, clipDuration, fadeIn, fadeOut, fadeInSec, fadeOutSec, silenced, infrared, waveColor]);
   return (
     <View ref={box} style={[styles.clip, {
       left: (draggedClip ?? clip).startSec * scale, width, borderLeftColor: labelColor,

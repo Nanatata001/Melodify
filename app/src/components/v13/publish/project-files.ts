@@ -55,6 +55,7 @@ export function isStudioProject(value: unknown): value is ProjectWithCorrectionH
         && [clip.id, clip.name].every(isText)
         && [clip.startSec, clip.duration, clip.trimStart, clip.gain, clip.stretchRate].every(isNumber)
         && [clip.fadeIn, clip.fadeOut].every((flag) => typeof flag === 'boolean')
+        && [clip.fadeInSec, clip.fadeOutSec].every((sec) => sec === undefined || isNumber(sec))
         && (clip.mediaId === null || isText(clip.mediaId))
         && (clip.uri == null || isText(clip.uri))
         && (clip.fxTag === undefined || isText(clip.fxTag))

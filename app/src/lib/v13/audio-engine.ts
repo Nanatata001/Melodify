@@ -69,30 +69,41 @@ export interface PlayableClipSpec {
   stretchRate: number;
   fadeIn?: boolean;
   fadeOut?: boolean;
+  fadeInSec?: number;
+  fadeOutSec?: number;
   /** Unset for plain stereo. */
   channel?: Exclude<ChannelMode, 'stereo'>;
 }
 
-const fadeSeconds = (duration: number) => Math.min(0.6, duration * 0.4);
+type Fades = Pick<PlayableClipSpec, 'duration' | 'fadeIn' | 'fadeOut' | 'fadeInSec' | 'fadeOutSec'>;
 
-/** Fade level [0..1] at `at` seconds into a clip. */
-export function fadeLevel(clip: Pick<PlayableClipSpec, 'duration' | 'fadeIn' | 'fadeOut'>, at: number): number {
-  const length = fadeSeconds(clip.duration);
-  const level = Math.min(clip.fadeIn ? at / length : 1, clip.fadeOut ? (clip.duration - at) / length : 1);
-  return Math.max(0, Math.min(1, level));
+export const fadeSeconds = (duration: number, chosen?: number) =>
+  chosen === undefined ? Math.min(0.6, duration * 0.4) : Math.max(0.01, Math.min(chosen, duration));
+
+/** Fade level [0..1] at `at` seconds into a clip. A quarter sine: a fade-out over a fade-in keeps the power even. */
+export function fadeLevel(clip: Fades, at: number): number {
+  const level = Math.min(
+    clip.fadeIn ? at / fadeSeconds(clip.duration, clip.fadeInSec) : 1,
+    clip.fadeOut ? (clip.duration - at) / fadeSeconds(clip.duration, clip.fadeOutSec) : 1,
+  );
+  return Math.sin(Math.max(0, Math.min(1, level)) * Math.PI / 2);
 }
 
 /** Wire a clip's source to `out` with its gain, fades and channel mode. Used by playback and by export, so they match. */
 export function connectClip(
-  ctx: BaseAudioContext, source: AudioNode, clip: Pick<PlayableClipSpec, 'duration' | 'gain' | 'fadeIn' | 'fadeOut' | 'channel'>,
+  ctx: BaseAudioContext, source: AudioNode, clip: Fades & Pick<PlayableClipSpec, 'gain' | 'channel'>,
   out: AudioNode, { volume = 1, when = 0, at = 0, speed = 1 } = {},
 ): GainNode {
   let tail = source;
   if (clip.fadeIn || clip.fadeOut) {
     const fade = ctx.createGain();
-    const length = fadeSeconds(clip.duration);
     fade.gain.setValueAtTime(fadeLevel(clip, at), when);
-    for (const point of [length, clip.duration - length, clip.duration]) {
+    const points: number[] = [];
+    for (let i = 0; i <= 16; i++) { // 16 straight pieces stay within 0.2% of the curve
+      if (clip.fadeIn) points.push(fadeSeconds(clip.duration, clip.fadeInSec) * i / 16);
+      if (clip.fadeOut) points.push(clip.duration - fadeSeconds(clip.duration, clip.fadeOutSec) * i / 16);
+    }
+    for (const point of points.sort((a, b) => a - b)) {
       if (point > at) fade.gain.linearRampToValueAtTime(fadeLevel(clip, point), when + (point - at) / speed);
     }
     source.connect(fade);
@@ -162,6 +173,8 @@ export function resolvePlayableClips(layers: StudioLayer[]): PlayableClipSpec[] 
         stretchRate,
         fadeIn: clip.fadeIn || undefined,
         fadeOut: clip.fadeOut || undefined,
+        fadeInSec: clip.fadeInSec,
+        fadeOutSec: clip.fadeOutSec,
         channel: layer.channelMode === 'mono' || layer.channelMode === 'left' || layer.channelMode === 'right'
           ? layer.channelMode : undefined,
       });
