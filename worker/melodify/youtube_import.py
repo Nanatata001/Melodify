@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 import subprocess
@@ -42,6 +43,8 @@ _BOT_CHECK_PHRASES = (
     "too many requests",
     "captcha",
 )
+log = logging.getLogger(__name__)
+
 _BOT_WORD_RE = re.compile(r"\bbot\b")
 
 
@@ -125,8 +128,8 @@ def _raise_for_ytdlp_failure(stderr: str, action: str) -> None:
         raise YoutubeDownloadError("แพลตฟอร์มบล็อกโพสต์นี้จากเซิร์ฟเวอร์ (เช่น จำกัดประเทศ) ลองโพสต์อื่นหรือดาวน์โหลดไฟล์มาอัปโหลดแทน")
     if "cookies" in text or "log in" in text or "login" in text or "no video could be found" in text:
         raise YoutubeDownloadError("โพสต์นี้ต้องล็อกอินหรือไม่มีวิดีโอ จึงดึงเสียงไม่ได้ ลองดาวน์โหลดไฟล์มาอัปโหลดแทน")
-    detail = (stderr or "").strip().splitlines()[-1] if (stderr or "").strip() else action
-    raise YoutubeDownloadError(f"{action}: {detail}")
+    log.warning("yt-dlp failed: %s", (stderr or "").strip()[-500:])  # tool output stays in the server log
+    raise YoutubeDownloadError(action)
 
 
 def preview_youtube(url: str) -> dict[str, Any]:
@@ -184,8 +187,8 @@ def _trim_audio_with_ffmpeg(
     cmd.extend(["-vn", "-acodec", "pcm_s16le", str(dst_path)])
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=120)
     if proc.returncode != 0 or not dst_path.exists():
-        detail = (proc.stderr or "").strip().splitlines()[-1] if (proc.stderr or "").strip() else "ffmpeg error"
-        raise YoutubeDownloadError(f"ตัดช่วงเสียงไม่สำเร็จ: {detail}")
+        log.warning("ffmpeg trim failed: %s", (proc.stderr or "").strip()[-500:])
+        raise YoutubeDownloadError("ตัดช่วงเสียงไม่สำเร็จ")
     return dst_path
 
 
