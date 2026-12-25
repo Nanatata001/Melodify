@@ -111,7 +111,8 @@ describe('v13 MusicXML & TAB exporters', () => {
     expect(txt).toContain('[ตารางโน้ตไทย 8 ห้องมาตรฐาน]');
     // string 1 on top with its name, scale frets, bars split by |, tuning header and only the used legend
     expect(txt).toContain('ตั้งสาย (Tuning): 1=E4  2=A3  3=E3');
-    expect(txt).toContain('e|-0-3-4h-5-6-4---|');
+    // four beats fill one bar: no empty bar after it, though ms rounding ends the last note at beat 4.0003
+    expect(txt).toMatch(/^e\|-0-3-4h-5-6-4-\|$/m);
     expect(txt).toContain('h = ตบสาย');
     expect(txt).not.toContain('p = เกี่ยวสาย');
 

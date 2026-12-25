@@ -570,12 +570,17 @@ class SpaFiles(StaticFiles):
     """Expo web is a single-page app: a route such as /studio gets index.html so a reload still works."""
 
     async def get_response(self, path: str, scope):
+        # Expo puts a content hash in these file names; the pages themselves must be checked every time.
+        hashed = path.replace("\\", "/").startswith(("_expo/static/", "assets/"))
         try:
-            return await super().get_response(path, scope)
+            response = await super().get_response(path, scope)
         except StarletteHTTPException as exc:
             if exc.status_code != 404 or path.startswith("api") or "." in path.rsplit("/", 1)[-1]:
                 raise
-            return await super().get_response("index.html", scope)
+            hashed = False
+            response = await super().get_response("index.html", scope)
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if hashed else "no-cache"
+        return response
 
 
 def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_dir: Path | None = None) -> FastAPI:
@@ -616,6 +621,9 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
 
         retention_thread = threading.Thread(target=retention_loop, name="melodify-retention", daemon=True)
         retention_thread.start()
+        # Opt-in: on a small cloud instance loading the model would compete with sign-in for CPU and memory.
+        if os.environ.get("MELODIFY_WARM_UP") == "1":
+            threading.Thread(target=warm_up, name="melodify-warm-up", daemon=True).start()
         try:
             yield
         finally:
@@ -786,6 +794,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             "auth_configured": bool(cfg.google_client_id and cfg.allowed_domain),
             "dev_login": bool(cfg.dev_login_email and not durable_sessions),
             "youtube_import_enabled": cfg.youtube_import_enabled,
+            "separation": separate.available(),
             "queue": app.state.queue.stats(),
             "device": device,
         }
@@ -1073,6 +1082,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         request: Request,
         file: UploadFile | None = File(None), sha: str | None = Form(None), filename: str = Form(""),
         display_filename: str | None = Form(None),
+        submission_id: str | None = Form(None),
         start: float = Form(0.0), end: float | None = Form(None), instrument: str = Form("phin"),
         lai: str | None = Form(None), tuning: str | None = Form(None), capo: int = Form(0), separation: str = Form("auto"),
         consent_audio: bool = Form(...), consent_store_audio: bool = Form(...),
@@ -1090,10 +1100,18 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             raise HTTPException(422, "Invalid separation mode")
         if not math.isfinite(start) or start < 0 or (end is not None and (not math.isfinite(end) or end <= start or end - start > max_segment_s)):
             raise HTTPException(422, f"Segment exceeds {max_segment_s:g} s")
+        if (submission_id is None and "submission_id" in await request.form()) or (
+            submission_id is not None and not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", submission_id)
+        ):
+            raise HTTPException(422, "Invalid submission ID")
+        existing = submission_id and app.state.queue.find_submission(owner_email, submission_id)
+        if existing:
+            return queue_status(existing.id, owner_email)
         if cfg.max_active_per_user > 0 and app.state.queue.active_count(owner_email) >= cfg.max_active_per_user:
             raise HTTPException(429, "Queue full")
         if not rate_limiter.check_and_record(owner_email):
             raise HTTPException(429, "Rate limit exceeded")
+        tmp = None
         if file is not None:
             upload_name = file.filename or filename
             name = display_filename or filename or upload_name
@@ -1110,12 +1128,9 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                         out.write(chunk)
                 sha = h.hexdigest()
                 dst = store.upload_path(sha, ext)
-                if dst.exists():
-                    tmp.unlink()
-                else:
-                    tmp.replace(dst)
-            finally:
+            except BaseException:
                 tmp.unlink(missing_ok=True)
+                raise
         elif sha and _ID.fullmatch(sha):
             if not store.has_owned_audio(owner_email, sha):
                 raise HTTPException(404, "Audio unavailable")
@@ -1125,8 +1140,6 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             dst, ext, name = matches[0], matches[0].suffix, display_filename or filename
         else:
             raise HTTPException(422, "Audio required")
-        if cfg.max_active_per_user > 0 and app.state.queue.active_count(owner_email) >= cfg.max_active_per_user:
-            raise HTTPException(429, "Queue full")
         check_phin_lai = cfg.phin_lai_suggestions and instrument == "phin" and lai in ("yai", "noi") and tuning in (None, lai)
         key_parts = [sha, round(start, 2), None if end is None else round(end, 2), instrument, lai, tuning,
                      PIPELINE_VERSION, separation]
@@ -1136,11 +1149,22 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             key_parts.append("phin-lai-v1")
         key_src = json.dumps(key_parts)
         cache_key = hashlib.sha256(key_src.encode()).hexdigest()[:32]
-        queued = app.state.queue.submit({"filename": name, "sha": sha, "ext": ext, "start": start, "end": end,
+        def before_create():
+            if cfg.max_active_per_user > 0 and app.state.queue.active_count(owner_email) >= cfg.max_active_per_user:
+                raise HTTPException(429, "Queue full")
+            if tmp is not None and not dst.exists():
+                tmp.replace(dst)
+
+        try:
+            queued = app.state.queue.submit({"filename": name, "sha": sha, "ext": ext, "start": start, "end": end,
                                          "instrument": instrument, "lai": lai, "tuning": tuning, "capo": capo,
                                          "check_phin_lai": check_phin_lai,
                                          "separation": separation, "cache_key": cache_key, **consent},
-                                        priority=cfg.priority_of(getattr(request.state, "contact_email", owner_email)), owner=owner_email)
+                                        priority=cfg.priority_of(getattr(request.state, "contact_email", owner_email)), owner=owner_email,
+                                        submission_id=submission_id, before_create=before_create)
+        finally:
+            if tmp is not None:
+                tmp.unlink(missing_ok=True)
         return queue_status(queued.id, owner_email)
 
     @app.get("/api/queue/jobs/{queue_id}")
@@ -1559,7 +1583,7 @@ def main() -> None:
     if not (WEB_DIST / "index.html").exists():
         log.warning("ยังไม่มีหน้าเว็บ (app/dist) ให้รัน: cd app; npm run export:web")
     log.warning("กำลังเปิด Melodify ที่ %s (ปิดหน้าต่างนี้เพื่อหยุด)", url)
-    threading.Thread(target=warm_up, daemon=True).start()
+    os.environ.setdefault("MELODIFY_WARM_UP", "1")
     if open_browser:
         threading.Thread(target=_open_browser_when_ready, args=(url, port), daemon=True).start()
     uvicorn.run(create_app(), host="127.0.0.1", port=port, log_level="warning")

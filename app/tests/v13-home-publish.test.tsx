@@ -11,7 +11,7 @@ import { createV13Share, listV13Shares } from '@/lib/v13/backend-bridge';
 import { createV13Project, getActiveV13Project, getV13State, patchV13Prefs, resetV13Store } from '@/state/v13-store';
 import { setState } from '@/state/store';
 
-jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+jest.mock('expo-router', () => ({ Link: 'Link', router: { push: jest.fn() } }));
 jest.mock('@/lib/v13/audio-engine', () => ({ v13AudioEngine: { stop: jest.fn() } }));
 jest.mock('@/lib/v13/backend-bridge', () => ({
   ...jest.requireActual('@/lib/v13/backend-bridge'),

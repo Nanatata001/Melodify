@@ -9,6 +9,27 @@ from melodify.events import PitchContourEvent, TranscriptionResult
 from test_isolation_e2e import _auth_headers, _consent_form, _setup_isolated_app, _write_deterministic_wav
 
 
+def test_submission_id_deduplicates_by_owner_and_validates(tmp_path, monkeypatch):
+    monkeypatch.setenv("MELODIFY_RATE_LIMIT_PER_MIN", "1")
+    app, data_dir, _ = _setup_isolated_app(tmp_path, monkeypatch)
+    data = {**_consent_form(store_audio=False), "submission_id": "submission_123"}
+    audio = _write_deterministic_wav(tmp_path / "input.wav")
+    with TestClient(app) as client:
+        def send(owner, fields=data):
+            return client.post('/api/queue/jobs', headers=_auth_headers(owner), data=fields,
+                               files={'file': ('input.wav', audio, 'audio/wav')})
+
+        first = send('alice')
+        repeat = send('alice')
+        other = send('bob')
+        assert first.status_code == repeat.status_code == other.status_code == 200
+        assert first.json()['queue_id'] == repeat.json()['queue_id']
+        assert other.json()['queue_id'] != first.json()['queue_id']
+        for invalid in ('', 'short', 'bad id!!!', 'a' * 65):
+            assert send('alice', {**data, 'submission_id': invalid}).status_code == 422
+        assert not list((data_dir / 'uploads').glob('incoming-*'))
+
+
 def test_capo_is_validated_propagated_and_cached_per_fret(tmp_path, monkeypatch):
     app, data_dir, _ = _setup_isolated_app(tmp_path, monkeypatch)
     calls = []

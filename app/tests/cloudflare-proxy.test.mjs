@@ -31,6 +31,19 @@ test('serves non-API routes as static assets', async () => {
   assert.equal(await result.text(), 'app');
 });
 
+test('caches hashed files for good, but never the page served in place of a missing one', async () => {
+  const get = (path, type) => worker.fetch(new Request(`https://example.com${path}`), {
+    ASSETS: { fetch: () => new Response('body', { headers: { 'content-type': type } }) },
+  });
+  const chunk = await get('/_expo/static/js/web/entry-abc.js', 'text/javascript');
+  assert.match(chunk.headers.get('cache-control'), /immutable/);
+  assert.equal(await chunk.text(), 'body');
+  const missing = await get('/_expo/static/js/web/old-chunk.js', 'text/html; charset=utf-8');
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get('cache-control'), 'no-store');
+  assert.equal((await get('/studio', 'text/html')).headers.get('cache-control'), null);
+});
+
 test('private project storage stays closed unless explicitly enabled', async () => {
   const original = globalThis.fetch;
   let called = false;

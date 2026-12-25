@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 
 import { Icon } from '@/components/ui/icon';
-import { Card, Chip, Row, Stack } from '@/components/ui/primitives';
+import { Card, Chip, Notice, Row, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { INSTR, type Instrument } from '@/lib/music';
 import { updateDraft, useStore, type Draft } from '@/state/store';
@@ -21,7 +21,7 @@ const SEPARATION: { key: Draft['separation']; label: string }[] = [
 ];
 
 /** Section name, instrument, lai, and the collapsed "ตั้งค่าเพิ่มเติม" (tuning, separation). */
-export function SettingsCard() {
+export function SettingsCard({ canSeparate = true }: { canSeparate?: boolean }) {
   const { t } = useI18n();
   const { C } = useTheme();
   const d = useStore((s) => s.draft);
@@ -66,6 +66,7 @@ export function SettingsCard() {
             : t('guitarHint')}
         </T>
       </Stack>
+      {canSeparate ? null : <Notice tone="warn">{t('uploadNoSeparation')}</Notice>}
       <Stack gap={S.sm}>
         <T v="label" muted>{t('sectionName')}</T>
         <TextField
@@ -106,15 +107,17 @@ export function SettingsCard() {
               </Row>
             </Stack>
           ) : null}
-          <Stack gap={S.sm}>
-            <T v="label" muted>{t('sepLabel', { instrument: sepName })}</T>
-            <Row wrap>
-              {SEPARATION.map((o) => (
-                <Chip key={o.key} label={t(o.label)} selected={d.separation === o.key} onPress={() => updateDraft({ separation: o.key })} />
-              ))}
-            </Row>
-            <T v="small" muted>{t('sepHint', { instrument: sepName })}</T>
-          </Stack>
+          {canSeparate ? (
+            <Stack gap={S.sm}>
+              <T v="label" muted>{t('sepLabel', { instrument: sepName })}</T>
+              <Row wrap>
+                {SEPARATION.map((o) => (
+                  <Chip key={o.key} label={t(o.label)} selected={d.separation === o.key} onPress={() => updateDraft({ separation: o.key })} />
+                ))}
+              </Row>
+              <T v="small" muted>{t('sepHint', { instrument: sepName })}</T>
+            </Stack>
+          ) : null}
         </View>
       ) : null}
     </Card>

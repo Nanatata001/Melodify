@@ -2,6 +2,7 @@ import { useI18n } from '@/lib/v13/i18n';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 
+import { LegalLinks } from '@/components/account/legal';
 import { Icon } from '@/components/ui/icon';
 import { Badge, Card } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
@@ -56,9 +57,10 @@ export function ConsentCard() {
         <Icon name={who ? 'up' : 'down'} size={20} color={C.primaryInk} />
       </Pressable>
       {who ? (
-        <T v="small" muted>
-          {t('audioTest')}
-        </T>
+        <>
+          <T v="small" muted>{t('audioTest')}</T>
+          <LegalLinks />
+        </>
       ) : null}
     </Card>
   );

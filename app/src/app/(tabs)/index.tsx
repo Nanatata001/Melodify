@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ViewStyle } from 'react-native';
 
+import { LegalLinks } from '@/components/account/legal';
 import { Icon } from '@/components/ui/icon';
 import { GlassButton, GlassCard, GlassModal } from '@/components/v13/glass/primitives';
 import { HomeHero } from '@/components/v13/home/home-hero';
@@ -147,6 +148,7 @@ export default function Home() {
             })}
           </View>
         )}
+        <View style={styles.legal}><LegalLinks /></View>
       </View>
 
       <GlassModal testID="delete-panel" title={t('homeDeleteTitle')} visible={Boolean(pendingDelete)} onClose={() => setPendingDelete(null)}>
@@ -181,6 +183,7 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   content: { width: '100%', maxWidth: 1460, alignSelf: 'center', paddingTop: 14, paddingHorizontal: 18, paddingBottom: 60 },
   compactContent: { paddingTop: 10, paddingHorizontal: 10, paddingBottom: 54 },
+  legal: { marginTop: 24 },
   pressed: { opacity: 0.72 },
   // The prototype's .home-tile:hover: a 3 px lift on a springy curve that overshoots a little (the "bounce").
   lift: Platform.select<ViewStyle>({

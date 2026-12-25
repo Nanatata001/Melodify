@@ -33,6 +33,20 @@ test('encodes interleaved stereo PCM with gain and a -1 dBFS ceiling', () => {
   expect(measureIntegratedLufs([channel, channel])).toBeCloseTo(-14, 1);
 });
 
+test('writes every sample exactly as DataView does', () => {
+  const left = Float32Array.from([0, 1, -1, 0.5, -0.5, 1e-5, -1e-5, 0.99999, 1.2, -1.2, 0.3333, -0.7071]);
+  const right = left.slice().reverse();
+  const encoded = encodeWav([left, right], 'none');
+  const expected = new DataView(new ArrayBuffer(left.length * 4));
+  const peak = 1.2000000476837158; // Float32 of 1.2
+  const gain = 1 / peak;
+  [left, right].forEach((channel, c) => channel.forEach((value, i) => {
+    const sample = value * gain;
+    expected.setInt16(i * 4 + c * 2, Math.round(sample * (sample < 0 ? 32768 : 32767)), true);
+  }));
+  expect(Array.from(encoded.slice(44))).toEqual(Array.from(new Uint8Array(expected.buffer)));
+});
+
 test('schedules just the audible solo layer with clip gain, trim, stretch and timeline start', async () => {
   const start = jest.fn();
   const gain = { gain: { value: 0 }, connect: jest.fn() };

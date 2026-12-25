@@ -16,7 +16,10 @@ jest.mock('@/lib/v13/storage', () => ({
 const clip = { id: 'c1', name: 'clip.wav', uri: 'file:///clip.wav', duration: 12 } as StudioClip;
 const resumeNote = translate('th', 'transcribeResumesLater');
 
-beforeEach(() => jest.mocked(setPendingTranscription).mockClear());
+beforeEach(() => {
+  jest.mocked(setPendingTranscription).mockClear();
+  jest.mocked(transcribeClipOnBackend).mockReset();
+});
 
 test.each([
   ['keeps', new TypeError('Network request failed'), true],
@@ -28,6 +31,9 @@ test.each([
     throw error;
   });
   await render(<TranscribeClipModal visible clip={clip} onClose={jest.fn()} />);
+  await act(async () => fireEvent.press(screen.getByText(translate('th', 'btnConfirm'))));
+  expect(transcribeClipOnBackend).not.toHaveBeenCalled(); // nothing is sent before the user agrees
+  await act(async () => fireEvent.press(screen.getByText(translate('th', 'consentAudioLbl'))));
   await act(async () => fireEvent.press(screen.getByText(translate('th', 'btnConfirm'))));
   expect(screen.getByText(kept ? translate('th', 'errNetwork') : 'ถอดโน้ตไม่สำเร็จ')).toBeTruthy();
   const calls = jest.mocked(setPendingTranscription).mock.calls;

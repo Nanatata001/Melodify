@@ -25,6 +25,21 @@
         height: 100%;
         flex: 1;
       }
+      /* First paint: the app's dark background and name, until RootLayout removes #splash */
+      html,
+      body {
+        background: #0a0c11;
+      }
+      #splash {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        pointer-events: none;
+        color: #d4a857;
+        font: 700 22px system-ui, sans-serif;
+        letter-spacing: 0.04em;
+      }
     </style>
   </head>
 
@@ -32,6 +47,7 @@
     <!-- Use static rendering with Expo Router to support running without JavaScript. -->
     <noscript> You need to enable JavaScript to run this app. </noscript>
     <!-- The root element for your Expo app. -->
+    <div id="splash" aria-hidden="true">Melodify</div>
     <div id="root"></div>
   </body>
 </html>

@@ -220,6 +220,9 @@ export function syntheticPeaks(seed: string, bins = 64): number[] {
   return out;
 }
 
+/** Decoded audio is about 21 MB a minute (stereo); past this the least recently used files are dropped. */
+const MAX_DECODED_BYTES = 200 * 1024 * 1024;
+
 class V13AudioEngine {
   private webCtx: WebAudioContext | null = null;
   private nativePlayer: AudioPlayer | null = null;
@@ -230,7 +233,10 @@ class V13AudioEngine {
   private activeGain: GainNode | null = null;
   private activeMultiSources: { src: AudioBufferSourceNode; gainNode: GainNode; baseGain: number; stretchRate: number }[] = [];
   private activeLayersOpts: MultiLayerPlaybackOptions | null = null;
-  private cachedBuffers = new Map<string, AudioBuffer>();
+  /** least recently used first; `bytes` is 0 until decoded */
+  private cachedBuffers = new Map<string, { buffer: Promise<AudioBuffer>; bytes: number }>();
+  /** notes booked ahead of time by the score's synth */
+  private bookedNotes = new Set<{ osc: OscillatorNode; at: number }>();
   private tickHandle: ReturnType<typeof setInterval> | null = null;
   private listeners = new Set<TimeUpdateListener>();
 
@@ -434,10 +440,40 @@ class V13AudioEngine {
     }, 33);
   }
 
-  private async fetchAndDecodeWebBuffer(uri: string, ctx: WebAudioContext): Promise<AudioBuffer> {
+  /** One download and decode per file, shared by callers that ask while it is still running. */
+  private fetchAndDecodeWebBuffer(uri: string, ctx: WebAudioContext): Promise<AudioBuffer> {
     const cached = this.cachedBuffers.get(uri);
-    if (cached) return cached;
+    if (cached) {
+      this.cachedBuffers.delete(uri);
+      this.cachedBuffers.set(uri, cached); // now the most recent
+      return cached.buffer;
+    }
+    const entry = { buffer: this.decodeWebBuffer(uri, ctx), bytes: 0 };
+    this.cachedBuffers.set(uri, entry);
+    entry.buffer.then((buf) => {
+      entry.bytes = buf.length * buf.numberOfChannels * 4;
+      this.dropOldBuffers(uri);
+    }, () => {
+      if (this.cachedBuffers.get(uri) === entry) this.cachedBuffers.delete(uri);
+    });
+    return entry.buffer;
+  }
 
+  private dropOldBuffers(keep: string) {
+    // What is playing stays: a seek or loop starts it again from the cache.
+    const playing = new Set(this.activeLayersOpts ? resolvePlayableClips(this.activeLayersOpts.layers).map((clip) => clip.uri) : []);
+    if (this.activePlaybackOpts) playing.add(this.activePlaybackOpts.uri);
+    let total = 0;
+    for (const { bytes } of this.cachedBuffers.values()) total += bytes;
+    for (const [uri, { bytes }] of this.cachedBuffers) {
+      if (total <= MAX_DECODED_BYTES) return;
+      if (!bytes || uri === keep || playing.has(uri)) continue;
+      this.cachedBuffers.delete(uri);
+      total -= bytes;
+    }
+  }
+
+  private async decodeWebBuffer(uri: string, ctx: WebAudioContext): Promise<AudioBuffer> {
     const isHttp = /^https?:\/\//i.test(uri);
     const base = getApiBase();
     const isApiUrl = isHttp && ((Boolean(base) && uri.startsWith(base)) || /\/api\//.test(uri));
@@ -452,9 +488,7 @@ class V13AudioEngine {
       throw new Error(`Audio fetch failed (${res.status})`);
     }
     const ab = await res.arrayBuffer();
-    const buf = await ctx.decodeAudioData(ab);
-    this.cachedBuffers.set(uri, buf);
-    return buf;
+    return ctx.decodeAudioData(ab);
   }
 
   /** `range` (seconds into the file) limits the peaks to the part a clip plays. */
@@ -772,13 +806,23 @@ class V13AudioEngine {
     this.nativeMultiPlayers = [];
   }
 
-  /** Audition a single MIDI note (Phin bright plucked / Guitar warm acoustic / Piano). */
-  playNote(midi: number, instrument: StudioInstrument = 'phin', durationSec = 0.45): void {
+  /** Silence notes booked with a delay that have not started yet. */
+  cancelBookedNotes(): void {
+    const now = this.webCtx?.currentTime ?? 0;
+    for (const { osc, at } of this.bookedNotes) if (at > now) osc.stop();
+    this.bookedNotes.clear();
+  }
+
+  /**
+   * Audition a single MIDI note (Phin bright plucked / Guitar warm acoustic / Piano). `delaySec` books it on
+   * the audio clock, which keeps time even when the page is busy.
+   */
+  playNote(midi: number, instrument: StudioInstrument = 'phin', durationSec = 0.45, delaySec = 0): void {
     if (this.masterVol <= 0) return;
     const ctx = this.ensureWebCtx();
     if (!ctx) return; // Native note preview falls back cleanly without throwing
 
-    const now = ctx.currentTime;
+    const now = ctx.currentTime + Math.max(0, delaySec);
     const freq = 440 * Math.pow(2, (midi - 69) / 12);
     const osc = ctx.createOscillator();
     const filter = ctx.createBiquadFilter();
@@ -810,6 +854,11 @@ class V13AudioEngine {
     gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + Math.max(0.14, durationSec + 0.02));
+    if (delaySec > 0) {
+      const note = { osc, at: now };
+      this.bookedNotes.add(note);
+      osc.onended = () => this.bookedNotes.delete(note);
+    }
   }
 }
 

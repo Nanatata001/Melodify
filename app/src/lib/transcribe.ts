@@ -3,7 +3,7 @@
  *
  * With a server configured (lib/api.ts) the selected range goes to the home-PC worker queue
  * (POST /api/queue/jobs) and the result is converted to notes.
- * Cancelling stops waiting; a job already in the server queue still finishes there.
+ * Aborting only stops waiting; the Cancel button also drops the server job (cancelQueueJob).
  */
 import { currentText } from '@/lib/v13/i18n';
 import { Platform } from 'react-native';
@@ -93,10 +93,11 @@ export function queueProgress(st: QueueStatus, steps: StepKey[]): Progress {
       : currentText('processingMinutes', { v1: Math.round(sec / 60) }),
   }) : '';
   const queuePos = st.status === 'queued' ? st.position : null;
-  const message = queuePos ? currentText('processingQueuePosition', { v1: queuePos, v2: wait })
+  const message = st.upload != null ? currentText('uploadPercent', { percent: Math.round(st.upload * 100) })
+    : queuePos ? currentText('processingQueuePosition', { v1: queuePos, v2: wait })
     : step === 'queued' ? currentText('processingQueuedDetail', { v1: wait })
     : currentText('processingWorkingDetail', { v1: currentText(STEP_KEYS[step]), v2: wait });
-  return { step, queuePos, fraction: i / steps.length, message };
+  return { step, queuePos, fraction: (i + (st.upload ?? 0)) / steps.length, message };
 }
 
 function mimeOf(name: string) {

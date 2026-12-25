@@ -601,6 +601,9 @@ function startSync() {
 
 function applyCloudProjects(rows: V13CloudProject[], owner: string) {
   const { projects, activeProjectId } = getV13State();
+  // The server keeps a row even for a deleted project, so one it no longer lists was lost there: send it again as new.
+  const listed = new Set(rows.map(({ snapshot }) => snapshot.id));
+  for (const { id } of projects) if (syncOwners.get(id) === owner && !listed.has(id)) syncBases.delete(id);
   const merged = new Map(projects.map((project) => [project.id, project]));
   for (const { snapshot, revision } of rows) {
     const local = merged.get(snapshot.id);
@@ -692,8 +695,16 @@ async function syncProject(id: string, owner: string, isCurrent: () => boolean) 
   syncOwners.set(id, owner);
   await saveV13Workspace();
   if (!isCurrent() || (!('layers' in project) && syncDeletes.get(id) !== project)) return;
-  const result = await pushV13CloudProject(project, syncBases.get(id)?.revision ?? null);
+  let result = await pushV13CloudProject(project, syncBases.get(id)?.revision ?? null);
   if (!isCurrent()) return;
+  if ('conflict' in result && !result.conflict) {
+    // The server lost this project since the last pull, perhaps others too: nobody edited it, so send it as new and list again.
+    syncBases.delete(id);
+    syncOwner = undefined;
+    scheduleSync();
+    result = await pushV13CloudProject(project, null);
+    if (!isCurrent()) return;
+  }
   if ('saved' in result) {
     syncBases.set(id, { revision: result.saved.revision, updatedAt: project.updatedAt });
     if (syncDeletes.get(id) === project) syncDeletes.delete(id);

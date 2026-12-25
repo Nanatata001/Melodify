@@ -8,7 +8,7 @@ const mockDuration = jest.fn();
 jest.mock('expo-document-picker', () => ({ getDocumentAsync: (...args: unknown[]) => mockPick(...args) }));
 jest.mock('expo-router', () => ({ router: { replace: jest.fn() }, useLocalSearchParams: () => ({}) }));
 jest.mock('@/state/store', () => ({
-  useStore: (selector: (s: unknown) => unknown) => selector({ projects: {}, draft: {
+  useStore: (selector: (s: unknown) => unknown) => selector({ sessionReady: true, projects: {}, draft: {
     source: 'file', audio: null, sel: [0, 0], consent: false, instrument: 'phin',
   } }),
   resetDraft: jest.fn(), updateDraft: (...args: unknown[]) => mockUpdate(...args),

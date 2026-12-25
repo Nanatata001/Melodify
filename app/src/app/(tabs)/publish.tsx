@@ -80,17 +80,12 @@ export default function PublishScreen() {
     };
   }, [user, projectId, shareReload]);
 
-  const sheet = useMemo(() => {
-    if (!project) return null;
-    return compositionItemsToSheet(project.compositionItems, {
-      bpm: project.bpm,
-      instrument: project.instrument,
-      tuning: project.tuning,
-      capo: project.capo,
-      strings: project.strings,
-      musicalKey: project.musicalKey,
-    });
-  }, [project]);
+  // Only the fields the notation reads, so a rename or a mix change does not redraw the preview.
+  const { compositionItems, bpm, instrument, tuning, capo, strings, musicalKey } = project ?? {};
+  const sheet = useMemo(
+    () => (compositionItems ? compositionItemsToSheet(compositionItems, { bpm, instrument, tuning, capo, strings, musicalKey }) : null),
+    [compositionItems, bpm, instrument, tuning, capo, strings, musicalKey],
+  );
 
   const restoreProject = async (format: 'json' | 'musicxml') => {
     if (fileBusy) return;
@@ -142,7 +137,7 @@ export default function PublishScreen() {
 
   const defaultName = project ? exportBaseName(project.title) || 'melody_v13' : null;
   const narrow = width <= 960;
-  const shareUrlFor = (share?: V13ShareLink) => share?.token ? `https://${shareUrl(share.token)}` : null;
+  const shareUrlFor = (share?: V13ShareLink) => share?.token ? shareUrl(share.token) : null;
   const newestShareUrl = shareUrlFor(projectShares[projectShares.length - 1]);
 
   const exportProject = async (format: ExportFormat, filename: string, loudness: WavLoudness, videoLength: VideoLength) => {

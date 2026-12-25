@@ -10,6 +10,7 @@ jest.mock('@/state/store', () => ({
   useStore: (selector: (state: unknown) => unknown) => selector({ draft: { consent: mockConsent, storeAudio: mockStoreAudio } }),
 }));
 jest.mock('@/lib/transcribe', () => ({ sendsWholeFile: false }));
+jest.mock('expo-router', () => ({ Link: 'Link', router: {} }));
 
 beforeEach(() => { mockConsent = false; mockStoreAudio = false; mockUpdateDraft.mockClear(); });
 

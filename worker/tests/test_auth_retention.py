@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import sys
 import threading
 
 import pytest
@@ -254,6 +255,7 @@ def test_health_readiness_payload_and_unavailable_device(tmp_path, monkeypatch):
         "queue",
         "device",
         "youtube_import_enabled",
+        "separation",
     }
     assert body["ok"] is True
     assert body["auth_configured"] is True
@@ -263,9 +265,11 @@ def test_health_readiness_payload_and_unavailable_device(tmp_path, monkeypatch):
         assert sensitive not in r.text
 
     monkeypatch.setattr(server, "resolve_device", lambda _pref: (_ for _ in ()).throw(RuntimeError("no gpu")))
+    monkeypatch.setitem(sys.modules, "demucs", None)  # not installed
     r2 = client.get("/api/health")
     assert r2.status_code == 200
     assert r2.json()["device"] == "unavailable"
+    assert r2.json()["separation"] is False
 
 
 def test_queue_segment_and_upload_size_caps(tmp_path, monkeypatch):

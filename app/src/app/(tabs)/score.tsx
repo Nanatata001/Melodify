@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useFocusEffect } from 'expo-router';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
@@ -6,7 +6,7 @@ import { Icon } from '@/components/ui/icon';
 import { FadeIn } from '@/components/ui/motion';
 import { GlassIconButton, GlassMoreMenu, GlassSegmented } from '@/components/v13/glass/controls';
 import { GlassButton, GlassModal } from '@/components/v13/glass/primitives';
-import { deleteScoreItem, recordScoreEdit } from '@/components/v13/score/editor-items';
+import { deleteScoreItem, insertNoteAt, recordScoreEdit } from '@/components/v13/score/editor-items';
 import { placeTick, useScoreAudition } from '@/components/v13/score/score-audition';
 import { PhraseBar, stepPhrase, togglePhraseLoop } from '@/components/v13/score/phrase-bar';
 import { phraseNotes, splitPhrases } from '@/components/v13/score/phrases';
@@ -27,12 +27,14 @@ import { scoreStrings } from '@/components/v13/score/strings';
 import { TabEngraving } from '@/components/v13/score/tab-engraving';
 import { TabGuideModal } from '@/components/v13/score/tab-guide-modal';
 import { Thai8RoomTable } from '@/components/v13/score/thai-8room-table';
+import { MissingAudio } from '@/components/v13/studio/missing-audio';
 import { VideoDock } from '@/components/v13/studio/video-dock';
 import { PracticeSplit } from '@/components/v13/score/practice-split';
+import { onWidth } from '@/hooks/use-layout';
 import { useI18n } from '@/lib/v13/i18n';
 import { fretForSemitones } from '@/lib/music';
 import { applySmartFingering, compositionItemsToSheet, resolveTuning } from '@/lib/v13/score-bridge';
-import { getActiveV13Project, getV13State, patchV13Ui, redoV13, undoV13, updateActiveV13Project, useV13Store } from '@/state/v13-store';
+import { getActiveV13Project, getV13State, patchV13Ui, redoV13, undoV13, updateActiveV13Project, useV13Store, useV13StoreLive } from '@/state/v13-store';
 import { V13_DARK as T } from '@/theme/v13-tokens';
 import type { CompositionItem, StudioProject } from '@/types/v13';
 
@@ -48,6 +50,8 @@ function newItemId() {
 }
 
 export default function ScoreScreen() {
+  // Playback runs from this screen even while hidden, so a project switch or a start elsewhere must bring in the latest project.
+  useV13StoreLive((s) => `${getActiveV13Project(s)?.id}:${s.transport.playing}`);
   const project = useV13Store(getActiveV13Project);
   const { t } = useI18n();
   if (project) return <ScoreWorkspace key={project.id} project={project} />;
@@ -92,7 +96,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   const sheet = useMemo(() => compositionItemsToSheet(project.compositionItems, {
     bpm: project.bpm, instrument: project.instrument, tuning: project.tuning,
     strings: project.strings, musicalKey: project.musicalKey, fingeringPref: preference, capo: project.capo,
-  }), [project, preference]);
+  }), [project.compositionItems, project.bpm, project.instrument, project.tuning, project.strings, project.musicalKey, project.capo, preference]);
   const tuning = useMemo(() => resolveTuning(project.instrument, project.tuning, project.capo), [project.instrument, project.tuning, project.capo]);
   const strings = useMemo(() => Object.values(tuning.open), [tuning]);
   const entries = useMemo(() => buildScoreItems(project.compositionItems, sheet), [project.compositionItems, sheet]);
@@ -111,19 +115,25 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   const mutations = useNoteMutations(project, canEdit ? selectedNoteIndex : null, sheet);
   const clip = project.layers.flatMap((layer) => layer.clips).find((c) => c.peaks?.length);
   const wave = useClipWave(clip);
+  const hasAudio = !!project.sourceAudioUri || project.layers.some((layer) => layer.clips.some(({ uri }) => uri));
   const durationSec = Math.max(entries.reduce((end, e) => Math.max(end, e.endMs), 0) / 1000, clip?.duration ?? 0);
 
-  const appendItem = useCallback((item: CompositionItem) => {
-    updateActiveV13Project((p) => recordScoreEdit(p, [...p.compositionItems, item], { op: 'insert', index: p.compositionItems.length }));
+  const appendItem = useCallback((item: CompositionItem, slot?: number) => {
+    updateActiveV13Project((p) => {
+      const items = item.type === 'note' && slot !== undefined
+        ? insertNoteAt(p.compositionItems, p.bpm, item, slot) : [...p.compositionItems, item];
+      return recordScoreEdit(p, items, { op: 'insert', index: items.findIndex(({ id }) => id === item.id) });
+    });
     setSelectedId(item.id);
     setStatus('');
   }, []);
 
-  const addNote = useCallback((midi: number, position?: { stringIdx: number; fret: number }) => {
-    appendItem({ id: newItemId(), type: 'note', midi, dur: duration, userEdited: true, ...position, fingerLocked: position ? true : undefined });
+  const addNote = useCallback((midi: number, position?: { stringIdx: number; fret: number }, slot?: number) => {
+    appendItem({ id: newItemId(), type: 'note', midi, dur: duration, userEdited: true, ...position, fingerLocked: position ? true : undefined }, slot);
     audition([midi]);
     placeTick();
   }, [appendItem, audition, duration]);
+  const addStaffNote = useCallback((midi: number, slot?: number) => addNote(midi, undefined, slot), [addNote]);
 
   const addChord = useCallback((chord: string) => {
     appendItem({ id: newItemId(), type: 'chord', chord, dur: duration });
@@ -365,6 +375,11 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
     </>
   );
   const sections = scoreSections(view, allFormats, paper, canEdit);
+  // The buttons change at once; the long sheet redraws right after, without holding them up.
+  const sheetView = useDeferredValue(view);
+  const sheetAllFormats = useDeferredValue(allFormats);
+  const sheetZoom = useDeferredValue(zoom);
+  const sheetSections = scoreSections(sheetView, sheetAllFormats, paper, canEdit);
   const zoomControl = sections.includes('staff') && (
     <View style={scoreStyles.row}>
       <GlassIconButton style={styles.touch} icon={<Icon name="zoom-out" size={17} color={T.text} />} label={t(scoreStrings.zoomOut)}
@@ -423,7 +438,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
     <View style={styles.body}>
       <ScrollView style={styles.screen} contentContainerStyle={[styles.content, mobile && styles.mobileContent]} keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
-        <View style={styles.workspace} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+        <View style={styles.workspace} onLayout={onWidth(setWidth)}>
           {!mobile && (
             <View style={[scoreStyles.card, scoreStyles.row, styles.header]}>
               <GlassSegmented label={t('navScore')} value={ui.scoreMode} style={styles.segment}
@@ -455,13 +470,14 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
             </View>
           )}
 
+          {!paper && !hasAudio && <MissingAudio project={project} />}
           {!!status && !toolsOpen && <Text accessibilityLiveRegion="polite" style={scoreStyles.muted}>{status}</Text>}
           {viewBar}
           <ScoreDocument
             project={project} sheet={sheet} entries={entries} paper={paper} compact={compact}
-            zoom={zoom} selectedId={selectedId} selectedIndex={selectedNoteIndex}
-            sections={sections} displayMode={ui.tabDisplayMode}
-            onMetadataChange={setMetadata} onAdd={canEdit ? addNote : undefined} onFirstNote={addOpenNote}
+            zoom={sheetZoom} selectedId={selectedId} selectedIndex={selectedNoteIndex}
+            sections={sheetSections} displayMode={ui.tabDisplayMode}
+            onMetadataChange={setMetadata} noteBeats={duration} onAdd={canEdit ? addStaffNote : undefined} onFirstNote={addOpenNote}
             onSelect={selectEntry} onRemove={removeItem}
             onPressBar={practice ? pressBar : undefined} loopBars={practice ? loopRange : null}
           />
@@ -643,10 +659,12 @@ function ScoreDocument({ sheet, selectedIndex, displayMode, onPressBar, loopBars
   const playhead = transport.currentTimeSec * 1000 + transport.offsetMs;
   const active = !paper && transport.playing ? entries.find(({ item, startMs, endMs }) =>
     item.type !== 'chord' && startMs <= playhead && endMs > playhead) : undefined;
-  const selectNote = (index: number | null) => {
+  const selectNote = useCallback((index: number | null) => {
     const entry = index === null ? undefined : entries.find(({ note }) => note?.index === index);
     if (entry) onSelect(entry);
-  };
+  }, [entries, onSelect]);
+  const openMidi = useMemo(() => Object.values(resolveTuning(project.instrument, project.tuning, project.capo).open),
+    [project.instrument, project.tuning, project.capo]);
   const tabNumber = sections.indexOf('engraving') + 1;
   const thaiNumber = sections.indexOf('thai-table') + 1;
   const time = !paper && transport.playing ? transport.currentTimeSec : -1;
@@ -667,7 +685,7 @@ function ScoreDocument({ sheet, selectedIndex, displayMode, onPressBar, loopBars
               ))}
             </View>
           )}
-          <TabEngraving sheet={sheet} paper={paper} items={project.compositionItems} openMidi={Object.values(resolveTuning(project.instrument, project.tuning, project.capo).open)} displayMode={displayMode}
+          <TabEngraving sheet={sheet} paper={paper} items={project.compositionItems} openMidi={openMidi} displayMode={displayMode}
             currentTimeSec={time} offsetMs={offset} selectedNoteIndex={paper ? null : selectedIndex}
             onSelectNote={paper ? undefined : selectNote} onPressBar={paper ? undefined : onPressBar} loopBars={loopBars} />
         </ScoreSection>
