@@ -1,6 +1,8 @@
 import type { PitchContourEvent } from '@/lib/api';
 import type { CompositionItem, StudioProject } from '@/types/v13';
 
+import { slotMs, slotOf } from './staff-layout';
+
 export type NoteItem = Extract<CompositionItem, { type: 'note' }>;
 type TimedItem = Exclude<CompositionItem, { type: 'chord' }>;
 type EditOperation = { op: string; index: number; detail?: string };
@@ -29,6 +31,18 @@ export function deleteScoreItem(project: ProjectWithCorrectionHistory, id: strin
   return recordScoreEdit(project, items, { op: 'delete', index });
 }
 
+/** Written notes keep their beats at a new tempo; notes that go with a recording keep their times. */
+export function withTempo(project: StudioProject, bpm: number): StudioProject {
+  const recorded = project.lastJobId || project.sourceAudioUri || project.layers.some(({ clips }) => clips.length);
+  if (recorded || !(project.bpm > 0)) return { ...project, bpm };
+  const at = (ms?: number) => (ms === undefined ? undefined : (ms * project.bpm) / bpm);
+  return {
+    ...project, bpm,
+    compositionItems: project.compositionItems.map((item) =>
+      item.type === 'chord' ? item : { ...item, startMs: at(item.startMs), endMs: at(item.endMs) }),
+  };
+}
+
 /** Resolve missing timings using the score bridge's beat cursor. */
 export function timeEditorItems(items: readonly CompositionItem[], bpm: number | null) {
   const beatMs = 60000 / (bpm && bpm > 0 ? bpm : 108);
@@ -42,9 +56,23 @@ export function timeEditorItems(items: readonly CompositionItem[], bpm: number |
     const endMs = item.endMs != null && Number.isFinite(item.endMs)
       ? Math.max(startMs + 1, item.endMs)
       : startMs + duration;
-    cursor = Math.max(cursor + duration, endMs);
+    cursor = Math.max(cursor, endMs);
     return [{ item: { ...item, startMs, endMs } as TimedItem & { startMs: number; endMs: number }, index, duration }];
   });
+}
+
+/** Put a note on a 16th-note slot and move nothing else: it joins the notes there, replaces a rest and stops at the next onset. */
+export function insertNoteAt(items: CompositionItem[], bpm: number, note: NoteItem, slot: number) {
+  const beatMs = 4 * slotMs(bpm);
+  const timeline = timeEditorItems(items, bpm);
+  const here = timeline.filter(({ item }) => slotOf(item.startMs, bpm) === slot).map(({ item }) => item);
+  const later = timeline.filter(({ item }) => slotOf(item.startMs, bpm) > slot);
+  const startMs = here.length ? Math.min(...here.map((item) => item.startMs)) : slot * slotMs(bpm);
+  const dur = Math.min(note.dur, ...later.map(({ item }) => (item.startMs - startMs) / beatMs));
+  const timed = new Map<number, CompositionItem>(timeline.map(({ index, item }) => [index, item]));
+  const next = items.map((item, index) => timed.get(index) ?? item);
+  next.splice(later[0]?.index ?? next.length, 0, { ...note, dur, startMs, endMs: startMs + dur * beatMs });
+  return next.filter((item) => item.type !== 'rest' || !here.some(({ id }) => id === item.id));
 }
 
 export function insertNoteAfter(items: CompositionItem[], bpm: number, selectedIndex: number, id: string) {

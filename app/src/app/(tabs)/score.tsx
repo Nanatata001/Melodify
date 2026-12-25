@@ -6,7 +6,7 @@ import { Icon } from '@/components/ui/icon';
 import { FadeIn } from '@/components/ui/motion';
 import { GlassIconButton, GlassMoreMenu, GlassSegmented } from '@/components/v13/glass/controls';
 import { GlassButton, GlassModal } from '@/components/v13/glass/primitives';
-import { deleteScoreItem, recordScoreEdit } from '@/components/v13/score/editor-items';
+import { deleteScoreItem, insertNoteAt, recordScoreEdit } from '@/components/v13/score/editor-items';
 import { placeTick, useScoreAudition } from '@/components/v13/score/score-audition';
 import { PhraseBar, stepPhrase, togglePhraseLoop } from '@/components/v13/score/phrase-bar';
 import { phraseNotes, splitPhrases } from '@/components/v13/score/phrases';
@@ -27,6 +27,7 @@ import { scoreStrings } from '@/components/v13/score/strings';
 import { TabEngraving } from '@/components/v13/score/tab-engraving';
 import { TabGuideModal } from '@/components/v13/score/tab-guide-modal';
 import { Thai8RoomTable } from '@/components/v13/score/thai-8room-table';
+import { MissingAudio } from '@/components/v13/studio/missing-audio';
 import { VideoDock } from '@/components/v13/studio/video-dock';
 import { PracticeSplit } from '@/components/v13/score/practice-split';
 import { onWidth } from '@/hooks/use-layout';
@@ -114,19 +115,25 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   const mutations = useNoteMutations(project, canEdit ? selectedNoteIndex : null, sheet);
   const clip = project.layers.flatMap((layer) => layer.clips).find((c) => c.peaks?.length);
   const wave = useClipWave(clip);
+  const hasAudio = !!project.sourceAudioUri || project.layers.some((layer) => layer.clips.some(({ uri }) => uri));
   const durationSec = Math.max(entries.reduce((end, e) => Math.max(end, e.endMs), 0) / 1000, clip?.duration ?? 0);
 
-  const appendItem = useCallback((item: CompositionItem) => {
-    updateActiveV13Project((p) => recordScoreEdit(p, [...p.compositionItems, item], { op: 'insert', index: p.compositionItems.length }));
+  const appendItem = useCallback((item: CompositionItem, slot?: number) => {
+    updateActiveV13Project((p) => {
+      const items = item.type === 'note' && slot !== undefined
+        ? insertNoteAt(p.compositionItems, p.bpm, item, slot) : [...p.compositionItems, item];
+      return recordScoreEdit(p, items, { op: 'insert', index: items.findIndex(({ id }) => id === item.id) });
+    });
     setSelectedId(item.id);
     setStatus('');
   }, []);
 
-  const addNote = useCallback((midi: number, position?: { stringIdx: number; fret: number }) => {
-    appendItem({ id: newItemId(), type: 'note', midi, dur: duration, userEdited: true, ...position, fingerLocked: position ? true : undefined });
+  const addNote = useCallback((midi: number, position?: { stringIdx: number; fret: number }, slot?: number) => {
+    appendItem({ id: newItemId(), type: 'note', midi, dur: duration, userEdited: true, ...position, fingerLocked: position ? true : undefined }, slot);
     audition([midi]);
     placeTick();
   }, [appendItem, audition, duration]);
+  const addStaffNote = useCallback((midi: number, slot?: number) => addNote(midi, undefined, slot), [addNote]);
 
   const addChord = useCallback((chord: string) => {
     appendItem({ id: newItemId(), type: 'chord', chord, dur: duration });
@@ -463,13 +470,14 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
             </View>
           )}
 
+          {!paper && !hasAudio && <MissingAudio project={project} />}
           {!!status && !toolsOpen && <Text accessibilityLiveRegion="polite" style={scoreStyles.muted}>{status}</Text>}
           {viewBar}
           <ScoreDocument
             project={project} sheet={sheet} entries={entries} paper={paper} compact={compact}
             zoom={sheetZoom} selectedId={selectedId} selectedIndex={selectedNoteIndex}
             sections={sheetSections} displayMode={ui.tabDisplayMode}
-            onMetadataChange={setMetadata} onAdd={canEdit ? addNote : undefined} onFirstNote={addOpenNote}
+            onMetadataChange={setMetadata} noteBeats={duration} onAdd={canEdit ? addStaffNote : undefined} onFirstNote={addOpenNote}
             onSelect={selectEntry} onRemove={removeItem}
             onPressBar={practice ? pressBar : undefined} loopBars={practice ? loopRange : null}
           />

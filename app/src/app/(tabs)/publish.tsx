@@ -137,7 +137,7 @@ export default function PublishScreen() {
 
   const defaultName = project ? exportBaseName(project.title) || 'melody_v13' : null;
   const narrow = width <= 960;
-  const shareUrlFor = (share?: V13ShareLink) => share?.token ? `https://${shareUrl(share.token)}` : null;
+  const shareUrlFor = (share?: V13ShareLink) => share?.token ? shareUrl(share.token) : null;
   const newestShareUrl = shareUrlFor(projectShares[projectShares.length - 1]);
 
   const exportProject = async (format: ExportFormat, filename: string, loudness: WavLoudness, videoLength: VideoLength) => {

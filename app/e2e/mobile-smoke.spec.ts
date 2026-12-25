@@ -21,6 +21,7 @@ test('a signed-out phone user can edit the demo score and reach every workspace'
 
   await tab('โน้ต').click();
   await expect(tab('โน้ต')).toHaveAttribute('aria-selected', 'true');
+  await expect(noteChips.first()).toBeVisible();
   const before = await noteChips.count();
   expect(before).toBeGreaterThan(0);
   await button('ลบตัวท้าย').click();
@@ -62,7 +63,7 @@ test('phone: a tapped note opens the edit sheet in place of the play bar; practi
   await expect(button('เล่น')).toBeVisible();
 
   await page.getByText('โหมดฝึก', { exact: true }).click();
-  await expect(page.getByText('แตะเลขห้องเพื่อวนห้องนั้น', { exact: false })).toBeVisible();
-  await button('วนห้อง 1').click();
-  await expect(page.getByText(/วน ห้อง 1/).first()).toBeVisible();
+  await expect(page.getByText('แตะเลขบาร์เพื่อวนบาร์นั้น', { exact: false })).toBeVisible();
+  await button('วนบาร์ 1').click();
+  await expect(page.getByText(/วน บาร์ 1/).first()).toBeVisible();
 });

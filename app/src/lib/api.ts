@@ -70,6 +70,8 @@ export type Health = {
   device?: string;
   queue?: { queued: number; running: number; workers: number; avg_job_s: number };
   youtube_import_enabled?: boolean;
+  /** false: this server cannot pull one instrument out of a band recording */
+  separation?: boolean;
 };
 
 export type DeleteAccountResult = {
@@ -149,7 +151,7 @@ export type CommunitySuggestion = {
 };
 
 /** Must match the disclosure shown in the consent card; bump both when the wording changes. */
-export const CONSENT_VERSION = 'melodify-app-2026-12-21-v3';
+export const CONSENT_VERSION = 'melodify-app-2026-12-25-v4';
 
 const googleApiBase = (process.env.EXPO_PUBLIC_MELODIFY_API_BASE ?? '').trim().replace(/\/+$/, '');
 let base = googleApiBase;

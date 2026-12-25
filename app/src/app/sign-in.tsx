@@ -4,6 +4,7 @@ import { Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } fro
 
 import { useI18n } from '@/lib/v13/i18n';
 import { GoogleButton } from '@/components/account/google-button';
+import { LegalLinks } from '@/components/account/legal';
 import { ProfileAvatar } from '@/components/account/profile-avatar';
 import { SignInReadiness } from '@/components/account/sign-in-readiness';
 import { Button, IconButton } from '@/components/ui/button';
@@ -98,6 +99,7 @@ export default function SignIn() {
               <Stack gap={S.md}>
                 {Platform.OS === 'web' || Platform.OS === 'android' ? <GoogleButton key={serverBase} /> : null}
                 <SignInReadiness />
+                <T v="small" muted center>{t('signInLegal')}</T>
               </Stack>
             ) : (
               <Button label={t('accountEnterDemoModeOffline')} icon="user" block busy={signingIn} disabled={signingIn} onPress={async () => {
@@ -126,7 +128,7 @@ function AuthFrame({ onBack, children }: { onBack: () => void; children: ReactNo
           <View style={frame.hero}>
             <View style={frame.heroCopy}>
               <MelodyLogo size={72} />
-              <Text style={frame.brand}>Melody</Text>
+              <Text style={frame.brand}>Melodify</Text>
               <Text style={frame.heroTitle}>{t('heroTitle')}</Text>
               <Text style={frame.heroSub}>{t('heroSub')}</Text>
             </View>
@@ -136,10 +138,10 @@ function AuthFrame({ onBack, children }: { onBack: () => void; children: ReactNo
           {!wide ? (
             <View style={frame.mini}>
               <MelodyLogo size={56} />
-              <Text style={frame.brand}>Melody</Text>
+              <Text style={frame.brand}>Melodify</Text>
             </View>
           ) : null}
-          <View style={frame.form}>{children}</View>
+          <View style={frame.form}>{children}<LegalLinks /></View>
         </View>
       </ScrollView>
       <View style={frame.back}><IconButton icon="left" label={t('sectionBack')} onPress={onBack} /></View>

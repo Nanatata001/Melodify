@@ -4,6 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { Icon } from '@/components/ui/icon';
 import { GlassIconButton } from '@/components/v13/glass/controls';
 import { GlassModal } from '@/components/v13/glass/primitives';
+import { withTempo } from '@/components/v13/score/editor-items';
 import { useI18n } from '@/lib/v13/i18n';
 import { getV13State, patchV13Ui, redoV13, undoV13, updateActiveV13Project, useV13Store } from '@/state/v13-store';
 import { F } from '@/theme/tokens';
@@ -47,7 +48,7 @@ export function StudioControls({ project, layer, compact, busy, hasClip, noAudio
   const setBpm = (value: number) => {
     if (!Number.isFinite(value) || value <= 0) return;
     const bpm = Math.max(40, Math.min(220, Math.round(value)));
-    if (bpm !== project.bpm) updateActiveV13Project((p) => ({ ...p, bpm }));
+    if (bpm !== project.bpm) updateActiveV13Project((p) => withTempo(p, bpm));
   };
   const tapBpm = () => {
     const now = Date.now();

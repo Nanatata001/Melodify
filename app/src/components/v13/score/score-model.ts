@@ -2,6 +2,7 @@ import { mod12, noteToThai, type BridgeSheet } from '@/lib/v13/score-bridge';
 import type { CompositionItem, MusicalKeyId, ScaleLockId, ScoreViewFilter } from '@/types/v13';
 
 import { timeEditorItems } from './editor-items';
+import { slotOf, SLOTS_PER_BAR } from './staff-layout';
 
 export const scoreKeys = [
   ['phin_pentatonic', 'keyPhinOpt'], ['C_major', 'keyCmaj'], ['D_major', 'keyDmaj'],
@@ -110,16 +111,18 @@ export function buildScoreItems(items: CompositionItem[], sheet: BridgeSheet) {
 
 export type ScoreEntry = ReturnType<typeof buildScoreItems>[number];
 
-export function buildTextTab(entries: ScoreEntry[], strings: number[], showFingers = false) {
+export function buildTextTab(entries: ScoreEntry[], strings: number[], bpm: number, showFingers = false) {
   const timed = entries.filter(({ item }) => item.type !== 'chord');
   const notesPerBlock = 12;
+  const barOf = ({ startMs }: ScoreEntry) => Math.floor(slotOf(startMs, bpm) / SLOTS_PER_BAR);
+  const endsBar = (i: number) => (bpm > 0 ? i + 1 < timed.length && barOf(timed[i + 1]) !== barOf(timed[i]) : i % 4 === 3);
   return Array.from({ length: Math.max(1, Math.ceil(timed.length / notesPerBlock)) }, (_, block) =>
     strings.map((midi, i) => {
       const cells = timed.slice(block * notesPerBlock, (block + 1) * notesPerBlock).map(({ note }, column) => {
         const onString = note?.string === i + 1 && note.fret !== null && note.fret >= 0;
         const finger = showFingers && onString && note.finger ? ' ¹²³⁴'[note.finger] : '';
         const value = onString ? `${note.fret}${finger}` : '-';
-        return value.padEnd(3, '-') + (column % 4 === 3 ? '|' : '');
+        return value.padEnd(3, '-') + (endsBar(block * notesPerBlock + column) ? '|' : '');
       });
       return `S${i + 1} (${pitchName(midi).padEnd(3)}) |${cells.join('') || '----------------|'}`;
     }).join('\n'));

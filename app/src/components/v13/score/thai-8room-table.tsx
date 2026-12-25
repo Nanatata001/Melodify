@@ -113,11 +113,13 @@ export function Thai8RoomTable({
 
   return (
     <View style={[styles.shell, !paper && { backgroundColor: V13_DARK.bg, borderColor: V13_DARK.border }]}>
-      <View style={[styles.header, border]}>
-        <Text style={[styles.meta, ink]}>
-          {t('thaiTableMeta', { rows: grid.length, rooms: THAI_ROOMS_PER_ROW })}
-        </Text>
-      </View>
+      {!paper && (
+        <View style={[styles.header, border]}>
+          <Text style={[styles.meta, ink]}>
+            {t('thaiTableMeta', { rows: grid.length, rooms: THAI_ROOMS_PER_ROW })}
+          </Text>
+        </View>
+      )}
 
       {!paper && roomViewportWidth > 0 && roomViewportWidth < THAI_ROOMS_PER_ROW * roomWidth ? (
         <Text style={[styles.meta, ink]}>{t('scrollRight')}</Text>
@@ -130,7 +132,7 @@ export function Thai8RoomTable({
           {grid.map((_, index) => (
             // A row is 8 one-beat rooms: two 4/4 bars. The id lets playback follow this table too.
             <View key={index} nativeID={`score-thai-bar-${(index * THAI_ROOMS_PER_ROW) / 4}`} style={[styles.rowNumCell, styles.row, heading, border]}>
-              <Text style={[styles.rowNumText, ink]}>{index + 1}</Text>
+              <Text style={[styles.rowNumText, ink]}>{`${index * 2 + 1}–${index * 2 + 2}`}</Text>
             </View>
           ))}
         </View>

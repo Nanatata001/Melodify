@@ -146,8 +146,8 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
       onPress={() => setSpeed(Number(key))} />
   ));
   const loopLabel = loopOn
-    ? fill(t('tpLoopRound', 'วน ห้อง {bars} · รอบ {n}'), { bars, n: loopCount + 1 })
-    : fill(t('tpLoop', 'วน ห้อง {bars}'), { bars });
+    ? fill(t('tpLoopRound', 'วน บาร์ {bars} · รอบ {n}'), { bars, n: loopCount + 1 })
+    : fill(t('tpLoop', 'วน บาร์ {bars}'), { bars });
   const fineLabel = t('tpFine', 'ปรับช่วงวน');
   const loopChip = <ScoreButton label={loopLabel} selected={loopOn} tone={loopOn ? 'goldSoft' : 'plain'} onPress={toggleLoop} />;
   const actions = (
@@ -219,12 +219,15 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
   );
 }
 
-/** Time and bar ("0:12 / 3:58 · ห้อง 7/105"), so the reader always knows where the playhead is. */
+/** Note ends are whole milliseconds, so a full bar can run a hair over: that is not another bar. */
+const countBars = (total: number, barSec: number) => Math.max(1, Math.ceil(total / barSec - 0.01));
+
+/** Time and bar ("0:12 / 3:58 · บาร์ 7/105"), so the reader always knows where the playhead is. */
 function Clock({ total, barSec, compact }: { total: number; barSec: number; compact?: boolean }) {
   const { t } = useI18n();
   const now = useV13Store((s) => Math.floor(s.transport.currentTimeSec));
   const bar = useV13Store((s) => Math.floor(s.transport.currentTimeSec / barSec + 1e-6) + 1);
-  const bars = Math.max(1, Math.ceil(total / barSec - 1e-6));
+  const bars = countBars(total, barSec);
   return (
     <Text style={[styles.clock, compact && styles.clockCompact]}>
       {fmt(now)} / {fmt(total)} · {t('tpBarOf', { n: Math.min(bar, bars), total: bars })}
@@ -259,9 +262,9 @@ function Timeline({ total, barSec, step, loop, showHandles, wave, height, onSeek
   const a = drag?.a ?? loop.a;
   const b = drag?.b ?? loop.b;
   const x = (sec: number) => (width * sec) / total;
-  const bars = Math.ceil(total / barSec - 1e-6);
+  const bars = countBars(total, barSec);
   const every = [1, 2, 4, 8, 16, 32].find((n) => (width / bars) * n >= 28) ?? 64;
-  const barText = (sec: number) => fill(t('tpBar', 'ห้อง {n}'), { n: Math.floor(sec / barSec + 1e-6) + 1 });
+  const barText = (sec: number) => fill(t('tpBar', 'บาร์ {n}'), { n: Math.floor(sec / barSec + 1e-6) + 1 });
   // With audio the strip grows into an editor-style lane: ticks and the loop box span the waveform.
   const lane = wave && width ? { top: 14, height: height - 18 } : null;
 

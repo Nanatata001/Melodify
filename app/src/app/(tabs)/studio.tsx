@@ -10,6 +10,7 @@ import { GlassModal } from '@/components/v13/glass/primitives';
 import { PracticeSplit } from '@/components/v13/score/practice-split';
 import { CassetteDeck } from '@/components/v13/studio/cassette-deck';
 import { StudioControls } from '@/components/v13/studio/studio-controls';
+import { MissingAudio } from '@/components/v13/studio/missing-audio';
 import { ClipEditor, LayerEditor, StudioTools } from '@/components/v13/studio/studio-editors';
 import { StudioFiles } from '@/components/v13/studio/studio-files';
 import { StudioImport } from '@/components/v13/studio/studio-import';
@@ -251,6 +252,7 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
           }} onEditLayer={() => setDialog('layer')} onEditClip={() => setDialog('clip')}
           onRecord={() => { playback.stop(false); setDialog('record'); }} onSplit={split} />
       </View>
+      <MissingAudio project={project} />
       <StudioOverview project={project} compact={compact} onSeek={playback.seek} />
       <StudioFiles project={project} compact={compact} busy={busy}
         onImport={() => setDialog('import')} onDropFiles={(files) => void drop(files)}

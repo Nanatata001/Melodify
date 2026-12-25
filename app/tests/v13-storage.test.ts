@@ -192,6 +192,74 @@ test('pulls on sign-in, sends the base revision, and preserves edits made during
   }
 });
 
+test('sends projects again when the server lost them, without a conflict copy', async () => {
+  jest.useFakeTimers();
+  const originalFetch = globalThis.fetch;
+  const originalPlatform = Platform.OS;
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const originalIndexedDb = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Platform.OS = 'web';
+  setToken(null);
+  setApiBase('https://lost.example.com');
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: memoryIndexedDb(new Map()) });
+  const projects = ['One', 'Two'].map((title) => ({ ...createStarterProject(), id: `lost-${title}`, title }));
+  const byId = <T,>(value: (id: string) => T) => Object.fromEntries(projects.map(({ id }) => [id, value(id)]));
+  let stored: string | null = JSON.stringify({
+    projects, activeProjectId: projects[0].id,
+    syncOwners: byId(() => JSON.stringify(['https://lost.example.com', 'alice'])),
+    syncBases: byId((id) => ({ revision: 'a'.repeat(32), updatedAt: projects.find((p) => p.id === id)!.updatedAt })),
+  });
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      addEventListener: jest.fn(),
+      localStorage: {
+        getItem: (key: string) => key === workspaceKey ? stored : null,
+        setItem: (key: string, value: string) => { if (key === workspaceKey) stored = value; },
+        removeItem: (key: string) => { if (key === workspaceKey) stored = null; },
+      },
+    },
+  });
+  // Same rules as worker/melodify/projects.py put_v13_project.
+  const server = new Map<string, { id: string; snapshot: { id: string; title: string }; revision: string }>();
+  let writes = 0;
+  globalThis.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/storage-identity')) return Response.json({ owner: 'alice' });
+    if (init?.method !== 'PUT') return Response.json([...server.values()]);
+    const { baseRevision, ...snapshot } = JSON.parse(String(init.body));
+    const current = server.get(snapshot.id) ?? null;
+    if (baseRevision !== (current?.revision ?? null)) return Response.json({ current, unchanged: false }, { status: 409 });
+    writes += 1;
+    const row = { id: `server-${snapshot.id}`, snapshot, revision: String(writes).padStart(32, '0') };
+    server.set(snapshot.id, row);
+    return Response.json(row);
+  });
+  const titles = () => [...server.values()].map(({ snapshot }) => snapshot.title).sort();
+  try {
+    await loadV13Workspace();
+    setWebSession('session-lost');
+    await jest.advanceTimersByTimeAsync(600);
+    expect(titles()).toEqual(['One', 'Two']);
+
+    server.clear(); // lost again while the app stays open
+    updateActiveV13Project((p) => ({ ...p, title: 'One edited' }));
+    await jest.advanceTimersByTimeAsync(1200);
+    expect(titles()).toEqual(['One edited', 'Two']);
+    expect(getV13State().projects.map(({ id }) => id).sort()).toEqual(['lost-One', 'lost-Two']);
+    expect(writes).toBe(4);
+  } finally {
+    setToken(null);
+    setApiBase('');
+    Platform.OS = originalPlatform;
+    globalThis.fetch = originalFetch;
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+    if (originalIndexedDb) Object.defineProperty(globalThis, 'indexedDB', originalIndexedDb);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+    jest.useRealTimers();
+  }
+});
+
 test('keeps a damaged workspace aside and never saves over one it could not read', async () => {
   const originalPlatform = Platform.OS;
   const damaged = '{"projects":[{"id":';

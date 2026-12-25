@@ -17,7 +17,7 @@ import {
   GlassModal,
   GlassPill,
 } from '@/components/v13/glass/primitives';
-import { queueEtaSeconds, type PitchContourEvent, type QueueStatus } from '@/lib/api';
+import { checkHealth, getApiBase, queueEtaSeconds, type PitchContourEvent, type QueueStatus } from '@/lib/api';
 import { transcribeClipOnBackend } from '@/lib/v13/backend-bridge';
 import { applyClipTranscription, isRetryable } from '@/lib/v13/clip-transcription';
 import { getPendingTranscriptions, setPendingTranscription, type PendingTranscription } from '@/lib/v13/storage';
@@ -58,8 +58,8 @@ export function TranscribeClipModal({
 
   const [instrument, setInstrument] = useState<BackendInstrument>('phin');
   const [tuning, setTuning] = useState<BackendTuningKey>('');
-  const [consentAudio, setConsentAudio] = useState(true);
-  // Keeping audio on the server for 180 days is opt-in (PDPA): never pre-ticked.
+  // Sending audio, and keeping it on the server for 180 days, are opt-in (PDPA): never pre-ticked.
+  const [consentAudio, setConsentAudio] = useState(false);
   const [consentStoreAudio, setConsentStoreAudio] = useState(false);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<QueueStatus | null>(null);
@@ -67,6 +67,15 @@ export function TranscribeClipModal({
   const [cancelling, setCancelling] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [resumesLater, setResumesLater] = useState(false);
+  const [canSeparate, setCanSeparate] = useState(true);
+
+  useEffect(() => {
+    const base = getApiBase();
+    if (!visible || !base) return;
+    const controller = new AbortController();
+    void checkHealth(base, { signal: controller.signal }).then((health) => setCanSeparate(health.separation !== false)).catch(() => undefined);
+    return () => controller.abort();
+  }, [visible]);
 
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => {
@@ -248,7 +257,7 @@ export function TranscribeClipModal({
             onPress={() => setConsentStoreAudio((v) => !v)}
           />
           <Text style={[styles.hint, { color: T.text3 }]}>
-            {t('demucsStorage')}
+            {t(canSeparate ? 'demucsStorage' : 'uploadNoSeparation')}
           </Text>
         </View>
 
