@@ -11,6 +11,7 @@
  * - Offline queue with `onJobComplete` callback
  */
 import { isJobLost, jobLost } from '@/lib/v13/friendly-error';
+import { makeId } from '@/lib/id';
 import {
   CONSENT_VERSION,
   cloudStorageRequest,
@@ -405,6 +406,7 @@ export async function submitClipJob(
   if (!hasToken()) throw new Error('กรุณาเข้าสู่ระบบด้วย Google ที่หน้าบัญชีก่อนส่งเสียง');
 
   const form = new FormData();
+  form.append('submission_id', makeId('submission'));
   form.append('instrument', req.instrument);
   if (req.lai && req.lai !== 'auto') form.append('lai', req.lai);
   if (req.tuning) form.append('tuning', req.tuning);

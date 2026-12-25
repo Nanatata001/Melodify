@@ -26,6 +26,33 @@ import {
 import { clampMasterVolume, clampPlaybackRate, createStarterProject, getV13State, setV13Projects } from '@/state/v13-store';
 import type { CompositionItem, StudioLayer } from '@/types/v13';
 
+test('clip submission retries keep the same ID and new submissions get a new ID', async () => {
+  setApiBase('https://api.example.com');
+  setWebSession('queue-session');
+  const ids: FormDataEntryValue[] = [];
+  const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+    if (String(url).startsWith('blob:')) return new Response(new Blob(['RIFF']));
+    if (init?.method === 'POST') {
+      ids.push((init.body as FormData).get('submission_id')!);
+      if (ids.length === 1) throw new TypeError('Network request failed');
+      return new Response(null, { status: 422 });
+    }
+    return Response.json({ status: 'error', step: 'error' });
+  });
+  const req = { uri: 'blob:clip', fileName: 'clip.wav', instrument: 'phin' as const, consentAudio: true };
+  try {
+    await transcribeClipOnBackend(req).catch(() => undefined);
+    await transcribeClipOnBackend(req).catch(() => undefined);
+    expect(ids).toHaveLength(3);
+    expect(ids[0]).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+  } finally {
+    fetch.mockRestore();
+    setToken(null);
+  }
+});
+
 test('uses the returned queue ID and signed-in session to cancel a running clip', async () => {
   setApiBase('https://api.example.com');
   setWebSession('queue-session');

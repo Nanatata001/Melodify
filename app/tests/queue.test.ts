@@ -36,6 +36,22 @@ test('reports queued and running progress before returning result without resubm
   expect(fetchMock.mock.calls[0][1]?.method).toBe('POST');
 });
 
+test('retries use one submission ID and a new submission gets another', async () => {
+  setApiBase('https://api.example.com');
+  const result = { job_id: 1, sha: 'hash', cached: false, result: { events: [] } };
+  const fetchMock = jest.spyOn(globalThis, 'fetch')
+    .mockRejectedValueOnce(new TypeError('Network request failed'))
+    .mockResolvedValue(response({ ...status('done'), queue_id: 'q', result }) as Response);
+  const first = transcribe(input, () => {});
+  await jest.runAllTimersAsync();
+  await first;
+  await transcribe(input, () => {});
+  const ids = fetchMock.mock.calls.map(([, init]) => (init?.body as FormData).get('submission_id'));
+  expect(ids[0]).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+  expect(ids[1]).toBe(ids[0]);
+  expect(ids[2]).not.toBe(ids[0]);
+});
+
 test('returns a server validation error and a later retry submits a new request', async () => {
   const result = { job_id: 2, sha: 'hash', cached: false, result: { events: [] } };
   const fetchMock = jest.spyOn(globalThis, 'fetch')

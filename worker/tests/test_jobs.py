@@ -8,6 +8,20 @@ from melodify.config import Settings
 from melodify.jobs import Job, JobQueue
 
 
+def test_submission_id_is_atomic_scoped_and_forgotten():
+    from concurrent.futures import ThreadPoolExecutor
+
+    q = JobQueue(lambda job, step: {}, workers=0)
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        jobs = list(pool.map(lambda _: q.submit({}, owner="alice", submission_id="same-id-1"), range(30)))
+    assert len({job.id for job in jobs}) == 1
+    assert q.submit({}, owner="bob", submission_id="same-id-1").id != jobs[0].id
+    assert q.cancel(jobs[0].id, "alice")
+    assert q.submit({}, owner="alice", submission_id="same-id-1").id == jobs[0].id
+    q.cancel_owner("alice")
+    assert q.submit({}, owner="alice", submission_id="same-id-1").id != jobs[0].id
+
+
 def test_priority_jumps_the_queue():
     gate = threading.Event()
     order: list[str] = []

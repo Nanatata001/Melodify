@@ -3,6 +3,7 @@
  * Shared state contract for OpenCode (Home/Score/Publish) and Freebuff CLI (Audio/Studio/Account).
  */
 import { translate, DEFAULT_LANG } from '@/lib/v13/dictionaries';
+import { makeId } from '@/lib/id';
 import { createContext, useContext, useSyncExternalStore } from 'react';
 
 import { V13_LAYER_COLORS, V13_MAX_PLAYBACK_RATE, V13_MIN_PLAYBACK_RATE } from '@/theme/v13-tokens';
@@ -20,10 +21,6 @@ import type {
 } from '@/types/v13';
 
 const MAX_UNDO = 40;
-
-function makeId(prefix: string): string {
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-}
 
 export function clampPlaybackRate(rate: number): number {
   const n = Number(rate);

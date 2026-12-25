@@ -37,6 +37,7 @@ class Job:
     priority: int
     owner: str | None
     params: dict
+    submission_id: str | None = None
     created: float = field(default_factory=time.time)
     status: str = "queued"  # queued | running | done | error
     step: str = "queued"
@@ -96,9 +97,17 @@ class JobQueue:
 
     # ------------------------------------------------------------ public
 
-    def submit(self, params: dict, priority: int = 1, owner: str | None = None) -> Job:
-        job = Job(id=uuid.uuid4().hex, priority=priority, owner=owner, params=params)
+    def submit(self, params: dict, priority: int = 1, owner: str | None = None,
+               submission_id: str | None = None, before_create: Callable[[], None] | None = None) -> Job:
         with self._cv:
+            if submission_id is not None:
+                existing = next((j for j in self._jobs.values()
+                                 if j.owner == owner and j.submission_id == submission_id), None)
+                if existing is not None:
+                    return existing
+            if before_create is not None:
+                before_create()
+            job = Job(id=uuid.uuid4().hex, priority=priority, owner=owner, params=params, submission_id=submission_id)
             self._jobs[job.id] = job
             heapq.heappush(self._heap, (priority, next(self._seq), job.id))
             self._cv.notify()
@@ -107,6 +116,11 @@ class JobQueue:
     def get(self, job_id: str) -> Job | None:
         with self._cv:
             return self._jobs.get(job_id)
+
+    def find_submission(self, owner: str, submission_id: str) -> Job | None:
+        with self._cv:
+            return next((j for j in self._jobs.values()
+                           if j.owner == owner and j.submission_id == submission_id), None)
 
     def active_count(self, owner: str) -> int:
         """Return count of queued and running jobs owned by ``owner``."""

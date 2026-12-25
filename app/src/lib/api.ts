@@ -7,6 +7,7 @@
  * the server runs on localhost. The worker's old MELODIFY_DEV_LOGIN_EMAIL mock account is not used.
  */
 import { friendlyError, jobLost, isJobLost } from '@/lib/v13/friendly-error';
+import { makeId } from '@/lib/id';
 import { currentText } from '@/lib/v13/i18n';
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
@@ -690,6 +691,7 @@ export async function transcribe(input: SubmitInput, onProgress: (s: QueueStatus
   if (part instanceof Blob) fd.append('file', part, input.name);
   else fd.append('file', part as unknown as Blob);
   const fields: Record<string, string> = {
+    submission_id: makeId('submission'),
     filename: input.name,
     display_filename: input.name,
     consent_audio: 'true',
