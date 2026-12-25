@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { router, Tabs, usePathname } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
 import type { ComponentProps, ComponentRef, Ref } from 'react';
@@ -17,7 +17,7 @@ import { subscribeApiSession } from '@/lib/api';
 import { resumePendingTranscriptions } from '@/lib/v13/clip-transcription';
 import { LANG_LABELS, SUPPORTED_LANGS, useI18n } from '@/lib/v13/i18n';
 import { loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
-import { getV13State, subscribeV13, useV13Store } from '@/state/v13-store';
+import { createV13ScreenGate, getV13State, subscribeV13, useV13Store, V13ScreenGate } from '@/state/v13-store';
 import { useStore } from '@/state/store';
 import { F, shadowsFor } from '@/theme/tokens';
 import { V13_DARK as G, V13_GOLD_AURA } from '@/theme/v13-tokens';
@@ -211,7 +211,17 @@ function BottomTabs() {
   const { t } = useI18n();
   const path = usePathname();
   const { left, right } = useSafeAreaInsets();
-  const current = path === '/' ? 'index' : path.replace(/^\//, '');
+  const shown = path === '/' ? 'index' : path.replace(/^\//, '');
+  // The tapped tab lights up at once; its screen, which can take a while to draw, opens two frames later.
+  const [pressed, setPressed] = useState<{ name: string; from: string } | null>(null);
+  if (pressed && pressed.from !== shown) setPressed(null); // arrived
+  const current = pressed?.from === shown ? pressed.name : shown;
+  const open = (name: string) => {
+    const go = () => { router.navigate(name === 'index' ? '/' : (`/${name}` as '/studio')); };
+    if (Platform.OS !== 'web') { go(); return; }
+    setPressed({ name, from: shown });
+    requestAnimationFrame(() => requestAnimationFrame(go));
+  };
   return (
     <View role="tablist" style={[s.bottom, { paddingLeft: left, paddingRight: right }]}>
       {TABS.map((tab) => {
@@ -219,7 +229,7 @@ function BottomTabs() {
         const color = selected ? G.accent : G.text2;
         return (
           <Pressable key={tab.name} ref={tourTarget(tab.name)} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
-            onPress={() => { if (!selected) router.navigate(tab.name === 'index' ? '/' : (`/${tab.name}` as '/studio')); }}
+            onPress={() => { if (!selected) open(tab.name); }}
             style={s.bottomTab}>
             <Icon name={tab.icon} size={20} color={color} />
             <Text numberOfLines={1} style={[s.bottomText, { color }]}>{tab.key === 'navScore' ? t('navScoreShort', 'โน้ต') : t(tab.key)}</Text>
@@ -320,7 +330,14 @@ function ShortcutsModal({ visible, onClose }: { visible: boolean; onClose: () =>
 
 // Without react-native-screens on web, inactive tabs stay in the DOM and a11y tree; hide them.
 function HideWhenBlurred({ children }: { children: React.ReactNode }) {
-  return <View style={{ flex: 1, display: useIsFocused() ? 'flex' : 'none' }}>{children}</View>;
+  const focused = useIsFocused();
+  const [gate] = useState(createV13ScreenGate);
+  useLayoutEffect(() => gate.setActive(focused), [gate, focused]);
+  return (
+    <V13ScreenGate.Provider value={gate}>
+      <View style={{ flex: 1, display: focused ? 'flex' : 'none' }}>{children}</View>
+    </V13ScreenGate.Provider>
+  );
 }
 
 export default function TabLayout() {

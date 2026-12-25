@@ -1,12 +1,12 @@
 import {
-  createElement, memo, useEffect, useEffectEvent, useRef, useState,
+  createElement, memo, useEffect, useEffectEvent, useMemo, useRef, useState,
   type ChangeEvent, type ComponentRef, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactElement,
 } from 'react';
 import {
   Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
   type GestureResponderEvent, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
-import Svg, { Line, Rect } from 'react-native-svg';
+import Svg, { Line, Path } from 'react-native-svg';
 
 import { syntheticPeaks } from '@/lib/v13/audio-engine';
 import { useI18n } from '@/lib/v13/i18n';
@@ -16,7 +16,7 @@ import { V13_DARK as T, V13_LAYER_COLORS } from '@/theme/v13-tokens';
 import type { StudioClip, StudioLayer, StudioProject } from '@/types/v13';
 
 import { MEDIA_DRAG_TYPE } from './studio-files';
-import { dragStudioClip, studioEdges, studioEnd, type ClipDrag } from './studio-math';
+import { dragStudioClip, studioEdges, studioEnd, wavePath, type ClipDrag } from './studio-math';
 import { StudioButton, studioPointerX, studioStyles } from './studio-ui';
 import { STUDIO_STRINGS } from './strings';
 
@@ -368,9 +368,12 @@ function ClipBlock({ clip, layer, scale, compact, mode, selected, onSelect, onEd
   const width = Math.max(44, (draggedClip ?? clip).duration * scale);
   const showGear = width >= (compact ? 92 : 65);
   const waveWidth = Math.max(16, width - 21);
-  const peaks = clip.peaks.length ? clip.peaks : syntheticPeaks(clip.id, 42);
-  // One bar per 3 px; each bar shows the loudest peak in its slice, so short sounds are not skipped.
-  const count = Math.max(1, Math.floor(waveWidth / 3));
+  const wave = useMemo(() => {
+    const count = Math.max(1, Math.floor(waveWidth / 3)); // one bar per 3 px
+    const step = waveWidth / count;
+    return wavePath(clip.peaks.length ? clip.peaks : syntheticPeaks(clip.id, 42),
+      { count, step, bar: Math.min(4, step - 1), height: 22, gain: 19, min: 3, radius: 1 });
+  }, [clip.peaks, clip.id, waveWidth]);
   return (
     <View ref={box} style={[styles.clip, {
       left: (draggedClip ?? clip).startSec * scale, width, borderLeftColor: labelColor,
@@ -410,13 +413,7 @@ function ClipBlock({ clip, layer, scale, compact, mode, selected, onSelect, onEd
           </View>
           {compact && width > 120 && <Text pointerEvents="none" style={studioStyles.mono}>{clip.startSec.toFixed(1)}s · {(clip.startSec + clip.duration).toFixed(1)}s</Text>}
           <Svg width={waveWidth} height={22} pointerEvents="none">
-            {Array.from({ length: count }, (_, i) => {
-              const from = Math.floor(i * peaks.length / count);
-              const peak = Math.max(...peaks.slice(from, Math.max(from + 1, Math.floor((i + 1) * peaks.length / count))));
-              const height = Math.max(3, Math.min(19, peak * 19));
-              return <Rect key={i} x={i * waveWidth / count} y={(22 - height) / 2} width={Math.min(4, waveWidth / count - 1)} height={height}
-                rx={1} fill={waveColor} opacity={layer.muted || clip.silenced ? 0.32 : 0.84} />;
-            })}
+            <Path d={wave} fill={waveColor} opacity={layer.muted || clip.silenced ? 0.32 : 0.84} />
           </Svg>
         </Pressable>
       </View>
@@ -435,7 +432,7 @@ function LoopStrip({ scale }: { scale: number }) {
 function Playhead({ offset, scale, limit }: { offset: number; scale: number; limit: number }) {
   const sec = useV13Store((s) => s.transport.currentTimeSec);
   return (
-    <View pointerEvents="none" style={[styles.playhead, { left: offset + Math.min(limit, sec) * scale }]}>
+    <View pointerEvents="none" style={[styles.playhead, { transform: [{ translateX: offset + Math.min(limit, sec) * scale }] }]}>
       <View style={styles.needle} />
     </View>
   );
@@ -472,7 +469,8 @@ const styles = StyleSheet.create({
   clipHead: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   clipName: { fontFamily: F.semibold, color: T.text, fontSize: 11.5, flex: 1 },
   gear: { position: 'absolute', right: 4, top: 3 },
-  playhead: { position: 'absolute', top: 0, bottom: 0, width: 2, backgroundColor: T.accent },
+  // Moved by transform on its own layer, so a tick repaints nothing under it.
+  playhead: { willChange: 'transform', position: 'absolute', left: 0, top: 0, bottom: 0, width: 2, backgroundColor: T.accent },
   needle: { left: -4, width: 0, height: 0, borderLeftWidth: 5, borderRightWidth: 5, borderTopWidth: 7, borderLeftColor: 'transparent', borderRightColor: 'transparent', borderTopColor: T.accent },
   loop: { position: 'absolute', top: 0, bottom: 0, backgroundColor: T.accentSoft },
   scrubCursor: { cursor: 'pointer' },

@@ -5,7 +5,7 @@
  * ('-' for rests/sustains, นิคหิต/พินทุ octave marks, sharps #, repeat markers).
  * Highlights the active cell in real time and lets users tap any cell to audition/edit.
  */
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -13,6 +13,7 @@ import {
   THAI_ROOMS_PER_ROW,
   type BridgeSheet,
 } from '@/lib/v13/score-bridge';
+import { onWidth } from '@/hooks/use-layout';
 import { useI18n } from '@/lib/v13/i18n';
 import { F } from '@/theme/tokens';
 import { V13_DARK, V13_RADIUS, V13_SPACE } from '@/theme/v13-tokens';
@@ -28,6 +29,64 @@ export interface Thai8RoomTableProps {
   paper?: boolean;
   onPressCell?: (noteIndex: number | null, rowIdx: number, roomIdx: number, subIdx: number) => void;
 }
+
+/** Gets the active note only when it is on this row, so playback redraws one row instead of the song. */
+const ThaiRow = memo(function ThaiRow({ row, rowIdx, notes, activeNoteIndex, selectedNoteIndex, paper, onPressCell }: {
+  row: ReturnType<typeof buildThai8RoomGrid>[number];
+  rowIdx: number;
+  notes: BridgeSheet['notes'];
+  activeNoteIndex: number | null;
+  selectedNoteIndex: number | null;
+  paper: boolean;
+  onPressCell: Thai8RoomTableProps['onPressCell'];
+}) {
+  const { t } = useI18n();
+  const roomCell = [styles.roomCell, { width: paper ? PAPER_ROOM_WIDTH : EDIT_ROOM_WIDTH, borderColor: paper ? '#94a3b8' : V13_DARK.border }];
+  const ink = paper ? null : { color: V13_DARK.text2 };
+  const border = paper ? null : { borderColor: V13_DARK.border };
+  return (
+    <View style={[styles.row, border]}>
+      {row.map((room, roomIdx) => (
+        <View key={`rm-${rowIdx}-${roomIdx}`} style={roomCell}>
+          <View style={styles.subbeatRow}>
+            {room.tokens.map((tok, subIdx) => {
+              const isPlaying = tok.noteIndex !== null && tok.noteIndex === activeNoteIndex;
+              const isSelected = tok.noteIndex !== null && tok.noteIndex === selectedNoteIndex;
+              const Cell = onPressCell && tok.noteIndex !== null ? Pressable : View;
+              return (
+                <Cell
+                  key={`sb-${rowIdx}-${roomIdx}-${subIdx}`}
+                  {...(Cell === Pressable ? {
+                    accessibilityRole: 'button' as const,
+                    accessibilityLabel: `${t('tableRoom', { number: roomIdx + 1 })} · ${tok.text}`,
+                    onPress: () => onPressCell?.(tok.noteIndex, rowIdx, roomIdx, subIdx),
+                  } : {})}
+                  style={[
+                    styles.subbeatBtn,
+                    isPlaying && styles.subbeatPlaying,
+                    isSelected && styles.subbeatSelected,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.subbeatText,
+                      ink,
+                      tok.text === '-' && styles.dotText,
+                      isPlaying && styles.playingText,
+                      isSelected && styles.playingText,
+                    ]}
+                  >
+                    {tok.text}{!paper && tok.noteIndex !== null && notes[tok.noteIndex]?.unsure ? '?' : ''}
+                  </Text>
+                </Cell>
+              );
+            })}
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+});
 
 export function Thai8RoomTable({
   sheet,
@@ -78,7 +137,7 @@ export function Thai8RoomTable({
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator
-          onLayout={(event) => setRoomViewportWidth(event.nativeEvent.layout.width)}
+          onLayout={onWidth(setRoomViewportWidth)}
         >
           <View>
             {/* Column headers 1..8 */}
@@ -91,48 +150,13 @@ export function Thai8RoomTable({
             </View>
 
             {/* Song rows */}
-            {grid.map((row, rowIdx) => (
-              <View key={`r-${rowIdx}`} style={[styles.row, border]}>
-                {row.map((room, roomIdx) => (
-                  <View key={`rm-${rowIdx}-${roomIdx}`} style={roomCell}>
-                    <View style={styles.subbeatRow}>
-                      {room.tokens.map((tok, subIdx) => {
-                        const isPlaying = tok.noteIndex !== null && tok.noteIndex === activeNoteIndex;
-                        const isSelected = tok.noteIndex !== null && tok.noteIndex === selectedNoteIndex;
-                        const Cell = onPressCell && tok.noteIndex !== null ? Pressable : View;
-                        return (
-                          <Cell
-                            key={`sb-${rowIdx}-${roomIdx}-${subIdx}`}
-                            {...(Cell === Pressable ? {
-                              accessibilityRole: 'button' as const,
-                              accessibilityLabel: `${t('tableRoom', { number: roomIdx + 1 })} · ${tok.text}`,
-                              onPress: () => onPressCell?.(tok.noteIndex, rowIdx, roomIdx, subIdx),
-                            } : {})}
-                            style={[
-                              styles.subbeatBtn,
-                              isPlaying && styles.subbeatPlaying,
-                              isSelected && styles.subbeatSelected,
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.subbeatText,
-                                ink,
-                                tok.text === '-' && styles.dotText,
-                                isPlaying && styles.playingText,
-                                isSelected && styles.playingText,
-                              ]}
-                            >
-                              {tok.text}{!paper && tok.noteIndex !== null && sheet.notes[tok.noteIndex]?.unsure ? '?' : ''}
-                            </Text>
-                          </Cell>
-                        );
-                      })}
-                    </View>
-                  </View>
-                ))}
-              </View>
-            ))}
+            {grid.map((row, rowIdx) => {
+              const mine = (index: number | null) => (index !== null && row.some((room) => room.tokens.some((tok) => tok.noteIndex === index)) ? index : null);
+              return (
+                <ThaiRow key={`r-${rowIdx}`} row={row} rowIdx={rowIdx} notes={sheet.notes} paper={paper} onPressCell={onPressCell}
+                  activeNoteIndex={mine(activeNoteIndex)} selectedNoteIndex={mine(selectedNoteIndex)} />
+              );
+            })}
           </View>
         </ScrollView>
       </View>

@@ -80,17 +80,12 @@ export default function PublishScreen() {
     };
   }, [user, projectId, shareReload]);
 
-  const sheet = useMemo(() => {
-    if (!project) return null;
-    return compositionItemsToSheet(project.compositionItems, {
-      bpm: project.bpm,
-      instrument: project.instrument,
-      tuning: project.tuning,
-      capo: project.capo,
-      strings: project.strings,
-      musicalKey: project.musicalKey,
-    });
-  }, [project]);
+  // Only the fields the notation reads, so a rename or a mix change does not redraw the preview.
+  const { compositionItems, bpm, instrument, tuning, capo, strings, musicalKey } = project ?? {};
+  const sheet = useMemo(
+    () => (compositionItems ? compositionItemsToSheet(compositionItems, { bpm, instrument, tuning, capo, strings, musicalKey }) : null),
+    [compositionItems, bpm, instrument, tuning, capo, strings, musicalKey],
+  );
 
   const restoreProject = async (format: 'json' | 'musicxml') => {
     if (fileBusy) return;

@@ -1,6 +1,7 @@
 import { memo, useMemo, useState, type ReactNode } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { onWidth } from '@/hooks/use-layout';
 import { useI18n } from '@/lib/v13/i18n';
 import { resolveTuning } from '@/lib/v13/score-bridge';
 import { F } from '@/theme/tokens';
@@ -111,7 +112,7 @@ export const ScorePaper = memo(function ScorePaper({
   return (
     <View nativeID={scorePaperId} style={[scoreStyles.card, styles.paperShell, paper && styles.paper,
       paper && (compact ? styles.compactPaper : styles.widePaper)]}>
-      <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={{ gap: 16, minWidth: 0 }}>
+      <View onLayout={onWidth(setWidth)} style={{ gap: 16, minWidth: 0 }}>
         {paper && (
           <View style={[scoreStyles.row, styles.banner]}>
             <Text style={[scoreStyles.muted, ink]}>{t('scorePaperMeta')}</Text>

@@ -9,6 +9,7 @@ import Svg, { Path } from 'react-native-svg';
 import { FadeIn } from '@/components/ui/motion';
 import { GlassBadge } from '@/components/v13/glass/primitives';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
+import { onWidth } from '@/hooks/use-layout';
 import { useI18n } from '@/lib/v13/i18n';
 import { getV13State, patchV13Transport, subscribeV13, useV13Store } from '@/state/v13-store';
 import { F, TOUCH } from '@/theme/tokens';
@@ -298,7 +299,7 @@ function Timeline({ total, barSec, step, loop, showHandles, wave, height, onSeek
   };
 
   return (
-    <View style={[styles.timeline, { height }]} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+    <View style={[styles.timeline, { height }]} onLayout={onWidth(setWidth)}>
       <View ref={attachStrip} {...scrubPan.panHandlers} {...web('scrub', (e) => keyStep(e, seekBy))}
         accessible accessibilityRole="adjustable" accessibilityLabel={t('tpTimeline', 'เลื่อนตำแหน่งเล่น')}
         accessibilityValue={{ text: barText(scrubAt ?? getV13State().transport.currentTimeSec) }}

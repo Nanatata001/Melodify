@@ -3,6 +3,7 @@ import { ScrollView, StyleSheet, Text } from 'react-native';
 import { SvgXml } from 'react-native-svg';
 
 import { exportSheetToTabText } from '@/lib/v13/export-tab';
+import { onWidth } from '@/hooks/use-layout';
 import { useI18n } from '@/lib/v13/i18n';
 import type { BridgeSheet } from '@/lib/v13/score-bridge';
 import { renderScoreSheet } from '@/lib/v13/score-sheet-svg';
@@ -30,7 +31,7 @@ export function ExportPreview({ format, sheet, project }: { format: PaperFormat;
   }, [format, sheet, project, room]);
   return (
     <ScrollView accessibilityLabel={t('pubPreview')} style={styles.paper} contentContainerStyle={styles.page} nestedScrollEnabled
-      onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+      onLayout={onWidth(setWidth)}>
       {format === 'tab' ? (
         <ScrollView horizontal>
           <Text style={styles.tab}>{exportSheetToTabText(sheet, project).split('\n').slice(0, MAX_LINES).join('\n').trimEnd()}</Text>

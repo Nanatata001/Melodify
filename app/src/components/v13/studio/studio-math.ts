@@ -94,3 +94,25 @@ export function dragStudioClip(clip: StudioClip, mode: 'trim' | 'stretch', edge:
   }
   return { ...clip, startSec, duration, trimStart, peaks, stretchRate: mode === 'stretch' ? rate * clip.duration / duration : rate };
 }
+
+/**
+ * A waveform as one SVG path: `count` centred bars `step` apart, each as tall as the loudest peak in its
+ * slice so short sounds are not skipped. One shape instead of hundreds keeps the moving playhead smooth.
+ */
+export function wavePath(peaks: number[], { count, step, bar, height, gain, min, radius }: {
+  count: number; step: number; bar: number; height: number; gain: number; min: number; radius: number;
+}) {
+  const n = (value: number) => Math.round(value * 100) / 100;
+  const r = Math.min(radius, bar / 2);
+  let path = '';
+  for (let i = 0; i < count; i++) {
+    const from = Math.floor(i * peaks.length / count);
+    const to = Math.max(from + 1, Math.floor((i + 1) * peaks.length / count));
+    let peak = 0;
+    for (let k = from; k < to; k++) peak = Math.max(peak, peaks[k] ?? 0);
+    const h = Math.max(min, Math.min(gain, peak * gain));
+    const corner = (dx: number, dy: number) => (r ? `a${n(r)} ${n(r)} 0 0 1 ${n(dx * r)} ${n(dy * r)}` : '');
+    path += `M${n(i * step + r)} ${n((height - h) / 2)}h${n(bar - 2 * r)}${corner(1, 1)}v${n(h - 2 * r)}${corner(-1, 1)}h${n(2 * r - bar)}${corner(-1, -1)}v${n(2 * r - h)}${corner(1, -1)}z`;
+  }
+  return path;
+}

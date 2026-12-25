@@ -6,7 +6,7 @@ import { GlassIconButton, GlassSegmented } from '@/components/v13/glass/controls
 import { GlassButton } from '@/components/v13/glass/primitives';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
 import { useI18n } from '@/lib/v13/i18n';
-import { getActiveV13Project, getV13State, patchV13Transport, patchV13Ui, useV13Store } from '@/state/v13-store';
+import { getActiveV13Project, getV13State, patchV13Transport, patchV13Ui, useV13Store, useV13StoreLive } from '@/state/v13-store';
 import type { AudioSourceMode, StudioProject } from '@/types/v13';
 
 import { ScoreButton, ScoreSelect, scoreStyles } from './score-controls';
@@ -52,10 +52,10 @@ const CLICK_MIDI = [96, 84]; // bar-start accent, other beats
 export function useScorePlayback(
   project: StudioProject, entries: ScoreEntry[], audition: (pitches: number[], duration: number) => void, onError: () => void,
 ) {
-  const playing = useV13Store((s) => s.transport.playing);
-  const source = useV13Store((s) => s.transport.audioSource);
+  const playing = useV13StoreLive((s) => s.transport.playing);
+  const source = useV13StoreLive((s) => s.transport.audioSource);
   const uri = audioUri(project, source);
-  const metronome = useV13Store((s) => !!s.ui.metronome);
+  const metronome = useV13StoreLive((s) => !!s.ui.metronome);
   const countIn = useRef<ReturnType<typeof setTimeout>[]>([]);
   const beatMs = 60000 / (project.bpm || 108);
   const cancelCountIn = () => { countIn.current.forEach(clearTimeout); countIn.current = []; };

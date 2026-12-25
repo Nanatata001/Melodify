@@ -29,10 +29,11 @@ import { TabGuideModal } from '@/components/v13/score/tab-guide-modal';
 import { Thai8RoomTable } from '@/components/v13/score/thai-8room-table';
 import { VideoDock } from '@/components/v13/studio/video-dock';
 import { PracticeSplit } from '@/components/v13/score/practice-split';
+import { onWidth } from '@/hooks/use-layout';
 import { useI18n } from '@/lib/v13/i18n';
 import { fretForSemitones } from '@/lib/music';
 import { applySmartFingering, compositionItemsToSheet, resolveTuning } from '@/lib/v13/score-bridge';
-import { getActiveV13Project, getV13State, patchV13Ui, redoV13, undoV13, updateActiveV13Project, useV13Store } from '@/state/v13-store';
+import { getActiveV13Project, getV13State, patchV13Ui, redoV13, undoV13, updateActiveV13Project, useV13Store, useV13StoreLive } from '@/state/v13-store';
 import { V13_DARK as T } from '@/theme/v13-tokens';
 import type { CompositionItem, StudioProject } from '@/types/v13';
 
@@ -48,6 +49,8 @@ function newItemId() {
 }
 
 export default function ScoreScreen() {
+  // Playback runs from this screen even while hidden, so a project switch or a start elsewhere must bring in the latest project.
+  useV13StoreLive((s) => `${getActiveV13Project(s)?.id}:${s.transport.playing}`);
   const project = useV13Store(getActiveV13Project);
   const { t } = useI18n();
   if (project) return <ScoreWorkspace key={project.id} project={project} />;
@@ -92,7 +95,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   const sheet = useMemo(() => compositionItemsToSheet(project.compositionItems, {
     bpm: project.bpm, instrument: project.instrument, tuning: project.tuning,
     strings: project.strings, musicalKey: project.musicalKey, fingeringPref: preference, capo: project.capo,
-  }), [project, preference]);
+  }), [project.compositionItems, project.bpm, project.instrument, project.tuning, project.strings, project.musicalKey, project.capo, preference]);
   const tuning = useMemo(() => resolveTuning(project.instrument, project.tuning, project.capo), [project.instrument, project.tuning, project.capo]);
   const strings = useMemo(() => Object.values(tuning.open), [tuning]);
   const entries = useMemo(() => buildScoreItems(project.compositionItems, sheet), [project.compositionItems, sheet]);
@@ -423,7 +426,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
     <View style={styles.body}>
       <ScrollView style={styles.screen} contentContainerStyle={[styles.content, mobile && styles.mobileContent]} keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
-        <View style={styles.workspace} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+        <View style={styles.workspace} onLayout={onWidth(setWidth)}>
           {!mobile && (
             <View style={[scoreStyles.card, scoreStyles.row, styles.header]}>
               <GlassSegmented label={t('navScore')} value={ui.scoreMode} style={styles.segment}
@@ -643,10 +646,12 @@ function ScoreDocument({ sheet, selectedIndex, displayMode, onPressBar, loopBars
   const playhead = transport.currentTimeSec * 1000 + transport.offsetMs;
   const active = !paper && transport.playing ? entries.find(({ item, startMs, endMs }) =>
     item.type !== 'chord' && startMs <= playhead && endMs > playhead) : undefined;
-  const selectNote = (index: number | null) => {
+  const selectNote = useCallback((index: number | null) => {
     const entry = index === null ? undefined : entries.find(({ note }) => note?.index === index);
     if (entry) onSelect(entry);
-  };
+  }, [entries, onSelect]);
+  const openMidi = useMemo(() => Object.values(resolveTuning(project.instrument, project.tuning, project.capo).open),
+    [project.instrument, project.tuning, project.capo]);
   const tabNumber = sections.indexOf('engraving') + 1;
   const thaiNumber = sections.indexOf('thai-table') + 1;
   const time = !paper && transport.playing ? transport.currentTimeSec : -1;
@@ -667,7 +672,7 @@ function ScoreDocument({ sheet, selectedIndex, displayMode, onPressBar, loopBars
               ))}
             </View>
           )}
-          <TabEngraving sheet={sheet} paper={paper} items={project.compositionItems} openMidi={Object.values(resolveTuning(project.instrument, project.tuning, project.capo).open)} displayMode={displayMode}
+          <TabEngraving sheet={sheet} paper={paper} items={project.compositionItems} openMidi={openMidi} displayMode={displayMode}
             currentTimeSec={time} offsetMs={offset} selectedNoteIndex={paper ? null : selectedIndex}
             onSelectNote={paper ? undefined : selectNote} onPressBar={paper ? undefined : onPressBar} loopBars={loopBars} />
         </ScoreSection>
