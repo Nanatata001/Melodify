@@ -178,7 +178,7 @@ export function TranscribeClipModal({
 
   const eta = queueEtaSeconds(progress?.eta_s);
   const stage = progress?.step ? TRANSCRIPTION_STEPS.indexOf(progress.step) + 1 : 0;
-  const statusText = [
+  const statusText = progress?.upload != null ? t('uploadPercent', { percent: Math.round(progress.upload * 100) }) : [
     lang === 'th' && progress?.step_th ? progress.step_th : t('transcribing'),
     progress?.position != null ? `#${progress.position}` : stage ? `${stage}/${TRANSCRIPTION_STEPS.length}` : null,
     eta != null ? new Intl.NumberFormat(lang, { style: 'unit', unit: 'second' }).format(eta) : null,

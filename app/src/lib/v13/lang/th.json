@@ -687,5 +687,8 @@
   "publishVideoLoop": "ช่วงที่วนอยู่ในหน้าโน้ต",
   "publishVideoAll": "ทั้งเพลง",
   "publishVideoHint": "บันทึกตามเวลาจริง: คลิป 30 วินาทีใช้เวลา 30 วินาที เปิดหน้านี้ค้างไว้จนเสร็จ ใช้เสียงเดียวกับหน้าโน้ต",
-  "publishVideoProgress": "กำลังทำวิดีโอ {pct}%"
+  "publishVideoProgress": "กำลังทำวิดีโอ {pct}%",
+  "uploadPercent": "กำลังส่งเสียง {percent}%",
+  "processingOpeningScore": "กำลังเปิดหน้าโน้ต…",
+  "sessionConnecting": "กำลังเชื่อมต่อบัญชีของคุณ…"
 }

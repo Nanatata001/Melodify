@@ -354,6 +354,8 @@ export default function TabLayout() {
     // Sessions are restored by the app store (real Google Sign-In only); no dev-login auto sign-in.
     void loadV13Workspace().then(resumePendingTranscriptions, () => undefined).finally(() => setLoaded(true));
     const unsubSession = subscribeApiSession(resumePendingTranscriptions);
+    const web = Platform.OS === 'web' && typeof window !== 'undefined';
+    if (web) window.addEventListener('online', resumePendingTranscriptions);
     let saveTimer: ReturnType<typeof setTimeout> | null = null;
     // Playback patches transport.currentTimeSec every 35 ms; only restart the timer when a persisted slice changed.
     const persisted = () => { const st = getV13State(); return [st.projects, st.activeProjectId, st.prefs, st.eq, st.transport.masterVol]; };
@@ -368,6 +370,7 @@ export default function TabLayout() {
     return () => {
       unsub();
       unsubSession();
+      if (web) window.removeEventListener('online', resumePendingTranscriptions);
       if (saveTimer) clearTimeout(saveTimer);
     };
   }, []);

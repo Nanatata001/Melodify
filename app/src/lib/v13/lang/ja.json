@@ -687,5 +687,8 @@
   "publishVideoLoop": "楽譜ページのループ範囲",
   "publishVideoAll": "曲全体",
   "publishVideoHint": "実時間で録画します（30 秒の動画に 30 秒）。終わるまでこのページを開いておいてください。音声は楽譜ページと同じです。",
-  "publishVideoProgress": "動画を作成中 {pct}%"
+  "publishVideoProgress": "動画を作成中 {pct}%",
+  "uploadPercent": "音声を送信中 {percent}%",
+  "processingOpeningScore": "楽譜を開いています…",
+  "sessionConnecting": "アカウントに接続しています…"
 }

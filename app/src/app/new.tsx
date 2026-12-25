@@ -13,6 +13,7 @@ import { SourceTabs, type SourceTab } from '@/components/source/source-tabs';
 import {
   MAX_FILE_BYTES, MAX_SEL, clampSel, defaultSel, estimateSec, isVideoFile, readDuration, stripExt,
 } from '@/components/source/source-utils';
+import { SessionGate } from '@/components/account/session-gate';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Badge, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
@@ -88,6 +89,10 @@ function Stepper({ current }: { current: 1 | 2 | 3 }) {
 }
 
 export default function NewTranscription() {
+  return <SessionGate><NewTranscriptionForm /></SessionGate>;
+}
+
+function NewTranscriptionForm() {
   const { t } = useI18n();
   const { C } = useTheme();
   const styles = useThemedStyles(makeStyles);

@@ -4,7 +4,7 @@ import { IBMPlexSansThai_600SemiBold } from '@expo-google-fonts/ibm-plex-sans-th
 import { IBMPlexSansThai_700Bold } from '@expo-google-fonts/ibm-plex-sans-thai/700Bold';
 import { JetBrainsMono_600SemiBold } from '@expo-google-fonts/jetbrains-mono/600SemiBold';
 import { JetBrainsMono_700Bold } from '@expo-google-fonts/jetbrains-mono/700Bold';
-import { useFonts } from 'expo-font';
+import { FontDisplay, useFonts } from 'expo-font';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, router, useSegments, type ErrorBoundaryProps } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -22,13 +22,18 @@ import { listenForWebErrors, reportClientError } from '@/lib/v13/error-report';
 import { migrateLegacyProjects } from '@/lib/v13/legacy-migration';
 import { loadV13Workspace } from '@/lib/v13/storage';
 import { claimAutoReload, isStaleBundleError } from '@/lib/v13/stale-bundle';
-import { hydrateState } from '@/state/store';
+import { hydrateState, restoreSession } from '@/state/store';
 import { S } from '@/theme/tokens';
 import { GlassCard } from '@/components/v13/glass/primitives';
 import { V13_DARK } from '@/theme/v13-tokens';
 import { useTheme } from '@/theme/use-theme';
 
 SplashScreen.preventAutoHideAsync();
+
+/** The logo drawn by public/index.html while the app loads. */
+function removeWebSplash() {
+  if (Platform.OS === 'web' && typeof document !== 'undefined') document.getElementById('splash')?.remove();
+}
 
 export const unstable_settings = { anchor: '(tabs)' };
 
@@ -61,15 +66,18 @@ if (Platform.OS === 'web' && typeof document !== 'undefined') {
   document.head.appendChild(style);
 }
 
+const FONTS = { IBMPlexSansThai_400Regular, IBMPlexSansThai_600SemiBold, IBMPlexSansThai_700Bold, JetBrainsMono_600SemiBold, JetBrainsMono_700Bold };
+// Web draws in the system font until each file arrives instead of holding back the whole page.
+const WEB_FONTS = Object.fromEntries(Object.entries(FONTS).map(([name, uri]) => [name, { uri, display: FontDisplay.SWAP }]));
+
 export default function RootLayout() {
   const route = `/${useSegments().join('/')}`;
   useEffect(() => listenForWebErrors(route), [route]);
   const { C, isDark, scheme } = useTheme();
   const uploadOptions = { ...uploadModalOptions, contentStyle: { backgroundColor: Platform.OS === 'web' ? C.scrim : C.bg } };
   const [restored, setRestored] = useState(false);
-  const [loaded, error] = useFonts({
-    IBMPlexSansThai_400Regular, IBMPlexSansThai_600SemiBold, IBMPlexSansThai_700Bold, JetBrainsMono_600SemiBold, JetBrainsMono_700Bold,
-  });
+  const [loaded, error] = useFonts(Platform.OS === 'web' ? WEB_FONTS : FONTS);
+  const ready = restored && (Platform.OS === 'web' || loaded || !!error);
 
   const navTheme = useMemo(() => {
     const base = isDark ? DarkTheme : DefaultTheme;
@@ -94,15 +102,20 @@ export default function RootLayout() {
 
   useEffect(() => {
     warmUpServer();
-    hydrateState().then(migrateLegacyProjects)
-      .finally(() => loadV13Workspace())
+    // Work kept on this device shows first; the server may be asleep, so signing back in happens behind it.
+    hydrateState().finally(() => loadV13Workspace())
       .catch(() => reportRestoreFailure())
-      .finally(() => setRestored(true));
+      .finally(() => setRestored(true))
+      .then(restoreSession)
+      .then(migrateLegacyProjects)
+      .catch(() => reportRestoreFailure());
   }, []);
 
   useEffect(() => {
-    if ((loaded || error) && restored) SplashScreen.hideAsync();
-  }, [loaded, error, restored]);
+    if (!ready) return;
+    SplashScreen.hideAsync();
+    removeWebSplash();
+  }, [ready]);
 
   useEffect(() => {
     if (Platform.OS !== 'web') {
@@ -128,7 +141,7 @@ export default function RootLayout() {
     }
   }, [C.bg, scheme]);
 
-  if ((!loaded && !error) || !restored) return null;
+  if (!ready) return null;
 
   return (
     <SafeAreaProvider>
@@ -149,6 +162,8 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   const { t } = useI18n();
   const route = `/${useSegments().join('/')}`;
   const chunk = isStaleBundleError(error);
+
+  useEffect(removeWebSplash, []);
 
   useEffect(() => {
     void reportClientError(error, route);

@@ -18,6 +18,7 @@ import {
   getV13SharedScore,
   listV13Shares,
   pitchEventsToCompositionItems,
+  pollTranscription,
   revokeV13Share,
   transcribeClipOnBackend,
   validateTranscribeRequest,
@@ -565,5 +566,26 @@ test('transcribeClipOnBackend backs off and gives up on a job that never finishe
     clock.mockRestore();
     sleep.mockRestore();
     setToken(null);
+  }
+});
+
+test('a dropped connection or a waking server mid-job is ridden out, not reported', async () => {
+  jest.useFakeTimers();
+  const origFetch = globalThis.fetch;
+  const answers = [
+    () => Promise.resolve({ ok: false, status: 503 }),
+    () => Promise.reject(new TypeError('Failed to fetch')),
+    () => Promise.resolve({ ok: true, status: 200, json: async () => ({ status: 'done', step: 'done', result: { job_id: 7, sha: 's', result: { events: [], estimated_bpm: 100 } } }) }),
+  ];
+  try {
+    setApiBase('https://api.example.org');
+    globalThis.fetch = jest.fn(() => answers.shift()!()) as unknown as typeof fetch;
+    const done = pollTranscription('q', false);
+    await jest.advanceTimersByTimeAsync(10_000);
+    expect((await done).jobId).toBe(7);
+  } finally {
+    globalThis.fetch = origFetch;
+    setApiBase('');
+    jest.useRealTimers();
   }
 });

@@ -687,5 +687,8 @@
   "publishVideoLoop": "The loop set on the Score page",
   "publishVideoAll": "Whole song",
   "publishVideoHint": "Recorded in real time: a 30-second clip takes 30 seconds. Keep this page open until it finishes. Uses the same audio as the Score page.",
-  "publishVideoProgress": "Making the video {pct}%"
+  "publishVideoProgress": "Making the video {pct}%",
+  "uploadPercent": "Uploading audio {percent}%",
+  "processingOpeningScore": "Opening your score…",
+  "sessionConnecting": "Connecting to your account…"
 }

@@ -118,6 +118,8 @@ export type User = { name: string; email: string; picture?: string } | null;
 
 export type AppState = {
   user: User;
+  /** false while a saved sign-in is still being checked with the server */
+  sessionReady?: boolean;
   legacyAvailable?: boolean;
   projects: Record<string, Project>;
   sections: Record<string, Section>;
@@ -182,7 +184,7 @@ function switchWorkspace(user: User, server: string) {
 }
 
 
-/** Restore saved work before the navigation tree becomes interactive. */
+/** Read saved work from this device. Never waits for the network; `restoreSession` signs the user back in after it. */
 export async function hydrateState(): Promise<void> {
   if (hydrated) return;
   const raw = await readSavedState();
@@ -213,18 +215,26 @@ export async function hydrateState(): Promise<void> {
       }
     }
   }
+  hydrated = true;
+}
+
+/** Sign back in and open that account's work. Slow when the server sleeps, so the app is already on screen. */
+export async function restoreSession(): Promise<void> {
+  const server = getApiBase();
+  // The user may have signed in, or changed the server, while this waited: that choice wins.
+  const stale = () => Boolean(state.user) || server !== getApiBase();
   const session = await restoreGoogleSession().catch(() => null);
-  if (session) {
+  if (session && !stale()) {
     setWebSession(session.session_id);
     state = { ...state, user: { name: session.name || session.email.split('@')[0], email: session.email, picture: session.picture } };
   }
-  const nativeSession = await restoreNativeGoogleSession().catch(() => null);
-  if (nativeSession) {
-    setToken(nativeSession.token);
-    state = { ...state, user: { name: nativeSession.name || nativeSession.email.split('@')[0], email: nativeSession.email, picture: nativeSession.picture } };
+  const native = await restoreNativeGoogleSession().catch(() => null);
+  if (native && !stale()) {
+    setToken(native.token);
+    state = { ...state, user: { name: native.name || native.email.split('@')[0], email: native.email, picture: native.picture } };
   }
-  switchWorkspace(state.user, state.serverBase);
-  hydrated = true;
+  switchWorkspace(state.user, getApiBase());
+  setState({ sessionReady: true });
 }
 
 /** Bring back every kept audio file after a reload (web: IndexedDB → fresh blob URL). */

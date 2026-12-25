@@ -6,7 +6,7 @@ const mockTranscribe = jest.fn();
 const mockApply = jest.fn();
 jest.mock('expo-router', () => ({ router: { replace: jest.fn() }, useLocalSearchParams: () => ({ sectionId: 's' }) }));
 jest.mock('@/state/store', () => ({
-  useStore: (selector: (s: unknown) => unknown) => selector({ projects: { p: { instrument: 'phin' } }, sections: { s: { id: 's', projectId: 'p', notes: [] } }, draft: { separation: 'off' } }),
+  useStore: (selector: (s: unknown) => unknown) => selector({ sessionReady: true, projects: { p: { instrument: 'phin' } }, sections: { s: { id: 's', projectId: 'p', notes: [] } }, draft: { separation: 'off' } }),
   useSectionContext: () => {},
 }));
 jest.mock('@/lib/transcribe', () => ({

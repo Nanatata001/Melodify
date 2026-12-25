@@ -687,5 +687,8 @@
   "publishVideoLoop": "樂譜頁設定嘅循環段",
   "publishVideoAll": "成首歌",
   "publishVideoHint": "實時錄製：30 秒嘅片段要 30 秒。完成之前請開住呢頁。聲音同樂譜頁一樣。",
-  "publishVideoProgress": "整緊影片 {pct}%"
+  "publishVideoProgress": "整緊影片 {pct}%",
+  "uploadPercent": "上載緊音訊 {percent}%",
+  "processingOpeningScore": "開緊樂譜…",
+  "sessionConnecting": "連接緊你嘅帳戶…"
 }

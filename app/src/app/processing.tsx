@@ -3,6 +3,7 @@ import { useI18n, type I18n } from '@/lib/v13/i18n';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { AccessibilityInfo, Modal, Platform, Pressable, ScrollView, View } from 'react-native';
 
+import { SessionGate } from '@/components/account/session-gate';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Mascot } from '@/components/ui/mascot';
@@ -13,7 +14,7 @@ import { TopBar } from '@/components/ui/top-bar';
 import { useLayout } from '@/hooks/use-layout';
 import { needsCheck } from '@/lib/music';
 import { isJobLost } from '@/lib/v13/friendly-error';
-import { getApiBase, getConfiguredApiBase, hasToken, isDemoMode, isLocalServerUrl, isUnreachable, pollQueueJob, setQueueJobStartedHandler, type PhinLai, type QueueStatus } from '@/lib/api';
+import { cancelQueueJob, getApiBase, getConfiguredApiBase, hasToken, isDemoMode, isLocalServerUrl, isUnreachable, pollQueueJob, setQueueJobStartedHandler, type PhinLai, type QueueStatus } from '@/lib/api';
 import { convertResult } from '@/lib/server-result';
 import { applyPhinLai, isAbort, queueProgress, STEP_KEYS, stepsFor, transcribeSection, type PhinLaiSuggestion, type Progress } from '@/lib/transcribe';
 import { importTranscribedSection } from '@/lib/v13/transcription-import';
@@ -25,12 +26,16 @@ import { useTheme, useThemedStyles } from '@/theme/use-theme';
 type Status = 'running' | 'done' | 'error';
 
 export default function Processing() {
+  return <SessionGate><ProcessingScreen /></SessionGate>;
+}
+
+function ProcessingScreen() {
   const { t } = useI18n();
   const { C } = useTheme();
   const { sectionId } = useLocalSearchParams<{ sectionId?: string }>();
   const web = Platform.OS === 'web';
   const close = () => {
-    if (!sectionId || getState()?.activeJob?.sectionId === sectionId) clearActiveJob?.();
+    dropJob(sectionId);
     if (router.canGoBack()) router.back();
     else router.replace('/');
   };
@@ -48,6 +53,25 @@ export default function Processing() {
       <ProcessingJob sectionId={sectionId} />
     </View>
   );
+}
+
+/** The user gave up on this section's job: forget it here and on the server. */
+function dropJob(sectionId?: string) {
+  const job = getState()?.activeJob;
+  if (sectionId && job?.sectionId !== sectionId) return;
+  if (job && job.apiBase === getApiBase()) cancelQueueJob(job.jobId);
+  clearActiveJob?.();
+}
+
+/** Seconds since the current step began, ticking while the job runs. */
+function useStepClock(running: boolean, step?: string) {
+  const [clock, setClock] = useState({ step, total: 0, inStep: 0 });
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => setClock((c) => ({ step, total: c.total + 1, inStep: c.step === step ? c.inStep + 1 : 0 })), 1000);
+    return () => clearInterval(timer);
+  }, [running, step]);
+  return clock;
 }
 
 /** Native: a full screen. Web: the card alone, centred over the scrim. */
@@ -226,6 +250,7 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
     return () => ctrl.abort();
   }, [id, importAttempt, instrument, status, suggestion]);
 
+  const clock = useStepClock(status === 'running', prog?.step);
   if (!section) {
     const expired = startedSignedIn && !hasToken();
     return (
@@ -243,12 +268,15 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
 
   const steps = stepsFor(separation);
   const cur = prog ? steps.indexOf(prog.step) : 0;
-  const pct = status === 'done' ? 100 : Math.round((prog?.fraction ?? 0) * 100);
+  // One step can take minutes: creep towards the next step without reaching it, so the bar never looks stuck.
+  const creep = prog && prog.step !== 'queued' ? 0.9 * (1 - Math.exp(-(clock.step === prog.step ? clock.inStep : 0) / 45)) / steps.length : 0;
+  const opening = status === 'done' && !suggestion && !importError;
+  const pct = status === 'done' ? 100 : Math.floor(((prog?.fraction ?? 0) + creep) * 100);
   const mood = status === 'done' ? 'happy' : status === 'error' ? 'oops' : 'idle';
   const flagged = status === 'done' ? section.notes.filter(needsCheck).length : 0;
 
   const cancel = () => {
-    clearActiveJob?.();
+    dropJob(id);
     router.replace('/');
   };
   const retry = () => {
@@ -291,7 +319,7 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
           {status === 'done' ? t('processingTranscriptionComplete') : status === 'error' ? t('processingTranscriptionFailed') : t('processingListeningToYourPerformance')}
         </T>
         <T v="body" muted center accessibilityLiveRegion="polite">
-          {status === 'done'
+          {opening ? t('processingOpeningScore') : status === 'done'
             ? t('processingTranscriptionCompleteNotesToReview', { v1: section.notes.length, v2: flagged })
             : status === 'error'
               ? t('processingYourAudioAndSettingsAre', { v1: errMsg ? `${errMsg} · ` : '' })
@@ -334,6 +362,7 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
 
         {status === 'running' ? (
           <>
+            <T v="num" muted center>{`${Math.floor(clock.total / 60)}:${String(clock.total % 60).padStart(2, '0')}`}</T>
             <T v="small" muted center>{t('processingKeepThisScreenOpenAnd')}</T>
             <Button kind="ghost" label={t('btnCancel')} onPress={cancel} />
           </>

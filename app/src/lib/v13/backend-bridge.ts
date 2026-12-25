@@ -18,10 +18,14 @@ import {
   getApiBase,
   getAuthHeaders,
   getConfiguredApiBase,
+  checkUploadSize,
   getSessionGeneration,
   hasToken,
   isLocalServerUrl,
+  POLL_ATTEMPTS,
+  postWithProgress,
   projectApiRequest,
+  retryWhileWaking,
   revokeGoogleSession,
   setToken,
   setWebSession,
@@ -422,14 +426,14 @@ export async function submitClipJob(
   });
   if (part instanceof Blob) form.append('file', part, name);
   else form.append('file', part as unknown as Blob);
+  checkUploadSize(part);
   if (session !== getSessionGeneration()) throw new Error('Transcription session changed');
-  const submitRes = await fetch(`${base}/api/queue/jobs`, {
-    method: 'POST',
-    body: form,
-    credentials: 'include',
-    headers: authHeaders,
-    signal,
-  });
+  const submitRes = await retryWhileWaking(() => {
+    if (session !== getSessionGeneration()) throw new Error('Transcription session changed');
+    return postWithProgress(`${base}/api/queue/jobs`, {
+      method: 'POST', body: form, credentials: 'include', headers: authHeaders, signal,
+    }, (upload) => onProgress?.({ status: 'queued', step: 'queued', step_th: '', position: null, eta_s: null, upload }));
+  }, { signal, maxAttempts: isLocalServerUrl(base) ? 1 : 5 });
   if (!submitRes.ok) {
     throw new Error(`ส่งงานถอดเสียงไม่สำเร็จ (${submitRes.status})`);
   }
@@ -461,13 +465,14 @@ export async function pollTranscription(
     if (!res.ok) throw new Error(`Transcription cancellation (${res.status})`);
   }, queueId);
 
-  // Back off from 0.9 s to 5 s between polls, and give up after 30 min so a stuck job cannot poll forever.
+  // Poll every 0.9–2 s so a finished job shows at once, every 5 s after two minutes, and give up after 30 min so a stuck job cannot poll forever.
   let wait = 900;
-  const deadline = Date.now() + 30 * 60_000;
+  const started = Date.now();
+  const deadline = started + 30 * 60_000;
   for (;;) {
     if (signal?.aborted) throw new Error('ยกเลิกการถอดเสียงแล้ว');
     if (Date.now() > deadline) throw Object.assign(new Error('Transcription timed out'), { name: 'TimeoutError' });
-    const pollRes = await request('GET');
+    const pollRes = await retryWhileWaking(() => request('GET'), { signal, maxAttempts: isLocalServerUrl(base) ? 1 : POLL_ATTEMPTS });
     if (pollRes.status === 404) throw jobLost('ตรวจสถานะคิวไม่สำเร็จ (404)');
     if (!pollRes.ok) throw new Error(`ตรวจสถานะคิวไม่สำเร็จ (${pollRes.status})`);
     const status = (await pollRes.json()) as QueueStatus;
@@ -491,7 +496,7 @@ export async function pollTranscription(
       return { jobId, bpm, items, separatedAudioUrl: sepUrl, sourceAudioUrl: srcUrl };
     }
     await waitDelay(wait, signal);
-    wait = Math.min(wait * 1.5, 5000);
+    wait = Math.min(wait * 1.5, Date.now() - started < 120_000 ? 2000 : 5000);
   }
 }
 

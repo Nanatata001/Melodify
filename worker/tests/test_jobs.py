@@ -1,6 +1,8 @@
 import threading
 import time
 
+import pytest
+
 from melodify import config
 from melodify.config import Settings
 from melodify.jobs import Job, JobQueue
@@ -152,3 +154,21 @@ def test_settings_limits_and_hmac_env(monkeypatch):
     assert clamped.rate_limit_per_min == 0
     assert clamped.job_timeout_s == 0.0
     assert clamped.hmac_secret == "my-secret"
+
+
+def test_eta_grows_with_clip_length_and_tracks_separation_apart():
+    release = threading.Event()
+    q = JobQueue(lambda job, set_step: release.wait(5) and {}, workers=1)
+    q._rate = {True: 2.0, False: 0.1}
+    running = q.submit({"start": 0, "end": 60, "separation": "none"})
+    while q.status(running.id)["status"] != "running":
+        time.sleep(0.01)
+    solo = q.submit({"start": 0, "end": 60, "separation": "none"})
+    band = q.submit({"start": 10, "end": 70, "separation": "auto"})
+    assert q.status(running.id)["eta_s"] == pytest.approx(6, abs=1)
+    assert q.status(solo.id)["eta_s"] == pytest.approx(12, abs=1)
+    assert q.status(band.id)["eta_s"] == pytest.approx(132, abs=1)
+    release.set()
+    q.wait(band.id, timeout=5)
+    assert q._rate[False] < 0.1  # the fast solo jobs only moved their own average
+    assert q._rate[True] == pytest.approx(1.6, abs=0.05)

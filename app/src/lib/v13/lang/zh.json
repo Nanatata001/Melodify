@@ -687,5 +687,8 @@
   "publishVideoLoop": "乐谱页设定的循环段",
   "publishVideoAll": "整首歌",
   "publishVideoHint": "实时录制：30 秒的片段需要 30 秒。完成前请保持此页面打开。声音与乐谱页相同。",
-  "publishVideoProgress": "正在生成视频 {pct}%"
+  "publishVideoProgress": "正在生成视频 {pct}%",
+  "uploadPercent": "正在上传音频 {percent}%",
+  "processingOpeningScore": "正在打开乐谱…",
+  "sessionConnecting": "正在连接你的账号…"
 }

@@ -3,6 +3,8 @@ import { createStorageAuthenticator } from './d1-session-auth.mjs';
 
 const API_ORIGIN = 'https://melodify-api-x8z0.onrender.com';
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
+/** Expo puts a content hash in these names, so a file never changes under its URL. */
+const HASHED_FILE_PATH = /^\/(?:_expo\/static|assets)\//;
 const PRIVATE_PROJECTS_PATH = /^\/api\/private-projects(?:\/|$)/;
 const SHARED_LINKS_PATH = /^\/api\/shared-links(?:\/|$)/;
 const MIN_KEEPALIVE_MS = 4 * 60_000;
@@ -132,7 +134,15 @@ export default {
       return sharedLinks(request, env);
     }
     if (url.pathname !== '/api' && !url.pathname.startsWith('/api/')) {
-      return env.ASSETS.fetch(request);
+      const res = await env.ASSETS.fetch(request);
+      if (!HASHED_FILE_PATH.test(url.pathname)) return res;
+      // A chunk from an older deploy falls back to index.html: never let that page be cached under a script's name.
+      if (res.headers.get('content-type')?.includes('text/html')) {
+        return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+      }
+      const cached = new Response(res.body, res);
+      if (res.ok || res.status === 304) cached.headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+      return cached;
     }
     const target = new URL(url.pathname + url.search, upstreamFor(env));
     return fetch(new Request(target, request), { redirect: 'manual' });

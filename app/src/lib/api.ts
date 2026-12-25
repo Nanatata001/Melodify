@@ -55,6 +55,8 @@ export type QueueStatus = {
   eta_s: number | null;
   result?: { job_id: number; sha: string; cached: boolean; result: TranscriptionResult; suggested_phin_lai?: PhinLai };
   error?: string;
+  /** client only: how much of the audio has been sent, 0–1, before the job is queued */
+  upload?: number;
 };
 
 export function queueEtaSeconds(sec: number | null | undefined) {
@@ -237,6 +239,8 @@ export function warmUpServer(url = base || googleApiBase): void {
 }
 
 const WAKE_RETRY_STATUSES = new Set([502, 503, 504]);
+/** A queued job keeps running through a dropped connection: about 30 s of retries before giving up. */
+export const POLL_ATTEMPTS = 8;
 
 export function waitDelay(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -260,7 +264,7 @@ export function waitDelay(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-async function retryWhileWaking(
+export async function retryWhileWaking(
   run: () => Promise<Response>,
   opts: { signal?: AbortSignal; onWaking?: (attempt: number) => void; maxAttempts?: number } = {},
 ): Promise<Response> {
@@ -323,13 +327,49 @@ async function json<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+/** Cloudflare's proxy refuses bodies over 100 MB; the worker itself takes 120 MB (MELODIFY_MAX_UPLOAD_MB). */
+const maxUploadBytes = () => (isLocalServerUrl(base) ? 120 : 100) * 1024 * 1024;
+
+/** Reject audio the server would refuse, before the user waits for it to be sent. */
+export function checkUploadSize(part: unknown) {
+  if (typeof Blob !== 'undefined' && part instanceof Blob && part.size > maxUploadBytes()) throw new Error(currentText('errTooLarge'));
+}
+
+/** POST that reports how much was sent (0–1). fetch cannot, so the web uses XMLHttpRequest. */
+export function postWithProgress(url: string, init: RequestInit, onSent: (fraction: number) => void): Promise<Response> {
+  if (Platform.OS !== 'web' || typeof XMLHttpRequest === 'undefined') return fetch(url, init);
+  return new Promise((resolve, reject) => {
+    const { signal } = init;
+    const aborted = () => Object.assign(new Error('cancelled'), { name: 'AbortError' });
+    if (signal?.aborted) { reject(aborted()); return; }
+    const xhr = new XMLHttpRequest();
+    const onAbort = () => xhr.abort();
+    xhr.open(init.method ?? 'POST', url);
+    xhr.withCredentials = init.credentials === 'include';
+    new Headers(init.headers).forEach((value, key) => xhr.setRequestHeader(key, value));
+    xhr.upload.onprogress = (event) => { if (event.lengthComputable && event.total) onSent(event.loaded / event.total); };
+    xhr.onload = () => resolve(new Response(xhr.status === 204 ? null : xhr.responseText, { status: xhr.status }));
+    xhr.onerror = () => reject(new TypeError('Failed to fetch'));
+    xhr.onabort = () => reject(aborted());
+    xhr.onloadend = () => signal?.removeEventListener('abort', onAbort);
+    signal?.addEventListener('abort', onAbort);
+    xhr.send(init.body as XMLHttpRequestBodyInit);
+  });
+}
+
+/** Tell the server to drop a job the user gave up on, so the next one does not wait behind it. */
+export function cancelQueueJob(queueId: string): void {
+  if (!token) return;
+  void authed(`/api/queue/jobs/${encodeURIComponent(queueId)}`, { method: 'DELETE' }).catch(() => undefined);
+}
+
 /** json() for a status poll: 404 there means the job is gone, not a bad address. */
 function pollJson(res: Response): Promise<unknown> {
   if (res.status === 404) throw jobLost(friendlyError({ status: 404 }, currentText));
   return json<unknown>(res);
 }
 
-function authed(path: string, init: RequestInit = {}) {
+function authed(path: string, init: RequestInit = {}, send: (url: string, init: RequestInit) => Promise<Response> = fetch) {
   const activeToken = token;
   const activeBase = base;
   if (!activeToken) throw new Error(currentText('errSendLogin'));
@@ -337,7 +377,7 @@ function authed(path: string, init: RequestInit = {}) {
   const cookieSession = typeof activeToken === 'object';
   if (cookieSession) headers.set('X-Melodify-Session', activeToken.sessionId);
   else headers.set('Authorization', `Bearer ${activeToken}`);
-  return fetch(`${activeBase}${path}`, { ...init, headers, credentials: cookieSession ? 'include' : 'omit' }).then((res) => {
+  return send(`${activeBase}${path}`, { ...init, headers, credentials: cookieSession ? 'include' : 'omit' }).then((res) => {
     if (res.status === 401 && token === activeToken && base === activeBase) {
       token = null;
       sessionChanged();
@@ -392,11 +432,16 @@ export async function verifyGoogleSession(credential: string, remember: boolean,
 export async function restoreGoogleSession() {
   if (Platform.OS !== 'web' || !googleApiBase || base !== googleApiBase) return null;
   if (!hasSessionHint()) return null; // never signed in on this browser: no 401 probe
-  const res = await fetch(`${base}/api/auth/me`, {
+  const server = base;
+  // The app is already on screen while this runs, so a sleeping server gets time to wake.
+  const res = await retryWhileWaking(() => fetch(`${server}/api/auth/me`, {
     credentials: 'include', redirect: 'error', signal: AbortSignal.timeout(15000),
-  });
+  }));
   if (!res.ok) {
-    if (res.status === 401) setSessionHint(false);
+    if (res.status === 401) {
+      setSessionHint(false);
+      sessionChanged(); // puts the ended account's projects away
+    }
     return null;
   }
   return res.json() as Promise<GoogleSession>;
@@ -631,12 +676,15 @@ function queueStatus(value: unknown, requireId = false): QueueStatus & { queue_i
 export async function transcribe(input: SubmitInput, onProgress: (s: QueueStatus) => void, signal?: AbortSignal) {
   const jobToken = token;
   const jobBase = base;
-  const request = (path: string, options: RequestInit) => {
+  const submit = () => {
     if (jobToken !== token || jobBase !== base) throw new Error(currentText('errJobChange'));
-    return authed(path, options);
+    return authed('/api/queue/jobs', { method: 'POST', body: fd, signal }, (url, init) => postWithProgress(url, init, (upload) => {
+      onProgress({ status: 'queued', step: 'queued', step_th: '', position: null, eta_s: null, upload });
+    }));
   };
   const fd = new FormData();
   const part = await filePart(input);
+  checkUploadSize(part);
   if (part instanceof Blob) fd.append('file', part, input.name);
   else fd.append('file', part as unknown as Blob);
   const fields: Record<string, string> = {
@@ -666,7 +714,7 @@ export async function transcribe(input: SubmitInput, onProgress: (s: QueueStatus
   const submitMaxAttempts = isLocalServerUrl(jobBase) ? 1 : 5;
   const submitAndPoll = async () => {
     const submitted = queueStatus(
-      await retryWhileWaking(() => request('/api/queue/jobs', { method: 'POST', body: fd, signal }), {
+      await retryWhileWaking(submit, {
         signal,
         onWaking: notifyWaking,
         maxAttempts: submitMaxAttempts,
@@ -698,7 +746,7 @@ export async function pollQueueJob(
       return authed(`/api/queue/jobs/${encodeURIComponent(queueId)}`, { signal });
     }, {
       signal,
-      maxAttempts: isLocalServerUrl(jobBase) ? 1 : 3,
+      maxAttempts: isLocalServerUrl(jobBase) ? 1 : POLL_ATTEMPTS,
     }).then(pollJson),
   );
   return pollQueueStatus(queueId, initial, onProgress, signal, jobToken, jobBase);
@@ -729,7 +777,7 @@ async function pollQueueStatus(
     last = queueStatus(
       await retryWhileWaking(() => request(`/api/queue/jobs/${encodeURIComponent(queueId)}`, { signal }), {
         signal,
-        maxAttempts: isLocalServerUrl(jobBase) ? 1 : 3,
+        maxAttempts: isLocalServerUrl(jobBase) ? 1 : POLL_ATTEMPTS,
       }).then(pollJson),
     );
   }

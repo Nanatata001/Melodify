@@ -570,12 +570,17 @@ class SpaFiles(StaticFiles):
     """Expo web is a single-page app: a route such as /studio gets index.html so a reload still works."""
 
     async def get_response(self, path: str, scope):
+        # Expo puts a content hash in these file names; the pages themselves must be checked every time.
+        hashed = path.replace("\\", "/").startswith(("_expo/static/", "assets/"))
         try:
-            return await super().get_response(path, scope)
+            response = await super().get_response(path, scope)
         except StarletteHTTPException as exc:
             if exc.status_code != 404 or path.startswith("api") or "." in path.rsplit("/", 1)[-1]:
                 raise
-            return await super().get_response("index.html", scope)
+            hashed = False
+            response = await super().get_response("index.html", scope)
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if hashed else "no-cache"
+        return response
 
 
 def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_dir: Path | None = None) -> FastAPI:
@@ -616,6 +621,9 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
 
         retention_thread = threading.Thread(target=retention_loop, name="melodify-retention", daemon=True)
         retention_thread.start()
+        # Opt-in: on a small cloud instance loading the model would compete with sign-in for CPU and memory.
+        if os.environ.get("MELODIFY_WARM_UP") == "1":
+            threading.Thread(target=warm_up, name="melodify-warm-up", daemon=True).start()
         try:
             yield
         finally:
@@ -1559,7 +1567,7 @@ def main() -> None:
     if not (WEB_DIST / "index.html").exists():
         log.warning("ยังไม่มีหน้าเว็บ (app/dist) ให้รัน: cd app; npm run export:web")
     log.warning("กำลังเปิด Melodify ที่ %s (ปิดหน้าต่างนี้เพื่อหยุด)", url)
-    threading.Thread(target=warm_up, daemon=True).start()
+    os.environ.setdefault("MELODIFY_WARM_UP", "1")
     if open_browser:
         threading.Thread(target=_open_browser_when_ready, args=(url, port), daemon=True).start()
     uvicorn.run(create_app(), host="127.0.0.1", port=port, log_level="warning")
