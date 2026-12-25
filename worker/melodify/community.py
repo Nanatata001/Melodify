@@ -6,11 +6,14 @@ and private project metadata never enter the public snapshot.
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import sqlite3
+import threading
 import time
 import uuid
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -128,11 +131,24 @@ def normalize_snapshot(value: Any, instrument: str) -> dict[str, Any]:
     return snapshot
 
 
+def _invalidates_list(method):
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        with self._cache_lock:
+            try:
+                return method(self, *args, **kwargs)
+            finally:
+                self._list_cache.clear()
+    return wrapped
+
+
 class CommunityStore:
     """Store public score snapshots, likes, suggestions, and accepted revisions."""
 
     def __init__(self, path: str | Path):
         self.path = str(path)
+        self._cache_lock = threading.RLock()
+        self._list_cache = {}
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
@@ -226,6 +242,7 @@ class CommunityStore:
     def _pending_count(db: sqlite3.Connection, publication_id: str) -> int:
         return int(db.execute("SELECT COUNT(*) FROM community_suggestions WHERE publication_id=? AND status='pending'", (publication_id,)).fetchone()[0])
 
+    @_invalidates_list
     def publish(self, owner: str, client_project_id: str, title: str, instrument: str,
                 display_name: str, snapshot: Any) -> dict[str, Any]:
         owner = self._owner(owner)
@@ -255,6 +272,7 @@ class CommunityStore:
                     VALUES(?,?,?,?,?,?,?,1,?,?)""", (publication_id, owner, client_id, title, instrument, display, encoded, now, now))
             return self._public(db, publication_id, owner)
 
+    @_invalidates_list
     def set_profile(self, owner: str, display_name: str) -> dict[str, Any]:
         owner = self._owner(owner)
         display = _text(display_name, "public display name", 2, 32)
@@ -270,6 +288,7 @@ class CommunityStore:
             row = db.execute("SELECT display_name FROM community_profiles WHERE owner=?", (owner,)).fetchone()
             return {"display_name": row["display_name"] if row else None, "rank": self._rank(db, owner)}
 
+    @_invalidates_list
     def unpublish(self, owner: str, publication_id: str) -> bool:
         owner = self._owner(owner)
         with self._connect() as db:
@@ -279,6 +298,21 @@ class CommunityStore:
 
     def list_public(self, actor: str | None = None, query: str = "", instrument: str | None = None,
                     sort: str = "recent", limit: int = 30, offset: int = 0) -> list[dict[str, Any]]:
+        if actor is not None:
+            return self._list_public(actor, query, instrument, sort, limit, offset)
+        key = (query.strip()[:80], instrument, sort, limit, offset)
+        with self._cache_lock:
+            now = time.monotonic()
+            entry = self._list_cache.get(key)
+            if entry and now - entry[0] < 30:
+                return copy.deepcopy(entry[1])
+            result = self._list_public(None, query, instrument, sort, limit, offset)
+            if len(self._list_cache) >= 128:
+                self._list_cache.pop(next(iter(self._list_cache)))
+            self._list_cache[key] = (now, copy.deepcopy(result))
+            return result
+
+    def _list_public(self, actor, query, instrument, sort, limit, offset):
         if instrument not in (None, "phin", "guitar") or sort not in ("recent", "liked"):
             raise CommunityError("invalid community filter")
         query = query.strip()[:80]
@@ -335,6 +369,7 @@ class CommunityStore:
         ).fetchone()))
         return {**summary, "snapshot": json.loads(row["snapshot_json"])}
 
+    @_invalidates_list
     def set_like(self, owner: str, publication_id: str, liked: bool) -> dict[str, Any] | None:
         owner = self._owner(owner)
         with self._connect() as db:
@@ -347,6 +382,7 @@ class CommunityStore:
                 db.execute("DELETE FROM community_likes WHERE publication_id=? AND actor=?", (publication_id, owner))
             return {"liked": liked, "likes": self._like_count(db, publication_id)}
 
+    @_invalidates_list
     def create_suggestion(self, author: str, publication_id: str, section_id: str,
                           note_id: int, proposed: Any, reason: str) -> dict[str, Any] | None:
         author = self._owner(author)
@@ -411,6 +447,7 @@ class CommunityStore:
                 ids = db.execute("SELECT id FROM community_suggestions WHERE publication_id=? AND status=? ORDER BY created_at DESC LIMIT 100", (publication_id, status)).fetchall()
             return [self._suggestion(db, row["id"]) for row in ids]
 
+    @_invalidates_list
     def review_suggestion(self, owner: str, publication_id: str, suggestion_id: str, accept: bool) -> dict[str, Any] | None:
         owner = self._owner(owner)
         now = time.time()
@@ -454,6 +491,7 @@ class CommunityStore:
             "author_rank": self._rank(db, row["author"]),
         }
 
+    @_invalidates_list
     def delete_owner(self, owner: str) -> dict[str, int]:
         """Erase an owner's publications, profile, likes and suggestions (idempotent).
 
