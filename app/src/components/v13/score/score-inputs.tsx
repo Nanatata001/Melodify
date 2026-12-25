@@ -25,7 +25,7 @@ function HScroll({ onWidth, children }: { onWidth: (width: number) => void; chil
   return (
     <View>
       <ScrollView horizontal keyboardShouldPersistTaps="handled" scrollEventThrottle={32}
-        onLayout={(event) => { const view = event.nativeEvent.layout.width; setBox((b) => ({ ...b, view })); onWidth(view); }}
+        onLayout={(event) => { const view = event.nativeEvent.layout.width; if (!view) return; /* hidden tab */ setBox((b) => ({ ...b, view })); onWidth(view); }}
         onContentSizeChange={(content) => setBox((b) => ({ ...b, content }))}
         onScroll={(event) => { const x = event.nativeEvent.contentOffset.x; setBox((b) => ({ ...b, x })); }}>
         {children}

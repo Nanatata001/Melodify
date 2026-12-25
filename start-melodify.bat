@@ -150,6 +150,8 @@ pause
 goto menu
 
 :api
+rem Load the model now, not on the first transcription (server.py, lifespan).
+set "MELODIFY_WARM_UP=1"
 call :check_worker
 if errorlevel 1 goto menu
 echo.
@@ -160,6 +162,7 @@ if errorlevel 1 pause
 goto menu
 
 :both
+set "MELODIFY_WARM_UP=1"
 call :check_worker
 if errorlevel 1 goto menu
 call :check_app_deps
@@ -177,6 +180,8 @@ pause
 goto menu
 
 :fulldev
+rem No warm-up here: the API restarts on every edit.
+set "MELODIFY_WARM_UP="
 call :check_worker
 if errorlevel 1 goto menu
 call :check_app_deps

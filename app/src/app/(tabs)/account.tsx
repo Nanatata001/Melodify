@@ -1,9 +1,10 @@
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Platform, Pressable, Switch, View } from 'react-native';
 
 import { LANG_LABELS, SUPPORTED_LANGS, useI18n } from '@/lib/v13/i18n';
+import { LegalLinks, ReportProblem } from '@/components/account/legal';
 import { ServerCard } from '@/components/account/server-card';
 import { SignInReadiness } from '@/components/account/sign-in-readiness';
 import { LatencyControl } from '@/components/score/latency-control';
@@ -17,10 +18,10 @@ import { T } from '@/components/ui/text';
 import { LocalDataNotCleared, type LocalDataPart } from '@/lib/v13/storage';
 import { clearPendingDraft } from '@/state/persistence';
 import { deleteAccountAndData, getState, recoverLegacyWorkspace, resetDraft, setShowVib, setState, signOut, useStore, wipeLocalData } from '@/state/store';
-import { S, shadowsFor, TOUCH } from '@/theme/tokens';
+import { S, TOUCH } from '@/theme/tokens';
 import { GlassCard } from '@/components/v13/glass/primitives';
 import { patchV13Prefs } from '@/state/v13-store';
-import { V13_DARK, V13_RADIUS } from '@/theme/v13-tokens';
+import { V13_DARK } from '@/theme/v13-tokens';
 import { useTheme, useThemedStyles } from '@/theme/use-theme';
 
 function CommunityRankCard() {
@@ -98,13 +99,9 @@ function SwitchRow({ title, sub, label, value, onChange }: { title: string; sub:
 export default function Account() {
   const { t, lang, setLang } = useI18n();
   const { C } = useTheme();
-  const styles = useThemedStyles((colors, isDark) => ({
+  const styles = useThemedStyles(() => ({
     page: { maxWidth: 720, paddingTop: S.xxl, gap: S.lg },
     advancedToggle: { flexDirection: 'row', alignItems: 'center', gap: S.sm, minHeight: TOUCH, paddingVertical: S.sm },
-    backdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: S.lg, backgroundColor: colors.scrim },
-    dialog: { width: '100%', maxWidth: 480, maxHeight: '85%', gap: S.md, padding: S.xl, backgroundColor: V13_DARK.glassModal, borderColor: V13_DARK.borderStrong, borderWidth: 1, borderRadius: V13_RADIUS.lg, ...shadowsFor(isDark).shadow2 },
-    closeBtn: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
-    privacyScroll: { maxHeight: 360 },
   }));
   const user = useStore((s) => s.user);
   const legacyAvailable = useStore((s) => s.legacyAvailable);
@@ -114,7 +111,6 @@ export default function Account() {
   // `left`: what a wipe could not remove from the device; the note then offers a retry.
   const [note, setNote] = useState<{ tone: 'ok' | 'err'; text: string; left?: LocalDataPart[] } | null>(null);
   const [advanced, setAdvanced] = useState(false);
-  const [privacyOpen, setPrivacyOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -255,11 +251,8 @@ export default function Account() {
 
       <Card style={{ borderColor: C.roseSoft }}>
         <T v="h2" accessibilityRole="header">{t('settingsSecData', 'ข้อมูลและความเป็นส่วนตัว')}</T>
-        <Pressable accessibilityRole="button" accessibilityLabel={t('accountOpenPrivacyPolicy')} onPress={() => setPrivacyOpen(true)}
-          style={{ minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <T>{t('accountPrivacyPolicy')}</T>
-          <Icon name="right" color={C.muted} />
-        </Pressable>
+        <LegalLinks />
+        <ReportProblem />
         <Divider />
         <Stack gap={S.sm}>
           <T v="bodyBold" color={C.roseInk}>{t('accountDataAndAccount')}</T>
@@ -270,53 +263,6 @@ export default function Account() {
         <Divider />
         <Row style={{ justifyContent: 'space-between' }}><T>{t('accountVersion')}</T><T v="num" muted>{Constants.expoConfig?.version ?? '-'}</T></Row>
       </Card>
-
-      <Modal visible={privacyOpen} transparent animationType="fade" accessibilityLabel={t('accountPrivacyPolicy')} onRequestClose={() => setPrivacyOpen(false)}>
-        <View style={styles.backdrop}>
-          <Pressable accessible={false} tabIndex={-1} style={StyleSheet.absoluteFill} onPress={() => setPrivacyOpen(false)} />
-          <View style={styles.dialog} accessibilityViewIsModal>
-            <Row style={{ justifyContent: 'space-between', alignSelf: 'stretch' }}>
-              <T v="h2" accessibilityRole="header">{t('accountPrivacyPolicy')}</T>
-              <Pressable accessibilityRole="button" accessibilityLabel={t('accountCloseDialog')} onPress={() => setPrivacyOpen(false)} style={styles.closeBtn}>
-                <Icon name="x" size={20} color={C.muted} />
-              </Pressable>
-            </Row>
-            <ScrollView style={styles.privacyScroll} contentContainerStyle={{ gap: S.md }}>
-              <Stack gap={S.xs}>
-                <T v="bodyBold">{t('accountLocalStorage')}</T>
-                <T v="small" muted>
-                  {t('accountProjectsSectionsAndNotesAre')}
-                </T>
-              </Stack>
-              <Stack gap={S.xs}>
-                <T v="bodyBold">{t('accountAudioProcessingWithConsent')}</T>
-                <T v="small" muted>
-                  {t('accountAudioFilesAndRecordingsAre')}
-                </T>
-              </Stack>
-              <Stack gap={S.xs}>
-                <T v="bodyBold">{t('accountTemporaryAudioStorageUpTo')}</T>
-                <T v="small" muted>
-                  {t('accountIfYouChooseToKeep')}
-                </T>
-              </Stack>
-              <Stack gap={S.xs}>
-                <T v="bodyBold">{t('accountPublicShareLinks')}</T>
-                <T v="small" muted>
-                  {t('accountPublicShareLinksExposeOnly')}
-                </T>
-              </Stack>
-              <Stack gap={S.xs}>
-                <T v="bodyBold">{t('accountDeletingDataAndAccounts')}</T>
-                <T v="small" muted>
-                  {t('accountInSettingsYouCanClear')}
-                </T>
-              </Stack>
-            </ScrollView>
-            <Button label={t('btnClose')} block onPress={() => setPrivacyOpen(false)} />
-          </View>
-        </View>
-      </Modal>
     </Screen>
   );
 }

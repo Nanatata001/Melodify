@@ -1,6 +1,7 @@
 import { memo, useMemo, useState, type ReactNode } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { onWidth } from '@/hooks/use-layout';
 import { useI18n } from '@/lib/v13/i18n';
 import { resolveTuning } from '@/lib/v13/score-bridge';
 import { F } from '@/theme/tokens';
@@ -10,6 +11,7 @@ import type { StudioProject } from '@/types/v13';
 import { ScoreButton, scoreStyles } from './score-controls';
 import { buildTextTab, pitchName, scoreKeys, thaiPitch, type ScoreEntry, type scoreSections } from './score-model';
 import { ScoreStaff } from './score-staff';
+import { slotOf } from './staff-layout';
 import { scoreStrings } from './strings';
 
 export const scorePaperId = 'v13-score-paper';
@@ -41,7 +43,7 @@ function itemLabel({ item }: ScoreEntry) {
 
 export const ScorePaper = memo(function ScorePaper({
   project, entries, paper, zoom, sections, compact, activeId, activeBar, selectedId, loopBars, onMetadataChange,
-  onAdd, onFirstNote, onSelect, onRemove, onHoverPitch, onPressBar, children,
+  noteBeats, onAdd, onFirstNote, onSelect, onRemove, onHoverPitch, onPressBar, children,
 }: {
   project: StudioProject;
   entries: ScoreEntry[];
@@ -54,8 +56,9 @@ export const ScorePaper = memo(function ScorePaper({
   selectedId: string | null;
   loopBars?: [number, number] | null;
   onMetadataChange: (field: 'title' | 'composer' | 'lyrics', value: string) => void;
-  /** edit mode only: a click on the staff places a note */
-  onAdd?: (midi: number) => void;
+  noteBeats?: number;
+  /** edit mode only: a click on the staff places a note there; without a slot it goes to the end */
+  onAdd?: (midi: number, slot?: number) => void;
   onFirstNote: () => void;
   onSelect: (entry: ScoreEntry) => void;
   onRemove: (id: string) => void;
@@ -75,11 +78,11 @@ export const ScorePaper = memo(function ScorePaper({
   const textTab = useMemo(() => {
     if (!textTabNumber) return [];
     const { open } = resolveTuning(project.instrument, project.tuning, project.capo);
-    return buildTextTab(entries, Object.values(open), !paper);
-  }, [entries, textTabNumber, paper, project.instrument, project.tuning, project.capo]);
+    return buildTextTab(entries, Object.values(open), project.bpm, !paper);
+  }, [entries, textTabNumber, paper, project.bpm, project.instrument, project.tuning, project.capo]);
   const metaFields = [['title', 'scoreTitlePlaceholder'], ['composer', 'scoreComposerPlaceholder']] as const;
   const keyLabel = scoreKeys.find(([id]) => id === project.musicalKey)?.[1] ?? 'keyPhinOpt';
-  const thaiNotes = thaiBarsNumber ? entries.filter(({ item }) => item.type !== 'chord').slice(0, 16) : [];
+  const beatNotes = (beat: number) => entries.filter(({ note, startMs }) => note && Math.floor(slotOf(startMs, project.bpm) / 4) === beat);
   const inputColors = paper ? styles.paperInput : null;
   const insetColors = paper ? styles.paperInset : null;
   const ink = paper ? styles.paperInk : null;
@@ -111,7 +114,7 @@ export const ScorePaper = memo(function ScorePaper({
   return (
     <View nativeID={scorePaperId} style={[scoreStyles.card, styles.paperShell, paper && styles.paper,
       paper && (compact ? styles.compactPaper : styles.widePaper)]}>
-      <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={{ gap: 16, minWidth: 0 }}>
+      <View onLayout={onWidth(setWidth)} style={{ gap: 16, minWidth: 0 }}>
         {paper && (
           <View style={[scoreStyles.row, styles.banner]}>
             <Text style={[scoreStyles.muted, ink]}>{t('scorePaperMeta')}</Text>
@@ -140,7 +143,7 @@ export const ScorePaper = memo(function ScorePaper({
           <ScoreSection id="staff" number={staffNumber} label={t(onAdd ? 'secStaff' : 'scoreStaff')} paper={paper}>
             <ScoreStaff entries={entries} bpm={project.bpm} paper={paper} width={width} zoom={zoom}
               activeId={activeId} activeBar={activeBar} selectedId={selectedId} loopBars={loopBars}
-              onAdd={onAdd} onHoverPitch={onHoverPitch} onPressBar={onPressBar} onSelect={onSelect} />
+              noteBeats={noteBeats} onAdd={onAdd} onHoverPitch={onHoverPitch} onPressBar={onPressBar} onSelect={onSelect} />
           </ScoreSection>
         )}
         {thaiBarsNumber > 0 && (
@@ -151,14 +154,14 @@ export const ScorePaper = memo(function ScorePaper({
                   <Text style={[styles.barLabel, ink]}>BAR {bar + 1}</Text>
                   <View style={{ flexDirection: 'row', gap: 4 }}>
                     {Array.from({ length: 4 }, (_, cell) => {
-                      const entry = thaiNotes[bar * 4 + cell];
-                      const content = entry?.item.type === 'note' ? thaiPitch(entry.item.midi) : '–';
-                      const active = !paper && entry?.item.id !== undefined && entry.item.id === activeId;
+                      const notes = beatNotes(bar * 4 + cell);
+                      const content = notes.map(({ item }) => (item.type === 'note' ? thaiPitch(item.midi) : '')).join(' ') || '–';
+                      const active = !paper && notes.some(({ item }) => item.id === activeId);
                       const cellStyle = [styles.cell, paper && styles.paperCell, active && styles.active];
-                      const cellText = <Text style={[scoreStyles.title, ink, !entry && { opacity: 0.45 }, active && { color: T.accentInk }]}>{content}</Text>;
-                      return entry?.note && !paper ? (
-                        <Pressable key={cell} accessibilityRole="button" accessibilityLabel={`BAR ${bar + 1} · ${itemLabel(entry)}`}
-                          onPress={() => onSelect(entry)} style={cellStyle}>{cellText}</Pressable>
+                      const cellText = <Text style={[scoreStyles.title, ink, !notes.length && { opacity: 0.45 }, active && { color: T.accentInk }]}>{content}</Text>;
+                      return notes.length && !paper ? (
+                        <Pressable key={cell} accessibilityRole="button" accessibilityLabel={`BAR ${bar + 1} · ${notes.map(itemLabel).join(' ')}`}
+                          onPress={() => onSelect(notes[0])} style={cellStyle}>{cellText}</Pressable>
                       ) : <View key={cell} style={cellStyle}>{cellText}</View>;
                     })}
                   </View>

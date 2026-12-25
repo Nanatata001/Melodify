@@ -1,6 +1,6 @@
-import { createElement, useState, type DragEvent, type ReactElement } from 'react';
+import { createElement, useMemo, useState, type DragEvent, type ReactElement } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Svg, { Rect } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 
 import { Icon } from '@/components/ui/icon';
 import { GlassButton } from '@/components/v13/glass/primitives';
@@ -10,7 +10,7 @@ import { F } from '@/theme/tokens';
 import { V13_DARK as T } from '@/theme/v13-tokens';
 import type { StudioMedia, StudioProject } from '@/types/v13';
 
-import { studioMediaList, timecode } from './studio-math';
+import { studioMediaList, timecode, wavePath } from './studio-math';
 import { StudioButton, studioStyles } from './studio-ui';
 
 /** dataTransfer type for a Files-panel item dragged onto a track (see StudioTimeline's drop handler). */
@@ -80,17 +80,13 @@ function FileRow({ item, uses, busy, onPlace, onRemove }: {
 }) {
   const { t } = useI18n();
   const bars = 48;
+  const wave = useMemo(() => wavePath(item.peaks.length ? item.peaks : [0.2],
+    { count: bars, step: 2, bar: 1.4, height: 18, gain: 16, min: 2, radius: 0 }), [item.peaks]);
   const row = (
     <View style={styles.row}>
       <Text style={styles.grip} aria-hidden>⠿</Text>
       <Svg width={bars * 2} height={18} pointerEvents="none">
-        {Array.from({ length: bars }, (_, i) => {
-          const from = Math.floor(i * item.peaks.length / bars);
-          const peak = item.peaks.length
-            ? Math.max(...item.peaks.slice(from, Math.max(from + 1, Math.floor((i + 1) * item.peaks.length / bars)))) : 0.2;
-          const h = Math.max(2, peak * 16);
-          return <Rect key={i} x={i * 2} y={(18 - h) / 2} width={1.4} height={h} fill={T.accent} opacity={0.8} />;
-        })}
+        <Path d={wave} fill={T.accent} opacity={0.8} />
       </Svg>
       <Text numberOfLines={1} style={styles.name}>{item.name}</Text>
       <Text style={studioStyles.mono}>{timecode(item.duration)}</Text>

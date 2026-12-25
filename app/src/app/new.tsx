@@ -13,6 +13,7 @@ import { SourceTabs, type SourceTab } from '@/components/source/source-tabs';
 import {
   MAX_FILE_BYTES, MAX_SEL, clampSel, defaultSel, estimateSec, isVideoFile, readDuration, stripExt,
 } from '@/components/source/source-utils';
+import { SessionGate } from '@/components/account/session-gate';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Badge, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
@@ -21,7 +22,7 @@ import { RouteDialog } from '@/components/ui/route-dialog';
 import { TopBar } from '@/components/ui/top-bar';
 import { useLayout } from '@/hooks/use-layout';
 import { fmtTime } from '@/lib/music';
-import { checkHealth, fetchMediaLink, hasToken, isUnreachable, isYoutubeImportEnabled, previewYoutube, YoutubeBotCheckError } from '@/lib/api';
+import { checkHealth, fetchMediaLink, hasToken, isUnreachable, isYoutubeImportEnabled, previewYoutube, YoutubeBotCheckError, type Health } from '@/lib/api';
 import { keepAudio, restoreAudio } from '@/lib/audio-store';
 import { sendsWholeFile } from '@/lib/transcribe';
 import { clearPendingDraft, readPendingDraft, writePendingDraft } from '@/state/persistence';
@@ -88,6 +89,10 @@ function Stepper({ current }: { current: 1 | 2 | 3 }) {
 }
 
 export default function NewTranscription() {
+  return <SessionGate><NewTranscriptionForm /></SessionGate>;
+}
+
+function NewTranscriptionForm() {
   const { t } = useI18n();
   const { C } = useTheme();
   const styles = useThemedStyles(makeStyles);
@@ -108,8 +113,9 @@ export default function NewTranscription() {
   const [ytLoading, setYtLoading] = useState(false);
   const [ytError, setYtError] = useState<string | null>(null);
   const [ytBotCheck, setYtBotCheck] = useState(false);
-  const [serverYoutubeEnabled, setServerYoutubeEnabled] = useState<boolean | null>(null);
-  const youtubeEnabled = serverBase ? (serverYoutubeEnabled ?? isYoutubeImportEnabled(null)) : isYoutubeImportEnabled(null);
+  const [health, setHealth] = useState<Health | null>(null);
+  const youtubeEnabled = isYoutubeImportEnabled(serverBase ? health : null);
+  const canSeparate = health?.separation !== false;
   const [fileError, setFileError] = useState<null | 'unreadable' | 'big'>(null);
   const draftAudioKeyRef = useRef<string | null>(null);
   const restoredForRef = useRef<string | null>(null);
@@ -189,8 +195,8 @@ export default function NewTranscription() {
     if (!serverBase) return;
     const ctrl = new AbortController();
     void checkHealth(serverBase, { signal: ctrl.signal })
-      .then((h) => { if (!ctrl.signal.aborted) setServerYoutubeEnabled(isYoutubeImportEnabled(h)); })
-      .catch(() => { if (!ctrl.signal.aborted) setServerYoutubeEnabled(isYoutubeImportEnabled(null)); });
+      .then((h) => { if (!ctrl.signal.aborted) setHealth(h); })
+      .catch(() => { if (!ctrl.signal.aborted) setHealth(null); });
     return () => ctrl.abort();
   }, [serverBase]);
 
@@ -293,6 +299,7 @@ export default function NewTranscription() {
       a: draft.sel[0], b: draft.sel[1], state: 'none',
       audioUri: audio.uri, audioStart: draft.sel[0], stored: draft.storeAudio,
     });
+    if (!canSeparate) updateDraft({ separation: 'off' });
     void clearPendingDraft().catch(() => undefined);
     router.replace(`/processing?sectionId=${sec.id}`);
   };
@@ -389,7 +396,7 @@ export default function NewTranscription() {
           </Row>
           {serverBase ? (
             <>
-              <T v="small" muted>{t('uploadPasteLinkHint', 'วางลิงก์จาก YouTube, Facebook, TikTok หรือลิงก์ไฟล์เสียง/วิดีโอโดยตรง (.mp3 .wav .m4a .mp4)')}</T>
+              <T v="small" muted>{t(youtubeEnabled ? 'uploadPasteLinkHint' : 'uploadPasteFileLinkHint')}</T>
               <TextInput
                 editable={!ytLoading}
                 value={youtubeUrl}
@@ -565,7 +572,7 @@ export default function NewTranscription() {
             </View>
             {!youtubeNeedsAudio ? (
               <View style={styles.rightCol}>
-                <SettingsCard />
+                <SettingsCard canSeparate={canSeparate} />
                 <ConsentCard />
               </View>
             ) : null}
@@ -574,7 +581,7 @@ export default function NewTranscription() {
           <>
             {sourceCard}
             {rangeCard}
-            {!youtubeNeedsAudio ? <SettingsCard /> : null}
+            {!youtubeNeedsAudio ? <SettingsCard canSeparate={canSeparate} /> : null}
             {!youtubeNeedsAudio ? <ConsentCard /> : null}
           </>
         )}

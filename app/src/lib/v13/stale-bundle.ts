@@ -6,7 +6,7 @@ export function isStaleBundleError(err: Error): boolean {
   return (
     err.name === 'AsyncRequireError' ||
     err.name === 'ChunkLoadError' ||
-    /Requiring unknown module|Loading chunk|Loading module.*failed|ChunkLoadError|Failed to fetch dynamically imported module/i.test(err.message)
+    /Requiring unknown module|Loading chunk|Loading module.*failed|did not finish registering its modules|ChunkLoadError|Failed to fetch dynamically imported module/i.test(err.message)
   );
 }
 

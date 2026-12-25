@@ -9,6 +9,7 @@ import Svg, { Path } from 'react-native-svg';
 import { FadeIn } from '@/components/ui/motion';
 import { GlassBadge } from '@/components/v13/glass/primitives';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
+import { onWidth } from '@/hooks/use-layout';
 import { useI18n } from '@/lib/v13/i18n';
 import { getV13State, patchV13Transport, subscribeV13, useV13Store } from '@/state/v13-store';
 import { F, TOUCH } from '@/theme/tokens';
@@ -145,8 +146,8 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
       onPress={() => setSpeed(Number(key))} />
   ));
   const loopLabel = loopOn
-    ? fill(t('tpLoopRound', 'วน ห้อง {bars} · รอบ {n}'), { bars, n: loopCount + 1 })
-    : fill(t('tpLoop', 'วน ห้อง {bars}'), { bars });
+    ? fill(t('tpLoopRound', 'วน บาร์ {bars} · รอบ {n}'), { bars, n: loopCount + 1 })
+    : fill(t('tpLoop', 'วน บาร์ {bars}'), { bars });
   const fineLabel = t('tpFine', 'ปรับช่วงวน');
   const loopChip = <ScoreButton label={loopLabel} selected={loopOn} tone={loopOn ? 'goldSoft' : 'plain'} onPress={toggleLoop} />;
   const actions = (
@@ -218,12 +219,15 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
   );
 }
 
-/** Time and bar ("0:12 / 3:58 · ห้อง 7/105"), so the reader always knows where the playhead is. */
+/** Note ends are whole milliseconds, so a full bar can run a hair over: that is not another bar. */
+const countBars = (total: number, barSec: number) => Math.max(1, Math.ceil(total / barSec - 0.01));
+
+/** Time and bar ("0:12 / 3:58 · บาร์ 7/105"), so the reader always knows where the playhead is. */
 function Clock({ total, barSec, compact }: { total: number; barSec: number; compact?: boolean }) {
   const { t } = useI18n();
   const now = useV13Store((s) => Math.floor(s.transport.currentTimeSec));
   const bar = useV13Store((s) => Math.floor(s.transport.currentTimeSec / barSec + 1e-6) + 1);
-  const bars = Math.max(1, Math.ceil(total / barSec - 1e-6));
+  const bars = countBars(total, barSec);
   return (
     <Text style={[styles.clock, compact && styles.clockCompact]}>
       {fmt(now)} / {fmt(total)} · {t('tpBarOf', { n: Math.min(bar, bars), total: bars })}
@@ -258,9 +262,9 @@ function Timeline({ total, barSec, step, loop, showHandles, wave, height, onSeek
   const a = drag?.a ?? loop.a;
   const b = drag?.b ?? loop.b;
   const x = (sec: number) => (width * sec) / total;
-  const bars = Math.ceil(total / barSec - 1e-6);
+  const bars = countBars(total, barSec);
   const every = [1, 2, 4, 8, 16, 32].find((n) => (width / bars) * n >= 28) ?? 64;
-  const barText = (sec: number) => fill(t('tpBar', 'ห้อง {n}'), { n: Math.floor(sec / barSec + 1e-6) + 1 });
+  const barText = (sec: number) => fill(t('tpBar', 'บาร์ {n}'), { n: Math.floor(sec / barSec + 1e-6) + 1 });
   // With audio the strip grows into an editor-style lane: ticks and the loop box span the waveform.
   const lane = wave && width ? { top: 14, height: height - 18 } : null;
 
@@ -298,7 +302,7 @@ function Timeline({ total, barSec, step, loop, showHandles, wave, height, onSeek
   };
 
   return (
-    <View style={[styles.timeline, { height }]} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+    <View style={[styles.timeline, { height }]} onLayout={onWidth(setWidth)}>
       <View ref={attachStrip} {...scrubPan.panHandlers} {...web('scrub', (e) => keyStep(e, seekBy))}
         accessible accessibilityRole="adjustable" accessibilityLabel={t('tpTimeline', 'เลื่อนตำแหน่งเล่น')}
         accessibilityValue={{ text: barText(scrubAt ?? getV13State().transport.currentTimeSec) }}
@@ -378,7 +382,7 @@ export function useClipWave(clip?: StudioClip): ClipWave | undefined {
 
 function Playhead({ x, at }: { x: (sec: number) => number; at: number | null }) {
   const now = useV13Store((s) => s.transport.currentTimeSec);
-  return <View pointerEvents="none" style={[styles.playhead, { left: x(at ?? now) - 1.5 }]} />;
+  return <View pointerEvents="none" style={[styles.playhead, { transform: [{ translateX: x(at ?? now) - 1.5 }] }]} />;
 }
 
 type HandleLive = { width: number; total: number; step: number; loop: Loop; onLoopChange: (a: number, b: number) => void };
@@ -505,7 +509,7 @@ const styles = StyleSheet.create({
     borderColor: T.accentBorder, backgroundColor: T.accentSoft,
   },
   loopOff: { backgroundColor: 'transparent', borderStyle: 'dashed', borderColor: T.borderStrong },
-  playhead: { position: 'absolute', top: 8, bottom: 4, width: 3, borderRadius: 2, backgroundColor: T.accent },
+  playhead: { position: 'absolute', left: 0, top: 8, bottom: 4, width: 3, borderRadius: 2, backgroundColor: T.accent },
   handle: { position: 'absolute', top: 0, width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
   handleKnob: {
     width: 26, height: 26, borderRadius: 8, alignItems: 'center', justifyContent: 'center',

@@ -29,22 +29,22 @@ export function StudioOverview({ project, compact, onSeek }: {
         style={[styles.minimap, compact && styles.touch]}>
         <Text pointerEvents="none" style={styles.caption}>{t('minimapLabel')}</Text>
         <View pointerEvents="none" style={styles.strip}
-          onLayout={(e) => setStrip({ x: e.nativeEvent.layout.x, width: Math.max(1, e.nativeEvent.layout.width) })}>
+          onLayout={(e) => { const { x, width } = e.nativeEvent.layout; if (width) setStrip({ x, width }); }}>
           {project.layers.flatMap((layer) => layer.clips.map((clip) => (
             <View key={clip.id} style={[styles.miniclip, {
               left: `${clip.startSec / duration * 100}%`, width: `${clip.duration / duration * 100}%`,
             }]} />
           )))}
-          <MiniPlayhead duration={duration} />
+          <MiniPlayhead duration={duration} width={strip.width - 2} />
         </View>
       </Pressable>
     </View>
   );
 }
 
-function MiniPlayhead({ duration }: { duration: number }) {
+function MiniPlayhead({ duration, width }: { duration: number; width: number }) {
   const time = useV13Store((s) => s.transport.currentTimeSec);
-  return <View style={[styles.playhead, { left: `${Math.min(99.9, time / duration * 100)}%` }]} />;
+  return <View style={[styles.playhead, { transform: [{ translateX: Math.min(0.999, time / duration) * width }] }]} />;
 }
 
 const styles = StyleSheet.create({
@@ -63,6 +63,6 @@ const styles = StyleSheet.create({
     position: 'absolute', top: 4, height: 10, borderRadius: 3,
     backgroundColor: '#d4a8575c', borderWidth: 1, borderColor: T.accentBorder,
   },
-  playhead: { position: 'absolute', width: 2, top: 0, bottom: 0, backgroundColor: T.accent },
+  playhead: { willChange: 'transform', position: 'absolute', left: 0, width: 2, top: 0, bottom: 0, backgroundColor: T.accent },
   touch: { minHeight: 44, flexGrow: 0 },
 });

@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import importlib.util
 import os
 import subprocess
 import threading
@@ -65,12 +66,8 @@ _MIN_ROFORMER_DIM_T = 128
 
 
 def available() -> bool:
-    try:
-        import demucs  # noqa: F401
-        import torch  # noqa: F401
-    except ImportError:
-        return False
-    return True
+    # Looks without importing: health checks ask this, and loading torch takes hundreds of MB.
+    return all(importlib.util.find_spec(name) for name in ("demucs", "torch"))
 
 
 def _decode_stereo(src: Path, start_s: float | None, end_s: float | None) -> np.ndarray:

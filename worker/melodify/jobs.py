@@ -37,6 +37,7 @@ class Job:
     priority: int
     owner: str | None
     params: dict
+    submission_id: str | None = None
     created: float = field(default_factory=time.time)
     status: str = "queued"  # queued | running | done | error
     step: str = "queued"
@@ -87,16 +88,26 @@ class JobQueue:
         self._jobs: dict[str, Job] = {}
         self._detached_running: dict[str, Job] = {}
         self._cv = threading.Condition()
-        self._avg_s = 6.0  # running average job time, for the ETA
+        self._avg_s = 6.0  # running average job time, for /api/health
+        # Work per second of audio, for the ETA; jobs that may separate are far slower, so they are tracked apart.
+        self._rate = {True: 0.2, False: 0.2}
         self._threads = [threading.Thread(target=self._loop, name=f"melodify-worker-{i}", daemon=True) for i in range(workers)]
         for t in self._threads:
             t.start()
 
     # ------------------------------------------------------------ public
 
-    def submit(self, params: dict, priority: int = 1, owner: str | None = None) -> Job:
-        job = Job(id=uuid.uuid4().hex, priority=priority, owner=owner, params=params)
+    def submit(self, params: dict, priority: int = 1, owner: str | None = None,
+               submission_id: str | None = None, before_create: Callable[[], None] | None = None) -> Job:
         with self._cv:
+            if submission_id is not None:
+                existing = next((j for j in self._jobs.values()
+                                 if j.owner == owner and j.submission_id == submission_id), None)
+                if existing is not None:
+                    return existing
+            if before_create is not None:
+                before_create()
+            job = Job(id=uuid.uuid4().hex, priority=priority, owner=owner, params=params, submission_id=submission_id)
             self._jobs[job.id] = job
             heapq.heappush(self._heap, (priority, next(self._seq), job.id))
             self._cv.notify()
@@ -105,6 +116,11 @@ class JobQueue:
     def get(self, job_id: str) -> Job | None:
         with self._cv:
             return self._jobs.get(job_id)
+
+    def find_submission(self, owner: str, submission_id: str) -> Job | None:
+        with self._cv:
+            return next((j for j in self._jobs.values()
+                           if j.owner == owner and j.submission_id == submission_id), None)
 
     def active_count(self, owner: str) -> int:
         """Return count of queued and running jobs owned by ``owner``."""
@@ -189,12 +205,12 @@ class JobQueue:
             if job.status == "queued":
                 ahead = sorted(self._heap)
                 position = next((i + 1 for i, (_, _, jid) in enumerate(ahead) if jid == job_id), None)
-                running = sum(1 for j in self._jobs.values() if j.status == "running")
-                workers = len(self._threads)
                 if position is not None:
-                    eta = ((position - 1 + running) / workers + 1) * self._avg_s
+                    ahead_s = sum(self._estimate(self._jobs[jid]) for _, _, jid in ahead[:position - 1] if jid in self._jobs)
+                    ahead_s += sum(self._left(j) for j in self._jobs.values() if j.status == "running")
+                    eta = ahead_s / len(self._threads) + self._estimate(job)
             elif job.status == "running":
-                eta = max(0.5, self._avg_s - (time.time() - (job.started or time.time())))
+                eta = self._left(job)
             return job.public(position, eta)
 
     def wait(self, job_id: str, timeout: float | None = None) -> Job:
@@ -232,14 +248,23 @@ class JobQueue:
             self._run(job)
             self._cleanup()
 
+    @staticmethod
+    def _seconds(job: Job) -> float:
+        """Length of the selected audio, at least 30 s (also the guess when it is not known)."""
+        try:
+            return max(30.0, float(job.params["end"]) - float(job.params.get("start") or 0.0))
+        except (KeyError, TypeError, ValueError):
+            return 30.0
+
+    def _estimate(self, job: Job) -> float:
+        return self._rate[job.params.get("separation") != "none"] * self._seconds(job)
+
+    def _left(self, job: Job) -> float:
+        return max(0.5, self._estimate(job) - (time.time() - (job.started or time.time())))
+
     def _job_timeout(self, job: Job) -> float:
         """timeout_s is the budget for 30 s of audio; longer selections get proportionally more."""
-        start, end = job.params.get("start"), job.params.get("end")
-        try:
-            seconds = float(end) - float(start or 0.0)
-        except (TypeError, ValueError):
-            return self.timeout_s
-        return self.timeout_s * max(1.0, seconds / 30.0)
+        return self.timeout_s * (self._seconds(job) / 30.0)
 
     def _run(self, job: Job) -> None:
         started_mono = time.monotonic()
@@ -272,6 +297,8 @@ class JobQueue:
                 took = job.finished - (job.started or job.finished)
                 if job.status == "done":
                     self._avg_s = 0.8 * self._avg_s + 0.2 * took
+                    kind = job.params.get("separation") != "none"
+                    self._rate[kind] = 0.8 * self._rate[kind] + 0.2 * took / self._seconds(job)
                 self._cv.notify_all()
             self._log(job)
             with self._cv:

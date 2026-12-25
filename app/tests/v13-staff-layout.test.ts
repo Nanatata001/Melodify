@@ -1,5 +1,5 @@
 import type { ScoreEntry } from '@/components/v13/score/score-model';
-import { beamGroups, layoutStaffSystems, staffColumns } from '@/components/v13/score/staff-layout';
+import { beamGroups, layoutStaffSystems, slotAtX, staffColumns } from '@/components/v13/score/staff-layout';
 
 // 120 BPM: a beat is 500 ms, a 16th 125 ms.
 const note = (id: string, midi: number, startMs: number, endMs: number) =>
@@ -35,4 +35,19 @@ test('dense bars take more room, beats line up and full lines are justified', ()
   const xs = systems[1].columns.filter(({ bar }) => bar === 2).map(({ x }) => x);
   expect(xs[2] - xs[1]).toBeCloseTo(xs[1] - xs[0]);
   expect(beamGroups(systems[0].columns).map((group) => group.length)).toEqual(Array(8).fill(4));
+});
+
+test('a press on the staff finds the notes or the beat under it, and writing leaves an empty bar', () => {
+  const entries = [note('a', 60, 0, 500), note('b', 62, 1000, 1500)]; // beats 1 and 3
+  const [system, ...rest] = layoutStaffSystems(entries, 120, 1100, true);
+  expect(rest).toEqual([]);
+  expect(system.bars).toHaveLength(2);
+  expect(layoutStaffSystems(entries, 120, 1100)[0].bars).toHaveLength(1);
+  const [first, second] = system.bars;
+  expect(slotAtX(system, system.columns[0].x + 10, 1)).toBe(0);
+  expect(slotAtX(system, first.beats[1] - 4, 1)).toBe(4);
+  expect(slotAtX(system, first.beats[1] + 22, 0.5)).toBe(6); // an eighth can start on the half beat
+  expect(slotAtX(system, first.right - 1, 1)).toBe(12); // stays in the bar that was pressed
+  expect(slotAtX(system, second.left + 1, 1)).toBe(16);
+  expect(slotAtX(system, second.right + 50, 1)).toBe(28);
 });

@@ -3,7 +3,8 @@
  * Shared state contract for OpenCode (Home/Score/Publish) and Freebuff CLI (Audio/Studio/Account).
  */
 import { translate, DEFAULT_LANG } from '@/lib/v13/dictionaries';
-import { useSyncExternalStore } from 'react';
+import { makeId } from '@/lib/id';
+import { createContext, useContext, useSyncExternalStore } from 'react';
 
 import { V13_LAYER_COLORS, V13_MAX_PLAYBACK_RATE, V13_MIN_PLAYBACK_RATE } from '@/theme/v13-tokens';
 import type {
@@ -20,10 +21,6 @@ import type {
 } from '@/types/v13';
 
 const MAX_UNDO = 40;
-
-function makeId(prefix: string): string {
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-}
 
 export function clampPlaybackRate(rate: number): number {
   const n = Number(rate);
@@ -164,7 +161,46 @@ export function subscribeV13(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+/**
+ * One screen's subscription. While the screen is hidden its components are not woken; when it is shown
+ * again each compares its value once, so only what really changed re-renders.
+ */
+export function createV13ScreenGate() {
+  const own = new Set<() => void>();
+  let active = true;
+  let unsubscribe: (() => void) | null = null;
+  const notify = () => { if (active) for (const fn of own) fn(); };
+  return {
+    subscribe(listener: () => void) {
+      own.add(listener);
+      unsubscribe ??= subscribeV13(notify);
+      return () => {
+        own.delete(listener);
+        if (own.size) return;
+        unsubscribe?.();
+        unsubscribe = null;
+      };
+    },
+    setActive(next: boolean) {
+      if (next === active) return;
+      active = next;
+      notify();
+    },
+  };
+}
+
+export const V13ScreenGate = createContext<{ subscribe: typeof subscribeV13 }>({ subscribe: subscribeV13 });
+
 export function useV13Store<T>(selector: (s: V13StoreState) => T): T {
+  return useSyncExternalStore(
+    useContext(V13ScreenGate).subscribe,
+    () => selector(state),
+    () => selector(state),
+  );
+}
+
+/** Also updates while its screen is hidden: for playback, which keeps sounding on other tabs. */
+export function useV13StoreLive<T>(selector: (s: V13StoreState) => T): T {
   return useSyncExternalStore(
     subscribeV13,
     () => selector(state),
@@ -177,27 +213,25 @@ export function getActiveV13Project(s: V13StoreState = state): StudioProject | n
   return s.projects.find((p) => p.id === s.activeProjectId) ?? s.projects[0] ?? null;
 }
 
-function cloneProject(p: StudioProject): StudioProject {
-  return JSON.parse(JSON.stringify(p)) as StudioProject;
-}
-
-/** Mutate the active project with automatic Undo history snapshot. */
+/**
+ * Replace the active project, with automatic Undo history. The updater must return new objects for what it
+ * changes and never write to its argument: undo keeps the old project itself, and unchanged parts keep
+ * their identity so they do not re-render.
+ */
 export function updateActiveV13Project(
   updater: (proj: StudioProject) => StudioProject,
   opts: { recordUndo?: boolean; transcription?: boolean } = { recordUndo: true },
 ): void {
   const current = getActiveV13Project();
   if (!current) return;
-  const draft = cloneProject(current);
-  const items = draft.compositionItems;
-  const nextProj = { ...updater(draft), updatedAt: Date.now() };
-  if (nextProj.compositionItems !== items || nextProj.instrument !== current.instrument
+  const nextProj = { ...updater(current), updatedAt: Date.now() };
+  if (nextProj.compositionItems !== current.compositionItems || nextProj.instrument !== current.instrument
     || nextProj.tuning !== current.tuning || nextProj.capo !== current.capo || nextProj.bpm !== current.bpm) {
     nextProj.scoreRevision = (current.scoreRevision ?? 0) + 1;
     nextProj.scoreEdited = !opts.transcription;
   }
   const undoStack = opts.recordUndo !== false
-    ? [...state.undoStack.slice(-(MAX_UNDO - 1)), cloneProject(current)]
+    ? [...state.undoStack.slice(-(MAX_UNDO - 1)), current]
     : state.undoStack;
   state = {
     ...state,
@@ -340,7 +374,7 @@ export function undoV13(): boolean {
     ...state,
     projects: state.projects.map((p) => (p.id === current.id ? { ...previous, scoreRevision: (current.scoreRevision ?? 0) + 1 } : p)),
     undoStack: state.undoStack.slice(0, -1),
-    redoStack: [...state.redoStack.slice(-(MAX_UNDO - 1)), cloneProject(current)],
+    redoStack: [...state.redoStack.slice(-(MAX_UNDO - 1)), current],
   };
   emit();
   return true;
@@ -355,7 +389,7 @@ export function redoV13(): boolean {
     ...state,
     projects: state.projects.map((p) => (p.id === current.id ? { ...next, scoreRevision: (current.scoreRevision ?? 0) + 1 } : p)),
     redoStack: state.redoStack.slice(0, -1),
-    undoStack: [...state.undoStack.slice(-(MAX_UNDO - 1)), cloneProject(current)],
+    undoStack: [...state.undoStack.slice(-(MAX_UNDO - 1)), current],
   };
   emit();
   return true;
@@ -365,6 +399,7 @@ export function patchV13Transport(patch: Partial<TransportState>): void {
   const next: TransportState = { ...state.transport, ...patch };
   if (patch.speed !== undefined) next.speed = clampPlaybackRate(patch.speed);
   if (patch.masterVol !== undefined) next.masterVol = clampMasterVolume(patch.masterVol);
+  if ((Object.keys(next) as (keyof TransportState)[]).every((key) => next[key] === state.transport[key])) return;
   state = { ...state, transport: next };
   emit();
 }

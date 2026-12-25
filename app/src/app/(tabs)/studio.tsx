@@ -10,6 +10,7 @@ import { GlassModal } from '@/components/v13/glass/primitives';
 import { PracticeSplit } from '@/components/v13/score/practice-split';
 import { CassetteDeck } from '@/components/v13/studio/cassette-deck';
 import { StudioControls } from '@/components/v13/studio/studio-controls';
+import { MissingAudio } from '@/components/v13/studio/missing-audio';
 import { ClipEditor, LayerEditor, StudioTools } from '@/components/v13/studio/studio-editors';
 import { StudioFiles } from '@/components/v13/studio/studio-files';
 import { StudioImport } from '@/components/v13/studio/studio-import';
@@ -24,6 +25,7 @@ import { StudioTimeline } from '@/components/v13/studio/studio-timeline';
 import { studioStyles } from '@/components/v13/studio/studio-ui';
 import { TranscribeClipModal } from '@/components/v13/studio/transcribe-clip-modal';
 import { VideoDock } from '@/components/v13/studio/video-dock';
+import { onWidth } from '@/hooks/use-layout';
 import { useI18n } from '@/lib/v13/i18n';
 import {
   addV13Layer, getActiveV13Project, getV13State, patchV13Transport, patchV13Ui, selectV13Project,
@@ -56,7 +58,7 @@ export default function StudioScreen() {
     <PracticeSplit pref="studioSplit" vertical={width <= 960 && height > width}
       video={showVideo ? (h) => <VideoDock refVideo={project.refVideo} hidden={false} videoOnly={isVideoOnly(project)} height={h} /> : null}>
       <ScrollView style={styles.screen} contentContainerStyle={[styles.content, paneWidth <= 768 && styles.mobileContent]}
-        onLayout={(e) => setPane(e.nativeEvent.layout.width)} keyboardShouldPersistTaps="handled">
+        onLayout={onWidth(setPane)} keyboardShouldPersistTaps="handled">
         {project ? <StudioWorkspace key={project.id} project={project} width={paneWidth} />
           : <Text style={studioStyles.label}>{t('selectProject')}</Text>}
       </ScrollView>
@@ -250,6 +252,7 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
           }} onEditLayer={() => setDialog('layer')} onEditClip={() => setDialog('clip')}
           onRecord={() => { playback.stop(false); setDialog('record'); }} onSplit={split} />
       </View>
+      <MissingAudio project={project} />
       <StudioOverview project={project} compact={compact} onSeek={playback.seek} />
       <StudioFiles project={project} compact={compact} busy={busy}
         onImport={() => setDialog('import')} onDropFiles={(files) => void drop(files)}

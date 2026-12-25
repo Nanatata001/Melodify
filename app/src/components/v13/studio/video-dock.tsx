@@ -10,7 +10,7 @@ import { Platform, StyleSheet, Text, View } from 'react-native';
 
 import { GlassButton, GlassCard } from '@/components/v13/glass/primitives';
 import { restoreAudio } from '@/lib/audio-store';
-import { getV13State, patchV13Transport, updateActiveV13Project, useV13Store } from '@/state/v13-store';
+import { getV13State, patchV13Transport, updateActiveV13Project, useV13StoreLive } from '@/state/v13-store';
 import { useI18n } from '@/lib/v13/i18n';
 import { F } from '@/theme/tokens';
 import { useTheme } from '@/theme/use-theme';
@@ -26,7 +26,7 @@ export interface VideoDockProps {
 }
 
 function LocalVideoPlayer({ uri, videoOnly, offset, height }: { uri: string; videoOnly: boolean; offset: number; height?: number }) {
-  const { playing, speed, currentTimeSec, masterVol } = useV13Store((s) => s.transport);
+  const { playing, speed, currentTimeSec, masterVol } = useV13StoreLive((s) => s.transport);
   const player = useVideoPlayer(uri, (p) => {
     p.loop = false;
     p.timeUpdateEventInterval = 0.1;
@@ -103,7 +103,7 @@ function LocalVideo({ video, videoOnly, color, height }: {
 
   const uri = video.uri ?? restoredUri;
   const missing = !uri && (!needsRestore || restoredUri === null);
-  const playing = useV13Store((s) => s.transport.playing);
+  const playing = useV13StoreLive((s) => s.transport.playing);
   useEffect(() => {
     if (videoOnly && missing && playing) patchV13Transport({ playing: false });
   }, [missing, playing, videoOnly]);

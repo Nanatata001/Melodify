@@ -40,8 +40,10 @@ test('score entries keep their ids when the bridge sorts timed notes around chor
   const entries = buildScoreItems(items, compositionItemsToSheet(items, { bpm: 120 }));
 
   expect(entries.map(({ item, note, startMs }) => [item.id, note?.index ?? null, startMs])).toEqual([
-    ['late', 1, 1000], ['chord', null, 1500], ['rest', null, 1500], ['early', 0, 0], ['legacy', 2, 2250],
+    ['late', 1, 1000], ['chord', null, 1500], ['rest', null, 1500], ['early', 0, 0], ['legacy', 2, 1750],
   ]);
+  // The staff (entries) and the TAB (sheet notes) put every note at the same time.
+  for (const { note, startMs } of entries) if (note) expect(startMs).toBe(note.start_ms);
 });
 
 test('six-string text TAB uses the locked string and keeps the rest column', () => {
@@ -50,9 +52,16 @@ test('six-string text TAB uses the locked string and keeps the rest column', () 
     { id: 'low-e', type: 'note', midi: 40, dur: 1, stringIdx: 5, fret: 0, fingerLocked: true },
   ];
   const sheet = compositionItemsToSheet(items, { instrument: 'guitar', tuning: 'standard', bpm: 120 });
-  const [block] = buildTextTab(buildScoreItems(items, sheet), Object.values(resolveTuning('guitar').open));
+  const [block] = buildTextTab(buildScoreItems(items, sheet), Object.values(resolveTuning('guitar').open), 120);
   expect(block.split('\n')).toHaveLength(6);
   expect(block.split('\n')[5]).toBe('S6 (E2 ) |---0--');
+});
+
+test('text TAB draws a bar line where the bar ends, not after every four notes', () => {
+  const items: CompositionItem[] = [...Array(8).fill(0.5), 1].map((dur, i) => ({ id: `n${i}`, type: 'note', midi: 64, dur }));
+  const sheet = compositionItemsToSheet(items, { bpm: 112 });
+  const [block] = buildTextTab(buildScoreItems(items, sheet), Object.values(resolveTuning('phin').open), 112);
+  expect(block.split('\n')[0]).toBe('S1 (E4 ) |0--0--0--0--0--0--0--0--|0--');
 });
 
 test('physical keyboard codes distinguish the piano from overlapping shifted chord shortcuts', () => {

@@ -18,12 +18,40 @@ import {
   getV13SharedScore,
   listV13Shares,
   pitchEventsToCompositionItems,
+  pollTranscription,
   revokeV13Share,
   transcribeClipOnBackend,
   validateTranscribeRequest,
 } from '@/lib/v13/backend-bridge';
 import { clampMasterVolume, clampPlaybackRate, createStarterProject, getV13State, setV13Projects } from '@/state/v13-store';
 import type { CompositionItem, StudioLayer } from '@/types/v13';
+
+test('clip submission retries keep the same ID and new submissions get a new ID', async () => {
+  setApiBase('https://api.example.com');
+  setWebSession('queue-session');
+  const ids: FormDataEntryValue[] = [];
+  const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+    if (String(url).startsWith('blob:')) return new Response(new Blob(['RIFF']));
+    if (init?.method === 'POST') {
+      ids.push((init.body as FormData).get('submission_id')!);
+      if (ids.length === 1) throw new TypeError('Network request failed');
+      return new Response(null, { status: 422 });
+    }
+    return Response.json({ status: 'error', step: 'error' });
+  });
+  const req = { uri: 'blob:clip', fileName: 'clip.wav', instrument: 'phin' as const, consentAudio: true };
+  try {
+    await transcribeClipOnBackend(req).catch(() => undefined);
+    await transcribeClipOnBackend(req).catch(() => undefined);
+    expect(ids).toHaveLength(3);
+    expect(ids[0]).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+  } finally {
+    fetch.mockRestore();
+    setToken(null);
+  }
+});
 
 test('uses the returned queue ID and signed-in session to cancel a running clip', async () => {
   setApiBase('https://api.example.com');
@@ -565,5 +593,26 @@ test('transcribeClipOnBackend backs off and gives up on a job that never finishe
     clock.mockRestore();
     sleep.mockRestore();
     setToken(null);
+  }
+});
+
+test('a dropped connection or a waking server mid-job is ridden out, not reported', async () => {
+  jest.useFakeTimers();
+  const origFetch = globalThis.fetch;
+  const answers = [
+    () => Promise.resolve({ ok: false, status: 503 }),
+    () => Promise.reject(new TypeError('Failed to fetch')),
+    () => Promise.resolve({ ok: true, status: 200, json: async () => ({ status: 'done', step: 'done', result: { job_id: 7, sha: 's', result: { events: [], estimated_bpm: 100 } } }) }),
+  ];
+  try {
+    setApiBase('https://api.example.org');
+    globalThis.fetch = jest.fn(() => answers.shift()!()) as unknown as typeof fetch;
+    const done = pollTranscription('q', false);
+    await jest.advanceTimersByTimeAsync(10_000);
+    expect((await done).jobId).toBe(7);
+  } finally {
+    globalThis.fetch = origFetch;
+    setApiBase('');
+    jest.useRealTimers();
   }
 });
