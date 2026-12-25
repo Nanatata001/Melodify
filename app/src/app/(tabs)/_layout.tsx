@@ -379,10 +379,14 @@ export default function TabLayout() {
   // Not router.prefetch: it upsets the browser history, and going back to Home then left the site.
   const [warm, setWarm] = useState<string[]>([]);
   useEffect(() => {
-    if (Platform.OS !== 'web' || !loaded) return;
-    const timers = ['studio', 'score'].map((name, i) => setTimeout(() => setWarm((names) => [...names, name]), 1500 + i * 1000));
-    return () => timers.forEach(clearTimeout);
-  }, [loaded]);
+    if (Platform.OS !== 'web' || !loaded || warm.length === 2) return;
+    const names = ['studio', 'score'];
+    const timer = setInterval(() => {
+      if (getV13State().transport.playing) return; // it would make the playhead stutter
+      setWarm((done) => names.slice(0, done.length + 1));
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [loaded, warm.length]);
 
   return (
     <View style={s.root}>

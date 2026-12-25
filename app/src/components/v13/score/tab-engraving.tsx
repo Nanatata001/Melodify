@@ -8,8 +8,8 @@
  * - Synced playhead cursor driven by currentTimeSec + offsetMs
  * - Default mode: 'tab_only' (Guitar Pro), 1-click toggle to 'tab_thai'
  */
-import { memo, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { createContext, memo, useContext, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import Svg, { G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 
 import { useReducedMotion } from '@/components/ui/motion';
@@ -59,8 +59,8 @@ interface TabRowProps extends Pick<TabEngravingProps, 'displayMode' | 'selectedN
   rowBars: TabBar[];
   isFirstRow: boolean;
   isLastRow: boolean;
-  /** -1 unless the playhead is on this row or a note of it still sounds */
-  playheadMs: number;
+  /** indexes of this row's sounding notes, joined by commas: the row redraws only when one starts or ends */
+  sounding: string;
   bpm: BridgeSheet['bpm'];
   stringNames: string[];
   drawWidth: number;
@@ -68,8 +68,36 @@ interface TabRowProps extends Pick<TabEngravingProps, 'displayMode' | 'selectedN
   reduceMotion: boolean;
 }
 
+/** Where the playhead is (-1: not playing). A store, not a prop or context value: a tick then moves one line and skips the notes. */
+function createPlayhead() {
+  let ms = -1;
+  const bars = new Set<() => void>();
+  return {
+    get: () => ms,
+    set(next: number) { ms = next; bars.forEach((notify) => notify()); },
+    subscribe(notify: () => void) { bars.add(notify); return () => { bars.delete(notify); }; },
+  };
+}
+const Playhead = createContext(createPlayhead());
+
+/** Slides a view under the row's drawing: moving a line inside the SVG laid out and painted the whole row each time. */
+function RowPlayhead({ bars, lefts, widths, scale, top, height }: {
+  bars: TabBar[]; lefts: number[]; widths: number[]; scale: number; top: number; height: number;
+}) {
+  const playhead = useContext(Playhead);
+  const place = () => {
+    const now = playhead.get();
+    const i = now < 0 ? -1 : bars.findIndex((bar) => now >= bar.startMs && now < bar.endMs);
+    return i < 0 ? -1 : (lefts[i] + 10 + ((now - bars[i].startMs) / (bars[i].endMs - bars[i].startMs)) * (widths[i] - 20)) * scale;
+  };
+  const x = useSyncExternalStore(playhead.subscribe, place, place);
+  if (x < 0) return null;
+  return <View pointerEvents="none" testID="tab-playhead"
+    style={[styles.playhead, { top: top * scale, height: height * scale, width: 2.5 * scale, transform: [{ translateX: x - 1.25 * scale }] }]} />;
+}
+
 const TabRow = memo(function TabRow({
-  rowBars, isFirstRow, isLastRow, playheadMs, bpm, stringNames, displayMode, drawWidth, paper, reduceMotion,
+  rowBars, isFirstRow, isLastRow, sounding, bpm, stringNames, displayMode, drawWidth, paper, reduceMotion,
   selectedNoteIndex, onSelectNote, onPressBar, loopBars,
 }: TabRowProps) {
   const { t } = useI18n();
@@ -88,14 +116,19 @@ const TabRow = memo(function TabRow({
   const widths = rowBars.map((bar) => bar.width * stretch);
   const lefts = widths.map((_, i) => PAD_X + CLEF_W + widths.slice(0, i).reduce((total, w) => total + w, 0));
   const contentRight = lefts[lefts.length - 1] + widths[widths.length - 1];
+  const soundingNotes = sounding.split(',');
   const rowHitboxes: { index: number; x: number; y: number; label: string }[] = [];
 
   return (
     <View nativeID={`score-tab-bar-${rowBars[0].barIndex}`}
-      style={[{ position: 'relative', width: drawWidth, height: rowH * drawWidth / SVG_W }, !paper && SKIP_OFFSCREEN]}>
-      <Svg width={drawWidth} height={rowH * drawWidth / SVG_W} viewBox={`0 0 ${SVG_W} ${rowH}`}>
+      style={[{ position: 'relative', width: drawWidth, height: rowH * drawWidth / SVG_W }, !paper && SKIP_OFFSCREEN, !paper && { backgroundColor: background }]}>
+      {!paper && !reduceMotion && (
+        <RowPlayhead bars={rowBars} lefts={lefts} widths={widths} scale={drawWidth / SVG_W} top={topPad - 8} height={stemY2 - topPad + 12} />
+      )}
+      {/* positioned, so the web paints the numbers over the playhead */}
+      <Svg style={styles.drawing} width={drawWidth} height={rowH * drawWidth / SVG_W} viewBox={`0 0 ${SVG_W} ${rowH}`}>
       {/* Crisp white paper background */}
-      <Rect x={0} y={0} width={SVG_W} height={rowH} fill={background} />
+      {paper && <Rect x={0} y={0} width={SVG_W} height={rowH} fill={background} />}
 
       {/* Left closing barline */}
       <Line
@@ -167,13 +200,6 @@ const TabRow = memo(function TabRow({
         const barW = widths[localIdx];
         const barRight = barX + barW;
         const isFinalBar = isLastRow && localIdx === rowBars.length - 1;
-        const barSpanMs = Math.max(1, bar.endMs - bar.startMs);
-
-        // Playhead inside this bar
-        const hasPlayhead = !reduceMotion && playheadMs >= bar.startMs && playheadMs <= bar.endMs;
-        const playheadX = hasPlayhead
-          ? barX + 10 + ((playheadMs - bar.startMs) / barSpanMs) * (barW - 20)
-          : null;
 
         // Rhythmic beam groups (pairs/groups of 4 eighth/sixteenth notes)
         const noteCoords = bar.notes.map((n) => {
@@ -217,18 +243,6 @@ const TabRow = memo(function TabRow({
             >
               {String(bar.barIndex + 1)}
             </SvgText>
-
-            {/* Playhead cursor */}
-            {playheadX !== null ? (
-              <Line
-                x1={playheadX}
-                y1={topPad - 8}
-                x2={playheadX}
-                y2={stemY2 + 4}
-                stroke={V13_DARK.paperPlayhead}
-                strokeWidth={2.5}
-              />
-            ) : null}
 
             {noteCoords.slice(1).map((current, index) => {
               const previous = noteCoords[index];
@@ -277,7 +291,7 @@ const TabRow = memo(function TabRow({
             {/* Individual Notes */}
             {noteCoords.map(({ n, x, y, item }, nIdx) => {
               const isSelected = selectedNoteIndex === n.index;
-              const isActive = playheadMs >= n.start_ms && playheadMs <= n.end_ms;
+              const isActive = soundingNotes.includes(String(n.index));
               // No fret = the pitch sits between phin scale frets or off the neck: flag it instead of showing a wrong 0.
               const fretLabel = n.fret !== null ? String(n.fret) : '?';
               const finger = !paper && n.finger ? String(n.finger) : null;
@@ -528,14 +542,10 @@ export function TabEngraving({
     return out;
   }, [bars]));
 
-  // A note may ring past its row (or round into it from just before), so the span covers its notes too.
-  const spans = useMemo(() => rows.map((row) => {
-    const notes = row.flatMap((bar) => bar.notes);
-    return {
-      from: notes.reduce((min, n) => Math.min(min, n.start_ms), row[0].startMs),
-      to: notes.reduce((max, n) => Math.max(max, n.end_ms), row[row.length - 1].endMs),
-    };
-  }), [rows]);
+  const [playhead] = useState(createPlayhead);
+  useLayoutEffect(() => playhead.set(playheadMs), [playhead, playheadMs]);
+  const soundingIn = (row: TabBar[]) => (playheadMs < 0 ? '' : row.flatMap((bar) => bar.notes)
+    .filter((n) => playheadMs >= n.start_ms && playheadMs <= n.end_ms).map((n) => n.index).join());
 
   const drawWidth = paper && viewportWidth > 0 ? Math.min(SVG_W, viewportWidth) : SVG_W;
 
@@ -549,22 +559,23 @@ export function TabEngraving({
 
       <ScrollView horizontal showsHorizontalScrollIndicator={!paper}
         onLayout={onWidth(setViewportWidth)}>
-        <View style={styles.rowsContainer}>
+        <Playhead value={playhead}><View style={styles.rowsContainer}>
           {rows.map((rowBars, rowIdx) => (
-            // Only the row being played gets the moving playhead, so the others skip the ~30 ticks a second.
             <TabRow key={`row-${rowIdx}`} rowBars={rowBars} isFirstRow={rowIdx === 0} isLastRow={rowIdx === rows.length - 1}
-              playheadMs={playheadMs >= spans[rowIdx].from && playheadMs <= spans[rowIdx].to ? playheadMs : -1}
+              sounding={soundingIn(rowBars)}
               bpm={sheet.bpm} stringNames={stringNames} displayMode={displayMode} drawWidth={drawWidth}
               paper={paper} reduceMotion={reduceMotion} onSelectNote={onSelectNote} onPressBar={onPressBar} loopBars={loopBars}
               selectedNoteIndex={rowBars.some((bar) => bar.notes.some((n) => n.index === selectedNoteIndex)) ? selectedNoteIndex : null} />
           ))}
-        </View>
+        </View></Playhead>
       </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  drawing: { position: 'relative' },
+  playhead: { position: 'absolute', left: 0, backgroundColor: V13_DARK.paperPlayhead, willChange: 'transform' } as ViewStyle,
   barHitbox: { position: "absolute", top: 0, height: 22, borderRadius: 6 },
   barHitboxOn: { backgroundColor: "rgba(212,175,55,0.22)" },
   paperShell: {
