@@ -713,6 +713,8 @@
   "toastJoined": "已經將片段接連做一條完整音軌",
   "studioFadeIn": "淡入",
   "studioFadeOut": "淡出",
+  "studioCrossfade": "交叉淡化",
+  "studioCrossfadeHint": "交叉淡化：先關掉「推開 + 貼合」，才閣共仝音軌的片段搝予部分相疊",
   "studioPitch": "改變音懸低",
   "btnApply": "套用",
   "studioFxWorking": "當咧處理聲音…較長的片段愛等一下",

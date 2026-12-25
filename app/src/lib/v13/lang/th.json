@@ -713,6 +713,8 @@
   "toastJoined": "ต่อคลิปติดกันเป็นชิ้นเดียวเรียบร้อย",
   "studioFadeIn": "Fade เข้า",
   "studioFadeOut": "Fade ออก",
+  "studioCrossfade": "Crossfade",
+  "studioCrossfadeHint": "Crossfade: ปิด “ดันออก + ประกบ” แล้วลากคลิปในแทร็กเดียวกันให้ซ้อนกันบางส่วนก่อน",
   "studioPitch": "เปลี่ยนคีย์เสียง",
   "btnApply": "ใช้",
   "studioFxWorking": "กำลังประมวลผลเสียง… คลิปยาวอาจใช้เวลาสักครู่",

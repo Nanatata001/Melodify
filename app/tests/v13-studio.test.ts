@@ -1,4 +1,5 @@
-import { clipFromMedia, dragStudioClip, reusableMedia, splitStudioClip, studioEdges, studioMediaList, timecode } from '@/components/v13/studio/studio-math';
+import { crossfadeStudioClips, clipFromMedia, dragStudioClip, reusableMedia, splitStudioClip, studioEdges, studioMediaList, timecode } from '@/components/v13/studio/studio-math';
+import { connectClip, fadeLevel } from '@/lib/v13/audio-engine';
 import type { StudioClip, StudioProject } from '@/types/v13';
 
 const clip: StudioClip = {
@@ -61,4 +62,32 @@ test('offers files of other projects once, newest project first, without missing
     project('lost', 7, [file('gone', null)]),
   ], current);
   expect(groups.map(({ from, items }) => [from.id, items.map((m) => m.id)])).toEqual([['new', ['shared']], ['old', ['solo']]]);
+});
+
+test('a crossfade covers exactly the overlap and keeps the power even', () => {
+  const a = { ...clip, id: 'a', startSec: 0, duration: 4, fadeIn: false, fadeOut: false };
+  const b = { ...a, id: 'b', startSec: 2.5, duration: 5 };
+  const inside = { ...a, id: 'inside', startSec: 0.5, duration: 1 };
+  expect(crossfadeStudioClips([a, inside], 'a')).toBeNull();
+  expect(crossfadeStudioClips([a, { ...b, startSec: 4 }], 'a')).toBeNull();
+  for (const id of ['a', 'b']) {
+    const [first, , second] = crossfadeStudioClips([a, inside, b], id)!;
+    expect(first).toMatchObject({ fadeIn: false, fadeOut: true, fadeOutSec: 1.5 });
+    expect(second).toMatchObject({ fadeIn: true, fadeInSec: 1.5, fadeOut: false });
+    for (const at of [2.5, 3, 3.25, 3.9]) {
+      expect(fadeLevel(first, at) ** 2 + fadeLevel(second, at - 2.5) ** 2).toBeCloseTo(1);
+    }
+  }
+});
+
+test('playback started inside a long fade follows the chosen length, forward in time', () => {
+  const ramps: [number, number][] = [];
+  const param = { value: 1, setValueAtTime: jest.fn(), linearRampToValueAtTime: (v: number, t: number) => ramps.push([v, t]) };
+  const node = { gain: param, connect: (next: unknown) => next };
+  const spec = { duration: 6, gain: 1, fadeIn: true, fadeInSec: 5, fadeOut: true, fadeOutSec: 4 };
+  connectClip({ createGain: () => node } as unknown as BaseAudioContext, node as unknown as AudioNode, spec,
+    node as unknown as AudioNode, { when: 10, at: 1, speed: 2 });
+  expect(param.setValueAtTime).toHaveBeenCalledWith(Math.sin(0.2 * Math.PI / 2), 10);
+  expect(ramps.every(([, t], i) => t > 10 && (!i || t >= ramps[i - 1][1]))).toBe(true);
+  expect(ramps.at(-1)).toEqual([0, 12.5]);
 });

@@ -713,6 +713,8 @@
   "toastJoined": "Clips joined seamlessly into one track",
   "studioFadeIn": "Fade in",
   "studioFadeOut": "Fade out",
+  "studioCrossfade": "Crossfade",
+  "studioCrossfadeHint": "Crossfade: turn off “Push & Snap”, then drag two clips on the same track so they partly overlap.",
   "studioPitch": "Shift pitch",
   "btnApply": "Apply",
   "studioFxWorking": "Processing audio… long clips can take a moment",
