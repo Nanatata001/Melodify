@@ -4,6 +4,8 @@ import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import Svg, { Circle, Ellipse, G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 
 import { mod12 } from '@/lib/v13/score-bridge';
+import { SKIP_OFFSCREEN } from '@/hooks/use-layout';
+import { useStableRows } from '@/hooks/use-stable-rows';
 import { F } from '@/theme/tokens';
 import { V13_DARK as T } from '@/theme/v13-tokens';
 
@@ -147,7 +149,7 @@ const StaffSystem = memo(function StaffSystem({
   const chordRows = new Map<number, number>();
 
   return (
-    <View nativeID={`score-staff-bar-${system.bars[0].index}`} style={{ width: system.width * scale, height: height * scale }}>
+    <View nativeID={`score-staff-bar-${system.bars[0].index}`} style={[{ width: system.width * scale, height: height * scale }, !paper && SKIP_OFFSCREEN]}>
       <View pointerEvents="none" accessibilityElementsHidden={!paper} importantForAccessibility={paper ? 'auto' : 'no-hide-descendants'}>
         <Svg accessibilityLabel={t(scoreStrings.staff)} width={system.width * scale} height={height * scale}
           viewBox={`0 ${top} ${system.width} ${height}`}>
@@ -322,7 +324,7 @@ export const ScoreStaff = memo(function ScoreStaff({
   const units = paper || !avail ? PAPER_WIDTH : Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, avail / (zoom / 100))));
   const scale = paper ? Math.min(PAPER_WIDTH, Math.max(1, avail)) / PAPER_WIDTH : zoom / 100;
   const writing = !paper && !!onAdd;
-  const systems = useMemo(() => layoutStaffSystems(entries, bpm, units, writing), [entries, bpm, units, writing]);
+  const systems = useStableRows(useMemo(() => layoutStaffSystems(entries, bpm, units, writing), [entries, bpm, units, writing]));
   const lineOf = useMemo(() => {
     const map = new Map<string, number>();
     for (const system of systems) {

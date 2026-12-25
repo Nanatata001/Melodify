@@ -82,7 +82,9 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   const [status, setStatus] = useState('');
   const [duration, setDuration] = useState<number>(1);
   const [zoom, setZoom] = useState(100);
-  const [width, setWidth] = useState(0);
+  // A guess until measured: the page is drawn out of sight first, and a right guess means no second layout on opening.
+  const [width, setWidth] = useState(() => viewport.width - (mobile ? 20 : 36)
+    - (ui.scoreMode === 'edit' && viewport.width >= SIDE_PANEL_MIN ? 392 : 0));
   const pendingPrint = useRef<Window | null>(null);
   const [printRequest, setPrintRequest] = useState(0);
   const paper = ui.scoreMode === 'paper';
@@ -474,7 +476,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
           {!!status && !toolsOpen && <Text accessibilityLiveRegion="polite" style={scoreStyles.muted}>{status}</Text>}
           {viewBar}
           <ScoreDocument
-            project={project} sheet={sheet} entries={entries} paper={paper} compact={compact}
+            project={project} sheet={sheet} entries={entries} paper={paper} compact={compact} startWidth={width}
             zoom={sheetZoom} selectedId={selectedId} selectedIndex={selectedNoteIndex}
             sections={sheetSections} displayMode={ui.tabDisplayMode}
             onMetadataChange={setMetadata} noteBeats={duration} onAdd={canEdit ? addStaffNote : undefined} onFirstNote={addOpenNote}
@@ -659,10 +661,13 @@ function ScoreDocument({ sheet, selectedIndex, displayMode, onPressBar, loopBars
   const playhead = transport.currentTimeSec * 1000 + transport.offsetMs;
   const active = !paper && transport.playing ? entries.find(({ item, startMs, endMs }) =>
     item.type !== 'chord' && startMs <= playhead && endMs > playhead) : undefined;
+  const latest = useRef(entries);
+  useEffect(() => { latest.current = entries; }, [entries]);
+  // Stable across edits, or every line would redraw with it.
   const selectNote = useCallback((index: number | null) => {
-    const entry = index === null ? undefined : entries.find(({ note }) => note?.index === index);
+    const entry = index === null ? undefined : latest.current.find(({ note }) => note?.index === index);
     if (entry) onSelect(entry);
-  }, [entries, onSelect]);
+  }, [onSelect]);
   const openMidi = useMemo(() => Object.values(resolveTuning(project.instrument, project.tuning, project.capo).open),
     [project.instrument, project.tuning, project.capo]);
   const tabNumber = sections.indexOf('engraving') + 1;

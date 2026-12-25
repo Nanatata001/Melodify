@@ -106,9 +106,11 @@ test('studio edits, title typing and tab return', async ({ page }) => {
     await tab(page, 0).click();
     await page.waitForTimeout(800);
     await page.evaluate(() => {
-      const w = window as unknown as { busy: number };
+      const w = window as unknown as { busy: number; watch?: PerformanceObserver };
       w.busy = 0;
-      new PerformanceObserver((list) => { for (const e of list.getEntries()) w.busy += e.duration; }).observe({ type: 'longtask' });
+      w.watch?.disconnect(); // or every earlier round would count the same task again
+      w.watch = new PerformanceObserver((list) => { for (const e of list.getEntries()) w.busy += e.duration; });
+      w.watch.observe({ type: 'longtask' });
     });
     await tab(page, 2).click();
     await page.waitForTimeout(1500);
@@ -117,4 +119,28 @@ test('studio edits, title typing and tab return', async ({ page }) => {
   const median = (list: number[]) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
   console.log(`title key ${median(typing)} ms ${typing}; mute ${median(mute)} ms ${mute}; back to Score long tasks ${median(back)} ms ${back}`);
   expect(median(mute)).toBeLessThan(500);
+});
+
+test('score first open, view switch and add note', async ({ page }) => {
+  await open(page, 500);
+  await page.waitForTimeout(5000); // Home is idle: Studio and Score are drawn out of sight
+  const busy = (selector: string, nth = 0) => page.locator(selector).nth(nth).evaluate((el) => new Promise<number>((done) => {
+    const start = performance.now();
+    let ms = 0;
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) ms += Math.max(0, e.startTime + e.duration - Math.max(start, e.startTime));
+    }).observe({ type: 'longtask' });
+    (el as HTMLElement).click();
+    setTimeout(() => done(Math.round(ms)), 1500);
+  }));
+  const first = await busy('[role=tab]', 2);
+  const views: number[] = [];
+  for (const nth of [4, 5, 3]) views.push(await busy('[role=radio]', nth)); // TAB, Thai, Staff
+  await page.getByRole('radio', { name: 'Edit Mode' }).click();
+  await page.waitForTimeout(800);
+  const add: number[] = [];
+  for (let i = 0; i < 4; i++) add.push(await busy('[id^=score-staff-bar-] > [role=button]'));
+  await expect(page.locator('[id^=score-staff-bar-]').first()).toBeVisible();
+  console.log(`first open ${first} ms; view switch ${views} ms; add note ${add} ms`);
+  expect(first).toBeLessThan(900);
 });

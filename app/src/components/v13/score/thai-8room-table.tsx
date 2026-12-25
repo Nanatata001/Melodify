@@ -13,7 +13,8 @@ import {
   THAI_ROOMS_PER_ROW,
   type BridgeSheet,
 } from '@/lib/v13/score-bridge';
-import { onWidth } from '@/hooks/use-layout';
+import { onWidth, SKIP_OFFSCREEN } from '@/hooks/use-layout';
+import { useStableRows } from '@/hooks/use-stable-rows';
 import { useI18n } from '@/lib/v13/i18n';
 import { F } from '@/theme/tokens';
 import { V13_DARK, V13_RADIUS, V13_SPACE } from '@/theme/v13-tokens';
@@ -31,10 +32,11 @@ export interface Thai8RoomTableProps {
 }
 
 /** Gets the active note only when it is on this row, so playback redraws one row instead of the song. */
-const ThaiRow = memo(function ThaiRow({ row, rowIdx, notes, activeNoteIndex, selectedNoteIndex, paper, onPressCell }: {
+const ThaiRow = memo(function ThaiRow({ row, rowIdx, unsure, activeNoteIndex, selectedNoteIndex, paper, onPressCell }: {
   row: ReturnType<typeof buildThai8RoomGrid>[number];
   rowIdx: number;
-  notes: BridgeSheet['notes'];
+  /** indexes of this row's notes to check, joined by commas */
+  unsure: string;
   activeNoteIndex: number | null;
   selectedNoteIndex: number | null;
   paper: boolean;
@@ -45,7 +47,7 @@ const ThaiRow = memo(function ThaiRow({ row, rowIdx, notes, activeNoteIndex, sel
   const ink = paper ? null : { color: V13_DARK.text2 };
   const border = paper ? null : { borderColor: V13_DARK.border };
   return (
-    <View style={[styles.row, border]}>
+    <View style={[styles.row, border, !paper && SKIP_OFFSCREEN]}>
       {row.map((room, roomIdx) => (
         <View key={`rm-${rowIdx}-${roomIdx}`} style={roomCell}>
           <View style={styles.subbeatRow}>
@@ -76,7 +78,7 @@ const ThaiRow = memo(function ThaiRow({ row, rowIdx, notes, activeNoteIndex, sel
                       isSelected && styles.playingText,
                     ]}
                   >
-                    {tok.text}{!paper && tok.noteIndex !== null && notes[tok.noteIndex]?.unsure ? '?' : ''}
+                    {tok.text}{!paper && tok.noteIndex !== null && unsure.split(',').includes(String(tok.noteIndex)) ? '?' : ''}
                   </Text>
                 </Cell>
               );
@@ -97,7 +99,7 @@ export function Thai8RoomTable({
   onPressCell,
 }: Thai8RoomTableProps) {
   const { t } = useI18n();
-  const grid = useMemo(() => buildThai8RoomGrid(sheet), [sheet]);
+  const grid = useStableRows(useMemo(() => buildThai8RoomGrid(sheet), [sheet]));
   const [roomViewportWidth, setRoomViewportWidth] = useState(0);
   const roomWidth = paper ? PAPER_ROOM_WIDTH : EDIT_ROOM_WIDTH;
   const roomCell = [styles.roomCell, { width: roomWidth, borderColor: paper ? '#94a3b8' : V13_DARK.border }];
@@ -155,7 +157,8 @@ export function Thai8RoomTable({
             {grid.map((row, rowIdx) => {
               const mine = (index: number | null) => (index !== null && row.some((room) => room.tokens.some((tok) => tok.noteIndex === index)) ? index : null);
               return (
-                <ThaiRow key={`r-${rowIdx}`} row={row} rowIdx={rowIdx} notes={sheet.notes} paper={paper} onPressCell={onPressCell}
+                <ThaiRow key={`r-${rowIdx}`} row={row} rowIdx={rowIdx} paper={paper}
+                  unsure={row.flatMap((room) => room.tokens).map((tok) => tok.noteIndex).filter((i) => i !== null && sheet.notes[i]?.unsure).join()} onPressCell={onPressCell}
                   activeNoteIndex={mine(activeNoteIndex)} selectedNoteIndex={mine(selectedNoteIndex)} />
               );
             })}

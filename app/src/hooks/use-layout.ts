@@ -1,4 +1,4 @@
-import { useWindowDimensions, type LayoutChangeEvent } from 'react-native';
+import { Platform, useWindowDimensions, type LayoutChangeEvent, type ViewStyle } from 'react-native';
 
 import { computeLayout, type Layout, type LayoutOptions } from '@/theme/layout';
 
@@ -18,3 +18,9 @@ export function onWidth(set: (width: number) => void) {
     if (width > 0) set(width);
   };
 }
+
+/**
+ * Web: the browser skips layout and paint of a row while it is off screen, but keeps it for search, screen
+ * readers and scrolling. Only for rows of a fixed height; not for paper, which prints every row.
+ */
+export const SKIP_OFFSCREEN = (Platform.OS === 'web' ? { contentVisibility: 'auto' } : null) as ViewStyle | null;

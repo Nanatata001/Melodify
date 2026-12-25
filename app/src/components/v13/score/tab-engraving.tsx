@@ -15,7 +15,8 @@ import Svg, { G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { useReducedMotion } from '@/components/ui/motion';
 import { formatThaiOctave, type BridgeSheet } from '@/lib/v13/score-bridge';
 import { timeEditorItems, type NoteItem } from './editor-items';
-import { onWidth } from '@/hooks/use-layout';
+import { onWidth, SKIP_OFFSCREEN } from '@/hooks/use-layout';
+import { useStableRows } from '@/hooks/use-stable-rows';
 import { useI18n } from '@/lib/v13/i18n';
 import { F } from '@/theme/tokens';
 import { V13_DARK, V13_RADIUS, V13_SPACE } from '@/theme/v13-tokens';
@@ -51,7 +52,7 @@ const TAB_GAP = 21; // narrowest room between neighbouring fret numbers
 const PAD_X = 30; // room for the string names left of the staff
 const SVG_W = PAD_X * 2 + CLEF_W + ROW_W;
 
-type Placed = BridgeSheet['notes'][number] & { slot: number };
+type Placed = BridgeSheet['notes'][number] & { slot: number; item?: NoteItem };
 interface TabBar { barIndex: number; startMs: number; endMs: number; notes: Placed[]; width: number }
 
 interface TabRowProps extends Pick<TabEngravingProps, 'displayMode' | 'selectedNoteIndex' | 'onSelectNote' | 'onPressBar' | 'loopBars'> {
@@ -61,7 +62,6 @@ interface TabRowProps extends Pick<TabEngravingProps, 'displayMode' | 'selectedN
   /** -1 unless the playhead is on this row or a note of it still sounds */
   playheadMs: number;
   bpm: BridgeSheet['bpm'];
-  noteItems: NoteItem[];
   stringNames: string[];
   drawWidth: number;
   paper: boolean;
@@ -69,7 +69,7 @@ interface TabRowProps extends Pick<TabEngravingProps, 'displayMode' | 'selectedN
 }
 
 const TabRow = memo(function TabRow({
-  rowBars, isFirstRow, isLastRow, playheadMs, bpm, noteItems, stringNames, displayMode, drawWidth, paper, reduceMotion,
+  rowBars, isFirstRow, isLastRow, playheadMs, bpm, stringNames, displayMode, drawWidth, paper, reduceMotion,
   selectedNoteIndex, onSelectNote, onPressBar, loopBars,
 }: TabRowProps) {
   const { t } = useI18n();
@@ -92,7 +92,7 @@ const TabRow = memo(function TabRow({
 
   return (
     <View nativeID={`score-tab-bar-${rowBars[0].barIndex}`}
-      style={{ position: 'relative', width: drawWidth, height: rowH * drawWidth / SVG_W }}>
+      style={[{ position: 'relative', width: drawWidth, height: rowH * drawWidth / SVG_W }, !paper && SKIP_OFFSCREEN]}>
       <Svg width={drawWidth} height={rowH * drawWidth / SVG_W} viewBox={`0 0 ${SVG_W} ${rowH}`}>
       {/* Crisp white paper background */}
       <Rect x={0} y={0} width={SVG_W} height={rowH} fill={background} />
@@ -180,8 +180,7 @@ const TabRow = memo(function TabRow({
           const x = barX + 12 + ((n.slot + 0.5) / SLOTS_PER_BAR) * (barW - 24);
           const sIdx = Math.min(nStrings - 1, Math.max(0, (n.string ?? 1) - 1));
           const y = topPad + sIdx * STRING_GAP;
-          const item = noteItems[n.index];
-          return { n, x, y, item };
+          return { n, x, y, item: n.item };
         });
 
         // One Thai syllable per chord: its highest note.
@@ -496,7 +495,7 @@ export function TabEngraving({
     for (const n of sheet.notes) {
       const slot = slotOf(n.start_ms, bpm);
       const b = Math.floor(slot / SLOTS_PER_BAR);
-      grouped.set(b, [...(grouped.get(b) ?? []), { ...n, slot: slot % SLOTS_PER_BAR }]);
+      grouped.set(b, [...(grouped.get(b) ?? []), { ...n, slot: slot % SLOTS_PER_BAR, item: noteItems[n.index] }]);
     }
     const maxBar = Math.max(...grouped.keys(), sheet.notes.length ? 3 : 0);
     return Array.from({ length: maxBar + 1 }, (_, b) => {
@@ -511,9 +510,9 @@ export function TabEngraving({
         width: Math.max(BAR_W, 24 + (SLOTS_PER_BAR * TAB_GAP) / gap),
       };
     });
-  }, [sheet]);
+  }, [sheet, noteItems]);
 
-  const rows = useMemo(() => {
+  const rows = useStableRows(useMemo(() => {
     const out: TabBar[][] = [];
     let used = 0;
     for (const bar of bars) {
@@ -527,7 +526,7 @@ export function TabEngraving({
       }
     }
     return out;
-  }, [bars]);
+  }, [bars]));
 
   // A note may ring past its row (or round into it from just before), so the span covers its notes too.
   const spans = useMemo(() => rows.map((row) => {
@@ -555,7 +554,7 @@ export function TabEngraving({
             // Only the row being played gets the moving playhead, so the others skip the ~30 ticks a second.
             <TabRow key={`row-${rowIdx}`} rowBars={rowBars} isFirstRow={rowIdx === 0} isLastRow={rowIdx === rows.length - 1}
               playheadMs={playheadMs >= spans[rowIdx].from && playheadMs <= spans[rowIdx].to ? playheadMs : -1}
-              bpm={sheet.bpm} noteItems={noteItems} stringNames={stringNames} displayMode={displayMode} drawWidth={drawWidth}
+              bpm={sheet.bpm} stringNames={stringNames} displayMode={displayMode} drawWidth={drawWidth}
               paper={paper} reduceMotion={reduceMotion} onSelectNote={onSelectNote} onPressBar={onPressBar} loopBars={loopBars}
               selectedNoteIndex={rowBars.some((bar) => bar.notes.some((n) => n.index === selectedNoteIndex)) ? selectedNoteIndex : null} />
           ))}
