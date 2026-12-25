@@ -3,7 +3,7 @@ import { queueProgress } from '../src/lib/transcribe';
 import { setLang } from '../src/lib/v13/i18n';
 import { createStarterProject } from '../src/state/v13-store';
 import { Platform } from 'react-native';
-import { fetchMediaLink, hasToken, setApiBase, setToken, transcribe, type QueueStatus } from '../src/lib/api';
+import { fetchMediaLink, hasToken, pollWithRateLimit, setApiBase, setToken, transcribe, type QueueStatus } from '../src/lib/api';
 
 const input = {
   uri: 'file://clip.wav', name: 'clip.wav', mime: 'audio/wav', start: 4, end: 10,
@@ -19,6 +19,51 @@ beforeEach(() => {
   Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
 });
 afterEach(() => { jest.useRealTimers(); jest.restoreAllMocks(); setToken(null); });
+
+test('rate-limited polls wait for Retry-After and can be aborted', async () => {
+  const run = jest.fn().mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '3' } }))
+    .mockResolvedValueOnce(new Response(null, { status: 200 }));
+  const pending = pollWithRateLimit(run);
+  await jest.advanceTimersByTimeAsync(2999);
+  expect(run).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(1);
+  expect((await pending).status).toBe(200);
+  const controller = new AbortController();
+  const cancelled = pollWithRateLimit(() => Promise.resolve(new Response(null, { status: 429 })), controller.signal);
+  const rejection = expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+  await jest.advanceTimersByTimeAsync(1);
+  controller.abort();
+  await rejection;
+});
+
+test('media job keeps its submission after a rate-limited poll', async () => {
+  const fetchMock = jest.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(response({ job_id: 'job1' }) as Response)
+    .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '3' } }))
+    .mockResolvedValueOnce(response({ status: 'done', result: { audio_url: '/audio', title: 'a' } }) as Response);
+  const pending = fetchMediaLink('https://example.org/audio.wav');
+  await jest.advanceTimersByTimeAsync(4000);
+  await expect(pending).resolves.toMatchObject({ title: 'a' });
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(fetchMock.mock.calls[0][1]?.method).toBe('POST');
+  expect(fetchMock.mock.calls[1][0]).toContain('/api/media/jobs/job1');
+  expect(fetchMock.mock.calls[2][0]).toContain('/api/media/jobs/job1');
+});
+
+test('queue polling slows after the first 15 seconds', async () => {
+  const times: number[] = [];
+  const result = { job_id: 1, sha: 'hash', cached: false, result: { events: [] } };
+  jest.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+    if (init?.method === 'POST') return response({ ...status('queued'), queue_id: 'q' }) as Response;
+    times.push(Date.now());
+    return response(times.length === 15 ? { ...status('done'), result } : status('running')) as Response;
+  });
+  const pending = transcribe(input, () => {});
+  await jest.runAllTimersAsync();
+  await pending;
+  expect(times[1] - times[0]).toBe(1200);
+  expect(times.at(-1)! - times.at(-2)!).toBe(5000);
+});
 
 test('reports queued and running progress before returning result without resubmitting', async () => {
   const result = { job_id: 1, sha: 'hash', cached: false, result: { events: [] } };

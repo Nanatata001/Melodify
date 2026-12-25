@@ -1,3 +1,5 @@
+from melodify.community import CommunityStore
+
 from test_web_session import setup
 
 
@@ -49,3 +51,24 @@ def test_public_score_like_and_note_suggestion_with_two_accounts(tmp_path, monke
         assert client.delete(public_url, headers=contributor).status_code == 404
         assert client.delete(public_url, headers=creator).status_code == 204
         assert client.get(public_url).status_code == 404
+
+
+def test_anonymous_list_is_cached_until_a_change(tmp_path, monkeypatch):
+    store = CommunityStore(tmp_path / "community.sqlite3")
+    reads = []
+    real = store._list_public
+    monkeypatch.setattr(store, "_list_public", lambda actor, *args: reads.append(actor) or real(actor, *args))
+    snapshot = {"sections": [{"id": "a", "name": "A", "bpm": 90, "bars": 1, "state": "ok",
+                              "notes": [{"id": 1, "midi": 60, "s": 1, "beat": 0, "dur": 1}]}]}
+    assert store.list_public() == []
+    first = store.publish("owner", "p1", "Song", "phin", "Creator", snapshot)
+    listed = store.list_public()
+    assert [item["id"] for item in listed] == [first["id"]]
+    listed.clear()
+    assert len(store.list_public()) == 1
+    assert reads == [None, None]
+    store.list_public(actor="owner")
+    store.list_public(actor="owner")
+    assert reads[2:] == ["owner", "owner"]
+    store.unpublish("owner", first["id"])
+    assert store.list_public() == []

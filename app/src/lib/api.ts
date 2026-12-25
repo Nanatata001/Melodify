@@ -267,6 +267,19 @@ export function waitDelay(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+/** Wait and ask again while the server answers 429; past the deadline the 429 itself is returned. */
+export async function pollWithRateLimit(run: () => Promise<Response>, signal?: AbortSignal, deadline = Infinity): Promise<Response> {
+  for (;;) {
+    const res = await run();
+    if (res.status !== 429 || Date.now() >= deadline) return res;
+    const value = res.headers?.get('Retry-After');
+    const seconds = value && /^\d+$/.test(value) ? Number(value) : NaN;
+    const date = value ? Date.parse(value) : NaN;
+    const delay = Number.isFinite(seconds) ? seconds * 1000 : Number.isFinite(date) ? date - Date.now() : 5000;
+    await waitDelay(Math.max(1000, Math.min(60_000, delay)), signal);
+  }
+}
+
 export async function retryWhileWaking(
   run: () => Promise<Response>,
   opts: { signal?: AbortSignal; onWaking?: (attempt: number) => void; maxAttempts?: number } = {},
@@ -572,13 +585,14 @@ async function youtubeFailure(res: Response): Promise<Error> {
 /** The worker downloads media in the background; poll the job until it is ready or failed. */
 async function pollMediaJob(jobId: string, signal?: AbortSignal): Promise<YoutubeJobResult> {
   const path = `/api/media/jobs/${jobId}`;
-  const deadline = Date.now() + 5 * 60_000;
+  const started = Date.now();
+  const deadline = started + 5 * 60_000;
   while (Date.now() < deadline) {
-    await waitDelay(1000, signal);
+    await waitDelay(Date.now() - started < 15_000 ? 1000 : 5000, signal);
     const init: RequestInit = { signal, redirect: 'error' };
-    const res = hasToken()
-      ? await authed(path, init)
-      : await fetch(`${base}${path}`, { ...init, credentials: 'include' });
+    const res = await pollWithRateLimit(() => hasToken()
+      ? authed(path, init)
+      : fetch(`${base}${path}`, { ...init, credentials: 'include' }), signal, deadline);
     if (!res.ok) throw await youtubeFailure(res);
     const state = (await res.json()) as { status: string; result?: YoutubeJobResult; error?: string; message?: string };
     if (state.status === 'done' && state.result) return state.result;
@@ -769,6 +783,7 @@ async function pollQueueStatus(
     return authed(path, options);
   };
   let last: QueueStatus = initial;
+  const started = Date.now();
   for (;;) {
     if (jobToken !== token || jobBase !== base) throw new Error(currentText('errJobChange'));
     onProgress(last);
@@ -777,12 +792,12 @@ async function pollQueueStatus(
       return last.result;
     }
     if (last.status === 'error') throw new Error(friendlyError({ message: last.error }, currentText, currentText('transcribeFailed')));
-    await waitDelay(1200, signal);
+    await waitDelay(Date.now() - started < 15_000 ? 1200 : 5000, signal);
     last = queueStatus(
-      await retryWhileWaking(() => request(`/api/queue/jobs/${encodeURIComponent(queueId)}`, { signal }), {
+      await pollWithRateLimit(() => retryWhileWaking(() => request(`/api/queue/jobs/${encodeURIComponent(queueId)}`, { signal }), {
         signal,
         maxAttempts: isLocalServerUrl(jobBase) ? 1 : POLL_ATTEMPTS,
-      }).then(pollJson),
+      }), signal).then(pollJson),
     );
   }
 }

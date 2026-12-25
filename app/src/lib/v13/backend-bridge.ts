@@ -27,6 +27,7 @@ import {
   postWithProgress,
   projectApiRequest,
   retryWhileWaking,
+  pollWithRateLimit,
   revokeGoogleSession,
   setToken,
   setWebSession,
@@ -467,14 +468,14 @@ export async function pollTranscription(
     if (!res.ok) throw new Error(`Transcription cancellation (${res.status})`);
   }, queueId);
 
-  // Poll every 0.9–2 s so a finished job shows at once, every 5 s after two minutes, and give up after 30 min so a stuck job cannot poll forever.
+  // Give up after 30 minutes so a stuck job cannot poll forever.
   let wait = 900;
   const started = Date.now();
   const deadline = started + 30 * 60_000;
   for (;;) {
     if (signal?.aborted) throw new Error('ยกเลิกการถอดเสียงแล้ว');
     if (Date.now() > deadline) throw Object.assign(new Error('Transcription timed out'), { name: 'TimeoutError' });
-    const pollRes = await retryWhileWaking(() => request('GET'), { signal, maxAttempts: isLocalServerUrl(base) ? 1 : POLL_ATTEMPTS });
+    const pollRes = await pollWithRateLimit(() => retryWhileWaking(() => request('GET'), { signal, maxAttempts: isLocalServerUrl(base) ? 1 : POLL_ATTEMPTS }), signal, deadline);
     if (pollRes.status === 404) throw jobLost('ตรวจสถานะคิวไม่สำเร็จ (404)');
     if (!pollRes.ok) throw new Error(`ตรวจสถานะคิวไม่สำเร็จ (${pollRes.status})`);
     const status = (await pollRes.json()) as QueueStatus;
@@ -497,8 +498,8 @@ export async function pollTranscription(
       const srcUrl = consentStoreAudio && sha ? `${base}/api/audio/${sha}` : null;
       return { jobId, bpm, items, separatedAudioUrl: sepUrl, sourceAudioUrl: srcUrl };
     }
-    await waitDelay(wait, signal);
-    wait = Math.min(wait * 1.5, Date.now() - started < 120_000 ? 2000 : 5000);
+    await waitDelay(Date.now() - started < 15_000 ? wait : 5000, signal);
+    wait = Math.min(wait * 1.5, 2000);
   }
 }
 

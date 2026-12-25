@@ -31,6 +31,57 @@ test('serves non-API routes as static assets', async () => {
   assert.equal(await result.text(), 'app');
 });
 
+test('static routing keeps missing assets uncached and falls back only for page requests', async () => {
+  for (const file of ['wrangler.jsonc', 'wrangler.local.jsonc']) {
+    const config = JSON.parse(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8').replace(/^\/\/.*$/gm, ''));
+    assert.deepEqual(config.assets.run_worker_first, ['/api', '/api/*']);
+    assert.equal(config.assets.not_found_handling, undefined);
+  }
+  const headers = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8');
+  assert.match(headers, /\/_expo\/static\/\*[\s\S]*immutable/);
+  assert.match(headers, /\/assets\/\*[\s\S]*immutable/);
+  const env = { ASSETS: { fetch: (request) => new URL(request.url).pathname === '/'
+    ? new Response('index') : new Response('missing', { status: 404 }) } };
+  for (const path of ['/_expo/static/old.js', '/assets/old.png']) {
+    const result = await worker.fetch(new Request(`https://example.com${path}`), env);
+    assert.equal(result.status, 404);
+    assert.equal(result.headers.get('cache-control'), 'no-store');
+  }
+  assert.equal(await (await worker.fetch(new Request('https://example.com/studio'), env)).text(), 'index');
+});
+
+test('API gate applies limits before proxy and storage and preserves preflight', async () => {
+  const calls = [];
+  const reject = { limit: async ({ key }) => { calls.push(key); return { success: false }; } };
+  const origin = 'https://example.com';
+  const env = { RATE_TOTAL: { limit: async () => ({ success: true }) }, RATE_SESSION: reject, RATE_PUBLIC: reject, MELODIFY_BROWSER_ORIGIN: origin };
+  for (const path of ['/api/private-projects', '/api/shared-links/abc', '/api/jobs']) {
+    const res = await worker.fetch(new Request(`${origin}${path}`, { headers: { origin, authorization: 'Bearer secret-token' } }), env);
+    assert.equal(res.status, 429);
+    assert.equal(res.headers.get('retry-after'), '60');
+    assert.equal(res.headers.get('access-control-allow-origin'), origin);
+  }
+  assert.ok(calls.every((key) => key !== 'Bearer secret-token' && /^[0-9a-f]{64}$/.test(key)));
+  const before = calls.length;
+  const preflight = await worker.fetch(new Request(`${origin}/api/private-projects`, { method: 'OPTIONS', headers: { origin } }), { ...env, MELODIFY_PRIVATE_PROJECTS_ENABLED: 'true', MELODIFY_DB: {} });
+  assert.equal(preflight.status, 204);
+  assert.equal(calls.length, before);
+});
+
+test('API gate rejects unknown paths, unsupported methods, and oversized bodies before forwarding', async () => {
+  const original = globalThis.fetch;
+  try {
+    let calls = 0;
+    globalThis.fetch = async () => { calls++; return new Response('ok'); };
+    assert.equal((await worker.fetch(new Request('https://example.com/api/unknown'), {})).status, 404);
+    assert.equal((await worker.fetch(new Request('https://example.com/api/jobs', { method: 'PATCH' }), {})).status, 405);
+    assert.equal((await worker.fetch(new Request('https://example.com/api/queue/jobs', { method: 'POST', headers: { 'content-length': String(122 * 1024 * 1024) } }), {})).status, 413);
+    assert.equal(calls, 0);
+    assert.equal((await worker.fetch(new Request('https://example.com/api/queue/jobs', { method: 'POST', headers: { 'content-length': String(120 * 1024 * 1024) } }), { RATE_TOTAL: { limit: () => { throw Error(); } } })).status, 200);
+    assert.equal(calls, 1);
+  } finally { globalThis.fetch = original; }
+});
+
 test('caches hashed files for good, but never the page served in place of a missing one', async () => {
   const get = (path, type) => worker.fetch(new Request(`https://example.com${path}`), {
     ASSETS: { fetch: () => new Response('body', { headers: { 'content-type': type } }) },
