@@ -12,31 +12,28 @@ export const WAV_SAMPLE_RATE = 44100;
 const K_SHELF = [1.53084123005, -2.65097999515, 1.16907907992, -1.66365511326, 0.71259542807];
 const K_HIGH_PASS = [1, -2, 1, -1.98916967363, 0.98919903579];
 
-function biquad([b0, b1, b2, a1, a2]: number[]) {
-  let z1 = 0;
-  let z2 = 0;
-  return (sample: number) => {
-    const result = b0 * sample + z1;
-    z1 = b1 * sample - a1 * result + z2;
-    z2 = b2 * sample - a2 * result;
-    return result;
-  };
-}
-
 export function measureIntegratedLufs(channels: readonly Float32Array[]): number {
   const step = WAV_SAMPLE_RATE / 10;
   const length = channels[0]?.length ?? 0;
   if (!length) return -Infinity;
   // A short export is zero-padded to one 400 ms gating block.
   const sections = new Float64Array(Math.max(4, Math.floor(length / step)));
+  const [sb0, sb1, sb2, sa1, sa2] = K_SHELF;
+  const [hb0, hb1, hb2, ha1, ha2] = K_HIGH_PASS;
   for (const channel of channels) {
-    const shelf = biquad(K_SHELF);
-    const highPass = biquad(K_HIGH_PASS);
+    // Both filters are written out: a call per sample froze the page for over a second on a full song.
+    let s1 = 0, s2 = 0, h1 = 0, h2 = 0;
     for (let section = 0; section < sections.length; section++) {
       let energy = 0;
       const end = (section + 1) * step;
       for (let frame = section * step; frame < end; frame++) {
-        const weighted = highPass(shelf(channel[frame] ?? 0));
+        const sample = channel[frame] ?? 0;
+        const shelved = sb0 * sample + s1;
+        s1 = sb1 * sample - sa1 * shelved + s2;
+        s2 = sb2 * sample - sa2 * shelved;
+        const weighted = hb0 * shelved + h1;
+        h1 = hb1 * shelved - ha1 * weighted + h2;
+        h2 = hb2 * shelved - ha2 * weighted;
         energy += weighted * weighted;
       }
       sections[section] += energy;
@@ -58,7 +55,10 @@ export function measureIntegratedLufs(channels: readonly Float32Array[]): number
 export function loudnessGain(channels: readonly Float32Array[], loudness: WavLoudness): number {
   let peak = 0;
   for (const channel of channels) {
-    for (const sample of channel) peak = Math.max(peak, Math.abs(sample));
+    for (let frame = 0; frame < channel.length; frame++) {
+      const size = Math.abs(channel[frame]);
+      if (size > peak) peak = size;
+    }
   }
   const measured = loudness === 'minus14' ? measureIntegratedLufs(channels) : -Infinity;
   const targetGain = Number.isFinite(measured) ? 10 ** ((-14 - measured) / 20) : 1;
@@ -85,12 +85,13 @@ export function encodeWav(channels: readonly Float32Array[], loudness: WavLoudne
   view.setUint16(34, 16, true);
   view.setUint32(36, 0x64617461); // data
   view.setUint32(40, byteCount, true);
-  let offset = 44;
-  for (let frame = 0; frame < frames; frame++) {
-    for (const channel of channels) {
+  const count = channels.length;
+  const pcm = new Int16Array(bytes.buffer, 44); // little-endian, like every device the app runs on
+  for (let c = 0; c < count; c++) {
+    const channel = channels[c];
+    for (let frame = 0, at = c; frame < frames; frame++, at += count) {
       const sample = channel[frame] * gain;
-      view.setInt16(offset, Math.round(sample * (sample < 0 ? 32768 : 32767)), true);
-      offset += 2;
+      pcm[at] = Math.round(sample * (sample < 0 ? 32768 : 32767));
     }
   }
   return bytes;

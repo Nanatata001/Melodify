@@ -49,6 +49,11 @@ async function checkPanel(page: Page, name: string, id: string, shot: string) {
 }
 
 test('processing progress', async ({ page }) => {
+  // The one-second clock drives the elapsed time and the bar's creep: stop it so the picture never changes.
+  await page.addInitScript(() => {
+    const every = window.setInterval.bind(window);
+    window.setInterval = ((run: () => void, ms?: number) => (ms === 1000 ? 0 : every(run, ms))) as typeof window.setInterval;
+  });
   await openJob(page, 'running');
   await expect(page.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '20');
   const track = page.getByTestId('progress-track');

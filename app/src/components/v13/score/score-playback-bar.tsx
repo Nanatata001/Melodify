@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { FadeIn } from '@/components/ui/motion';
 import { GlassIconButton, GlassSegmented } from '@/components/v13/glass/controls';
@@ -47,10 +47,12 @@ export function seekScorePlayback(sec: number) {
 }
 
 const BEATS_PER_BAR = 4;
+/** Web books synth notes this far ahead on the audio clock, so a busy page cannot make them late. Native plays at once. */
+const LOOK_AHEAD_SEC = Platform.OS === 'web' ? 0.12 : 0;
 const CLICK_MIDI = [96, 84]; // bar-start accent, other beats
 
 export function useScorePlayback(
-  project: StudioProject, entries: ScoreEntry[], audition: (pitches: number[], duration: number) => void, onError: () => void,
+  project: StudioProject, entries: ScoreEntry[], audition: (pitches: number[], duration: number, delaySec?: number) => void, onError: () => void,
 ) {
   const playing = useV13StoreLive((s) => s.transport.playing);
   const source = useV13StoreLive((s) => s.transport.audioSource);
@@ -84,25 +86,28 @@ export function useScorePlayback(
     if (position >= total) position = 0;
     let previousTime = Date.now();
     let next = 0;
+    let speed = initial.speed;
 
     const seek = (sec: number) => {
+      v13AudioEngine.cancelBookedNotes();
       position = sec;
       next = ordered.findIndex((entry) => entry.startMs / 1000 >= sec - 0.001);
       if (next < 0) next = ordered.length;
     };
-    const trigger = (limit: number, speed: number) => {
-      while (next < ordered.length && ordered[next].startMs / 1000 <= limit) {
+    /** Play what starts from `now` up to the look-ahead, but nothing from `end` (the loop point) on. */
+    const trigger = (now: number, end: number) => {
+      while (next < ordered.length && ordered[next].startMs / 1000 <= now + LOOK_AHEAD_SEC * speed && ordered[next].startMs / 1000 < end) {
         const { item, startMs, endMs } = ordered[next++];
         const pitches = item.type === 'note' ? [item.midi] : item.type === 'chord' ? chordPitches(item.chord) : [];
         const duration = Math.min(1.5, Math.max(0.12, (endMs - startMs) / 1000 / speed));
-        audition(pitches, duration);
+        audition(pitches, duration, Math.max(0, (startMs / 1000 - now) / speed));
       }
     };
 
     v13AudioEngine.setMasterVolume(initial.masterVol);
     seek(position);
     patchV13Transport({ currentTimeSec: position });
-    trigger(position, initial.speed);
+    trigger(position, initial.loopOn && initial.loopA < total ? Math.min(total, initial.loopB) : total);
     const timer = setInterval(() => {
       const transport = getV13State().transport;
       if (!transport.playing) return;
@@ -112,11 +117,15 @@ export function useScorePlayback(
       previousTime = now;
       const loop = transport.loopOn && transport.loopA < total;
       const end = loop ? Math.min(total, transport.loopB) : total;
-      trigger(Math.min(nextPosition, end), transport.speed);
+      if (transport.speed !== speed) {
+        speed = transport.speed;
+        if (LOOK_AHEAD_SEC) seek(nextPosition); // booked at the old speed: book again
+      }
+      trigger(nextPosition, end);
       if (nextPosition >= end) {
         if (loop) {
           seek(transport.loopA);
-          trigger(position, transport.speed);
+          trigger(position, end);
         } else {
           clearInterval(timer);
           patchV13Transport({ playing: false, currentTimeSec: 0 });
@@ -127,7 +136,10 @@ export function useScorePlayback(
       }
       patchV13Transport({ currentTimeSec: position });
     }, 35);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      v13AudioEngine.cancelBookedNotes();
+    };
   }, [audition, entries, playing, uri]);
 
   const togglePlayback = () => {

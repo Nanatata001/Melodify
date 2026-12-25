@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useFocusEffect } from 'expo-router';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
@@ -368,6 +368,11 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
     </>
   );
   const sections = scoreSections(view, allFormats, paper, canEdit);
+  // The buttons change at once; the long sheet redraws right after, without holding them up.
+  const sheetView = useDeferredValue(view);
+  const sheetAllFormats = useDeferredValue(allFormats);
+  const sheetZoom = useDeferredValue(zoom);
+  const sheetSections = scoreSections(sheetView, sheetAllFormats, paper, canEdit);
   const zoomControl = sections.includes('staff') && (
     <View style={scoreStyles.row}>
       <GlassIconButton style={styles.touch} icon={<Icon name="zoom-out" size={17} color={T.text} />} label={t(scoreStrings.zoomOut)}
@@ -462,8 +467,8 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
           {viewBar}
           <ScoreDocument
             project={project} sheet={sheet} entries={entries} paper={paper} compact={compact}
-            zoom={zoom} selectedId={selectedId} selectedIndex={selectedNoteIndex}
-            sections={sections} displayMode={ui.tabDisplayMode}
+            zoom={sheetZoom} selectedId={selectedId} selectedIndex={selectedNoteIndex}
+            sections={sheetSections} displayMode={ui.tabDisplayMode}
             onMetadataChange={setMetadata} onAdd={canEdit ? addNote : undefined} onFirstNote={addOpenNote}
             onSelect={selectEntry} onRemove={removeItem}
             onPressBar={practice ? pressBar : undefined} loopBars={practice ? loopRange : null}

@@ -379,7 +379,7 @@ export function useClipWave(clip?: StudioClip): ClipWave | undefined {
 
 function Playhead({ x, at }: { x: (sec: number) => number; at: number | null }) {
   const now = useV13Store((s) => s.transport.currentTimeSec);
-  return <View pointerEvents="none" style={[styles.playhead, { left: x(at ?? now) - 1.5 }]} />;
+  return <View pointerEvents="none" style={[styles.playhead, { transform: [{ translateX: x(at ?? now) - 1.5 }] }]} />;
 }
 
 type HandleLive = { width: number; total: number; step: number; loop: Loop; onLoopChange: (a: number, b: number) => void };
@@ -506,7 +506,7 @@ const styles = StyleSheet.create({
     borderColor: T.accentBorder, backgroundColor: T.accentSoft,
   },
   loopOff: { backgroundColor: 'transparent', borderStyle: 'dashed', borderColor: T.borderStrong },
-  playhead: { position: 'absolute', top: 8, bottom: 4, width: 3, borderRadius: 2, backgroundColor: T.accent },
+  playhead: { position: 'absolute', left: 0, top: 8, bottom: 4, width: 3, borderRadius: 2, backgroundColor: T.accent },
   handle: { position: 'absolute', top: 0, width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
   handleKnob: {
     width: 26, height: 26, borderRadius: 8, alignItems: 'center', justifyContent: 'center',

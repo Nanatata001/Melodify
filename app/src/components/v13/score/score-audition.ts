@@ -20,17 +20,18 @@ export function useScoreAudition(instrument: StudioInstrument) {
     request.current += 1;
     voices.current.forEach((player) => player.remove());
     voices.current.clear();
+    v13AudioEngine.cancelBookedNotes();
   }, []);
 
   useEffect(() => stop, [stop]);
 
-  const play = useCallback((pitches: number[], duration = 0.4) => {
+  const play = useCallback((pitches: number[], duration = 0.4, delaySec = 0) => {
     if (!pitches.length) return;
     const { prefs, transport } = getV13State();
     if (!prefs.soundEnabled || transport.masterVol <= 0) return;
     if (Platform.OS === 'web') {
       v13AudioEngine.setMasterVolume(transport.masterVol);
-      pitches.forEach((midi) => v13AudioEngine.playNote(midi, instrument, duration));
+      pitches.forEach((midi) => v13AudioEngine.playNote(midi, instrument, duration, delaySec));
       return;
     }
 
