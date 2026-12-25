@@ -1,6 +1,6 @@
 import {
   createElement, memo, useEffect, useEffectEvent, useMemo, useRef, useState,
-  type ChangeEvent, type ComponentRef, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactElement,
+  type ComponentRef, type DragEvent, type ReactElement,
 } from 'react';
 import {
   Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
@@ -8,7 +8,7 @@ import {
 } from 'react-native';
 import Svg, { Line, Path } from 'react-native-svg';
 
-import { syntheticPeaks } from '@/lib/v13/audio-engine';
+import { fadeLevel, syntheticPeaks } from '@/lib/v13/audio-engine';
 import { useI18n } from '@/lib/v13/i18n';
 import { getV13State, patchV13Ui, subscribeV13, updateActiveV13Project, useV13Store } from '@/state/v13-store';
 import { F } from '@/theme/tokens';
@@ -16,8 +16,8 @@ import { V13_DARK as T, V13_LAYER_COLORS } from '@/theme/v13-tokens';
 import type { StudioClip, StudioLayer, StudioProject } from '@/types/v13';
 
 import { MEDIA_DRAG_TYPE } from './studio-files';
-import { dragStudioClip, studioEdges, studioEnd, wavePath, type ClipDrag } from './studio-math';
-import { StudioButton, studioPointerX, studioStyles } from './studio-ui';
+import { dragStudioClip, pushStudioClips, snapStudioClip, studioEdges, studioEnd, wavePath, type ClipDrag } from './studio-math';
+import { StudioButton, studioPointerX, StudioSlider, studioStyles } from './studio-ui';
 import { STUDIO_STRINGS } from './strings';
 
 const CHANNELS = { stereo: 'STER', mono: 'MONO', left: 'L', right: 'R' };
@@ -36,7 +36,7 @@ export function StudioTimeline({
   project, compact, onSeek, onScrub, onDropMedia, onDropFiles, onEditLayer, onEditClip,
 }: TimelineProps) {
   const { t } = useI18n();
-  const { selectedLayerId, selectedClipId, timelineUnit, zoomPct, clipEdgeMode } = useV13Store((s) => s.ui);
+  const { selectedLayerId, selectedClipId, timelineUnit, zoomPct, clipEdgeMode, gridHidden } = useV13Store((s) => s.ui);
   const headerWidth = compact ? 148 : 224;
   const rowHeight = compact ? 116 : 71;
   const rulerHeight = compact ? 44 : 30;
@@ -96,17 +96,26 @@ export function StudioTimeline({
     },
   }, child);
 
-  const commitClip = (updated: StudioClip, from: string, to: string) => {
-    updateActiveV13Project((p) => ({
-      ...p, layers: p.layers.map((l) => {
-        if (l.id === from) return {
-          ...l, clips: l.clips.flatMap((c) => c.id === updated.id ? (l.id === to ? [updated] : []) : [c]),
-        };
-        return l.id === to ? { ...l, clips: [...l.clips, updated] } : l;
-      }),
-    }));
-    select(to, updated.id);
+  const commitClip = (dragged: StudioClip, from: string, to: string, edge: ClipDrag) => {
+    updateActiveV13Project((p) => {
+      const push = getV13State().prefs.sameLayerPushSnap;
+      const others = p.layers.find((l) => l.id === to)?.clips.filter((c) => c.id !== dragged.id) ?? [];
+      const updated = push && edge === 'move' ? snapStudioClip(dragged, others, 8 / pxPerSec) : dragged;
+      return {
+        ...p, layers: p.layers.map((l) => {
+          if (l.id !== from && l.id !== to) return l;
+          const clips = from === to ? l.clips.map((c) => c.id === updated.id ? updated : c)
+            : l.id === to ? [...l.clips, updated] : l.clips.filter((c) => c.id !== updated.id);
+          return { ...l, clips: push && l.id === to ? pushStudioClips(clips, updated.id) : clips };
+        }),
+      };
+    });
+    select(to, dragged.id);
   };
+  const volumeProps = (layer: StudioLayer) => ({
+    label: `${t('lblTrackGain')} · ${layer.name}`, value: layer.volume,
+    onChange: (volume: number) => patchStudioLayer(layer.id, { volume }),
+  });
   return (
     <View style={[studioStyles.panel, styles.card]}>
       <ScrollView horizontal showsHorizontalScrollIndicator nestedScrollEnabled {...scroller}>
@@ -159,12 +168,12 @@ export function StudioTimeline({
                     onPress={() => patchStudioLayer(layer.id, { solo: !layer.solo })} />
                   <StudioButton label={`${t('studioEditLayer')} · ${layer.name}`} icon="✎" compact={compact} small
                     onPress={() => { select(layer.id); onEditLayer(); }} />
-                  {!compact && <VolumeSlider layer={layer} compact={false} />}
+                  {!compact && <StudioSlider {...volumeProps(layer)} />}
                 </View>
-                {compact && <VolumeSlider layer={layer} compact />}
+                {compact && <StudioSlider {...volumeProps(layer)} compact />}
               </View>
               <View style={[styles.lane, { width: gridWidth }]}>
-                <LaneGrid width={gridWidth} spacing={pxPerSec} />
+                {!gridHidden && <LaneGrid width={gridWidth} spacing={pxPerSec} />}
                 {layer.clips.map((clip) => (
                   <ClipBlock key={clip.id} clip={clip} layer={layer} scale={pxPerSec} compact={compact}
                     mode={clipEdgeMode}
@@ -174,7 +183,7 @@ export function StudioTimeline({
                     onMenu={(x, y) => { select(layer.id, clip.id); setMenu({ layerId: layer.id, clipId: clip.id, x, y }); }}
                     onDrag={(edge, dx, dy) => {
                       const to = edge === 'move' ? Math.min(project.layers.length - 1, Math.max(0, index + Math.round(dy / rowHeight))) : index;
-                      commitClip(dragStudioClip(clip, clipEdgeMode, edge, dx / pxPerSec), layer.id, project.layers[to].id);
+                      commitClip(dragStudioClip(clip, clipEdgeMode, edge, dx / pxPerSec), layer.id, project.layers[to].id, edge);
                     }} />
                 ))}
               </View>
@@ -276,60 +285,6 @@ export function patchStudioLayer(id: string, patch: Partial<StudioLayer>) {
   }));
 }
 
-function VolumeSlider({ layer, compact }: { layer: StudioLayer; compact: boolean }) {
-  const { t } = useI18n();
-  const [width, setWidth] = useState(1);
-  const [draft, setDraft] = useState<number | null>(null);
-  const value = draft ?? layer.volume;
-  const fromEvent = (e: GestureResponderEvent) =>
-    Math.round(Math.max(0, Math.min(1, e.nativeEvent.locationX / width)) * 100) / 100;
-
-  if (Platform.OS === 'web') {
-    const commit = (next: number) => {
-      if (next !== layer.volume) patchStudioLayer(layer.id, { volume: next });
-      setDraft(null);
-    };
-    return createElement('input', {
-      type: 'range', min: 0, max: 1, step: 0.01,
-      'aria-label': `${t('lblTrackGain')} · ${layer.name}`,
-      value,
-      onChange: (e: ChangeEvent<HTMLInputElement>) => setDraft(e.currentTarget.valueAsNumber),
-      onPointerUp: (e: PointerEvent<HTMLInputElement>) => commit(e.currentTarget.valueAsNumber),
-      onKeyUp: (e: KeyboardEvent<HTMLInputElement>) => commit(e.currentTarget.valueAsNumber),
-      onBlur: () => { if (draft !== null) commit(draft); },
-      style: {
-        minWidth: 0, flex: compact ? undefined : 1, width: compact ? '100%' : undefined,
-        height: compact ? 36 : 16, margin: 0, accentColor: T.accent, cursor: 'pointer',
-      },
-    });
-  }
-  return (
-    <View accessible accessibilityRole="adjustable" accessibilityLabel={`${t('lblTrackGain')} · ${layer.name}`}
-      accessibilityValue={{ min: 0, max: 100, now: Math.round(value * 100) }}
-      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-      onAccessibilityAction={(e) => patchStudioLayer(layer.id, {
-        volume: Math.max(0, Math.min(1, value + (e.nativeEvent.actionName === 'increment' ? 0.05 : -0.05))),
-      })}
-      onLayout={(e) => setWidth(Math.max(1, e.nativeEvent.layout.width))}
-      onStartShouldSetResponder={() => true}
-      onResponderGrant={(e) => setDraft(fromEvent(e))}
-      onResponderMove={(e) => setDraft(fromEvent(e))}
-      onResponderRelease={(e) => {
-        const volume = fromEvent(e);
-        if (volume !== layer.volume) patchStudioLayer(layer.id, { volume });
-        setDraft(null);
-      }}
-      onResponderTerminate={() => setDraft(null)}
-      style={[styles.slider, compact && styles.compactSlider]}
-    >
-      <View pointerEvents="none" style={styles.sliderTrack}>
-        <View style={[styles.sliderFill, { width: `${value * 100}%` }]} />
-        <View style={[styles.thumb, { left: value * Math.max(0, width - 14) }]} />
-      </View>
-    </View>
-  );
-}
-
 const LaneGrid = memo(function LaneGrid({ width, spacing }: { width: number; spacing: number }) {
   const steps = Math.ceil(width / spacing);
   const stride = Math.max(1, Math.ceil(steps / 500));
@@ -368,12 +323,22 @@ function ClipBlock({ clip, layer, scale, compact, mode, selected, onSelect, onEd
   const width = Math.max(44, (draggedClip ?? clip).duration * scale);
   const showGear = width >= (compact ? 92 : 65);
   const waveWidth = Math.max(16, width - 21);
-  const wave = useMemo(() => {
+  const { duration: clipDuration, fadeIn, fadeOut, silenced } = clip;
+  const infrared = layer.waveMode === 'infrared';
+  const waves = useMemo(() => {
     const count = Math.max(1, Math.floor(waveWidth / 3)); // one bar per 3 px
     const step = waveWidth / count;
-    return wavePath(clip.peaks.length ? clip.peaks : syntheticPeaks(clip.id, 42),
-      { count, step, bar: Math.min(4, step - 1), height: 22, gain: 19, min: 3, radius: 1 });
-  }, [clip.peaks, clip.id, waveWidth]);
+    const draw = (color: string, only?: (peak: number) => boolean) => [color, wavePath(
+      clip.peaks.length ? clip.peaks : syntheticPeaks(clip.id, 42), {
+        count, step, bar: Math.min(4, step - 1), height: 22, gain: 19, min: 3, radius: 1, only,
+        level: (at) => (silenced ? 0 : fadeLevel({ duration: clipDuration, fadeIn, fadeOut }, at * clipDuration)),
+      })] as const;
+    return infrared ? [
+      draw('#e07a5f', (peak) => peak > 0.72),
+      draw('#d4a857', (peak) => peak > 0.45 && peak <= 0.72),
+      draw('#6c8ebf', (peak) => peak <= 0.45),
+    ] : [draw(waveColor)];
+  }, [clip.peaks, clip.id, waveWidth, clipDuration, fadeIn, fadeOut, silenced, infrared, waveColor]);
   return (
     <View ref={box} style={[styles.clip, {
       left: (draggedClip ?? clip).startSec * scale, width, borderLeftColor: labelColor,
@@ -408,12 +373,12 @@ function ClipBlock({ clip, layer, scale, compact, mode, selected, onSelect, onEd
         <Pressable accessibilityRole="button" accessibilityLabel={clip.name} accessibilityState={{ selected }}
           onPress={onSelect} onLongPress={onEdit} style={styles.clipBody}>
           <View pointerEvents="none" style={[styles.clipHead, showGear && { paddingRight: compact ? 45 : 23 }]}>
-            <Text numberOfLines={1} style={[styles.clipName, clip.labelColor && { color: clip.labelColor }]}>{clip.name}{clip.tag ? ` · ${clip.tag}` : ''}</Text>
+            <Text numberOfLines={1} style={[styles.clipName, clip.labelColor && { color: clip.labelColor }]}>{[clip.name, clip.tag, clip.fxTag].filter(Boolean).join(' · ')}</Text>
             {!compact && width > 155 && <Text style={studioStyles.mono}>{clip.startSec.toFixed(1)}s · {(clip.startSec + clip.duration).toFixed(1)}s</Text>}
           </View>
           {compact && width > 120 && <Text pointerEvents="none" style={studioStyles.mono}>{clip.startSec.toFixed(1)}s · {(clip.startSec + clip.duration).toFixed(1)}s</Text>}
           <Svg width={waveWidth} height={22} pointerEvents="none">
-            <Path d={wave} fill={waveColor} opacity={layer.muted || clip.silenced ? 0.32 : 0.84} />
+            {waves.map(([color, path]) => <Path key={color} d={path} fill={color} opacity={layer.muted || clip.silenced ? 0.32 : 0.84} />)}
           </Svg>
         </Pressable>
       </View>
@@ -453,11 +418,6 @@ const styles = StyleSheet.create({
   dot: { width: 8, height: 8, borderRadius: 4 },
   trackControls: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   compactControls: { gap: 0, marginHorizontal: -3 },
-  slider: { flex: 1, height: 24, justifyContent: 'center', paddingHorizontal: 2 },
-  compactSlider: { flex: 0, height: 36 },
-  sliderTrack: { height: 4, backgroundColor: '#555862', borderRadius: 3 },
-  sliderFill: { height: 4, borderRadius: 3, backgroundColor: T.accent },
-  thumb: { width: 14, height: 14, borderRadius: 7, top: -5, position: 'absolute', backgroundColor: T.accent },
   lane: { backgroundColor: '#080a0f8f' },
   clip: {
     position: 'absolute', top: 7, bottom: 7, borderRadius: 10, borderWidth: 1, borderLeftWidth: 3,

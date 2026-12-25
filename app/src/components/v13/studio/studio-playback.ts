@@ -17,6 +17,8 @@ export function useStudioPlayback(project: StudioProject, onNotice: (key: string
   const { id } = project;
   const mix = JSON.stringify(resolvePlayableClips(project.layers));
   const lastMix = useRef(mix);
+  const { eq } = project;
+  useEffect(() => v13AudioEngine.setEq(eq), [eq]);
 
   const startedAt = useRef(0);
   const scrubResume = useRef<boolean | null>(null);
@@ -64,7 +66,7 @@ export function useStudioPlayback(project: StudioProject, onNotice: (key: string
     setLoading(true);
     try {
       await v13AudioEngine.playLayers({
-        ...transport, layers: active.layers, fallbackUri, startSec: currentTimeSec,
+        ...transport, layers: active.layers, fallbackUri, startSec: currentTimeSec, useEq: true,
         onEnded: () => {
           if (request.current === token) patchV13Transport({ playing: false });
         },

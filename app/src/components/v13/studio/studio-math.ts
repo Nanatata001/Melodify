@@ -15,7 +15,7 @@ export function studioMediaList(project: StudioProject): StudioMedia[] {
     for (const clip of layer.clips) {
       if (!clip.mediaId || known.has(clip.mediaId)) continue;
       known.add(clip.mediaId);
-      list.push({ id: clip.mediaId, name: clip.name, uri: clip.uri, duration: clip.duration, peaks: clip.peaks });
+      list.push({ id: clip.mediaId, name: clip.fxTag ? `${clip.name} (${clip.fxTag})` : clip.name, uri: clip.uri, duration: clip.duration, peaks: clip.peaks });
     }
   }
   return list;
@@ -67,6 +67,48 @@ export function splitStudioClip(clip: StudioClip, at: number, newId: string): [S
   ];
 }
 
+/** Snap a moved clip flush against a neighbour's edge when it is within `reach` seconds. */
+export function snapStudioClip(clip: StudioClip, others: StudioClip[], reach: number): StudioClip {
+  let startSec = clip.startSec;
+  let best = reach;
+  for (const other of others) {
+    for (const at of [other.startSec + other.duration, other.startSec - clip.duration]) {
+      if (at >= 0 && Math.abs(at - clip.startSec) < best) {
+        best = Math.abs(at - clip.startSec);
+        startSec = at;
+      }
+    }
+  }
+  return { ...clip, startSec };
+}
+
+/** Push clips that `id` now overlaps out of its way: earlier ones left while there is room, the rest right. */
+export function pushStudioClips(clips: StudioClip[], id: string): StudioClip[] {
+  const anchor = clips.find((clip) => clip.id === id);
+  if (!anchor) return clips;
+  const middle = (clip: StudioClip) => clip.startSec + clip.duration / 2;
+  const others = clips.filter((clip) => clip !== anchor).sort((a, b) => a.startSec - b.startSec);
+  const moved = new Map<string, number>();
+  const right = others.filter((clip) => middle(clip) >= middle(anchor));
+  let limit = anchor.startSec;
+  for (const clip of others.filter((c) => middle(c) < middle(anchor)).reverse()) {
+    if (clip.startSec + clip.duration <= limit + 1e-6) break;
+    const startSec = limit - clip.duration;
+    if (startSec < 0) right.unshift(clip);
+    else {
+      moved.set(clip.id, startSec);
+      limit = startSec;
+    }
+  }
+  let free = anchor.startSec + anchor.duration;
+  for (const clip of right) {
+    if (clip.startSec >= free - 1e-6) break; // only clips that are in the way move
+    moved.set(clip.id, free);
+    free += clip.duration;
+  }
+  return clips.map((clip) => moved.has(clip.id) ? { ...clip, startSec: moved.get(clip.id)! } : clip);
+}
+
 export type ClipDrag = 'move' | 'left' | 'right';
 
 export function dragStudioClip(clip: StudioClip, mode: 'trim' | 'stretch', edge: ClipDrag, delta: number): StudioClip {
@@ -97,10 +139,11 @@ export function dragStudioClip(clip: StudioClip, mode: 'trim' | 'stretch', edge:
 
 /**
  * A waveform as one SVG path: `count` centred bars `step` apart, each as tall as the loudest peak in its
- * slice so short sounds are not skipped. One shape instead of hundreds keeps the moving playhead smooth.
+ * slice so short sounds are not skipped. `level` scales bars by position [0..1], `only` picks bars by peak. One shape instead of hundreds keeps the moving playhead smooth.
  */
-export function wavePath(peaks: number[], { count, step, bar, height, gain, min, radius }: {
+export function wavePath(peaks: number[], { count, step, bar, height, gain, min, radius, level, only }: {
   count: number; step: number; bar: number; height: number; gain: number; min: number; radius: number;
+  level?: (at: number) => number; only?: (peak: number) => boolean;
 }) {
   const n = (value: number) => Math.round(value * 100) / 100;
   const r = Math.min(radius, bar / 2);
@@ -110,7 +153,8 @@ export function wavePath(peaks: number[], { count, step, bar, height, gain, min,
     const to = Math.max(from + 1, Math.floor((i + 1) * peaks.length / count));
     let peak = 0;
     for (let k = from; k < to; k++) peak = Math.max(peak, peaks[k] ?? 0);
-    const h = Math.max(min, Math.min(gain, peak * gain));
+    if (only && !only(peak)) continue;
+    const h = Math.max(min, Math.min(gain, peak * gain * (level?.((i + 0.5) / count) ?? 1)));
     const corner = (dx: number, dy: number) => (r ? `a${n(r)} ${n(r)} 0 0 1 ${n(dx * r)} ${n(dy * r)}` : '');
     path += `M${n(i * step + r)} ${n((height - h) / 2)}h${n(bar - 2 * r)}${corner(1, 1)}v${n(h - 2 * r)}${corner(-1, 1)}h${n(2 * r - bar)}${corner(-1, -1)}v${n(2 * r - h)}${corner(1, -1)}z`;
   }

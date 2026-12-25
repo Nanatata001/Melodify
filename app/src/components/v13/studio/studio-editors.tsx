@@ -1,21 +1,30 @@
-import { useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { GlassModal } from '@/components/v13/glass/primitives';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
 import { useI18n } from '@/lib/v13/i18n';
-import { getV13State, patchV13Transport, patchV13Ui, removeV13Layer, updateActiveV13Project, useV13Store } from '@/state/v13-store';
-import type { StudioClip, StudioLayer, StudioProject } from '@/types/v13';
+import { getV13State, patchV13Prefs, patchV13Transport, patchV13Ui, removeV13Layer, updateActiveV13Project, useV13Store } from '@/state/v13-store';
+import type { ChannelMode, StudioClip, StudioLayer, StudioProject, WaveMode } from '@/types/v13';
 
+import { studioId } from './studio-media';
 import { patchStudioLayer } from './studio-timeline';
-import { StudioButton, StudioGroup, studioStyles } from './studio-ui';
+import { StudioButton, StudioGroup, StudioSlider, studioStyles } from './studio-ui';
 
-export function StudioTools({ onClose, onImport, onVideo, onTranscribe, onToggleVideo, videoHidden, hasVideo, busy }: {
+const CHANNELS: Record<ChannelMode, string> = {
+  stereo: 'studioChannelStereo', mono: 'studioChannelMono', left: 'studioChannelLeft', right: 'studioChannelRight',
+};
+// 'split' (left over right) is left out: a clip keeps one set of peaks, so both halves would show the same wave.
+const WAVES: Partial<Record<WaveMode, string>> = { wave: 'btnWaveWave', infrared: 'btnWaveInfrared' };
+
+export function StudioTools({ children, onClose, onImport, onVideo, onTranscribe, onToggleVideo, videoHidden, hasVideo, busy }: {
+  children?: ReactNode;
   onClose: () => void; onImport: () => void; onVideo: () => void; onTranscribe?: () => void;
   onToggleVideo: () => void; videoHidden?: boolean; hasVideo: boolean; busy: boolean;
 }) {
   const { t } = useI18n();
-  const { timelineUnit, zoomPct } = useV13Store((s) => s.ui);
+  const { timelineUnit, zoomPct, gridHidden } = useV13Store((s) => s.ui);
+  const push = useV13Store((s) => s.prefs.sameLayerPushSnap);
   const { loopOn, loopA, loopB, masterVol } = useV13Store((s) => s.transport);
   const units = { bars: 'unitBars', sec: 'unitSec', min: 'unitMin' } as const;
   const loop = (on: boolean, a: number, b: number) => {
@@ -34,6 +43,9 @@ export function StudioTools({ onClose, onImport, onVideo, onTranscribe, onToggle
           <StudioButton compact label={`− ${t('zoom')}`} onPress={() => patchV13Ui({ zoomPct: Math.max(50, zoomPct - 25) })} />
           <StudioButton compact label={t('btnResetZoom')} icon={`${zoomPct}%`} onPress={() => patchV13Ui({ zoomPct: 100 })} />
           <StudioButton compact label={`+ ${t('zoom')}`} onPress={() => patchV13Ui({ zoomPct: Math.min(250, zoomPct + 25) })} />
+          <StudioButton compact label={t(gridHidden ? 'btnGridOff' : 'btnGridOn')} active={!gridHidden}
+            onPress={() => patchV13Ui({ gridHidden: !gridHidden })} />
+          <StudioButton compact label={t('collModePush')} active={push} onPress={() => patchV13Prefs({ sameLayerPushSnap: !push })} />
         </StudioGroup>
         <StudioGroup>
           <StudioButton compact label={t('btnLoop')} active={loopOn} onPress={() => loop(!loopOn, loopA, loopB)} />
@@ -52,6 +64,15 @@ export function StudioTools({ onClose, onImport, onVideo, onTranscribe, onToggle
               patchV13Transport({ masterVol: volume });
             }} />
         </StudioGroup>
+        <View style={styles.master}>
+          <Text style={studioStyles.label}>{t('studioMasterVol')}</Text>
+          <StudioSlider label={t('studioMasterVol')} value={masterVol} onLive={(volume) => v13AudioEngine.setMasterVolume(volume)}
+            onChange={(volume) => {
+              v13AudioEngine.setMasterVolume(volume);
+              patchV13Transport({ masterVol: volume });
+            }} />
+        </View>
+        {children}
         <StudioGroup>
           <StudioButton compact label={t('importTranscribe')} disabled={busy} onPress={onImport} />
           <StudioButton compact label={t('btnTranscribeSelection')} disabled={!onTranscribe || busy} onPress={() => onTranscribe?.()} />
@@ -63,8 +84,25 @@ export function StudioTools({ onClose, onImport, onVideo, onTranscribe, onToggle
   );
 }
 
-export function LayerEditor({ layer, canDelete, onClose }: { layer: StudioLayer; canDelete: boolean; onClose: () => void }) {
+export function LayerEditor({ project, layer, onClose }: { project: StudioProject; layer: StudioLayer; onClose: () => void }) {
   const { t } = useI18n();
+  const canDelete = project.layers.length > 1;
+  const index = project.layers.findIndex((l) => l.id === layer.id);
+  const move = (by: -1 | 1) => updateActiveV13Project((p) => {
+    const layers = [...p.layers];
+    [layers[index], layers[index + by]] = [layers[index + by], layers[index]];
+    return { ...p, layers };
+  });
+  const duplicate = () => {
+    const id = studioId('layer');
+    updateActiveV13Project((p) => ({
+      ...p, layers: p.layers.flatMap((l) => l.id !== layer.id ? [l] : [l, {
+        ...l, id, name: `${l.name} (2)`, clips: l.clips.map((c) => ({ ...c, id: studioId('clip') })),
+      }]),
+    }));
+    patchV13Ui({ selectedLayerId: id, selectedClipId: null });
+    onClose();
+  };
   const [name, setName] = useState(layer.name);
   const [deleting, setDeleting] = useState(false);
   return (
@@ -78,8 +116,27 @@ export function LayerEditor({ layer, canDelete, onClose }: { layer: StudioLayer;
           </StudioGroup>
         </View>
       ) : (
-        <View style={styles.stack}>
+        <ScrollView style={styles.scroll} contentContainerStyle={styles.stack} keyboardShouldPersistTaps="handled">
           <Field label={t('lblLayerName')} value={name} onChange={setName} />
+          <StudioGroup>
+            <StudioButton compact label={t('btnMoveUp')} disabled={index <= 0} onPress={() => move(-1)} />
+            <StudioButton compact label={t('btnMoveDown')} disabled={index >= project.layers.length - 1} onPress={() => move(1)} />
+            <StudioButton compact label={t('btnDuplicate')} onPress={duplicate} />
+          </StudioGroup>
+          {Platform.OS === 'web' && <>
+            <Text style={studioStyles.label}>{t('lblChannelMode')}</Text>
+            <StudioGroup>
+              {(Object.keys(CHANNELS) as ChannelMode[]).map((channelMode) =>
+                <StudioButton key={channelMode} compact label={t(CHANNELS[channelMode])} active={layer.channelMode === channelMode}
+                  onPress={() => patchStudioLayer(layer.id, { channelMode })} />)}
+            </StudioGroup>
+          </>}
+          <Text style={studioStyles.label}>{t('lblWaveMode')}</Text>
+          <StudioGroup>
+            {(Object.entries(WAVES) as [WaveMode, string][]).map(([waveMode, label]) =>
+              <StudioButton key={waveMode} compact label={t(label)} active={layer.waveMode === waveMode}
+                onPress={() => patchStudioLayer(layer.id, { waveMode })} />)}
+          </StudioGroup>
           <StudioGroup>
             <StudioButton compact gold label={t('btnConfirm')} disabled={!name.trim()} onPress={() => {
               patchStudioLayer(layer.id, { name: name.trim() });
@@ -87,7 +144,7 @@ export function LayerEditor({ layer, canDelete, onClose }: { layer: StudioLayer;
             }} />
             <StudioButton compact label={t('btnDelLayer')} disabled={!canDelete} onPress={() => setDeleting(true)} />
           </StudioGroup>
-        </View>
+        </ScrollView>
       )}
     </GlassModal>
   );
@@ -178,6 +235,7 @@ function Field({ label, value, onChange, numeric }: { label: string; value: stri
 const styles = StyleSheet.create({
   scroll: { maxHeight: 450 },
   stack: { gap: 10, paddingBottom: 4 },
+  master: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 36 },
   field: { gap: 4 },
   numberField: { gap: 4, flexGrow: 1, minWidth: 120 },
 });

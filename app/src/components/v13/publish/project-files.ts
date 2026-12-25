@@ -27,7 +27,7 @@ const PROJECT_KEYS = ['phin_pentatonic', 'C_major', 'D_major', 'E_major', 'F_maj
 
 export function isStudioProject(value: unknown): value is ProjectWithCorrectionHistory {
   if (!isObject(value)) return false;
-  const { compositionItems, layers, refVideo, rawEvents, editOps } = value;
+  const { compositionItems, layers, refVideo, rawEvents, editOps, eq } = value;
   return [value.id, value.title, value.composer, value.lyrics].every(isText)
     && PROJECT_KEYS.some((key) => value.musicalKey === key)
     && isInstrument(value.instrument)
@@ -35,6 +35,7 @@ export function isStudioProject(value: unknown): value is ProjectWithCorrectionH
     && isNumber(value.bpm) && value.bpm >= 0
     && (value.strings === undefined || (isNumber(value.strings) && Number.isInteger(value.strings)
       && value.strings >= 3 && value.strings <= 6))
+    && (eq === undefined || (isObject(eq) && [eq.low, eq.mid, eq.high].every((db) => isNumber(db) && Math.abs(db) <= 12)))
     && Array.isArray(compositionItems)
     && compositionItems.every((item) => {
       if (!isObject(item) || !isText(item.id) || !isNumber(item.dur) || item.dur <= 0) return false;
@@ -56,6 +57,7 @@ export function isStudioProject(value: unknown): value is ProjectWithCorrectionH
         && [clip.fadeIn, clip.fadeOut].every((flag) => typeof flag === 'boolean')
         && (clip.mediaId === null || isText(clip.mediaId))
         && (clip.uri == null || isText(clip.uri))
+        && (clip.fxTag === undefined || isText(clip.fxTag))
         && Array.isArray(clip.peaks) && clip.peaks.every(isNumber)
         && (clip.synthNotes === null || (Array.isArray(clip.synthNotes) && clip.synthNotes.every(isNumber)))))
     && (refVideo === null || (isObject(refVideo) && isText(refVideo.title)
