@@ -1,4 +1,8 @@
-import { reduceNoise, shiftPitch } from '@/lib/v13/clip-fx';
+import { reduceNoise, renderFxPreview, shiftPitch } from '@/lib/v13/clip-fx';
+import { renderProjectAudio } from '@/lib/v13/export-wav';
+import type { StudioClip, StudioProject } from '@/types/v13';
+
+jest.mock('@/lib/v13/export-wav', () => ({ ...jest.requireActual('@/lib/v13/export-wav'), renderProjectAudio: jest.fn() }));
 
 const rate = 44100;
 
@@ -38,4 +42,29 @@ test('noise sample improves dense tones and a silent sample preserves audio', as
   expect(Number.isFinite(error)).toBe(true);
   expect(error).toBeLessThan(1e-5);
   expect(unchanged.length).toBe(length);
+});
+
+test('preview renders only the part that is heard, unless the effect needs the whole clip', async () => {
+  const render = jest.mocked(renderProjectAudio);
+  render.mockImplementation(async (project) => {
+    const data = new Float32Array(Math.ceil(project.layers[0].clips[0].duration * rate));
+    return { getChannelData: () => data } as unknown as AudioBuffer;
+  });
+  URL.createObjectURL = jest.fn(() => 'blob:preview');
+  URL.revokeObjectURL = jest.fn();
+  const clip = { id: 'c', uri: 'a.wav', startSec: 5, trimStart: 1, duration: 20, stretchRate: 2, gain: 0.5, fadeIn: true } as StudioClip;
+  const project = { layers: [{ id: 'other', clips: [] }, { id: 'l', volume: 0.7, muted: true, clips: [clip] }] } as unknown as StudioProject;
+  const heard = () => render.mock.calls.map(([p]) => p.layers[0].clips[0]);
+
+  // Playhead near the end: the 8 s window moves back and still holds the 0.5 s noise sample.
+  await renderFxPreview(project, clip, 19.5, 'denoise', 0, 19.5);
+  expect(heard()[0]).toMatchObject({ uri: 'a.wav', trimStart: 25, duration: 8 });
+  expect(heard()[1]).toMatchObject({ uri: 'blob:preview', startSec: 0, trimStart: 0, stretchRate: 1, duration: 8, gain: 0.5, fadeIn: false });
+  expect(render.mock.calls[1][0].layers[0]).toMatchObject({ id: 'l', volume: 0.7, muted: false });
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview');
+
+  render.mockClear();
+  await renderFxPreview(project, clip, 3, 'reverse');
+  expect(heard()[0]).toMatchObject({ trimStart: 1, duration: 20 });
+  expect(heard()[1]).toMatchObject({ trimStart: 3, duration: 8 });
 });
