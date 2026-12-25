@@ -268,6 +268,30 @@ export async function applyClipFx(project: StudioProject, clip: StudioClip, fx: 
   return finish(await shiftPitch(channels, semitones));
 }
 
+export const PREVIEW_SEC = 8;
+
+/** A few seconds of what the effect would give, heard through the clip's own track and the EQ. Changes nothing. */
+export async function renderFxPreview(
+  project: StudioProject, clip: StudioClip, at: number, fx: ClipFx, semitones = 0, sampleOffset = 0, strength = 20,
+): Promise<AudioBuffer> {
+  const duration = Math.min(PREVIEW_SEC, clip.duration);
+  const start = Math.max(0, Math.min(at, clip.duration - duration));
+  // These two depend on the whole clip (its loudest peak, its end); the rest only need the part that is heard.
+  const whole = fx === 'normalize' || fx === 'reverse';
+  const part = whole ? clip : { ...clip, trimStart: clip.trimStart + start * clip.stretchRate, duration };
+  const { wav, duration: rendered } = await applyClipFx(project, part, fx, semitones, sampleOffset - start, strength);
+  const uri = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
+  const layer = project.layers.find((l) => l.clips.some((c) => c.id === clip.id)) ?? project.layers[0];
+  try {
+    return await renderProjectAudio({ ...project, layers: [{ ...layer, muted: false, solo: false, clips: [{
+      ...clip, uri, startSec: 0, trimStart: whole ? start : 0, stretchRate: 1, duration: whole ? duration : rendered,
+      silenced: false, fadeIn: false, fadeOut: false,
+    }] }] }, { notes: [] });
+  } finally {
+    URL.revokeObjectURL(uri);
+  }
+}
+
 /** Mix a layer's clips into one, gaps, gains and fades included. */
 export async function joinClips(project: StudioProject, clips: StudioClip[]): Promise<RenderedClip & { startSec: number }> {
   const startSec = Math.min(...clips.map((clip) => clip.startSec));

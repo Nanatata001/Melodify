@@ -327,7 +327,8 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
       {dialog === 'tools' && <StudioTools onClose={close} busy={busy} hasVideo={Boolean(project.refVideo)} videoHidden={project.videoHidden}
         onToggleVideo={() => { toggleVideo(); close(); }} onTranscribe={clip ? transcribe : undefined}
         onImport={() => { close(); void pick('transcribe'); }} onVideo={() => { close(); void pick('video'); }}>
-        <StudioEffects project={project} layer={layer} clip={clip} busy={busy} onFx={applyFx} onJoin={join} />
+        <StudioEffects project={project} layer={layer} clip={clip} busy={busy} onFx={applyFx} onJoin={join}
+          onPause={() => playback.stop(false)} />
       </StudioTools>}
       {dialog === 'import' && <StudioImport project={project} onClose={close}
         onPick={() => { close(); void pick('clip'); }} onDropFiles={(files) => { close(); void drop(files); }}
