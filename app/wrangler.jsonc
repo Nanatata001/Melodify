@@ -1,3 +1,4 @@
+// `previews` is required by `wrangler preview` (PR builds). No D1 there: previews must not touch production data.
 {
   "name": "melodify",
   "main": "cloudflare-worker.mjs",
@@ -22,6 +23,13 @@
   "vars": {
     "MELODIFY_PRIVATE_PROJECTS_ENABLED": "true",
     "MELODIFY_BROWSER_ORIGIN": "https://melodify.nanatata646.workers.dev"
+  },
+  "previews": {
+    "ratelimits": [
+      { "name": "RATE_PUBLIC", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } },
+      { "name": "RATE_SESSION", "namespace_id": "1002", "simple": { "limit": 600, "period": 60 } },
+      { "name": "RATE_TOTAL", "namespace_id": "1003", "simple": { "limit": 6000, "period": 60 } }
+    ]
   },
   "triggers": {
     "crons": ["*/2 * * * *"]
