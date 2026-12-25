@@ -14,7 +14,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, StrictInt
 
-from .audio import sha256_file
+from .audio import SAFE_INPUT, run_ffmpeg, sha256_file
 from .tools import find_ffmpeg
 from .projects import MAX_SECTION_S, ProjectError, ProjectStore
 from .shares import ShareStore
@@ -40,10 +40,9 @@ def _render_audio_segment(source: Path, start_s: float, end_s: float) -> Path:
     target = Path(handle.name)
     handle.close()
     try:
-        subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
-                        "-ss", str(start_s), "-to", str(end_s), "-i", str(source),
-                        "-vn", "-ac", "1", "-ar", "22050", "-c:a", "pcm_s16le", str(target)],
-                       check=True, capture_output=True)
+        run_ffmpeg([ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                    "-ss", str(start_s), "-to", str(end_s), *SAFE_INPUT, "-i", str(source),
+                    "-vn", "-ac", "1", "-ar", "22050", "-c:a", "pcm_s16le", str(target)])
         return target
     except Exception:
         target.unlink(missing_ok=True)

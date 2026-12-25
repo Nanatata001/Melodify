@@ -23,13 +23,14 @@ import subprocess
 import threading
 import time
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from collections import OrderedDict, deque
 from pathlib import Path
 
 from typing import Callable
 
-from fastapi import BackgroundTasks, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+import anyio
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -37,7 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .audio import sha256_file, to_wav
+from .audio import SAFE_INPUT, check_media, run_ffmpeg, sha256_file, to_wav
 from . import separate
 from .events import PhinLai
 from .pipeline import PipelineConfig, transcribe
@@ -62,12 +63,13 @@ from .youtube_import import (
     download_youtube_audio,
     preview_youtube,
 )
-from .url_fetch import MediaFetchError, fetch_url_to_file, filename_from_url
+from .url_fetch import MAX_FETCH_BYTES, MediaFetchError, fetch_url_to_file, filename_from_url
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB_DIST = ROOT / "app" / "dist"  # Expo web export: cd app; npm run export:web
 PIPELINE_VERSION = "p2.6"  # bump when pipeline output changes, to invalidate the cache
 MAX_CLIENT_ERROR = 8 * 1024
+MAX_LOGIN_BODY = 16 * 1024
 DEV_LOGIN_TOKEN = "dev-login"
 
 
@@ -260,6 +262,8 @@ class Store:
             return int(cur.lastrowid)
 
     def job(self, job_id: int, owner_email: str) -> dict:
+        if not 0 < job_id < 2**63:  # outside SQLite integers
+            raise HTTPException(404, "Job not found")
         with self._db() as db:
             row = db.execute("select * from jobs where id=? and owner_email=?", (job_id, owner_email)).fetchone()
         if not row:
@@ -352,10 +356,7 @@ class Store:
         owner_digest = self.owner_hmac(owner_email)
         with self._lock:
             with self._db() as db:
-                row = db.execute("select * from jobs where id=? and owner_email=?", (job_id, owner_email)).fetchone()
-                if row is None:
-                    raise HTTPException(404, "Job not found")
-                job = dict(row)
+                job = self.job(job_id, owner_email)
                 db.execute("delete from jobs where id=? and owner_email=?", (job_id, owner_email))
                 cache_used = db.execute("select 1 from jobs where cache_key=? limit 1", (job["cache_key"],)).fetchone()
             corrections = self.data / "corrections.jsonl"
@@ -487,6 +488,8 @@ def verify_google_claims(token: str, client_id: str, allowed_domain: str) -> dic
     """Validate Google signature, audience, expiry and the configured account policy."""
     if not client_id or not allowed_domain:
         raise RuntimeError("Google authentication is not configured")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){2}", token):
+        raise ValueError("malformed ID token")  # before any network call
     now = time.time()
     cache_key = hashlib.sha256(f"{client_id}\0{allowed_domain.lower()}\0{token}".encode("utf-8")).hexdigest()
     with _GOOGLE_TOKEN_LOCK:
@@ -519,9 +522,24 @@ class WebLoginIn(BaseModel):
     remember: bool = False
 
 
+async def _login_body(request: Request) -> WebLoginIn:
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_LOGIN_BODY:
+            raise HTTPException(413, "Login request too large")
+        body.extend(chunk)
+    try:
+        return WebLoginIn.model_validate_json(body)
+    except ValidationError:
+        raise HTTPException(422, "Invalid login request") from None
+
+
 YOUTUBE_MAX_PREVIEW_S = 15 * 60
 MEDIA_LINK_TTL_S = 60 * 60
 MEDIA_JOB_TTL_S = 2 * 60 * 60
+MEDIA_MAX_PENDING_PER_USER = 2
+MEDIA_MAX_PARALLEL = 3
+MEDIA_MAX_DISK_BYTES = 1024 * 1024 * 1024
 
 
 class YoutubePreviewIn(BaseModel):
@@ -580,6 +598,8 @@ class SpaFiles(StaticFiles):
 
 def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_dir: Path | None = None) -> FastAPI:
     cfg = settings()
+    if cfg.hmac_secret and len(cfg.hmac_secret.encode("utf-8")) < 32:
+        raise ValueError("MELODIFY_HMAC_SECRET must be at least 32 bytes when set")
     store = Store(data_dir or ROOT / ".data", hmac_secret=cfg.hmac_secret)
     max_upload_bytes = cfg.max_upload_mb * 1024 * 1024
     max_segment_s = cfg.max_segment_s
@@ -815,7 +835,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                             headers={"Cache-Control": "no-store"})
 
     @app.post("/api/auth/session")
-    def start_web_session(body: WebLoginIn, request: Request):
+    def start_web_session(request: Request, body: WebLoginIn = Depends(_login_body)):
         if not allowed_browser_origin(request):
             raise HTTPException(403, "Origin not allowed")
         if not cfg.google_client_id or not cfg.allowed_domain:
@@ -842,7 +862,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         return response
 
     @app.post("/api/auth/native/session")
-    def start_native_session(body: WebLoginIn, request: Request):
+    def start_native_session(request: Request, body: WebLoginIn = Depends(_login_body)):
         if not cfg.google_client_id or not cfg.allowed_domain:
             raise HTTPException(503, "Google OAuth client not configured")
         if request.url.scheme != "https" and request.url.hostname not in ("localhost", "127.0.0.1", "::1"):
@@ -880,6 +900,17 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         response.delete_cookie(COOKIE, path="/api", secure=request.url.scheme == "https", httponly=True, samesite="lax")
         return response
 
+    def decode_segment(src: Path, start: float | None, end: float | None) -> Path | None:
+        """Decode to WAV; None (nothing kept) when a whole-file request is longer than max_segment_s."""
+        import soundfile as sf
+
+        path = to_wav(src, store.data / "wav", start, end, max_s=max_segment_s)
+        # end=None (whole file) skips the request-time length check.
+        if sf.info(path).duration > max_segment_s:
+            path.unlink(missing_ok=True)
+            return None
+        return path
+
     def run_queued(job: Job, set_step) -> dict:
         p = job.params
         cache_file = store.data / "cache" / f"{p['cache_key']}.json"
@@ -890,11 +921,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             cached = False
             src = store.upload_path(p["sha"], p["ext"])
             set_step("decode")
-            check_path = to_wav(src, store.data / "wav", p["start"] or None, p["end"])
-            import soundfile as sf
-
-            # end=None (whole file) skips the request-time length check, so enforce the cap on the decoded audio.
-            if sf.info(check_path).duration > max_segment_s:
+            check_path = decode_segment(src, p["start"] or None, p["end"])
+            if check_path is None:
                 raise RuntimeError(f"Segment exceeds {max_segment_s:g} s")
             method = p["separation"]
             requested_sep = method != "auto" and method != "none"
@@ -1045,6 +1073,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             else:
                 def work() -> dict:
                     t0 = time.perf_counter()
+                    if decode_segment(dst, start or None, end) is None:
+                        raise HTTPException(422, f"Segment exceeds {max_segment_s:g} s")
                     wav = separate.isolate(dst, store.data / "wav", separation, start_s=start or None, end_s=end)
                     sep_ms = round((time.perf_counter() - t0) * 1000, 1)
                     r = transcribe(wav, instrument, lai, tuning, PipelineConfig())
@@ -1174,6 +1204,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
     media_jobs: dict[str, dict] = {}
     media_links: dict[str, tuple[Path, float]] = {}
     media_dir = store.data / "media-fetch"
+    # Slow remote hosts must not use up the threads every other route shares.
+    media_threads = anyio.CapacityLimiter(MEDIA_MAX_PARALLEL)
 
     def _media_error_code(exc: Exception) -> str:
         if isinstance(exc, MediaFetchError):
@@ -1202,22 +1234,39 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             if folder not in live and folder.is_dir() and folder.stat().st_mtime < now - MEDIA_LINK_TTL_S:
                 shutil.rmtree(folder, ignore_errors=True)
 
-    def _start_media_job(owner: str, work: Callable[[], tuple[Path, dict]], background: BackgroundTasks) -> str:
+    def _start_media_job(owner: str, work: Callable[[Path], tuple[Path, dict]], background: BackgroundTasks) -> str:
+        pending = [j["owner"] for j in media_jobs.values() if j["status"] == "pending"]
+        if pending.count(owner) >= MEDIA_MAX_PENDING_PER_USER:
+            raise HTTPException(429, "Too many downloads in progress")
+        used = 0
+        for file in media_dir.glob("*/*"):
+            with suppress(OSError):  # a running download may rename or remove it
+                used += file.stat().st_size
+        if used + (len(pending) + 1) * MAX_FETCH_BYTES > MEDIA_MAX_DISK_BYTES:
+            raise HTTPException(429, "Downloads are busy, try again later")
         if not rate_limiter.check_and_record(owner):
             raise HTTPException(429, "Rate limit exceeded")
         job_id = uuid.uuid4().hex
         job = {"owner": owner, "status": "pending", "created": time.time()}
         media_jobs[job_id] = job
+        folder = media_dir / job_id
 
         async def run() -> None:
             try:
-                path, info = await run_in_threadpool(work)
+                path, info = await anyio.to_thread.run_sync(work, folder, limiter=media_threads)
+                token = secrets.token_urlsafe(24)
+                media_links[token] = (path, time.time() + MEDIA_LINK_TTL_S)
+                job.update(status="done", result={**info, "audio_url": f"/api/youtube/audio/{token}"})
             except (YoutubeImportError, MediaFetchError) as exc:
                 job.update(status="failed", error=_media_error_code(exc), message=str(exc))
-                return
-            token = secrets.token_urlsafe(24)
-            media_links[token] = (path, time.time() + MEDIA_LINK_TTL_S)
-            job.update(status="done", result={**info, "audio_url": f"/api/youtube/audio/{token}"})
+            except Exception:
+                log.exception("media job failed")
+            finally:
+                if job["status"] != "done":  # a job left pending would keep its owner's slot
+                    job["status"] = "failed"
+                    job.setdefault("error", "MEDIA_FETCH_FAILED")
+                    job.setdefault("message", "ดาวน์โหลดไม่สำเร็จ")
+                    shutil.rmtree(folder, ignore_errors=True)
 
         background.add_task(run)
         return job_id
@@ -1231,7 +1280,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             )
         url = body.url
 
-        def work() -> tuple[Path, dict]:
+        def work(folder: Path) -> tuple[Path, dict]:
             info = preview_youtube(url)
             # Some platforms (X, Instagram) omit the duration; the app then measures the file itself.
             duration = info.get("duration_sec")
@@ -1239,7 +1288,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                 raise MediaFetchError(
                     f"วิดีโอต้องยาวไม่เกิน {YOUTUBE_MAX_PREVIEW_S // 60} นาที", code="YOUTUBE_TOO_LONG"
                 )
-            path = download_youtube_audio(url, media_dir / uuid.uuid4().hex)
+            path = download_youtube_audio(url, folder)
             return path, {**info, "duration_s": duration}
 
         return {"job_id": _start_media_job(request.state.user_email, work, background), "status": "pending"}
@@ -1250,8 +1299,12 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         url = body.url
         name = filename_from_url(url)
 
-        def work() -> tuple[Path, dict]:
-            path = fetch_url_to_file(url, media_dir / uuid.uuid4().hex / name)
+        def work(folder: Path) -> tuple[Path, dict]:
+            path = fetch_url_to_file(url, folder / name)
+            try:
+                check_media(path)
+            except subprocess.CalledProcessError as exc:
+                raise MediaFetchError("ลิงก์นี้ไม่ใช่ไฟล์เสียงหรือวิดีโอที่รองรับ") from exc
             return path, {"title": name, "duration_s": None}
 
         return {"job_id": _start_media_job(owner, work, background), "status": "pending"}
@@ -1268,7 +1321,9 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         entry = media_links.get(token)
         if not entry or entry[1] < time.time() or not entry[0].exists():
             raise HTTPException(404, "Audio unavailable")
-        return FileResponse(entry[0], media_type=mimetypes.guess_type(entry[0].name)[0] or "audio/webm")
+        media_type = mimetypes.guess_type(entry[0].name)[0] or ""
+        # The name comes from the link, so it may only pick between audio and video types.
+        return FileResponse(entry[0], media_type=media_type if media_type.startswith(("audio/", "video/")) else "audio/webm")
 
     @app.post("/api/youtube/import")
     async def api_youtube_import(body: YoutubeImportIn, request: Request):
@@ -1303,12 +1358,13 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         tmp_dir = store.data / "uploads" / f"yt-tmp-{uuid.uuid4().hex}"
         try:
             try:
-                audio_path = await run_in_threadpool(
+                audio_path = await anyio.to_thread.run_sync(
                     download_youtube_audio,
                     body.url,
                     tmp_dir,
                     body.start_sec,
                     body.end_sec,
+                    limiter=media_threads,
                 )
             except YoutubeImportError as exc:
                 return _youtube_error_response(exc)
@@ -1463,7 +1519,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             cmd += ["-ss", str(j["start_s"])]
         if j["end_s"] is not None:
             cmd += ["-to", str(j["end_s"])]
-        subprocess.run([*cmd, "-i", str(src), "-vn", "-ac", "1", "-ar", "22050", str(dst)], check=True, capture_output=True)
+        run_ffmpeg([*cmd, *SAFE_INPUT, "-i", str(src), "-vn", "-ac", "1", "-ar", "22050", str(dst)])
         # Events are relative to the segment start already.
         tonic = body.tonic_midi
         data = {
@@ -1482,7 +1538,16 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
     @app.exception_handler(Exception)
     async def on_error(request, exc):  # noqa: ARG001
         log.exception("unhandled error")
-        return JSONResponse({"detail": f"เกิดข้อผิดพลาด: {exc}"}, status_code=500)
+        headers = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"} if request.url.path == "/api" or request.url.path.startswith("/api/") else None
+        return JSONResponse({"detail": "Internal server error"}, status_code=500, headers=headers)
+
+    @app.middleware("http")
+    async def api_security_headers(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path == "/api" or request.url.path.startswith("/api/"):
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["Content-Security-Policy"] = "sandbox"
+        return response
 
     dist = web_dist or WEB_DIST
     if dist.exists():

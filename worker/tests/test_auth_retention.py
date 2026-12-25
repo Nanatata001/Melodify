@@ -239,7 +239,7 @@ def test_cors_preflight_allows_put_and_capacitor_origins(tmp_path, monkeypatch):
 
 def test_health_readiness_payload_and_unavailable_device(tmp_path, monkeypatch):
     monkeypatch.setenv("MELODIFY_GOOGLE_CLIENT_ID", "secret-client-id")
-    monkeypatch.setenv("MELODIFY_HMAC_SECRET", "super-secret-hmac")
+    monkeypatch.setenv("MELODIFY_HMAC_SECRET", "super-secret-hmac" * 2)
     monkeypatch.setenv("MELODIFY_PRIORITY_EMAILS", "vip@msu.ac.th")
     app = create_app(data_dir=tmp_path / "data", web_dist=tmp_path / "nodist")
     client = TestClient(app)

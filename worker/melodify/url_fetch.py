@@ -6,12 +6,15 @@ import http.client
 import ipaddress
 import re
 import socket
+import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
 MAX_FETCH_BYTES = 200 * 1024 * 1024
+MAX_FETCH_S = 300.0
 USER_AGENT = "Melodify/1.0 (media fetch)"
 
 
@@ -56,6 +59,9 @@ def validate_fetch_url(raw_url: str) -> str:
     return url
 
 
+_fetch = threading.local()  # the fetch running on this thread: .sockets it opened, .expired once its deadline passes
+
+
 def _connect_public(host: str, port: int, timeout) -> socket.socket:
     """Connect to an address checked in this same call, so a second DNS answer (rebinding) cannot swap in a private IP."""
     last: OSError | None = None
@@ -65,11 +71,19 @@ def _connect_public(host: str, port: int, timeout) -> socket.socket:
             if timeout is not None and timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:  # type: ignore[attr-defined]
                 sock.settimeout(timeout)
             sock.connect(addr)
-            return sock
+            return _tracked(sock)
         except OSError as exc:
             sock.close()
             last = exc
     raise last or OSError("connect failed")
+
+
+def _tracked(sock: socket.socket) -> socket.socket:
+    if _fetch.expired.is_set():
+        sock.close()
+        raise TimeoutError("media fetch deadline reached")
+    _fetch.sockets.append(sock)
+    return sock
 
 
 class _PinnedHTTPConnection(http.client.HTTPConnection):
@@ -81,7 +95,8 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     def connect(self) -> None:
         sock = _connect_public(self.host, self.port, self.timeout)
         # Certificate is still checked against the real host name.
-        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        self.sock = _tracked(self._context.wrap_socket(sock, server_hostname=self.host, do_handshake_on_connect=False))
+        self.sock.do_handshake()
 
 
 class _PinnedHTTPHandler(urllib.request.HTTPHandler):
@@ -121,14 +136,38 @@ def fetch_url_to_file(
     max_bytes: int = MAX_FETCH_BYTES,
     attempts: int = 3,
     timeout_s: float = 30.0,
+    total_s: float = MAX_FETCH_S,
 ) -> Path:
-    """Download url into dst. Partial data lives in dst.part and is resumed with a Range request."""
+    """Download url into dst within total_s. Partial data lives in dst.part and is resumed with a Range request."""
+    sockets: list[socket.socket] = []
+    expired = threading.Event()
+
+    def stop() -> None:
+        expired.set()
+        for sock in list(sockets):
+            try:
+                socket.socket.shutdown(sock, socket.SHUT_RDWR)  # wakes a blocked read, also below TLS
+            except OSError:
+                pass
+
+    _fetch.sockets, _fetch.expired = sockets, expired
+    timer = threading.Timer(total_s, stop)
+    timer.daemon = True
+    timer.start()
+    try:
+        return _fetch_attempts(url, Path(dst), max_bytes, attempts, timeout_s, expired)
+    finally:
+        timer.cancel()
+
+
+def _fetch_attempts(url: str, dst: Path, max_bytes: int, attempts: int, timeout_s: float, expired: threading.Event) -> Path:
     url = validate_fetch_url(url)
-    dst = Path(dst)
     dst.parent.mkdir(parents=True, exist_ok=True)
     part = dst.with_name(dst.name + ".part")
     last_error: Exception | None = None
     for _ in range(attempts):
+        if expired.is_set():
+            break
         offset = part.stat().st_size if part.exists() else 0
         headers = {"User-Agent": USER_AGENT}
         if offset:
@@ -150,6 +189,8 @@ def fetch_url_to_file(
                         if written > max_bytes:
                             raise MediaFetchError("ไฟล์ใหญ่เกินกำหนด", code="FILE_TOO_LARGE")
                         out.write(chunk)
+            if expired.is_set():
+                break  # the cut connection can look like a normal end of file
             if written == 0:
                 raise MediaFetchError("ไฟล์ที่ดาวน์โหลดว่างเปล่า")
             if total is None or written == total:
@@ -164,6 +205,6 @@ def fetch_url_to_file(
             if exc.code < 500 and exc.code != 429:
                 raise MediaFetchError(f"เซิร์ฟเวอร์ตอบ {exc.code}") from exc
             last_error = exc
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+        except (OSError, http.client.HTTPException) as exc:
             last_error = exc
     raise MediaFetchError("ดาวน์โหลดไม่สำเร็จหลังลองซ้ำหลายครั้ง") from last_error
