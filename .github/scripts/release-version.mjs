@@ -18,10 +18,12 @@ function nextPatch(tag) {
 
 // If the previous run pushed a tag but did not create a release, reuse its tag.
 const [existing] = tags('--points-at', 'HEAD');
+// Checks can finish out of order: a newer release already holds this commit, so a new number would ship older code.
+const [newer] = existing ? [] : tags('--contains', 'HEAD');
 const [latest] = tags();
-const tag = existing ?? nextPatch(
+const tag = newer ? '' : existing ?? nextPatch(
   [baseTag, latest ?? baseTag].sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))[0],
 );
 
 if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `tag=${tag}\n`);
-console.log(tag);
+console.log(tag || `Skipped: already in ${newer}`);
