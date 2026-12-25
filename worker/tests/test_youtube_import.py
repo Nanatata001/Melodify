@@ -327,6 +327,16 @@ def test_youtube_import_route_submits_job_and_handles_bot_check(tmp_path, monkey
         assert submitted_payload["instrument"] == "phin"
 
 
+def test_tool_output_goes_to_the_log_not_the_message(caplog):
+    failed = subprocess.CompletedProcess(args=["yt-dlp"], returncode=1, stdout="", stderr="ERROR: internal detail")
+    with patch("melodify.youtube_import.shutil.which", return_value="yt-dlp"), patch(
+        "melodify.youtube_import.subprocess.run", return_value=failed
+    ), pytest.raises(YoutubeImportError) as error:
+        preview_youtube("https://youtu.be/dQw4w9WgXcQ")
+    assert "internal detail" not in str(error.value)
+    assert "internal detail" in caplog.text
+
+
 @pytest.mark.parametrize(
     ("stderr", "hint"),
     [
