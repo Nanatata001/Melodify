@@ -48,4 +48,6 @@ Take the first option that fully works:
 - New UI strings: add the key to all 6 `lang/*.json`, use `useI18n().t(key)`.
 - Never push to `main` (`.github/workflows/release.yml` auto-releases). Work on a branch, open a PR.
 - Never commit `.env` files or secrets.
+- Before a big change, `rg` the topic in `docs/DECISIONS.md`; add 1-3 lines there when a new decision is made.
+- Testing on a real phone is optional: never block work, a PR or a merge on it. Just say when it was not done.
 - The user speaks Thai; reply in Thai.
