@@ -2,7 +2,7 @@
  * Melody Studio v1.3 — Cross-Platform Persistence (Native expo-file-system + Web storage)
  *
  * Persists:
- * - StudioProject[] + activeProjectId + prefs + eq + masterVol
+ * - StudioProject[] + activeProjectId + prefs + masterVol
  * - Local audio / refVideo media URIs (copied into documentDirectory on native so they survive restarts)
  * - videoHidden flag per project
  */
@@ -27,7 +27,6 @@ import {
   createStarterProject,
   createV13ConflictCopy,
   getV13State,
-  patchV13Eq,
   patchV13Prefs,
   patchV13Transport,
   resetV13Store,
@@ -36,7 +35,7 @@ import {
   subscribeV13,
 } from '@/state/v13-store';
 import { V13_DARK } from '@/theme/v13-tokens';
-import type { BackendInstrument, BackendTuningKey, EqSettings, StudioProject, V13Prefs } from '@/types/v13';
+import type { BackendInstrument, BackendTuningKey, StudioProject, V13Prefs } from '@/types/v13';
 
 const STORAGE_KEY = 'melodify.v13.workspace.v1';
 const MEDIA_REF = 'idb:';
@@ -72,7 +71,6 @@ interface PersistedWorkspace {
   projects: StudioProject[];
   activeProjectId: string | null;
   prefs: V13Prefs;
-  eq: EqSettings;
   masterVol: number;
   syncOwners?: Record<string, string>;
   syncDeletes?: V13DeletedProject[];
@@ -258,7 +256,6 @@ async function writeWorkspace(migrated = migratedLegacySections): Promise<void> 
     projects: s.projects,
     activeProjectId: s.activeProjectId,
     prefs: s.prefs,
-    eq: s.eq,
     masterVol: s.transport.masterVol,
     syncOwners: Object.fromEntries(syncOwners),
     syncDeletes: [...syncDeletes.values()],
@@ -338,7 +335,6 @@ async function readWorkspace(strict: boolean): Promise<boolean> {
       setV13Projects(projects, parsed.activeProjectId ?? projects[0].id);
     }
     if (parsed.prefs) patchV13Prefs(parsed.prefs);
-    if (parsed.eq) patchV13Eq(parsed.eq);
     if (parsed.masterVol !== undefined) {
       patchV13Transport({ masterVol: clampMasterVolume(parsed.masterVol) });
     }

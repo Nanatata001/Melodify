@@ -339,7 +339,7 @@ export default function TabLayout() {
     const unsubSession = subscribeApiSession(resumePendingTranscriptions);
     let saveTimer: ReturnType<typeof setTimeout> | null = null;
     // Playback patches transport.currentTimeSec every 35 ms; only restart the timer when a persisted slice changed.
-    const persisted = () => { const st = getV13State(); return [st.projects, st.activeProjectId, st.prefs, st.eq, st.transport.masterVol]; };
+    const persisted = () => { const st = getV13State(); return [st.projects, st.activeProjectId, st.prefs, st.transport.masterVol]; };
     let last = persisted();
     const unsub = subscribeV13(() => {
       const next = persisted();

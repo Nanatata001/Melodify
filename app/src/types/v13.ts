@@ -163,6 +163,8 @@ export interface StudioProject {
   capo?: number;
   /** Practice: note ids where a phrase starts, once the user has moved the automatic cuts. */
   phraseCuts?: string[];
+  /** Unset = flat. */
+  eq?: EqSettings;
   layers: StudioLayer[];
   /** Files panel: imported files not (or not only) on a track yet. */
   media?: StudioMedia[];
@@ -192,11 +194,11 @@ export interface V13Prefs {
   studioSplit?: number;
 }
 
+/** Studio 3-band EQ, dB in [-12, 12]. */
 export interface EqSettings {
   low: number;
   mid: number;
   high: number;
-  pitch: number;
 }
 
 export interface TransportState {
@@ -222,7 +224,7 @@ export interface V13UiState {
   timelineUnit: TimelineUnit;
   clipEdgeMode: ClipEdgeMode;
   zoomPct: number;
-  showEq: boolean;
+  gridHidden?: boolean;
   scoreMode: ScoreMode;
   scoreViewFilter: ScoreViewFilter;
   tabDisplayMode: TabDisplayMode;
@@ -241,7 +243,6 @@ export interface V13StoreState {
   projects: StudioProject[];
   activeProjectId: string | null;
   prefs: V13Prefs;
-  eq: EqSettings;
   transport: TransportState;
   ui: V13UiState;
   undoStack: StudioProject[];

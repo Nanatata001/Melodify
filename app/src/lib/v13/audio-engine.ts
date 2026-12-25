@@ -15,7 +15,7 @@ import { Platform } from 'react-native';
 import { getApiBase } from '@/lib/api';
 import { getV13AuthHeaders } from '@/lib/v13/backend-bridge';
 import { clampMasterVolume, clampPlaybackRate } from '@/state/v13-store';
-import type { StudioInstrument, StudioLayer } from '@/types/v13';
+import type { ChannelMode, EqSettings, StudioInstrument, StudioLayer } from '@/types/v13';
 
 function loadCreateAudioPlayer(): ((source: { uri: string }) => AudioPlayer) | null {
   try {
@@ -40,6 +40,8 @@ export interface PlaybackOptions {
   loopOn?: boolean;
   loopA?: number;
   loopB?: number;
+  /** Play through the engine's EQ (see setEq). */
+  useEq?: boolean;
   onEnded?: () => void;
 }
 
@@ -52,6 +54,7 @@ export interface MultiLayerPlaybackOptions {
   loopOn?: boolean;
   loopA?: number;
   loopB?: number;
+  useEq?: boolean;
   onEnded?: () => void;
 }
 
@@ -64,6 +67,73 @@ export interface PlayableClipSpec {
   trimStart: number;
   gain: number;
   stretchRate: number;
+  fadeIn?: boolean;
+  fadeOut?: boolean;
+  /** Unset for plain stereo. */
+  channel?: Exclude<ChannelMode, 'stereo'>;
+}
+
+const fadeSeconds = (duration: number) => Math.min(0.6, duration * 0.4);
+
+/** Fade level [0..1] at `at` seconds into a clip. */
+export function fadeLevel(clip: Pick<PlayableClipSpec, 'duration' | 'fadeIn' | 'fadeOut'>, at: number): number {
+  const length = fadeSeconds(clip.duration);
+  const level = Math.min(clip.fadeIn ? at / length : 1, clip.fadeOut ? (clip.duration - at) / length : 1);
+  return Math.max(0, Math.min(1, level));
+}
+
+/** Wire a clip's source to `out` with its gain, fades and channel mode. Used by playback and by export, so they match. */
+export function connectClip(
+  ctx: BaseAudioContext, source: AudioNode, clip: Pick<PlayableClipSpec, 'duration' | 'gain' | 'fadeIn' | 'fadeOut' | 'channel'>,
+  out: AudioNode, { volume = 1, when = 0, at = 0, speed = 1 } = {},
+): GainNode {
+  let tail = source;
+  if (clip.fadeIn || clip.fadeOut) {
+    const fade = ctx.createGain();
+    const length = fadeSeconds(clip.duration);
+    fade.gain.setValueAtTime(fadeLevel(clip, at), when);
+    for (const point of [length, clip.duration - length, clip.duration]) {
+      if (point > at) fade.gain.linearRampToValueAtTime(fadeLevel(clip, point), when + (point - at) / speed);
+    }
+    source.connect(fade);
+    tail = fade;
+  }
+  const gain = ctx.createGain();
+  gain.gain.value = clip.gain * volume;
+  tail.connect(gain);
+  if (!clip.channel) {
+    gain.connect(out);
+    return gain;
+  }
+  gain.channelCount = 1;
+  gain.channelCountMode = 'explicit'; // sums left and right
+  if (clip.channel === 'mono') {
+    gain.connect(out);
+    return gain;
+  }
+  const pan = ctx.createStereoPanner();
+  pan.pan.value = clip.channel === 'left' ? -1 : 1;
+  gain.connect(pan).connect(out);
+  return gain;
+}
+
+/** Low shelf 200 Hz, mid peak 1.2 kHz, high shelf 4.2 kHz, chained into `out`. */
+export function createEq(ctx: BaseAudioContext, out: AudioNode) {
+  const [low, mid, high] = ([['lowshelf', 200], ['peaking', 1200], ['highshelf', 4200]] as const).map(([type, frequency]) => {
+    const node = ctx.createBiquadFilter();
+    node.type = type;
+    node.frequency.value = frequency;
+    return node;
+  });
+  low.connect(mid).connect(high).connect(out);
+  return {
+    input: low as AudioNode,
+    set: (eq?: EqSettings) => {
+      low.gain.value = eq?.low ?? 0;
+      mid.gain.value = eq?.mid ?? 0;
+      high.gain.value = eq?.high ?? 0;
+    },
+  };
 }
 
 /** Resolve audible clips from Studio layers, honoring Solo, Mute, Volume, Gain, StartSec, and StretchRate. */
@@ -90,6 +160,10 @@ export function resolvePlayableClips(layers: StudioLayer[]): PlayableClipSpec[] 
         trimStart: Math.max(0, Number.isFinite(clip.trimStart) ? clip.trimStart : 0),
         gain,
         stretchRate,
+        fadeIn: clip.fadeIn || undefined,
+        fadeOut: clip.fadeOut || undefined,
+        channel: layer.channelMode === 'mono' || layer.channelMode === 'left' || layer.channelMode === 'right'
+          ? layer.channelMode : undefined,
       });
     }
   }
@@ -168,7 +242,8 @@ class V13AudioEngine {
   private durationSec = 0;
   private speed = 1;
   private masterVol = 0.82;
-  private pitchShiftSemitones = 0;
+  private eq?: EqSettings;
+  private eqBus: ReturnType<typeof createEq> | null = null;
   private loopOn = false;
   private loopA = 0;
   private loopB = 8;
@@ -224,7 +299,7 @@ class V13AudioEngine {
       this.nativePlayer.volume = this.masterVol;
     }
     for (const { player, clip } of this.nativeMultiPlayers) {
-      player.volume = Math.min(1, clip.gain * this.masterVol);
+      player.volume = Math.min(1, clip.gain * fadeLevel(clip, this.currentSec - clip.startSec) * this.masterVol);
     }
     return this.masterVol;
   }
@@ -260,16 +335,19 @@ class V13AudioEngine {
     return this.speed;
   }
 
-  setPitchShift(semitones: number): void {
-    this.pitchShiftSemitones = Number.isFinite(semitones) ? semitones : 0;
-    if (this.activeWebSource && 'detune' in this.activeWebSource) {
-      this.activeWebSource.detune.value = this.pitchShiftSemitones * 100;
+  /** EQ for playback started with `useEq`; heard at once while playing. Web only. */
+  setEq(eq?: EqSettings): void {
+    this.eq = eq;
+    this.eqBus?.set(eq);
+  }
+
+  private output(ctx: WebAudioContext, useEq?: boolean): AudioNode {
+    if (!useEq) return ctx.destination;
+    if (!this.eqBus) {
+      this.eqBus = createEq(ctx, ctx.destination);
+      this.eqBus.set(this.eq);
     }
-    for (const item of this.activeMultiSources) {
-      if ('detune' in item.src) {
-        item.src.detune.value = this.pitchShiftSemitones * 100;
-      }
-    }
+    return this.eqBus.input;
   }
 
   setLoop(on: boolean, a: number, b: number): void {
@@ -308,6 +386,7 @@ class V13AudioEngine {
   private updateNativeClips(sec: number): void {
     for (const entry of this.nativeMultiPlayers) {
       const { player, clip, started } = entry;
+      if (clip.fadeIn || clip.fadeOut) player.volume = Math.min(1, clip.gain * fadeLevel(clip, sec - clip.startSec) * this.masterVol);
       if (sec >= clip.startSec + clip.duration || player.currentTime >= clip.trimStart + clip.duration * clip.stretchRate) {
         if (started) player.pause();
         entry.started = false;
@@ -424,12 +503,11 @@ class V13AudioEngine {
       const src = ctx.createBufferSource();
       src.buffer = buf;
       src.playbackRate.value = this.speed;
-      if ('detune' in src) src.detune.value = this.pitchShiftSemitones * 100;
 
       const gain = ctx.createGain();
       gain.gain.value = this.masterVol;
       src.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.output(ctx, opts.useEq));
 
       const bufferSpan = this.durationSec - position;
       src.start(ctx.currentTime, offset, bufferSpan);
@@ -484,6 +562,7 @@ class V13AudioEngine {
           loopOn: opts.loopOn,
           loopA: opts.loopA,
           loopB: opts.loopB,
+          useEq: opts.useEq,
           onEnded: opts.onEnded,
         });
       }
@@ -493,7 +572,8 @@ class V13AudioEngine {
     }
 
     const [clip] = clips;
-    if (clips.length === 1 && clip.startSec === 0 && clip.stretchRate === 1 && clip.gain === 1) {
+    if (clips.length === 1 && clip.startSec === 0 && clip.stretchRate === 1 && clip.gain === 1
+      && !clip.fadeIn && !clip.fadeOut && !clip.channel) {
       return this.play({ ...opts, uri: clip.uri, trimStart: clip.trimStart, duration: clip.duration });
     }
 
@@ -558,12 +638,9 @@ class V13AudioEngine {
         const src = ctx.createBufferSource();
         src.buffer = buf;
         src.playbackRate.value = clampPlaybackRate(this.speed * clip.stretchRate);
-        if ('detune' in src) src.detune.value = this.pitchShiftSemitones * 100;
-
-        const gainNode = ctx.createGain();
-        gainNode.gain.value = clip.gain * this.masterVol;
-        src.connect(gainNode);
-        gainNode.connect(ctx.destination);
+        const gainNode = connectClip(ctx, src, clip, this.output(ctx, opts.useEq), {
+          volume: this.masterVol, when, at: offsetTimeline, speed: this.speed,
+        });
         src.start(when, bufferOffset, bufferSpan);
 
         this.activeMultiSources.push({ src, gainNode, baseGain: clip.gain, stretchRate: clip.stretchRate });

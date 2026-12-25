@@ -8,7 +8,6 @@ import { useSyncExternalStore } from 'react';
 import { V13_LAYER_COLORS, V13_MAX_PLAYBACK_RATE, V13_MIN_PLAYBACK_RATE } from '@/theme/v13-tokens';
 import type {
   CompositionItem,
-  EqSettings,
   StudioClip,
   StudioLayer,
   StudioProject,
@@ -98,7 +97,6 @@ function initialV13State(project: StudioProject): V13StoreState {
       showFretboard: true,
       sameLayerPushSnap: true,
     },
-    eq: { low: 0, mid: 0, high: 0, pitch: 0 },
     transport: {
       playing: false,
       currentTimeSec: 0,
@@ -118,7 +116,6 @@ function initialV13State(project: StudioProject): V13StoreState {
       timelineUnit: 'bars',
       clipEdgeMode: 'trim',
       zoomPct: 100,
-      showEq: false,
       scoreMode: 'edit',
       scoreViewFilter: 'all',
       tabDisplayMode: 'tab_only',
@@ -380,10 +377,5 @@ export function setV13ActiveTab(tab: WorkspaceTab): void {
 
 export function patchV13Prefs(patch: Partial<V13Prefs>): void {
   state = { ...state, prefs: { ...state.prefs, ...patch } };
-  emit();
-}
-
-export function patchV13Eq(patch: Partial<EqSettings>): void {
-  state = { ...state, eq: { ...state.eq, ...patch } };
   emit();
 }

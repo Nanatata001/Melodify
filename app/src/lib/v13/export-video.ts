@@ -39,10 +39,11 @@ export function scoreAudioProject(project: StudioProject, source: AudioSourceMod
   const clip = uri ? clips.find((c) => c.uri === uri) : undefined;
   return {
     ...project,
+    eq: undefined, // the Score page plays without the Studio EQ
     sourceAudioUri: clip ? null : uri,
     layers: clip ? [{
-      ...project.layers[0], muted: false, solo: false, volume: 1,
-      clips: [{ ...clip, startSec: 0, gain: 1, silenced: false, duration: clip.duration * (clip.stretchRate || 1), stretchRate: 1 }],
+      ...project.layers[0], muted: false, solo: false, volume: 1, channelMode: 'stereo',
+      clips: [{ ...clip, startSec: 0, gain: 1, silenced: false, fadeIn: false, fadeOut: false, duration: clip.duration * (clip.stretchRate || 1), stretchRate: 1 }],
     }] : [],
   };
 }
