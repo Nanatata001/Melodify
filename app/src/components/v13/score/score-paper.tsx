@@ -42,7 +42,7 @@ function itemLabel({ item }: ScoreEntry) {
 }
 
 export const ScorePaper = memo(function ScorePaper({
-  project, entries, paper, zoom, sections, compact, activeId, activeBar, selectedId, loopBars, onMetadataChange,
+  project, entries, paper, zoom, sections, compact, startWidth = 0, activeId, activeBar, selectedId, loopBars, onMetadataChange,
   noteBeats, onAdd, onFirstNote, onSelect, onRemove, onHoverPitch, onPressBar, children,
 }: {
   project: StudioProject;
@@ -51,6 +51,8 @@ export const ScorePaper = memo(function ScorePaper({
   zoom: number;
   sections: ScoreSections;
   compact: boolean;
+  /** the page's width, to lay the staff out before the first measurement */
+  startWidth?: number;
   activeId?: string;
   activeBar?: number;
   selectedId: string | null;
@@ -68,7 +70,7 @@ export const ScorePaper = memo(function ScorePaper({
   children: ReactNode;
 }) {
   const { t } = useI18n();
-  const [width, setWidth] = useState(0);
+  const [width, setWidth] = useState(Math.max(0, startWidth - 38)); // less the card's padding and border
   const [metaOpen, setMetaOpen] = useState(false);
   const [stampsOpen, setStampsOpen] = useState(false);
   const staffNumber = sections.indexOf('staff') + 1;

@@ -375,13 +375,22 @@ export default function TabLayout() {
     };
   }, []);
 
+  // Web: draw Studio, then Score, out of sight once Home is idle, so their first opening is as quick as the next ones.
+  // Not router.prefetch: it upsets the browser history, and going back to Home then left the site.
+  const [warm, setWarm] = useState<string[]>([]);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !loaded) return;
+    const timers = ['studio', 'score'].map((name, i) => setTimeout(() => setWarm((names) => [...names, name]), 1500 + i * 1000));
+    return () => timers.forEach(clearTimeout);
+  }, [loaded]);
+
   return (
     <View style={s.root}>
       <Tabs
         tabBar={(props) => <TopBar {...props} />}
         screenOptions={{ headerShown: false, tabBarPosition: 'top', sceneStyle: { backgroundColor: G.bg }, animation: reduceMotion ? 'none' : 'fade' }}
         screenLayout={({ children }) => <HideWhenBlurred>{children}</HideWhenBlurred>}>
-        {TABS.map((tab) => <Tabs.Screen key={tab.name} name={tab.name} />)}
+        {TABS.map((tab) => <Tabs.Screen key={tab.name} name={tab.name} options={{ lazy: !warm.includes(tab.name) }} />)}
         <Tabs.Screen name="account" />
       </Tabs>
       {phone && <BottomTabs />}

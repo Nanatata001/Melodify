@@ -67,3 +67,14 @@ test('phone: a tapped note opens the edit sheet in place of the play bar; practi
   await button('วนบาร์ 1').click();
   await expect(page.getByText(/วน บาร์ 1/).first()).toBeVisible();
 });
+
+test('opening Score after it was drawn in the background and going back Home stays in the app', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('tab').first()).toBeVisible();
+  await page.waitForTimeout(4000); // Studio and Score are drawn out of sight by now
+  await page.getByRole('tab').nth(2).click();
+  await expect(page).toHaveURL(/\/score$/);
+  await page.getByRole('tab').nth(0).click();
+  await expect(page).toHaveURL(/:4181\/$/);
+  await expect(page.getByRole('tab').first()).toBeVisible();
+});
