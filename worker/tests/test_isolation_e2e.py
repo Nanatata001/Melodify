@@ -71,7 +71,7 @@ def _setup_isolated_app(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(server, "verify_google_id_token", fake_verify)
 
-    def fake_to_wav(src: Path, wav_dir: Path, start_s: float | None = None, end_s: float | None = None) -> Path:
+    def fake_to_wav(src: Path, wav_dir: Path, start_s: float | None = None, end_s: float | None = None, max_s: float | None = None) -> Path:
         wav_dir.mkdir(parents=True, exist_ok=True)
         out = wav_dir / f"{src.stem}-{uuid.uuid4().hex[:8]}.wav"
         out.write_bytes(src.read_bytes())

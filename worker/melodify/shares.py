@@ -224,7 +224,7 @@ class ShareStore:
         checked together on every request so a stale/revoked share cannot use
         a previously learned target.
         """
-        if not isinstance(token, str) or not token or isinstance(position, bool) or position < 0:
+        if not isinstance(token, str) or not token or isinstance(position, bool) or not 0 <= position < 2**63:
             return None
         digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
         with self.projects._connect() as db:

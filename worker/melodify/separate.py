@@ -40,7 +40,6 @@ import contextlib
 import hashlib
 import importlib.util
 import os
-import subprocess
 import threading
 from functools import lru_cache
 from pathlib import Path
@@ -48,7 +47,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from .audio import SAMPLE_RATE, sha256_file, to_wav
+from .audio import SAFE_INPUT, SAMPLE_RATE, run_ffmpeg, sha256_file, to_wav
 from .tools import find_ffmpeg
 
 DEFAULT_SEPARATOR = "htdemucs_6s:guitar+other"
@@ -80,8 +79,8 @@ def _decode_stereo(src: Path, start_s: float | None, end_s: float | None) -> np.
         cmd += ["-ss", str(start_s)]
     if end_s is not None:
         cmd += ["-to", str(end_s)]
-    cmd += ["-i", str(src), "-vn", "-ac", "2", "-ar", str(DEMUCS_SR), "-f", "f32le", "-"]
-    raw = subprocess.run(cmd, check=True, capture_output=True).stdout
+    cmd += [*SAFE_INPUT, "-i", str(src), "-vn", "-ac", "2", "-ar", str(DEMUCS_SR), "-f", "f32le", "-"]
+    raw = run_ffmpeg(cmd)
     return np.frombuffer(raw, dtype=np.float32).reshape(-1, 2).T.copy()
 
 

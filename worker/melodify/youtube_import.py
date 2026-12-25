@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from .audio import SAFE_INPUT
 from .tools import find_ffmpeg
 
 ALLOWED_YOUTUBE_HOSTS = frozenset(
@@ -169,7 +170,7 @@ def _trim_audio_with_ffmpeg(
     ffmpeg = find_ffmpeg() or shutil.which("ffmpeg")
     if not ffmpeg:
         raise YoutubeDownloadError("ไม่พบ ffmpeg สำหรับตัดช่วงเสียง")
-    cmd = [ffmpeg, "-y", "-i", str(src_path)]
+    cmd = [ffmpeg, "-y", *SAFE_INPUT, "-i", str(src_path)]
     if start_sec is not None and start_sec > 0:
         cmd.extend(["-ss", f"{start_sec:.3f}"])
     if end_sec is not None:
