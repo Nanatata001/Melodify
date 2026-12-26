@@ -35,6 +35,7 @@ import { exportProjectToWav, type WavLoudness } from '@/lib/v13/export-wav';
 import { useI18n } from '@/lib/v13/i18n';
 import { importMusicXml } from '@/lib/v13/import-musicxml';
 import { compositionItemsToSheet } from '@/lib/v13/score-bridge';
+import { keepBackupMedia } from '@/lib/v13/storage';
 import { createV13Project, getActiveV13Project, getV13State, patchV13Ui, useV13Store } from '@/state/v13-store';
 import { useStore } from '@/state/store';
 import { F } from '@/theme/tokens';
@@ -208,9 +209,12 @@ export default function PublishScreen() {
           await save('txt', exportSheetToTabText(sheet, project), 'text/plain;charset=utf-8');
           break;
         }
-        case 'backup':
-          await save('json', JSON.stringify(buildShareSnapshot(project), null, 2), 'application/json;charset=utf-8');
+        case 'backup': {
+          const backup = JSON.stringify(buildShareSnapshot(project), null, 2);
+          await keepBackupMedia(backup).catch(() => undefined); // a full disk must not stop the backup itself
+          await save('json', backup, 'application/json;charset=utf-8');
           break;
+        }
         case 'correction': {
           const { rawEvents, editOps } = project;
           const payload = buildTeamCorrectionPayload(

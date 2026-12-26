@@ -38,7 +38,10 @@ import { V13_DARK } from '@/theme/v13-tokens';
 import type { BackendInstrument, BackendTuningKey, StudioProject, V13Prefs } from '@/types/v13';
 
 const STORAGE_KEY = 'melodify.v13.workspace.v1';
+const BACKUPS_KEY = `${STORAGE_KEY}.backups`;
 const MEDIA_REF = 'idb:';
+/** Ids of audio an effect made. Only these are ever cleaned up; imported and recorded files are not. */
+export const FX_MEDIA = 'med_fx';
 const localMedia = (uri: string) => /^(blob:|data:)/i.test(uri);
 const liveMedia = new Map<string, string>();
 const restoredUrls = new Set<string>();
@@ -205,6 +208,45 @@ async function clearWebMedia() {
   }
 }
 
+/**
+ * Delete effect audio that no saved workspace mentions. Undo lives in memory, so this runs as the page opens and
+ * only when no other tab is open: each tab holds a shared lock for as long as it lives.
+ */
+async function cleanFxMedia(): Promise<void> {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  if (Platform.OS !== 'web' || !locks) return;
+  await locks.request('melodify-studio', { ifAvailable: true }, async (lock) => {
+    if (!lock) return;
+    await mutateWebMedia((store) => {
+      const keys = store.getAllKeys();
+      keys.onsuccess = () => {
+        const made = keys.result.filter((key): key is string => typeof key === 'string' && key.startsWith(FX_MEDIA));
+        if (!made.length) return;
+        const aside = store.get(`${STORAGE_KEY}.unreadable`);
+        const backups = store.get(BACKUPS_KEY);
+        const saved = store.get(STORAGE_KEY);
+        saved.onsuccess = () => {
+          if (typeof saved.result !== 'string') return;
+          // Every account's projects and queued jobs are in this text, so one search covers them all.
+          const used = saved.result + (aside.result ?? '') + (backups.result ?? '');
+          for (const key of made) if (!used.includes(key)) store.delete(key);
+        };
+      };
+    });
+  }).catch(() => undefined); // tried again next time
+  void locks.request('melodify-studio', { mode: 'shared' }, () => new Promise(() => {})).catch(() => undefined);
+}
+
+/** A backup file names its audio but does not hold it, so what it names stays on this device for a later import. */
+export async function keepBackupMedia(backup: string): Promise<void> {
+  const ids = Platform.OS === 'web' ? backup.match(new RegExp(`${FX_MEDIA}_\\w+`, 'g')) : null;
+  if (!ids) return;
+  await mutateWebMedia((store) => {
+    const before = store.get(BACKUPS_KEY);
+    before.onsuccess = () => { store.put([...new Set([...(before.result ?? '').split(' '), ...ids])].join(' '), BACKUPS_KEY); };
+  });
+}
+
 let pendingStorage: Promise<unknown> = Promise.resolve();
 function serializeStorage<T>(operation: () => Promise<T>): Promise<T> {
   const next = pendingStorage.then(operation);
@@ -287,7 +329,11 @@ async function writeWorkspace(migrated = migratedLegacySections): Promise<void> 
 }
 
 export function loadV13Workspace({ strict = false } = {}): Promise<boolean> {
-  return serializeStorage(() => readWorkspace(strict)).finally(startSync);
+  return serializeStorage(async () => {
+    const loaded = await readWorkspace(strict);
+    await cleanFxMedia();
+    return loaded;
+  }).finally(startSync);
 }
 
 async function readWorkspace(strict: boolean): Promise<boolean> {
