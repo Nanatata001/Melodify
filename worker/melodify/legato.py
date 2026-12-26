@@ -63,8 +63,16 @@ def hfc_hit(band: np.ndarray, times: np.ndarray, frame: int, sr: int, db: float,
 
 def reattack_frames(energy: np.ndarray, times: np.ndarray, sr: int, db: float, window_ms: float = 30.0) -> np.ndarray:
     """basic-pitch frame indexes whose time shows a re-attack (energy rise > `db`)."""
-    hits = [i for i, t in enumerate(times) if rise_db(energy, t * sr / HOP, sr, window_ms) > db]
-    return np.array(hits, dtype=int)
+    # rise_db for every frame at once: calling it per frame redid the prefix sum of the whole clip each time
+    n = max(1, round(window_ms / 1000 * sr / HOP))
+    f = np.rint(np.asarray(times) * sr / HOP).astype(int)
+    keep = np.flatnonzero((f >= 1) & (f < len(energy)))
+    f = f[keep]
+    cs = np.concatenate([[0.0], np.cumsum(energy, dtype=float)])
+    lo, hi = np.maximum(0, f - n), np.minimum(len(energy), f + n)
+    eps = 1e-8 * float(energy.max(initial=0.0)) + 1e-20
+    rise = 10 * np.log10(((cs[hi] - cs[f]) / (hi - f) + eps) / ((cs[f] - cs[lo]) / (f - lo) + eps))
+    return keep[rise > db]
 
 
 def highpass(y: np.ndarray, sr: int, hz: float) -> np.ndarray:

@@ -804,13 +804,26 @@ def estimate_bpm(y: np.ndarray, sr: int) -> float | None:
 
     if len(y) < sr * 3:
         return None
-    oenv = librosa.onset.onset_strength(y=y, sr=sr, hop_length=256)
+    # Mel spectrogram in blocks: the STFT of a whole song is what ran Render (512 MB) out of memory.
+    pad, n = np.pad(y, 1024), 1 + len(y) // 256
+    mel = np.concatenate([
+        librosa.feature.melspectrogram(sr=sr, S=np.abs(librosa.stft(
+            pad[i * 256 : (min(n, i + 2048) - 1) * 256 + 2048], n_fft=2048, hop_length=256, center=False)) ** 2)
+        for i in range(0, n, 2048)], axis=1)
+    oenv = librosa.onset.onset_strength(S=librosa.power_to_db(mel), sr=sr, hop_length=256)
     fps = sr / 256.0
     if len(oenv) >= 16 and fps > 12.0:
         sos = butter(2, 6.0, btype="lowpass", fs=fps, output="sos")
         oenv = np.maximum(0.0, sosfiltfilt(sos, oenv))
-    tempo, _ = librosa.beat.beat_track(onset_envelope=oenv, sr=sr, hop_length=256)
-    t = float(np.atleast_1d(tempo)[0])
+    if not oenv.any():
+        return None
+    # beat_track's tempo step, averaging the tempogram in blocks; the beats it also places are never read
+    win = int(librosa.time_to_frames(8.0, sr=sr, hop_length=256))
+    seg = librosa.util.frame(np.pad(oenv, win // 2, mode="linear_ramp"), frame_length=win, hop_length=1)[:, : len(oenv)]
+    window = librosa.filters.get_window("hann", win)[:, None]
+    tg = sum(librosa.util.normalize(librosa.autocorrelate(seg[:, i : i + 512] * window, axis=0), axis=0).sum(axis=1)
+             for i in range(0, len(oenv), 512)) / len(oenv)
+    t = float(np.atleast_1d(librosa.feature.tempo(tg=tg[:, None], sr=sr, hop_length=256))[0])
     return round(t, 1) if t > 0 else None
 
 

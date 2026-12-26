@@ -147,6 +147,13 @@ def test_tremolo_safe_estimate_bpm_does_not_double_on_tremolo():
     assert 90.0 <= bpm <= 155.0, f"tremolo caused erratic/doubled BPM: {bpm}"
 
 
+def test_estimate_bpm_across_spectrogram_blocks_and_silence():
+    # 40 s spans two 2048-frame blocks
+    y = render([(0.25 + 0.5 * i, 64 + i % 5) for i in range(79)], 40.0)
+    assert estimate_bpm(y, SR) == pytest.approx(120, abs=4)
+    assert estimate_bpm(np.zeros(SR * 5), SR) is None
+
+
 @pytest.mark.parametrize("rate_hz", [10.0, 12.0, 14.0])
 def test_synthetic_tremolo_end_to_end_collapses_into_one_event(tmp_path, rate_hz):
     if importlib.util.find_spec("basic_pitch") is None:
