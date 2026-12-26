@@ -29,6 +29,7 @@ import { VideoDock } from '@/components/v13/studio/video-dock';
 import { onWidth } from '@/hooks/use-layout';
 import { applyClipFx, joinClips, type ClipFx, type RenderedClip } from '@/lib/v13/clip-fx';
 import { useI18n } from '@/lib/v13/i18n';
+import { FX_MEDIA } from '@/lib/v13/storage';
 import {
   addV13Layer, getActiveV13Project, getV13State, patchV13Transport, patchV13Ui, selectV13Project,
   updateActiveV13Project, useV13Store,
@@ -232,7 +233,7 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
 
   /** Keep a rendered clip as a new file and put it in place of `sources`, unless they changed meanwhile. */
   const replaceClips = async (sources: StudioClip[], rendered: RenderedClip, patch: Partial<StudioClip>) => {
-    const mediaId = studioId('med');
+    const mediaId = studioId(FX_MEDIA);
     const blob = new Blob([rendered.wav], { type: 'audio/wav' });
     const uri = await keepStudioAsset(mediaId, { uri: URL.createObjectURL(blob), name: `${mediaId}.wav` });
     const current = getActiveV13Project()?.layers.find((l) => l.id === layer?.id)?.clips ?? [];

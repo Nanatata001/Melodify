@@ -33,6 +33,7 @@ export function memoryIndexedDb(files: Map<IDBValidKey, unknown>, beforePut?: (v
             },
             get: (key: IDBValidKey) => done(request(() => files.get(key))),
             delete: (key: IDBValidKey) => done(request(() => files.delete(key))),
+            getAllKeys: () => done(request(() => [...files.keys()])),
             openCursor() {
               const keys = [...files.keys()];
               let index = 0;
