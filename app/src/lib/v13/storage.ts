@@ -56,6 +56,9 @@ export type PendingTranscription = {
   fingeringPref?: FingeringPreference;
   consentStoreAudio: boolean;
   clipUri: string;
+  /** The part of the file that was sent; unset means all of it. */
+  startSec?: number;
+  endSec?: number;
   clipDuration: number;
   fileName?: string;
   /** Set once the server lost this job and it was sent again, so that happens only once. */

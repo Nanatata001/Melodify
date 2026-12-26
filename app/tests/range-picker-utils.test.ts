@@ -56,5 +56,6 @@ describe('nudgeEdge', () => {
     expect(nudgeEdge(10, 12, 'start', 1, 60, 2)).toEqual({ start: 10, end: 12 });
     expect(nudgeEdge(10, 12, 'end', -1, 60, 2)).toEqual({ start: 10, end: 12 });
     expect(nudgeEdge(0, 600, 'end', 10, 900)).toEqual({ start: 0, end: 600 });
+    expect(nudgeEdge(0, 120, 'end', 10, 900, 2, 120)).toEqual({ start: 0, end: 120 });
   });
 });

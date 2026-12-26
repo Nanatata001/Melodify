@@ -114,7 +114,7 @@ class AccountDeletion:
 
     def _step_audio(self, owner: str, counts: dict) -> None:
         self._store.sweep_orphan_caches()
-        self._store.sweep_expired_audio(self._queue().active_uploads())
+        self._store.sweep_expired_audio(self._queue())
 
     def _step_identity(self, owner: str, counts: dict) -> None:
         self._sessions.delete_identity(owner)
