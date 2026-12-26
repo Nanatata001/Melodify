@@ -26,8 +26,8 @@ class StubQueue:
         self.cancelled.append(owner)
         return 2
 
-    def active_uploads(self):
-        return set()
+    def unless_active(self, sha, action, exclude_job_id=None):
+        action()
 
 
 class CloudD1(MemoryD1):

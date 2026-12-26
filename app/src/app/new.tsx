@@ -116,6 +116,7 @@ function NewTranscriptionForm() {
   const [health, setHealth] = useState<Health | null>(null);
   const youtubeEnabled = isYoutubeImportEnabled(serverBase ? health : null);
   const canSeparate = health?.separation !== false;
+  const maxSel = Math.min(MAX_SEL, health?.max_segment_s ?? MAX_SEL);
   const [fileError, setFileError] = useState<null | 'unreadable' | 'big'>(null);
   const draftAudioKeyRef = useRef<string | null>(null);
   const restoredForRef = useRef<string | null>(null);
@@ -201,6 +202,10 @@ function NewTranscriptionForm() {
   }, [serverBase]);
 
   const audio = draft.audio;
+  // The server's limit can arrive after the range was chosen (it may still be waking up).
+  useEffect(() => {
+    if (audio && draft.sel[1] - draft.sel[0] > maxSel) updateDraft({ sel: clampSel(...draft.sel, audio.dur, undefined, maxSel) });
+  }, [audio, draft.sel, maxSel]);
   const hasAudio = !!audio;
   const youtubeUrl = draft.youtubeUrl ?? '';
   const youtubeNeedsAudio = draft.source === 'youtube' && !hasAudio;
@@ -219,7 +224,7 @@ function NewTranscriptionForm() {
     draftAudioKeyRef.current = null;
     const patch: Partial<Draft> = {
       source, audio: { uri, name, dur, ...(video ? { video } : {}) }, audioHint: undefined,
-      sel: restoreRange ? clampSel(...current.sel, dur) : defaultSel(dur), consent: false,
+      sel: restoreRange ? clampSel(...current.sel, dur, undefined, maxSel) : defaultSel(dur, maxSel), consent: false,
     };
     updateDraft(patch);
     void persistPendingDraft({ ...current, ...patch });
@@ -525,8 +530,8 @@ function NewTranscriptionForm() {
       <T v="small" muted>{audio.video
         ? t('uploadDragTheRangeHandlesOn')
         : t('uploadDragTheRangeHandlesOnDetail')}</T>
-      {audio.dur > MAX_SEL ? <Notice tone="warn">{t('uploadAudioExceedsMinutesTheFirst', { v1: MAX_SEL / 60, v2: MAX_SEL / 60 })}</Notice> : null}
-      <RangePicker key={audio.uri} uri={audio.uri} duration={audio.dur} video={!!audio.video} sel={draft.sel} onChange={(sel) => updateDraft({ sel })} />
+      {audio.dur > maxSel ? <Notice tone="warn">{t('uploadAudioExceedsMinutesTheFirst', { v1: maxSel / 60, v2: maxSel / 60 })}</Notice> : null}
+      <RangePicker key={audio.uri} uri={audio.uri} duration={audio.dur} video={!!audio.video} maxSel={maxSel} sel={draft.sel} onChange={(sel) => updateDraft({ sel })} />
     </GlassCard>
   ) : null;
 

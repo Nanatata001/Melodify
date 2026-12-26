@@ -61,7 +61,6 @@ export interface TranscribeClipRequest {
   separation?: 'auto' | 'none' | 'htdemucs_6s:guitar+other';
   consentAudio: boolean;
   consentStoreAudio?: boolean;
-  useLocalOnnx?: boolean;
   startSec?: number;
   endSec?: number;
 }
@@ -370,9 +369,8 @@ export function buildTeamCorrectionPayload(
   };
 }
 
-/** Validate request before uploading (ONNX bypasses server upload consent). */
+/** Validate request before uploading. */
 export function validateTranscribeRequest(req: TranscribeClipRequest): void {
-  if (req.useLocalOnnx) return;
   if (!req.consentAudio) {
     throw new Error('กรุณายืนยันการยินยอมส่งเสียงเพื่อถอดโน้ตก่อนดำเนินการ');
   }

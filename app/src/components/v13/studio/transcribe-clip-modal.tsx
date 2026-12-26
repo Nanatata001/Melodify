@@ -18,6 +18,7 @@ import {
   GlassPill,
 } from '@/components/v13/glass/primitives';
 import { checkHealth, getApiBase, queueEtaSeconds, type PitchContourEvent, type QueueStatus } from '@/lib/api';
+import { selectedRangeWav } from '@/lib/segment';
 import { transcribeClipOnBackend } from '@/lib/v13/backend-bridge';
 import { applyClipTranscription, isRetryable } from '@/lib/v13/clip-transcription';
 import { getPendingTranscriptions, setPendingTranscription, type PendingTranscription } from '@/lib/v13/storage';
@@ -68,12 +69,17 @@ export function TranscribeClipModal({
   const [errorText, setErrorText] = useState<string | null>(null);
   const [resumesLater, setResumesLater] = useState(false);
   const [canSeparate, setCanSeparate] = useState(true);
+  const [maxSec, setMaxSec] = useState(Infinity);
+  const clipSec = (clip?.duration ?? 0) * (clip?.stretchRate || 1);
 
   useEffect(() => {
     const base = getApiBase();
     if (!visible || !base) return;
     const controller = new AbortController();
-    void checkHealth(base, { signal: controller.signal }).then((health) => setCanSeparate(health.separation !== false)).catch(() => undefined);
+    void checkHealth(base, { signal: controller.signal }).then((health) => {
+      setCanSeparate(health.separation !== false);
+      setMaxSec(health.max_segment_s ?? Infinity);
+    }).catch(() => undefined);
     return () => controller.abort();
   }, [visible]);
 
@@ -122,10 +128,23 @@ export function TranscribeClipModal({
     let pending: PendingTranscription | null = null;
     let keepPending = false;
     try {
+      const from = clip.trimStart || 0;
+      const fileSec = project?.media?.find(({ id }) => id === clip.mediaId)?.duration ?? 0;
+      let range = from > 0 || clipSec > maxSec || clipSec < fileSec - 0.1
+        ? { startSec: from, endSec: from + Math.min(clipSec, maxSec) } : undefined;
+      let uri = clip.uri;
+      // The score plays its source from 0, so a part from the middle becomes a file of its own.
+      // shortcut: phones cannot cut audio; there the source plays from the file's start, until a native cutter exists.
+      const cut = range && from > 0 ? await selectedRangeWav(uri, range.startSec, range.endSec) : null;
+      if (cut) {
+        uri = URL.createObjectURL(cut.blob);
+        range = undefined;
+      }
       const res = await transcribeClipOnBackend(
         {
-          uri: clip.uri,
-          fileName: clip.name || 'clip.wav',
+          uri,
+          fileName: cut ? 'clip.wav' : clip.name || 'clip.wav',
+          ...range,
           instrument,
           tuning, lai, capo,
           separation: 'auto',
@@ -149,7 +168,7 @@ export function TranscribeClipModal({
           }
           pending = {
             queueId, projectId, instrument, tuning, lai, capo, fingeringPref, scoreRevision, consentStoreAudio,
-            clipUri: clip.uri ?? '', clipDuration: clip.duration || 30, fileName: clip.name || undefined,
+            clipUri: uri, ...range, clipDuration: Math.min(clip.duration || 30, maxSec), fileName: cut ? 'clip.wav' : clip.name || undefined,
           };
           // Remembered so a reload mid-job resumes it instead of losing the result.
           void setPendingTranscription(queueId, pending).catch(() => undefined);
@@ -206,6 +225,10 @@ export function TranscribeClipModal({
         <Text style={[styles.clipLabel, { color: T.text }]}>
           {clip ? t('selectedClip', { name: clip.name }) : t('toastNoTrackSelected')}
         </Text>
+
+        {clipSec > maxSec ? (
+          <View role="alert"><GlassBadge label={t('clipOverServerLimit', { v1: maxSec / 60 })} tone="warn" /></View>
+        ) : null}
 
         {/* Backend-supported instruments ONLY (phin | guitar) */}
         <View style={styles.section}>

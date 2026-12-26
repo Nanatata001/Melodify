@@ -91,6 +91,7 @@ async function resubmit(
     {
       uri: job.clipUri, fileName: job.fileName || 'clip.wav', instrument: job.instrument, tuning: job.tuning, lai: job.lai,
       capo: job.capo, separation: 'auto', consentAudio: true, consentStoreAudio: job.consentStoreAudio,
+      startSec: job.startSec, endSec: job.endSec,
     },
     onStatus,
     undefined,

@@ -150,24 +150,13 @@ describe('v13 audio-engine invariants', () => {
 });
 
 describe('v13 backend-bridge', () => {
-  test('validateTranscribeRequest bypasses server consent for local ONNX', () => {
+  test('validateTranscribeRequest refuses to send audio without consent', () => {
     expect(() =>
       validateTranscribeRequest({
         uri: 'file://a.wav',
         fileName: 'a.wav',
         instrument: 'phin',
         consentAudio: false,
-        useLocalOnnx: true,
-      }),
-    ).not.toThrow();
-
-    expect(() =>
-      validateTranscribeRequest({
-        uri: 'file://a.wav',
-        fileName: 'a.wav',
-        instrument: 'phin',
-        consentAudio: false,
-        useLocalOnnx: false,
       }),
     ).toThrow();
   });
