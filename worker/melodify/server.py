@@ -680,6 +680,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         return Response(status_code=204)
 
     def auth_error(request: Request, detail: str, status_code: int) -> JSONResponse:
+        log.warning("Rejected request: %d %s %r %s", status_code, request.method, request.url.path[:120], detail)
         response = JSONResponse({"detail": detail}, status_code=status_code, headers={"Cache-Control": "no-store"})
         origin = request.headers.get("origin")
         if origin and origin.rstrip("/") in cfg.cors_origins:
@@ -719,6 +720,9 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
     @app.middleware("http")
     async def require_google_auth(request: Request, call_next):
         path = request.url.path
+        if cfg.edge_secret and path.startswith("/api/") and path != "/api/health" and not hmac.compare_digest(
+                request.headers.get("x-melodify-edge", "").encode(), cfg.edge_secret.encode()):
+            return auth_error(request, "Use the Melodify website or app", 403)
         guest_share = request.method in ("GET", "HEAD") and re.fullmatch(
             r"/api/share/[A-Za-z0-9_-]{40,100}(?:/sections/[0-9]+/audio)?", path
         ) is not None
