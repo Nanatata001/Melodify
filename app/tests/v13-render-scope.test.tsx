@@ -1,4 +1,5 @@
 import { act, render } from '@testing-library/react-native';
+import { Profiler } from 'react';
 
 import { TabEngraving } from '@/components/v13/score/tab-engraving';
 import { Thai8RoomTable } from '@/components/v13/score/thai-8room-table';
@@ -54,13 +55,16 @@ describe('playback redraws only what changed', () => {
     expect(await notesDrawn(9.5)).toBe(48); // clears row 1's highlight
   });
 
-  test('Thai table marks the playing cell and clears it again', async () => {
-    const table = (sec: number) => <Thai8RoomTable sheet={sheet} currentTimeSec={sec} offsetMs={0} selectedNoteIndex={null} />;
-    const view = await render(table(-1));
+  test('Thai table marks the playing cell, skips ticks inside one note, and clears it again', async () => {
+    const redrawn = jest.fn();
+    const view = await render(<Profiler id="thai" onRender={redrawn}><Thai8RoomTable sheet={sheet} selectedNoteIndex={null} /></Profiler>);
     const idle = JSON.stringify(view.toJSON());
-    await view.rerender(table(10));
+    await act(async () => patchV13Transport({ playing: true, currentTimeSec: 10 }));
     expect(JSON.stringify(view.toJSON())).not.toBe(idle);
-    await view.rerender(table(-1));
+    redrawn.mockClear();
+    await act(async () => patchV13Transport({ currentTimeSec: 10.1 }));
+    expect(redrawn).not.toHaveBeenCalled();
+    await act(async () => patchV13Transport({ playing: false }));
     expect(JSON.stringify(view.toJSON())).toBe(idle);
   });
 });

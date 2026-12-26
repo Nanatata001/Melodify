@@ -68,7 +68,7 @@ function SharedV13Score({ score }: { score: V13SharedScore }) {
           <TabEngraving sheet={sheet} items={items} openMidi={Object.values(resolveTuning(instrument, tuning, score.capo).open)}
             displayMode="tab_only" selectedNoteIndex={null} paper />
           <T v="h3" accessibilityRole="header">{t('thaiTable')}</T>
-          <Thai8RoomTable sheet={sheet} currentTimeSec={-1} offsetMs={0} selectedNoteIndex={null} paper />
+          <Thai8RoomTable sheet={sheet} selectedNoteIndex={null} paper />
         </>
       ) : <Notice tone="warn">{t('sharingCouldNotLoadShareLink')}</Notice>}
     </Stack>
