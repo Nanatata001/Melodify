@@ -378,9 +378,13 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   );
   const sections = scoreSections(view, allFormats, paper, canEdit);
   // The buttons change at once; the long sheet redraws right after, without holding them up.
-  const sheetView = useDeferredValue(view);
-  const sheetAllFormats = useDeferredValue(allFormats);
-  const sheetZoom = useDeferredValue(zoom);
+  // Not while playing: every clock tick restarts a deferred draw, until React forces it through in one long freeze 5 s later.
+  const laterView = useDeferredValue(view);
+  const laterAllFormats = useDeferredValue(allFormats);
+  const laterZoom = useDeferredValue(zoom);
+  const sheetView = playing ? view : laterView;
+  const sheetAllFormats = playing ? allFormats : laterAllFormats;
+  const sheetZoom = playing ? zoom : laterZoom;
   const sheetSections = scoreSections(sheetView, sheetAllFormats, paper, canEdit);
   const zoomControl = sections.includes('staff') && (
     <View style={scoreStyles.row}>
@@ -698,11 +702,9 @@ function ScoreDocument({ sheet, selectedIndex, displayMode, onPressBar, loopBars
               ))}
             </View>
           )}
-          <PlaybackTime off={paper}>{(time, offset) => (
-            <TabEngraving sheet={sheet} paper={paper} items={project.compositionItems} openMidi={openMidi} displayMode={displayMode}
-              currentTimeSec={time} offsetMs={offset} selectedNoteIndex={paper ? null : selectedIndex}
-              onSelectNote={paper ? undefined : selectNote} onPressBar={paper ? undefined : onPressBar} loopBars={loopBars} />
-          )}</PlaybackTime>
+          <TabEngraving sheet={sheet} paper={paper} items={project.compositionItems} openMidi={openMidi} displayMode={displayMode}
+            selectedNoteIndex={paper ? null : selectedIndex}
+            onSelectNote={paper ? undefined : selectNote} onPressBar={paper ? undefined : onPressBar} loopBars={loopBars} />
         </ScoreSection>
       )}
       {thaiNumber > 0 && (

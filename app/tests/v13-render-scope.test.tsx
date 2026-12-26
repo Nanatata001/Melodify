@@ -36,13 +36,13 @@ beforeEach(async () => { await act(async () => resetV13Store()); });
 
 describe('playback redraws only what changed', () => {
   test('TAB: a tick moves the playhead alone; a row (24 of the 64 notes) redraws when a note of it starts or ends', async () => {
-    const tab = (sec: number) => (
-      <TabEngraving sheet={sheet} items={items} openMidi={openMidi} displayMode="tab_only" currentTimeSec={sec} offsetMs={0} selectedNoteIndex={null} />
+    patchV13Transport({ playing: true, currentTimeSec: 10 });
+    const view = await render(
+      <TabEngraving sheet={sheet} items={items} openMidi={openMidi} displayMode="tab_only" selectedNoteIndex={null} />,
     );
-    const view = await render(tab(10));
     const notesDrawn = async (sec: number) => {
       drawn.mockClear();
-      await view.rerender(tab(sec));
+      await act(async () => patchV13Transport({ currentTimeSec: sec }));
       return drawn.mock.calls.length;
     };
     const before = JSON.stringify(view.toJSON());
