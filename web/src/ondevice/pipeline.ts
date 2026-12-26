@@ -28,14 +28,17 @@ export const DEFAULT_CONFIG = {
   frame_threshold: 0.3,
   min_note_ms: 60,
   tuning_min_cents: 15,
+  key_offset: true,
   drone_together_ms: 60,
   drone_long_ms: 1200,
   cluster_ms: 50,
   jump_cost: 0.04,
   in_scale_bonus: 0.3,
   top_voice_bonus: 0.15,
+  open_string_penalty: 0.3,
+  struck_bonus: 0.3,
   octave_ratio: 0.5,
-  snap_max_conf: 0.6,
+  snap_max_conf: 0.4,
   vibrato_max_ms: 140,
   flux_fmin: 1200,
   flux_delta: 0.22,
@@ -164,13 +167,35 @@ export function droneFilter(notes: Note[], drone: Set<number>, cfg: PipelineConf
   });
 }
 
+/** Semitones the phin is tuned away from the profile (worker semitone_offset). */
+export function semitoneOffset(notes: Note[], prof: Resolved, reach = 3): number {
+  const reliable = notes.filter((n) => n.amp >= 0.3 && n.end - n.start >= 8);
+  if (reliable.length < 12 || reliable[reliable.length - 1].start - reliable[0].start < 2 * FPS) return 0;
+  const sum = (keep: (pitch: number) => boolean) =>
+    reliable.reduce((s, n) => (keep(n.pitch) ? s + Math.min(n.end - n.start, 30) * n.amp : s), 0);
+  const fit = (k: number) => sum((p) => prof.scalePcs?.has((p - k + 12) % 12) ?? false);
+  const open = (k: number) => sum((p) => prof.strings.includes(p - k));
+  let best = 0;
+  for (const k of [-1, 1, -2, 2, -3, 3]) if (Math.abs(k) <= reach && fit(k) > fit(best)) best = k;
+  return fit(best) - fit(0) > 0.15 * sum(() => true) && open(best) > open(0) ? best : 0;
+}
+
+function shiftBins(m: Mat, bins: number): Mat {
+  const data = new Float32Array(m.data.length);
+  for (let r = 0; r < m.rows; r++)
+    for (let c = Math.max(0, -bins); c < Math.min(m.cols, m.cols - bins); c++) data[r * m.cols + c] = m.data[r * m.cols + c + bins];
+  return { ...m, data };
+}
+
 export function melodyLine(notes: Note[], scale: Set<number> | null, cfg: PipelineConfig, frames: Mat | null = null, prof: Resolved | null = null, onset: Mat | null = null): Note[] {
   if (!notes.length) return notes;
   const win = (cfg.cluster_ms / 1000) * FPS;
   const groups: Note[][] = [];
   for (const n of notes) {
     const g = groups[groups.length - 1];
-    if (g && n.start - g[0].start <= win) g.push(n);
+    const a = g?.[0];
+    const together = a && Math.min(a.end, n.end) - n.start >= 0.5 * Math.max(1, Math.min(a.end - a.start, n.end - n.start));
+    if (a && n.start - a.start <= win && (together || n.start - a.start <= (25 / 1000) * FPS)) g.push(n);
     else groups.push([n]);
   }
   const emit = (n: Note, g: Note[]) => {
@@ -178,6 +203,8 @@ export function melodyLine(notes: Note[], scale: Set<number> | null, cfg: Pipeli
     let s = n.amp;
     if (scale && scale.has(n.pitch % 12)) s += cfg.in_scale_bonus;
     if (n.pitch === top) s += cfg.top_voice_bonus;
+    if (prof?.strings.includes(n.pitch) && g.some((x) => !prof.strings.includes(x.pitch) && (x.pitch - n.pitch) % 12)) s -= cfg.open_string_penalty;
+    if (!prof?.dronePitches.has(n.pitch)) s += cfg.struck_bonus * modelOnsetStrength(n, onset);
     return -s;
   };
   let cost = groups[0].map((n) => emit(n, groups[0]));
@@ -587,11 +614,17 @@ export async function transcribe(y: Float32Array, run: ModelRunner, opts: Transc
   step("notes");
   let notes = notesFromOutput(out, cfg);
   lap("notes");
-  if (cfg.range_fold) notes = foldRange(notes, ...prof.range);
-  if (cfg.drone_filter) notes = droneFilter(notes, prof.dronePitches, cfg, out.onset);
-  if (cfg.melody_line) notes = melodyLine(notes, prof.scalePcs, cfg, out.note, prof, out.onset);
+  const phin = instrument === "phin"; // these steps are phin rules in the worker too
+  const offset = cfg.key_offset && phin ? semitoneOffset(notes, prof) : 0;
+  if (offset) {
+    out = { ...out, note: shiftBins(out.note, offset), onset: shiftBins(out.onset, offset), contour: shiftBins(out.contour, offset * 3) };
+    notes = notesFromOutput(out, cfg);
+  }
+  if (cfg.range_fold && phin) notes = foldRange(notes, ...prof.range);
+  if (cfg.drone_filter && phin) notes = droneFilter(notes, prof.dronePitches, cfg, out.onset);
+  if (cfg.melody_line && phin) notes = melodyLine(notes, prof.scalePcs, cfg, out.note, prof, out.onset);
   if (cfg.octave_fix) notes = octaveFix(notes, out.note, prof.range[0], cfg);
-  if (cfg.scale_snap) notes = scaleSnap(notes, out.note, prof.scalePcs, cfg);
+  if (cfg.scale_snap && phin) notes = scaleSnap(notes, out.note, prof.scalePcs, cfg);
   lap("clean");
 
   const times = frameTimes(out.contour.rows + 1).map((x) => x / stretch);
@@ -657,6 +690,6 @@ export async function transcribe(y: Float32Array, run: ModelRunner, opts: Transc
     instrument,
     estimated_bpm: bpm,
     detected_root_midi: 60 + doPc,
-    timings_ms: { ...t, tuning_cents: Math.round(cents * 10) / 10 },
+    timings_ms: { ...t, tuning_cents: Math.round(cents * 10) / 10, semitone_offset: offset },
   };
 }

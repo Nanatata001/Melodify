@@ -6,7 +6,7 @@ import octaveCases from "../../../eval/fixtures/stages/octave_fix.json";
 import droneCases from "../../../eval/fixtures/stages/drone_filter.json";
 import { mat } from "./dsp";
 import type { Note } from "./notes";
-import { DEFAULT_CONFIG, droneFilter, melodyLine, mergeVibrato, octaveFix, resolveProfile, tagLegato, type PipelineConfig } from "./pipeline";
+import { DEFAULT_CONFIG, droneFilter, melodyLine, mergeVibrato, octaveFix, resolveProfile, semitoneOffset, tagLegato, type PipelineConfig } from "./pipeline";
 
 interface FixtureNote {
   start_ms: number; end_ms: number; pitch: number; amp: number;
@@ -59,6 +59,14 @@ describe("shared Python/TypeScript stage fixtures", () => {
       expect(out.map(result)).toEqual(c.expected.map(expected));
     });
   }
+  it("finds a detuned phin, but not another key on standard tuning", () => {
+    const prof = resolveProfile("phin", "yai"), shifts = [-3, -2, -1, 0, 1, 2, 3];
+    const tune = (open: number, fretted: number): Note[] =>
+      [64, 67, 69, 64, 72, 67, 64, 57, 60, 62, 64, 69, 76, 74, 64, 57].map((p, i) =>
+        ({ start: i * 20, end: i * 20 + 15, pitch: p + (prof.strings.includes(p) ? open : fretted), amp: 0.8, bends: null, tag: null }));
+    expect(shifts.map((k) => semitoneOffset(tune(k, k), prof))).toEqual(shifts);
+    expect(shifts.map((k) => semitoneOffset(tune(0, k), prof))).toEqual(shifts.map(() => 0));
+  });
   it("rejects a high octave without its own onset, but retains legacy opt-out", () => {
     const profile = resolveProfile("phin", "yai"), frames = mat(32, 88), onset = mat(32, 88);
     for (let t = 0; t < 20; t++) { frames.data[t * 88 + 64 - 21] = 0.8; frames.data[t * 88 + 76 - 21] = 0.8; }

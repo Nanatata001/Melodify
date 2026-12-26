@@ -131,6 +131,8 @@ from melodify.pipeline import (  # noqa: E402
     melody_line,
     octave_fix,
     scale_snap,
+    semitone_offset,
+    shift_bins,
 )
 from melodify.synth import SR, render, render_double_stop, render_legato  # noqa: E402
 
@@ -267,6 +269,23 @@ def test_melody_line_picks_one_per_cluster_and_trims_held_note():
     top = melody_line([Note(0, 10, 60, 0.5), Note(0, 10, 72, 0.5)], None, cfg)  # top-voice bonus
     assert [n.pitch for n in top] == [72]
     assert melody_line([], None, cfg) == []
+
+
+def _phin_tune(open_shift: int, fretted_shift: int) -> list[Note]:
+    pitches = [64, 67, 69, 64, 72, 67, 64, 57, 60, 62, 64, 69, 76, 74, 64, 57]
+    return [Note(i * 20, i * 20 + 15, p + (open_shift if p in PHIN["strings"] else fretted_shift), 0.8)
+            for i, p in enumerate(pitches)]
+
+
+def test_semitone_offset_needs_the_open_strings_to_move_too():
+    assert [semitone_offset(_phin_tune(k, k), PHIN) for k in range(-3, 4)] == list(range(-3, 4))
+    assert [semitone_offset(_phin_tune(0, k), PHIN) for k in range(-3, 4)] == [0] * 7  # another key, standard tuning
+    assert semitone_offset(_phin_tune(1, 1)[:11], PHIN) == 0  # too little to tell
+
+
+def test_shift_bins_moves_down_or_up_and_leaves_silence():
+    m = np.array([[1, 2, 3, 4]])
+    assert shift_bins(m, 1).tolist() == [[2, 3, 4, 0]] and shift_bins(m, -2).tolist() == [[0, 0, 1, 2]]
 
 
 def _pair_notes() -> list[Note]:
