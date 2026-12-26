@@ -5,10 +5,10 @@
  * - T A B clef, left closing bar, 4/4 time signature, measure numbers
  * - Stems & rhythmic beams below staff, double closing barline at end
  * - Articulations: H / P / ~ (legato), Slide (S + /), Accent (>), Tuplet bracket (6)
- * - Synced playhead cursor driven by currentTimeSec + offsetMs
+ * - Synced playhead cursor, read from the store's transport by the rows themselves
  * - Default mode: 'tab_only' (Guitar Pro), 1-click toggle to 'tab_thai'
  */
-import { createContext, memo, useContext, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import Svg, { G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 
@@ -18,9 +18,10 @@ import { timeEditorItems, type NoteItem } from './editor-items';
 import { onWidth, SKIP_OFFSCREEN } from '@/hooks/use-layout';
 import { useStableRows } from '@/hooks/use-stable-rows';
 import { useI18n } from '@/lib/v13/i18n';
+import { useV13Store } from '@/state/v13-store';
 import { F } from '@/theme/tokens';
 import { V13_DARK, V13_RADIUS, V13_SPACE } from '@/theme/v13-tokens';
-import type { CompositionItem, TabDisplayMode } from '@/types/v13';
+import type { CompositionItem, TabDisplayMode, TransportState } from '@/types/v13';
 
 import { pitchName } from './score-model';
 import { slotOf, SLOTS_PER_BAR } from './staff-layout';
@@ -32,8 +33,6 @@ export interface TabEngravingProps {
   /** Open-string MIDI, string 1 (highest) first. */
   openMidi: number[];
   displayMode: TabDisplayMode;
-  currentTimeSec: number;
-  offsetMs: number;
   selectedNoteIndex: number | null;
   paper?: boolean;
   onSelectNote?: (noteIndex: number) => void;
@@ -59,8 +58,6 @@ interface TabRowProps extends Pick<TabEngravingProps, 'displayMode' | 'selectedN
   rowBars: TabBar[];
   isFirstRow: boolean;
   isLastRow: boolean;
-  /** indexes of this row's sounding notes, joined by commas: the row redraws only when one starts or ends */
-  sounding: string;
   bpm: BridgeSheet['bpm'];
   stringNames: string[];
   drawWidth: number;
@@ -68,36 +65,25 @@ interface TabRowProps extends Pick<TabEngravingProps, 'displayMode' | 'selectedN
   reduceMotion: boolean;
 }
 
-/** Where the playhead is (-1: not playing). A store, not a prop or context value: a tick then moves one line and skips the notes. */
-function createPlayhead() {
-  let ms = -1;
-  const bars = new Set<() => void>();
-  return {
-    get: () => ms,
-    set(next: number) { ms = next; bars.forEach((notify) => notify()); },
-    subscribe(notify: () => void) { bars.add(notify); return () => { bars.delete(notify); }; },
-  };
-}
-const Playhead = createContext(createPlayhead());
+/** -1 when stopped. Read inside each row, so a tick moves one line and leaves the rest of the TAB alone. */
+const playheadMs = ({ playing, currentTimeSec, offsetMs }: TransportState) => (playing ? Math.max(0, currentTimeSec * 1000 + offsetMs) : -1);
 
 /** Slides a view under the row's drawing: moving a line inside the SVG laid out and painted the whole row each time. */
 function RowPlayhead({ bars, lefts, widths, scale, top, height }: {
   bars: TabBar[]; lefts: number[]; widths: number[]; scale: number; top: number; height: number;
 }) {
-  const playhead = useContext(Playhead);
-  const place = () => {
-    const now = playhead.get();
+  const x = useV13Store((s) => {
+    const now = playheadMs(s.transport);
     const i = now < 0 ? -1 : bars.findIndex((bar) => now >= bar.startMs && now < bar.endMs);
     return i < 0 ? -1 : (lefts[i] + 10 + ((now - bars[i].startMs) / (bars[i].endMs - bars[i].startMs)) * (widths[i] - 20)) * scale;
-  };
-  const x = useSyncExternalStore(playhead.subscribe, place, place);
+  });
   if (x < 0) return null;
   return <View pointerEvents="none" testID="tab-playhead"
     style={[styles.playhead, { top: top * scale, height: height * scale, width: 2.5 * scale, transform: [{ translateX: x - 1.25 * scale }] }]} />;
 }
 
 const TabRow = memo(function TabRow({
-  rowBars, isFirstRow, isLastRow, sounding, bpm, stringNames, displayMode, drawWidth, paper, reduceMotion,
+  rowBars, isFirstRow, isLastRow, bpm, stringNames, displayMode, drawWidth, paper, reduceMotion,
   selectedNoteIndex, onSelectNote, onPressBar, loopBars,
 }: TabRowProps) {
   const { t } = useI18n();
@@ -116,7 +102,11 @@ const TabRow = memo(function TabRow({
   const widths = rowBars.map((bar) => bar.width * stretch);
   const lefts = widths.map((_, i) => PAD_X + CLEF_W + widths.slice(0, i).reduce((total, w) => total + w, 0));
   const contentRight = lefts[lefts.length - 1] + widths[widths.length - 1];
-  const soundingNotes = sounding.split(',');
+  // A string, so the row redraws only when one of its notes starts or ends.
+  const soundingNotes = useV13Store((s) => {
+    const now = paper ? -1 : playheadMs(s.transport);
+    return now < 0 ? '' : rowBars.flatMap((bar) => bar.notes).filter((n) => now >= n.start_ms && now <= n.end_ms).map((n) => n.index).join();
+  }).split(',');
   const rowHitboxes: { index: number; x: number; y: number; label: string }[] = [];
 
   return (
@@ -472,8 +462,6 @@ export function TabEngraving({
   items,
   openMidi,
   displayMode,
-  currentTimeSec,
-  offsetMs,
   selectedNoteIndex,
   paper = false,
   onSelectNote,
@@ -498,8 +486,6 @@ export function TabEngraving({
       .map(({ item }) => item as NoteItem),
     [items, sheet.bpm],
   );
-
-  const playheadMs = currentTimeSec < 0 ? -1 : Math.max(0, currentTimeSec * 1000 + offsetMs);
 
   // 4/4 bars on the staff's 16th grid (free time: 2 s bars); a bar widens until its fret numbers stop colliding.
   const bars = useMemo(() => {
@@ -542,11 +528,6 @@ export function TabEngraving({
     return out;
   }, [bars]));
 
-  const [playhead] = useState(createPlayhead);
-  useLayoutEffect(() => playhead.set(playheadMs), [playhead, playheadMs]);
-  const soundingIn = (row: TabBar[]) => (playheadMs < 0 ? '' : row.flatMap((bar) => bar.notes)
-    .filter((n) => playheadMs >= n.start_ms && playheadMs <= n.end_ms).map((n) => n.index).join());
-
   const drawWidth = paper && viewportWidth > 0 ? Math.min(SVG_W, viewportWidth) : SVG_W;
 
   return (
@@ -559,15 +540,14 @@ export function TabEngraving({
 
       <ScrollView horizontal showsHorizontalScrollIndicator={!paper}
         onLayout={onWidth(setViewportWidth)}>
-        <Playhead value={playhead}><View style={styles.rowsContainer}>
+        <View style={styles.rowsContainer}>
           {rows.map((rowBars, rowIdx) => (
             <TabRow key={`row-${rowIdx}`} rowBars={rowBars} isFirstRow={rowIdx === 0} isLastRow={rowIdx === rows.length - 1}
-              sounding={soundingIn(rowBars)}
               bpm={sheet.bpm} stringNames={stringNames} displayMode={displayMode} drawWidth={drawWidth}
               paper={paper} reduceMotion={reduceMotion} onSelectNote={onSelectNote} onPressBar={onPressBar} loopBars={loopBars}
               selectedNoteIndex={rowBars.some((bar) => bar.notes.some((n) => n.index === selectedNoteIndex)) ? selectedNoteIndex : null} />
           ))}
-        </View></Playhead>
+        </View>
       </ScrollView>
     </View>
   );

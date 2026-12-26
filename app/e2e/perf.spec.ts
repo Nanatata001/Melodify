@@ -81,7 +81,7 @@ for (const view of ['staff', 'tab', 'thai'] as const) {
     await page.keyboard.press('Space');
     const stop = page.getByRole('button', { name: 'Stop All' });
     await expect(stop).toBeVisible();
-    const playing = await fps(page);
+    const playing = await fps(page, 5000); // React forces a held-back draw through after 5 s: keep that inside the window
     await tab(page, 0).click();
     await page.waitForTimeout(800);
     const hidden = await fps(page);
