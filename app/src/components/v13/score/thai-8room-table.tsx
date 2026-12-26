@@ -16,6 +16,7 @@ import {
 import { onWidth, SKIP_OFFSCREEN } from '@/hooks/use-layout';
 import { useStableRows } from '@/hooks/use-stable-rows';
 import { useI18n } from '@/lib/v13/i18n';
+import { useV13Store } from '@/state/v13-store';
 import { F } from '@/theme/tokens';
 import { V13_DARK, V13_RADIUS, V13_SPACE } from '@/theme/v13-tokens';
 
@@ -24,8 +25,6 @@ const PAPER_ROOM_WIDTH = 78;
 
 export interface Thai8RoomTableProps {
   sheet: BridgeSheet;
-  currentTimeSec: number;
-  offsetMs: number;
   selectedNoteIndex: number | null;
   paper?: boolean;
   onPressCell?: (noteIndex: number | null, rowIdx: number, roomIdx: number, subIdx: number) => void;
@@ -92,8 +91,6 @@ const ThaiRow = memo(function ThaiRow({ row, rowIdx, unsure, activeNoteIndex, se
 
 export function Thai8RoomTable({
   sheet,
-  currentTimeSec,
-  offsetMs,
   selectedNoteIndex,
   paper = false,
   onPressCell,
@@ -106,12 +103,12 @@ export function Thai8RoomTable({
   const ink = paper ? null : { color: V13_DARK.text2 };
   const heading = paper ? null : { backgroundColor: V13_DARK.glass2 };
   const border = paper ? null : { borderColor: V13_DARK.border };
-  const playheadMs = currentTimeSec < 0 ? -1 : Math.max(0, currentTimeSec * 1000 + offsetMs);
-
-  const activeNoteIndex = useMemo(() => {
-    const found = sheet.notes.find((n) => playheadMs >= n.start_ms && playheadMs <= n.end_ms);
-    return found ? found.index : null;
-  }, [sheet.notes, playheadMs]);
+  // The sounding note, not the time: the table redraws when it changes, not on every tick.
+  const activeNoteIndex = useV13Store(({ transport: { playing, currentTimeSec, offsetMs } }) => {
+    if (paper || !playing) return null;
+    const now = Math.max(0, currentTimeSec * 1000 + offsetMs);
+    return sheet.notes.find((n) => now >= n.start_ms && now <= n.end_ms)?.index ?? null;
+  });
 
   return (
     <View style={[styles.shell, !paper && { backgroundColor: V13_DARK.bg, borderColor: V13_DARK.border }]}>

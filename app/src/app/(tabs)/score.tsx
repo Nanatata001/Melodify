@@ -658,13 +658,6 @@ function FollowPlayhead({ bpm, enabled }: { bpm: number; enabled: boolean }) {
   );
 }
 
-/** The playback clock for one table (-1 when stopped), so its ticks stay inside that table. */
-function PlaybackTime({ off, children }: { off: boolean; children: (sec: number, offsetMs: number) => React.ReactNode }) {
-  const sec = useV13Store((s) => (off || !s.transport.playing ? -1 : s.transport.currentTimeSec));
-  const offsetMs = useV13Store((s) => (off || !s.transport.playing ? 0 : s.transport.offsetMs));
-  return children(sec, offsetMs);
-}
-
 function ScoreDocument({ sheet, selectedIndex, displayMode, onPressBar, loopBars, ...props }: ScoreDocumentProps) {
   const { t } = useI18n();
   const { paper, project, entries, sections, onSelect } = props;
@@ -709,10 +702,8 @@ function ScoreDocument({ sheet, selectedIndex, displayMode, onPressBar, loopBars
       )}
       {thaiNumber > 0 && (
         <ScoreSection id="thai-table" number={thaiNumber} label={t('thaiTable')} paper={paper}>
-          <PlaybackTime off={paper}>{(time, offset) => (
-            <Thai8RoomTable sheet={sheet} paper={paper} currentTimeSec={time} offsetMs={offset}
-              selectedNoteIndex={paper ? null : selectedIndex} onPressCell={paper ? undefined : selectNote} />
-          )}</PlaybackTime>
+          <Thai8RoomTable sheet={sheet} paper={paper}
+            selectedNoteIndex={paper ? null : selectedIndex} onPressCell={paper ? undefined : selectNote} />
         </ScoreSection>
       )}
     </ScorePaper>
