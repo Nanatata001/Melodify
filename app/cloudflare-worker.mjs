@@ -1,4 +1,4 @@
-import { handlePrivateProjects, handleSharedLinks } from './d1-projects.mjs';
+import { deleteAccountFromD1, handlePrivateProjects, handleSharedLinks } from './d1-projects.mjs';
 import { createStorageAuthenticator } from './d1-session-auth.mjs';
 
 const API_ORIGIN = 'https://melodify-api-x8z0.onrender.com';
@@ -26,6 +26,9 @@ function upstreamFor(env) {
   } catch {}
   return API_ORIGIN;
 }
+
+/** The API can require this secret, so that it only answers requests that came through here. */
+const edgeHeaders = (env) => (env.MELODIFY_EDGE_SECRET ? { 'X-Melodify-Edge': env.MELODIFY_EDGE_SECRET } : {});
 
 function randomGapMs(rand = Math.random) {
   return MIN_KEEPALIVE_MS + Math.floor(rand() * (MAX_KEEPALIVE_MS - MIN_KEEPALIVE_MS + 1));
@@ -99,6 +102,7 @@ async function privateProjects(request, env) {
       upstream: upstreamFor(env),
       browserOrigin: env.MELODIFY_BROWSER_ORIGIN,
       allowLocalhost: env.MELODIFY_LOCAL_DEV === 'true',
+      edgeHeaders: edgeHeaders(env),
     });
     const response = await handlePrivateProjects(request, env.MELODIFY_DB, authenticate);
     return withAllowedOrigin(response, origin, env.MELODIFY_BROWSER_ORIGIN);
@@ -128,12 +132,34 @@ async function sharedLinks(request, env) {
           upstream: upstreamFor(env),
           browserOrigin,
           allowLocalhost: env.MELODIFY_LOCAL_DEV === 'true',
+          edgeHeaders: edgeHeaders(env),
         })
       : async () => null;
     const response = await handleSharedLinks(request, env.MELODIFY_DB, authenticate);
     return browserOrigin ? withAllowedOrigin(response, origin, browserOrigin) : response;
   } catch {
     return jsonError(503, 'storage_unavailable');
+  }
+}
+
+/** Remove what this Worker stores for the account before the API deletes the rest; a Response means stop here. */
+async function deleteStoredAccount(request, env) {
+  const unavailable = () => withAllowedOrigin(
+    Response.json({ error: 'storage_unavailable' }, { status: 503, headers: { 'Cache-Control': 'no-store' } }),
+    request.headers.get('origin'), env.MELODIFY_BROWSER_ORIGIN,
+  );
+  if (!env.MELODIFY_DB || typeof env.MELODIFY_BROWSER_ORIGIN !== 'string') return unavailable();
+  try {
+    const identity = await createStorageAuthenticator({
+      upstream: upstreamFor(env),
+      browserOrigin: env.MELODIFY_BROWSER_ORIGIN,
+      allowLocalhost: env.MELODIFY_LOCAL_DEV === 'true',
+      edgeHeaders: edgeHeaders(env),
+    })(request);
+    if (identity) await deleteAccountFromD1(env.MELODIFY_DB, identity.owner);
+    return null; // not signed in: the API gives the answer
+  } catch {
+    return unavailable();
   }
 }
 
@@ -182,8 +208,14 @@ export default {
       if (res.ok || res.status === 304) cached.headers.set('Cache-Control', 'public, max-age=31536000, immutable');
       return cached;
     }
+    if (url.pathname === '/api/account' && request.method === 'DELETE') {
+      const stopped = await deleteStoredAccount(request, env);
+      if (stopped) return stopped;
+    }
     const target = new URL(url.pathname + url.search, upstreamFor(env));
-    return fetch(new Request(target, request), { redirect: 'manual' });
+    const forwarded = new Request(target, request);
+    for (const [name, value] of Object.entries(edgeHeaders(env))) forwarded.headers.set(name, value);
+    return fetch(forwarded, { redirect: 'manual' });
   },
 
   async scheduled(controller, env, ctx) {

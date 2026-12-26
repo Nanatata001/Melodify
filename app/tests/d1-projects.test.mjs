@@ -342,3 +342,16 @@ test('deleteAccountFromD1 removes shared_links and private_project_snapshots for
     assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM shared_links WHERE owner_id='google:bob'").get().n, 1);
   } finally { sql.close(); }
 });
+
+test('shared links: a full account can still update a link but not add one', async () => {
+  const { db } = setup();
+  const alice = async () => ({ owner: 'google:alice', mutationAllowed: true });
+  const body = { project_id: 'p1', title: 'Song', instrument: 'phin', snapshot: { notes: [] } };
+  assert.equal((await handleSharedLinks(shareReq('POST', '', body), db, alice)).status, 201);
+  for (let i = 0; i < 199; i++) {
+    await db.prepare("INSERT INTO shared_links(token, owner_id, project_id, title, instrument, snapshot_json, revoked, created_at, updated_at) VALUES(?,'google:alice','old','t','phin','{}',1,'n','n')").bind(`old-link-${i}`).all();
+  }
+  assert.equal((await handleSharedLinks(shareReq('POST', '', { ...body, project_id: 'p2' }), db, alice)).status, 409);
+  assert.equal((await handleSharedLinks(shareReq('POST', '', { ...body, project_id: 'p2', token: 'chosen-token' }), db, alice)).status, 409);
+  assert.equal((await handleSharedLinks(shareReq('POST', '', { ...body, title: 'New name' }), db, alice)).status, 200);
+});

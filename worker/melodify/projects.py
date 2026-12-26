@@ -16,6 +16,7 @@ from typing import Any
 
 # Sections may be any length the user picks, up to the same ceiling as one transcription.
 MAX_SECTION_S = 600.0
+MAX_PROJECTS = 300  # per account
 
 
 class ProjectError(ValueError):
@@ -146,9 +147,15 @@ class ProjectStore:
             "created_at": row["created_at"], "updated_at": row["updated_at"],
         }
 
+    @staticmethod
+    def _check_quota(db: sqlite3.Connection, owner: str) -> None:
+        if db.execute("SELECT COUNT(*) FROM projects WHERE owner=?", (owner,)).fetchone()[0] >= MAX_PROJECTS:
+            raise ProjectError(f"an account can hold at most {MAX_PROJECTS} projects")
+
     def create_project(self, owner: str, name: str) -> dict:
         owner, name, project_id = self._owner(owner), self._name(name), str(uuid.uuid4())
         with self._connect() as db:
+            self._check_quota(db, owner)
             db.execute("INSERT INTO projects(id,owner,name) VALUES(?,?,?)", (project_id, owner, name))
             row = db.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
             return self._project(row, True)
@@ -191,6 +198,8 @@ class ProjectStore:
             revision = uuid.uuid4().hex
             if not snapshot.get("deleted"):
                 name = snapshot["title"].strip()[:120] or "Melodify"
+                if not previous_id:
+                    self._check_quota(db, owner)
                 project_id = previous_id or str(uuid.uuid4())
                 db.execute("""
                     INSERT INTO projects(id,owner,name) VALUES(?,?,?)

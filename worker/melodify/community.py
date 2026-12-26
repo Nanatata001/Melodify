@@ -26,6 +26,9 @@ _NOTE_KEYS = {
     "id", "midi", "beat", "dur", "tag", "tagUnsure", "unsure", "s",
     "startMs", "endMs", "vib", "guitarTechnique", "vibUnsure", "tagBy", "scaleOk",
 }
+_MAX_PUBLICATIONS = 100  # per account, unpublished ones included
+_MAX_VERSIONS = 20  # older snapshots kept per publication
+_MAX_PENDING_SUGGESTIONS = 100  # per account, over all projects
 _PROPOSED_KEYS = {"midi", "s", "tag", "dur", "guitarTechnique"}
 _INSTRUMENTS = {"phin": 3, "guitar": 6}
 _RANKS = (
@@ -131,6 +134,11 @@ def normalize_snapshot(value: Any, instrument: str) -> dict[str, Any]:
     return snapshot
 
 
+def _listing(snapshot: dict[str, Any]) -> tuple[int, int]:
+    """(section count, edited by its creator): stored beside the snapshot so listing never reads whole scores."""
+    return len(snapshot["sections"]), int(any(section["state"] == "edit" for section in snapshot["sections"]))
+
+
 def _invalidates_list(method):
     @wraps(method)
     def wrapped(self, *args, **kwargs):
@@ -205,7 +213,16 @@ class CommunityStore:
                     suggestion_id TEXT NOT NULL,
                     created_at REAL NOT NULL
                 );
+                CREATE INDEX IF NOT EXISTS community_version_idx
+                    ON community_versions(publication_id, created_at DESC);
             """)
+            db.execute("BEGIN IMMEDIATE")
+            if not any(row["name"] == "section_count" for row in db.execute("PRAGMA table_info(community_publications)")):
+                db.execute("ALTER TABLE community_publications ADD COLUMN section_count INTEGER")
+                db.execute("ALTER TABLE community_publications ADD COLUMN edited INTEGER")
+                for row in db.execute("SELECT id,snapshot_json FROM community_publications").fetchall():
+                    db.execute("UPDATE community_publications SET section_count=?,edited=? WHERE id=?",
+                               (*_listing(json.loads(row["snapshot_json"])), row["id"]))
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=10, isolation_level="DEFERRED")
@@ -242,6 +259,13 @@ class CommunityStore:
     def _pending_count(db: sqlite3.Connection, publication_id: str) -> int:
         return int(db.execute("SELECT COUNT(*) FROM community_suggestions WHERE publication_id=? AND status='pending'", (publication_id,)).fetchone()[0])
 
+    @staticmethod
+    def _keep_version(db: sqlite3.Connection, publication_id: str, snapshot: str, editor: str, suggestion_id: str, now: float) -> None:
+        db.execute("INSERT INTO community_versions(id,publication_id,snapshot_json,editor,suggestion_id,created_at) VALUES(?,?,?,?,?,?)",
+                   (str(uuid.uuid4()), publication_id, snapshot, editor, suggestion_id, now))
+        db.execute("""DELETE FROM community_versions WHERE publication_id=? AND id NOT IN (SELECT id FROM community_versions
+                   WHERE publication_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?)""", (publication_id, publication_id, _MAX_VERSIONS))
+
     @_invalidates_list
     def publish(self, owner: str, client_project_id: str, title: str, instrument: str,
                 display_name: str, snapshot: Any) -> dict[str, Any]:
@@ -261,15 +285,16 @@ class CommunityStore:
                 publication_id = row["id"]
                 previous = db.execute("SELECT snapshot_json FROM community_publications WHERE id=?", (publication_id,)).fetchone()["snapshot_json"]
                 if previous != encoded:
-                    db.execute("INSERT INTO community_versions(id,publication_id,snapshot_json,editor,suggestion_id,created_at) VALUES(?,?,?,?,?,?)",
-                               (str(uuid.uuid4()), publication_id, previous, owner, "owner-update", now))
-                db.execute("""UPDATE community_publications SET title=?,instrument=?,display_name=?,snapshot_json=?,published=1,updated_at=?
-                    WHERE id=? AND owner=?""", (title, instrument, display, encoded, now, publication_id, owner))
+                    self._keep_version(db, publication_id, previous, owner, "owner-update", now)
+                db.execute("""UPDATE community_publications SET title=?,instrument=?,display_name=?,snapshot_json=?,section_count=?,edited=?,published=1,updated_at=?
+                    WHERE id=? AND owner=?""", (title, instrument, display, encoded, *_listing(normalized), now, publication_id, owner))
             else:
+                if db.execute("SELECT COUNT(*) FROM community_publications WHERE owner=?", (owner,)).fetchone()[0] >= _MAX_PUBLICATIONS:
+                    raise CommunityError(f"an account can publish at most {_MAX_PUBLICATIONS} projects")
                 publication_id = str(uuid.uuid4())
                 db.execute("""INSERT INTO community_publications
-                    (id,owner,client_project_id,title,instrument,display_name,snapshot_json,published,created_at,updated_at)
-                    VALUES(?,?,?,?,?,?,?,1,?,?)""", (publication_id, owner, client_id, title, instrument, display, encoded, now, now))
+                    (id,owner,client_project_id,title,instrument,display_name,snapshot_json,section_count,edited,published,created_at,updated_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,1,?,?)""", (publication_id, owner, client_id, title, instrument, display, encoded, *_listing(normalized), now, now))
             return self._public(db, publication_id, owner)
 
     @_invalidates_list
@@ -326,7 +351,7 @@ class CommunityStore:
             args.extend([f"%{query.lower()}%", f"%{query.lower()}%"])
         order = "like_count DESC, updated_at DESC" if sort == "liked" else "updated_at DESC"
         with self._connect() as db:
-            rows = db.execute(f"""SELECT p.*,
+            rows = db.execute(f"""SELECT p.id,p.owner,p.title,p.instrument,p.display_name,p.section_count,p.edited,p.updated_at,
                     (SELECT COUNT(*) FROM community_likes l WHERE l.publication_id=p.id) AS like_count,
                     (SELECT COUNT(*) FROM community_suggestions s WHERE s.publication_id=p.id AND s.status='pending') AS pending_count,
                     EXISTS(SELECT 1 FROM community_likes l WHERE l.publication_id=p.id AND l.actor=?) AS liked
@@ -349,14 +374,12 @@ class CommunityStore:
             return self._public(db, publication_id, owner)
 
     def _summary(self, db: sqlite3.Connection, row: sqlite3.Row, liked: bool = False) -> dict[str, Any]:
-        snapshot = json.loads(row["snapshot_json"])
-        status = "creator_edited" if any(section["state"] == "edit" for section in snapshot["sections"]) else "ai_transcribed"
         return {
             "id": row["id"], "title": row["title"], "instrument": row["instrument"],
             "author_name": row["display_name"], "author_rank": self._rank(db, row["owner"]),
             "likes": self._like_count(db, row["id"]), "liked": liked,
             "pending_suggestions": self._pending_count(db, row["id"]),
-            "section_count": len(snapshot["sections"]), "status": status,
+            "section_count": row["section_count"], "status": "creator_edited" if row["edited"] else "ai_transcribed",
             "updated_at": row["updated_at"],
         }
 
@@ -426,6 +449,9 @@ class CommunityStore:
             if db.execute("SELECT COUNT(*) FROM community_suggestions WHERE publication_id=? AND author=? AND status='pending'",
                           (publication_id, author)).fetchone()[0] >= 10:
                 raise CommunityError("too many pending suggestions for this project")
+            if db.execute("SELECT COUNT(*) FROM community_suggestions WHERE author=? AND status='pending'",
+                          (author,)).fetchone()[0] >= _MAX_PENDING_SUGGESTIONS:
+                raise CommunityError("too many pending suggestions")
             suggestion_id = str(uuid.uuid4())
             db.execute("""INSERT INTO community_suggestions
                 (id,publication_id,author,section_id,note_id,original_json,proposed_json,reason,status,created_at)
@@ -468,15 +494,15 @@ class CommunityStore:
                 current = {key: note.get(key) for key in ("midi", "s", "tag", "dur", "guitarTechnique") if key in note}
                 if current != json.loads(sug["original_json"]):
                     raise CommunityError("target note changed since this suggestion was submitted")
-                db.execute("INSERT INTO community_versions(id,publication_id,snapshot_json,editor,suggestion_id,created_at) VALUES(?,?,?,?,?,?)",
-                           (str(uuid.uuid4()), publication_id, pub["snapshot_json"], owner, suggestion_id, now))
+                self._keep_version(db, publication_id, pub["snapshot_json"], owner, suggestion_id, now)
                 note.update(json.loads(sug["proposed_json"]))
                 note["tagBy"] = "user"
                 note["unsure"] = False
                 note["tagUnsure"] = False
                 section["state"] = "edit"
                 encoded = json.dumps(snapshot, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-                db.execute("UPDATE community_publications SET snapshot_json=?,updated_at=? WHERE id=?", (encoded, now, publication_id))
+                db.execute("UPDATE community_publications SET snapshot_json=?,section_count=?,edited=?,updated_at=? WHERE id=?",
+                           (encoded, *_listing(snapshot), now, publication_id))
             db.execute("UPDATE community_suggestions SET status=?,reviewer=?,reviewed_at=? WHERE id=?",
                        ("accepted" if accept else "rejected", owner, now, suggestion_id))
             return {"suggestion": self._suggestion(db, suggestion_id), "publication": self._public(db, publication_id, owner)}

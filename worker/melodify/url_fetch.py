@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import ipaddress
+import logging
 import re
 import socket
 import threading
@@ -16,6 +17,8 @@ from urllib.parse import urlparse
 MAX_FETCH_BYTES = 200 * 1024 * 1024
 MAX_FETCH_S = 300.0
 USER_AGENT = "Melodify/1.0 (media fetch)"
+
+log = logging.getLogger("melodify")
 
 
 class MediaFetchError(RuntimeError):
@@ -39,6 +42,7 @@ def _public_addrinfos(host: str, port: int) -> list:
     except (socket.gaierror, UnicodeError) as exc:
         raise MediaFetchError("ไม่พบเซิร์ฟเวอร์ของลิงก์นี้", code="INVALID_URL") from exc
     if not infos or not all(_is_public_ip(info[4][0].split("%")[0]) for info in infos):
+        log.warning("Rejected request: media link to a non-public address")
         raise MediaFetchError("ลิงก์นี้ชี้ไปยังเครือข่ายภายใน จึงไม่รองรับ", code="INVALID_URL")
     return infos
 
