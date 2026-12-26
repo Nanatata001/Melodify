@@ -257,6 +257,7 @@ def test_health_readiness_payload_and_unavailable_device(tmp_path, monkeypatch):
         "youtube_import_enabled",
         "separation",
         "max_segment_s",
+        "saved_data",
     }
     assert body["ok"] is True
     assert body["auth_configured"] is True

@@ -1,4 +1,5 @@
 import { deleteAccountFromD1, handlePrivateProjects, handleSharedLinks } from './d1-projects.mjs';
+import { handleServerState } from './d1-server-state.mjs';
 import { createStorageAuthenticator } from './d1-session-auth.mjs';
 
 const API_ORIGIN = 'https://melodify-api-x8z0.onrender.com';
@@ -184,6 +185,7 @@ export async function pingWithRetry(opts = {}) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === '/api/server-state') return handleServerState(request, env);
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
       const rejected = await apiGate(request, env, url.pathname);
       if (rejected) return rejected;

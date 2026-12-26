@@ -27,6 +27,7 @@ _NOTE_KEYS = {
     "startMs", "endMs", "vib", "guitarTechnique", "vibUnsure", "tagBy", "scaleOk",
 }
 _MAX_PUBLICATIONS = 100  # per account, unpublished ones included
+_MAX_ACCOUNT_BYTES = 10_000_000  # all public scores of one account
 _MAX_VERSIONS = 20  # older snapshots kept per publication
 _MAX_PENDING_SUGGESTIONS = 100  # per account, over all projects
 _PROPOSED_KEYS = {"midi", "s", "tag", "dur", "guitarTechnique"}
@@ -277,6 +278,10 @@ class CommunityStore:
         encoded = json.dumps(normalized, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
         now = time.time()
         with self._connect() as db:
+            others = db.execute("""SELECT COALESCE(SUM(LENGTH(CAST(snapshot_json AS BLOB))),0) FROM community_publications
+                WHERE owner=? AND client_project_id<>?""", (owner, client_id)).fetchone()[0]
+            if others + len(encoded.encode("utf-8")) > _MAX_ACCOUNT_BYTES:
+                raise CommunityError("this account's public scores are too large together")
             db.execute("""INSERT INTO community_profiles(owner,display_name,updated_at) VALUES(?,?,?)
                 ON CONFLICT(owner) DO UPDATE SET display_name=excluded.display_name,updated_at=excluded.updated_at""",
                        (owner, display, now))

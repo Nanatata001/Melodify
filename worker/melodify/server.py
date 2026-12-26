@@ -63,6 +63,7 @@ from .youtube_import import (
     download_youtube_audio,
     preview_youtube,
 )
+from .state_sync import NEEDS_STATE, StateSync
 from .url_fetch import MAX_FETCH_BYTES, MediaFetchError, fetch_url_to_file, filename_from_url
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -596,6 +597,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
     cfg = settings()
     if cfg.hmac_secret and len(cfg.hmac_secret.encode("utf-8")) < 32:
         raise ValueError("MELODIFY_HMAC_SECRET must be at least 32 bytes when set")
+    if cfg.state_secret and len(cfg.state_secret) < 32:
+        raise ValueError("MELODIFY_STATE_SECRET must be at least 32 characters when set")
     store = Store(data_dir or ROOT / ".data", hmac_secret=cfg.hmac_secret)
     max_upload_bytes = cfg.max_upload_mb * 1024 * 1024
     max_segment_s = cfg.max_segment_s
@@ -612,6 +615,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         retention_stop = threading.Event()
+        if state:
+            await run_in_threadpool(state.start)
 
         def retention_loop() -> None:
             while not retention_stop.is_set():
@@ -625,7 +630,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                 except OSError:
                     log.exception("media retention sweep failed")
                 try:
-                    deletion.resume_all()
+                    if not state or state.ready:
+                        deletion.resume_all()
                 except Exception:
                     log.error("account deletion periodic resume failed")
                 retention_stop.wait(60)
@@ -641,6 +647,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             retention_stop.set()
             if retention_thread.is_alive():
                 retention_thread.join(timeout=1)
+            if state:
+                await run_in_threadpool(state.stop)
 
     app = FastAPI(title="Melodify", docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=lifespan)
     if cfg.cors_origins:
@@ -659,6 +667,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
     deletion = AccountDeletion(store.db_path, sessions=sessions, store=store, projects=projects, shares=shares,
                                community=community, queue=lambda: app.state.queue)
     app.state.account_deletion = deletion
+    state = StateSync(store.db_path, cfg.state_url, cfg.state_secret) if cfg.state_secret else None
+    app.state.state_sync = state
 
     @app.post("/api/client-errors", status_code=204)
     async def report_client_error(request: Request):
@@ -723,6 +733,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         if cfg.edge_secret and path.startswith("/api/") and path != "/api/health" and not hmac.compare_digest(
                 request.headers.get("x-melodify-edge", "").encode(), cfg.edge_secret.encode()):
             return auth_error(request, "Use the Melodify website or app", 403)
+        if state and not state.ready and path.startswith(NEEDS_STATE):
+            return auth_error(request, "Saved data is loading, try again", 503)
         guest_share = request.method in ("GET", "HEAD") and re.fullmatch(
             r"/api/share/[A-Za-z0-9_-]{40,100}(?:/sections/[0-9]+/audio)?", path
         ) is not None
@@ -811,6 +823,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             "youtube_import_enabled": cfg.youtube_import_enabled,
             "separation": separate.available(),
             "max_segment_s": max_segment_s,
+            "saved_data": "off" if not state else "ready" if state.ready else "loading",
             "queue": app.state.queue.stats(),
             "device": device,
         }
@@ -1565,6 +1578,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
     @app.middleware("http")
     async def api_security_headers(request: Request, call_next):
         response = await call_next(request)
+        if state and request.method not in ("GET", "HEAD", "OPTIONS"):
+            state.wake.set()
         if request.url.path == "/api" or request.url.path.startswith("/api/"):
             response.headers["X-Content-Type-Options"] = "nosniff"
             response.headers["Content-Security-Policy"] = "sandbox"
