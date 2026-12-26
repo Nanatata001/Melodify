@@ -73,6 +73,8 @@ export type Health = {
   youtube_import_enabled?: boolean;
   /** false: this server cannot pull one instrument out of a band recording */
   separation?: boolean;
+  /** Longest audio this server can transcribe at once, in seconds; it follows the server's memory. */
+  max_segment_s?: number;
 };
 
 export type DeleteAccountResult = {

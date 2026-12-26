@@ -18,7 +18,7 @@ function cookieSession(header) {
 }
 
 /** Return null for invalid sessions; upstream failures throw a 503-class error. */
-export function createStorageAuthenticator({ upstream, browserOrigin, allowLocalhost = false, fetchImpl = fetch }) {
+export function createStorageAuthenticator({ upstream, browserOrigin, allowLocalhost = false, edgeHeaders = {}, fetchImpl = fetch }) {
   const api = new URL(upstream);
   if ((api.protocol !== 'https:' && !(allowLocalhost && localHttpOrigin(api, upstream))) || api.pathname !== '/' || api.search || api.hash || api.username || api.password) throw new TypeError('Invalid upstream');
   const browser = new URL(browserOrigin);
@@ -26,7 +26,7 @@ export function createStorageAuthenticator({ upstream, browserOrigin, allowLocal
   const identityUrl = new URL('/api/auth/storage-identity', api);
   return async request => {
     const authorization = request.headers.get('authorization');
-    const headers = new Headers({ Accept: 'application/json' });
+    const headers = new Headers({ Accept: 'application/json', ...edgeHeaders });
     let kind;
     if (authorization !== null) {
       if (!/^Bearer mn_[A-Za-z0-9._-]{20,8192}$/i.test(authorization)) return null;

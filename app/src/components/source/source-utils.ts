@@ -1,7 +1,7 @@
 import { createAudioPlayer } from 'expo-audio';
 import { Platform } from 'react-native';
 
-/** No fixed 30 s window (owner rule): any length up to this safety cap, in seconds. */
+/** No fixed 30 s window (owner rule): any length up to this cap, in seconds, or the server's own if it is lower. */
 export const MAX_SEL = 600;
 export const MIN_SEL = 2;
 /** Biggest file the server accepts (HTTP 413 above this). */
@@ -10,17 +10,17 @@ export const MAX_FILE_BYTES = 300 * 1024 * 1024;
 /** Rough processing estimate on the home PC: ~1.5 s per second of audio, never under 40 s. */
 export const estimateSec = (sec: number) => Math.max(40, sec * 1.5);
 
-/** Keep a selection inside the clip, between MIN_SEL and MAX_SEL long. `which` = the edge being dragged. */
-export function clampSel(a: number, b: number, dur: number, which?: 'a' | 'b'): [number, number] {
+/** Keep a selection inside the clip, between MIN_SEL and `max` long. `which` = the edge being dragged. */
+export function clampSel(a: number, b: number, dur: number, which?: 'a' | 'b', max = MAX_SEL): [number, number] {
   const min = Math.min(MIN_SEL, dur);
   a = Math.max(0, Math.min(a, dur));
   b = Math.max(0, Math.min(b, dur));
-  if (b - a > MAX_SEL) { if (which === 'a') a = b - MAX_SEL; else b = a + MAX_SEL; }
+  if (b - a > max) { if (which === 'a') a = b - max; else b = a + max; }
   if (b - a < min) { if (which === 'a') a = b - min; else b = a + min; }
   return [Math.max(0, a), Math.min(dur, b)];
 }
 
-export const defaultSel = (dur: number): [number, number] => [0, Math.min(dur, MAX_SEL)];
+export const defaultSel = (dur: number, max = MAX_SEL): [number, number] => [0, Math.min(dur, max)];
 
 export const stripExt = (name: string) => name.replace(/\.[A-Za-z0-9]{1,5}$/, '');
 

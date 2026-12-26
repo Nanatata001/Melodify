@@ -20,6 +20,11 @@ from pathlib import Path
 
 log = logging.getLogger("melodify.jobs")
 
+
+class JobError(RuntimeError):
+    """A failure whose message is written for the user; any other exception text stays in the log."""
+
+
 STEP_TH = {
     "queued": "รอคิว",
     "decode": "อ่านเสียง",
@@ -137,6 +142,12 @@ class JobQueue:
                 if job.id != exclude_job_id and job.status in ("queued", "running")
                 and job.params.get("sha") and job.params.get("ext")
             }
+
+    def unless_active(self, sha: str, action: Callable[[], None], exclude_job_id: str | None = None) -> None:
+        """Run action unless queued/running work uses sha; nothing can be queued in between."""
+        with self._cv:
+            if all(sha != active for active, _ext in self.active_uploads(exclude_job_id)):
+                action()
 
     def cancel_owner(self, owner: str) -> int:
         """Cancel queued jobs for an owner and request cancellation for their running jobs."""
@@ -272,7 +283,7 @@ class JobQueue:
 
         def set_step(step: str) -> None:
             if limit > 0 and (time.monotonic() - started_mono) > limit:
-                raise TimeoutError("งานใช้เวลานานเกินกำหนด")
+                raise JobError("งานใช้เวลานานเกินกำหนด")
             with self._cv:
                 if job.cancel_requested:
                     raise RuntimeError("Job cancelled")
@@ -335,5 +346,4 @@ def _friendly(e: Exception) -> str:
 
     if isinstance(e, subprocess.CalledProcessError):
         return "อ่านไฟล์เสียงไม่ได้ ลองไฟล์ mp3, m4a, wav หรือ mp4"
-    msg = str(e) or e.__class__.__name__
-    return msg[:300]
+    return str(e) if isinstance(e, JobError) else "ถอดเสียงไม่สำเร็จ ลองใหม่อีกครั้ง"

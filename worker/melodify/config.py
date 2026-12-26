@@ -45,6 +45,28 @@ def _float(raw: str | None, default: float, minimum: float = 0.0) -> float:
     return max(minimum, float(text) if text else default)
 
 
+def _memory_limit_mb() -> float | None:
+    """The container's memory limit; None when there is none (a normal computer)."""
+    for name in ("memory.max", "memory/memory.limit_in_bytes"):  # cgroup v2, v1
+        try:
+            limit = int(Path("/sys/fs/cgroup", name).read_text()) / 2**20
+        except (OSError, ValueError):  # missing, or "max"
+            continue
+        if limit < 2**20:  # v1 writes a huge number for "no limit"
+            return limit
+    return 512.0 if os.environ.get("RENDER") else None  # smallest Render plan when its limit is not readable
+
+
+def safe_segment_s(memory_mb: float | None) -> float:
+    """Longest audio this much memory can transcribe, in 30 s steps up to 10 min.
+
+    Measured peaks (API included): 60 s 329 MB, 120 s 406 MB, 150 s 439 MB. 15% is kept free.
+    """
+    if memory_mb is None:
+        return 600.0
+    return min(600.0, max(30.0, (memory_mb * 0.85 - 260) / 1.3 // 30 * 30))
+
+
 @dataclass(frozen=True)
 class Settings:
     priority_emails: frozenset[str] = field(default_factory=frozenset)  # always first in the queue
@@ -58,11 +80,12 @@ class Settings:
     enable_sync_api: bool = False  # legacy endpoint bypasses queue; leave disabled for pilot
     phin_lai_suggestions: bool = False  # enable after evaluating on independent recordings
     max_upload_mb: int = 120  # max audio upload size in MB (min 1); 10 min of 48 kHz stereo WAV is ~115 MB
-    max_segment_s: float = 600.0  # max transcription segment length in seconds (min 1.0); users pick any range up to this
+    max_segment_s: float = 600.0  # max transcription segment length in seconds (min 1.0); lowered to what the memory limit can hold
     max_active_per_user: int = 3  # max queued+running jobs per user (0 = unlimited)
     rate_limit_per_min: int = 12  # max queue submissions per user per 60s (0 = unlimited)
     job_timeout_s: float = 180.0  # max runtime per 30 s of audio in a queued job, in seconds (0 = unlimited)
     hmac_secret: str = ""  # optional HMAC key for corrections.jsonl; blank persists a random key in <data>/.hmac_key
+    edge_secret: str = ""  # when set, /api answers only requests the Cloudflare Worker marked with the same value
     youtube_import_enabled: bool = False  # experimental YouTube import (requires yt-dlp; may hit bot checks)
     # Development only: accept "Bearer dev-login" as this email, but only from loopback/private-network
     # clients. Lets the app be tested at home before a Google OAuth client exists. Leave empty in production.
@@ -91,11 +114,12 @@ def settings() -> Settings:
         enable_sync_api=_flag(e.get("MELODIFY_ENABLE_SYNC_API")),
         phin_lai_suggestions=_flag(e.get("MELODIFY_PHIN_LAI_SUGGESTIONS")),
         max_upload_mb=_int(e.get("MELODIFY_MAX_UPLOAD_MB"), 120, 1),
-        max_segment_s=_float(e.get("MELODIFY_MAX_SEGMENT_S"), 600.0, 1.0),
+        max_segment_s=min(_float(e.get("MELODIFY_MAX_SEGMENT_S"), 600.0, 1.0), safe_segment_s(_memory_limit_mb())),
         max_active_per_user=_int(e.get("MELODIFY_MAX_ACTIVE_PER_USER"), 3, 0),
         rate_limit_per_min=_int(e.get("MELODIFY_RATE_LIMIT_PER_MIN"), 12, 0),
         job_timeout_s=_float(e.get("MELODIFY_JOB_TIMEOUT_S"), 600.0 if e.get("RENDER") else 180.0, 0.0),
         hmac_secret=e.get("MELODIFY_HMAC_SECRET", "").strip(),
+        edge_secret=e.get("MELODIFY_EDGE_SECRET", "").strip(),
         youtube_import_enabled=_flag(e.get("MELODIFY_YOUTUBE_IMPORT_ENABLED")),
         dev_login_email=e.get("MELODIFY_DEV_LOGIN_EMAIL", "").strip().lower(),
     )

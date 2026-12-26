@@ -63,7 +63,7 @@ export function formatPreciseTime(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-/** Nudge either start or end edge by `delta` seconds, clamping within [0, duration], [minLen, MAX_SEL]. */
+/** Nudge either start or end edge by `delta` seconds, clamping within [0, duration], [minLen, max]. */
 export function nudgeEdge(
   start: number,
   end: number,
@@ -71,6 +71,7 @@ export function nudgeEdge(
   delta: number,
   duration: number,
   minLen = MIN_SEL,
+  max = MAX_SEL,
 ): { start: number; end: number } {
   const maxDur = Math.max(0, duration);
   const min = Math.min(minLen, maxDur);
@@ -78,11 +79,11 @@ export function nudgeEdge(
   const clampedEnd = Math.max(clampedStart, Math.min(end, maxDur));
   if (edge === 'start') {
     let nextStart = Math.max(0, Math.min(clampedStart + delta, clampedEnd - min));
-    if (clampedEnd - nextStart > MAX_SEL) nextStart = Math.max(0, clampedEnd - MAX_SEL);
+    if (clampedEnd - nextStart > max) nextStart = Math.max(0, clampedEnd - max);
     return { start: nextStart, end: clampedEnd };
   }
   let nextEnd = Math.min(maxDur, Math.max(clampedEnd + delta, clampedStart + min));
-  if (nextEnd - clampedStart > MAX_SEL) nextEnd = Math.min(maxDur, clampedStart + MAX_SEL);
+  if (nextEnd - clampedStart > max) nextEnd = Math.min(maxDur, clampedStart + max);
   return { start: clampedStart, end: nextEnd };
 }
 
@@ -130,6 +131,7 @@ function seekVideo(player: VideoPlayer, t: number) {
 /** Mutable values for gesture callbacks and the player. Changed only through set(); read in handlers. */
 class LiveBag {
   w = 0;
+  maxSel = MAX_SEL;
   player: ReturnType<typeof createAudioPlayer> | null = null;
   timer: ReturnType<typeof setTimeout> | null = null;
   start: Sel;
@@ -139,14 +141,14 @@ class LiveBag {
     this.start = sel;
     this.shown = sel;
   }
-  set(patch: Partial<Pick<LiveBag, 'w' | 'dur' | 'onChange' | 'sel' | 'start' | 'shown' | 'player' | 'timer'>>) {
+  set(patch: Partial<Pick<LiveBag, 'w' | 'maxSel' | 'dur' | 'onChange' | 'sel' | 'start' | 'shown' | 'player' | 'timer'>>) {
     Object.assign(this, patch);
   }
 }
 
 /** Time ruler with draggable selection and a preview: the video picture for clips, else audio. */
-export function RangePicker({ uri, duration, sel, onChange, video = false }: {
-  uri: string; duration: number; sel: Sel; onChange: (s: Sel) => void; video?: boolean;
+export function RangePicker({ uri, duration, sel, onChange, video = false, maxSel = MAX_SEL }: {
+  uri: string; duration: number; sel: Sel; onChange: (s: Sel) => void; video?: boolean; maxSel?: number;
 }) {
   const { t } = useI18n();
   const { C } = useTheme();
@@ -173,6 +175,7 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
   useEffect(() => {
     live.set({ w: w });
     live.set({ dur: duration });
+    live.set({ maxSel: maxSel });
     live.set({ onChange: onChange });
     live.set({ sel: sel });
   });
@@ -240,8 +243,8 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
           const { w: width, dur, start, onChange: change } = live;
           if (width <= 0) return;
           const dt = (g.dx / width) * dur;
-          if (kind === 'a') change(clampSel(start[0] + dt, start[1], dur, 'a'));
-          else if (kind === 'b') change(clampSel(start[0], start[1] + dt, dur, 'b'));
+          if (kind === 'a') change(clampSel(start[0] + dt, start[1], dur, 'a', live.maxSel));
+          else if (kind === 'b') change(clampSel(start[0], start[1] + dt, dur, 'b', live.maxSel));
           else {
             const len = start[1] - start[0];
             const na = Math.max(0, Math.min(dur - len, start[0] + dt));
@@ -261,10 +264,10 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
     const na = Math.max(0, Math.min(duration - len, a + d));
     change([na, na + len]);
   };
-  const step = (kind: 'a' | 'b', d: number) => change(kind === 'a' ? clampSel(a + d, b, duration, 'a') : clampSel(a, b + d, duration, 'b'));
+  const step = (kind: 'a' | 'b', d: number) => change(kind === 'a' ? clampSel(a + d, b, duration, 'a', maxSel) : clampSel(a, b + d, duration, 'b', maxSel));
   const nudgePrecise = (edge: 'start' | 'end', delta: number) => {
     setTimeError(null);
-    const next = nudgeEdge(a, b, edge, delta, duration);
+    const next = nudgeEdge(a, b, edge, delta, duration, MIN_SEL, maxSel);
     change([next.start, next.end]);
   };
   const commitTime = (edge: 'start' | 'end') => {
@@ -284,14 +287,14 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
         return;
       }
       setTimeError(null);
-      change(clampSel(parsed, b, duration, 'a'));
+      change(clampSel(parsed, b, duration, 'a', maxSel));
     } else {
       if (parsed <= a) {
         setTimeError('rangeOrder');
         return;
       }
       setTimeError(null);
-      change(clampSel(a, parsed, duration, 'b'));
+      change(clampSel(a, parsed, duration, 'b', maxSel));
     }
   };
 
@@ -322,7 +325,7 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
   };
 
   const x = (t: number) => (duration > 0 ? (t / duration) * w : 0);
-  const atDefaultRange = a === 0 && b === defaultSel(duration)[1];
+  const atDefaultRange = a === 0 && b === defaultSel(duration, maxSel)[1];
 
   const accessibleHandle = (kind: 'a' | 'b') => ({
     accessible: true,
@@ -456,7 +459,7 @@ export function RangePicker({ uri, duration, sel, onChange, video = false }: {
       <Row wrap>
         <Button kind="ghost" label={t('rangeSeconds', { n: '−5' })} icon="left" onPress={() => nudge(-NUDGE)} accessibilityLabel={t('rangeBack')} />
         <Button kind="ghost" label={t('rangeSeconds', { n: '+5' })} iconRight="right" onPress={() => nudge(NUDGE)} accessibilityLabel={t('rangeForward')} />
-        <Button kind="ghost" label={duration > MAX_SEL ? t('rangeMax') : t('rangeAll')} disabled={atDefaultRange} onPress={() => change(defaultSel(duration))} />
+        <Button kind="ghost" label={duration > maxSel ? t('rangeMax', { v1: maxSel / 60 }) : t('rangeAll')} disabled={atDefaultRange} onPress={() => change(defaultSel(duration, maxSel))} />
         <Button kind="soft" label={listenLabel} icon={listenIcon} onPress={listen} />
       </Row>
     </View>
