@@ -75,6 +75,7 @@ test('API gate rejects unknown paths, unsupported methods, and oversized bodies 
     globalThis.fetch = async () => { calls++; return new Response('ok'); };
     assert.equal((await worker.fetch(new Request('https://example.com/api/unknown'), {})).status, 404);
     assert.equal((await worker.fetch(new Request('https://example.com/api/jobs', { method: 'PATCH' }), {})).status, 405);
+    assert.equal((await worker.fetch(new Request('https://example.com/api/projects', { method: 'POST', headers: { 'content-length': String(3 * 1024 * 1024) } }), {})).status, 413);
     assert.equal((await worker.fetch(new Request('https://example.com/api/queue/jobs', { method: 'POST', headers: { 'content-length': String(122 * 1024 * 1024) } }), {})).status, 413);
     assert.equal(calls, 0);
     assert.equal((await worker.fetch(new Request('https://example.com/api/queue/jobs', { method: 'POST', headers: { 'content-length': String(120 * 1024 * 1024) } }), { RATE_TOTAL: { limit: () => { throw Error(); } } })).status, 200);

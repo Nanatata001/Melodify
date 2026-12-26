@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import gc
 import hashlib
@@ -71,6 +72,8 @@ WEB_DIST = ROOT / "app" / "dist"  # Expo web export: cd app; npm run export:web
 PIPELINE_VERSION = "p2.6"  # bump when pipeline output changes, to invalidate the cache
 MAX_CLIENT_ERROR = 8 * 1024
 MAX_LOGIN_BODY = 16 * 1024
+MAX_JSON_BODY = 2 * 1024 * 1024
+MAX_CORRECTIONS_BYTES = 50 * 1024 * 1024
 DEV_LOGIN_TOKEN = "dev-login"
 
 
@@ -323,7 +326,10 @@ class Store:
 
     def save_correction(self, job_id: int, owner_email: str, patch: dict, edited: dict) -> None:
         """Append a correction and its snapshot atomically with respect to job deletion."""
+        corrections = self.data / "corrections.jsonl"
         with self._lock:
+            if corrections.exists() and corrections.stat().st_size > MAX_CORRECTIONS_BYTES:
+                raise HTTPException(507, "Correction storage is full")
             with self._db() as db:
                 exists = db.execute("select 1 from jobs where id=? and owner_email=?", (job_id, owner_email)).fetchone()
                 if exists is None:
@@ -513,6 +519,48 @@ class WebLoginIn(BaseModel):
     remember: bool = False
 
 
+class _BodyLimit:
+    """Refuse oversized API requests while they arrive, and handle large JSON one at a time: parsed, it takes many times its size."""
+
+    def __init__(self, app, max_upload: int):
+        self.app = app
+        self.max_upload = max_upload
+        self.large = asyncio.Lock()
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] in ("GET", "HEAD", "OPTIONS"):
+            return await self.app(scope, receive, send)
+        path = scope["path"]
+        upload = path in ("/api/queue/jobs", "/api/transcribe")
+        limit = self.max_upload if upload else MAX_JSON_BODY
+        size = 0
+
+        async def limited():
+            nonlocal size
+            message = await receive()
+            size += len(message.get("body", b""))
+            if size > limit:
+                raise HTTPException(413, "Request too large")
+            return message
+
+        if upload or path == "/api/client-errors" or path.startswith("/api/auth/"):  # not JSON, or a smaller limit of its own
+            return await self.app(scope, limited, send)
+        messages = deque()
+        try:
+            while not messages or messages[-1].get("more_body"):
+                messages.append(await limited())
+        except HTTPException as exc:
+            return await JSONResponse({"detail": exc.detail}, status_code=exc.status_code)(scope, receive, send)
+
+        async def replay():
+            return messages.popleft() if messages else await receive()
+
+        if size <= 256 * 1024:
+            return await self.app(scope, replay, send)
+        async with self.large:
+            await self.app(scope, replay, send)
+
+
 async def _login_body(request: Request) -> WebLoginIn:
     body = bytearray()
     async for chunk in request.stream():
@@ -650,7 +698,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             if state:
                 await run_in_threadpool(state.stop)
 
-    app = FastAPI(title="Melodify", docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=lifespan)
+    app = FastAPI(title="Melodify", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None, lifespan=lifespan)
+    app.add_middleware(_BodyLimit, max_upload=max_upload_bytes + 1024 * 1024)  # added first, so it runs after sign-in
     if cfg.cors_origins:
         app.add_middleware(CORSMiddleware, allow_origins=list(cfg.cors_origins), allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
                            allow_headers=["Content-Type", "Authorization", "X-Melodify-Session"], allow_credentials=True)
@@ -1526,6 +1575,9 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
 
     @app.post("/api/jobs/{job_id}/use-as-truth")
     def api_use_as_truth(job_id: int, body: TruthIn, request: Request):
+        # It writes files for the eval set, so with sign-in open to everyone only the listed team may use it.
+        if cfg.allowed_domain == "*" and cfg.priority_of(getattr(request.state, "contact_email", request.state.user_email)):
+            raise HTTPException(403, "Account outside trial")
         if body.split not in ("dev", "test"):
             raise HTTPException(422, "Expected dev or test split")
         j = store.job(job_id, request.state.user_email)

@@ -63,7 +63,7 @@ async function apiGate(request, env, path) {
   if (!API_METHODS.has(request.method)) return error(405, 'method_not_allowed');
   if (!API_PREFIXES.some((prefix) => path === `/api/${prefix}` || path.startsWith(`/api/${prefix}/`))) return error(404, 'not_found');
   const length = request.headers.get('content-length');
-  const max = path === '/api/client-errors' ? 8192 : 121 * 1024 * 1024;
+  const max = path === '/api/client-errors' ? 8192 : path === '/api/queue/jobs' || path === '/api/transcribe' ? 121 * 1024 * 1024 : 2 * 1024 * 1024;
   if (length && /^\d+$/.test(length) && Number(length) > max) return error(413, 'too_large');
   if (request.method === 'OPTIONS') return null;
   const ip = request.headers.get('cf-connecting-ip') || 'unknown';
