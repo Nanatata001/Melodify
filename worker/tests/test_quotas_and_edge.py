@@ -6,10 +6,11 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from melodify import community, projects
+from melodify import community, projects, server
 from melodify.community import CommunityError, CommunityStore
 from melodify.projects import ProjectError, ProjectStore
 from melodify.server import create_app
+from test_web_session import setup
 
 
 def _snapshot(midi=60, state="ok"):
@@ -65,3 +66,37 @@ def test_edge_secret_closes_the_direct_way_in(tmp_path, monkeypatch, caplog):
     assert client.get("/api/community/projects", headers={"X-Melodify-Edge": "wrong"}).status_code == 403
     assert client.get("/api/community/projects", headers={"X-Melodify-Edge": "edge-value"}).status_code == 200
     assert "Rejected request: 403" in caplog.text and "edge-value" not in caplog.text
+
+
+def test_request_bodies_are_bounded_even_without_a_declared_length(tmp_path, monkeypatch):
+    client = setup(tmp_path, monkeypatch)
+    token = client.post("/api/auth/native/session", json={"credential": "judge", "remember": True}).json()["token"]
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    monkeypatch.setattr(server, "MAX_JSON_BODY", 600_000)
+
+    def body(size):
+        yield b'{"name":"song"'
+        for _ in range(size // 1000):
+            yield b" " * 1000
+        yield b"}"
+
+    assert client.post("/api/projects", headers=headers, content=body(500_000)).status_code == 201  # the one-at-a-time path
+    assert client.post("/api/projects", headers=headers, content=body(500_000)).status_code == 201
+    assert client.post("/api/projects", headers=headers, content=body(700_000)).status_code == 413
+    assert client.post("/api/projects", content=body(700_000)).status_code == 401
+
+
+def test_only_the_team_writes_eval_files_when_sign_in_is_open_to_everyone(tmp_path, monkeypatch):
+    client = setup(tmp_path, monkeypatch)
+    token = client.post("/api/auth/native/session", json={"credential": "judge", "remember": True}).json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    assert client.post("/api/jobs/1/use-as-truth", headers=headers, json={"events": [], "tonic_midi": 60}).status_code == 403
+
+
+def test_correction_file_stops_growing_at_its_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "MAX_CORRECTIONS_BYTES", 10)
+    store = server.Store(tmp_path / "data")
+    (store.data / "corrections.jsonl").write_text("x" * 11)
+    with pytest.raises(server.HTTPException) as error:
+        store.save_correction(1, "a", {}, {})
+    assert error.value.status_code == 507

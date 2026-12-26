@@ -32,6 +32,7 @@ export default defineConfig({
     ] }] },
   },
   projects: [
+    { name: 'csp', testMatch: /csp\.spec\.ts/, timeout: 120_000, use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } } },
     {
       name: 'android-mobile-web-viewport',
       testMatch: /mobile-smoke\.spec\.ts/,
