@@ -80,6 +80,7 @@ class PipelineConfig:
     min_note_ms: float = 60.0
     # tuning: only correct when off by more than this
     tuning_min_cents: float = 15.0
+    key_offset: bool = True  # phin tuned whole semitones away from the profile: write it as if tuned to the profile
     # drone
     drone_together_ms: float = 60.0  # drone re-plucked with a melody note within this window
     drone_long_ms: float = 1200.0  # a drone-pitch note longer than this under other notes is drone
@@ -88,10 +89,12 @@ class PipelineConfig:
     jump_cost: float = 0.04  # per semitone between consecutive melody notes
     in_scale_bonus: float = 0.3
     top_voice_bonus: float = 0.15
+    open_string_penalty: float = 0.3  # an open string sounding with a fretted note is ringing along, not the melody
+    struck_bonus: float = 0.3  # x the model's onset activation: prefer the pitch struck now over one still ringing
     # octave fix
     octave_ratio: float = 0.5  # energy at pitch-12 must be at least this x energy at pitch
     # scale snap
-    snap_max_conf: float = 0.6  # only snap notes with confidence below this
+    snap_max_conf: float = 0.4  # only snap notes with confidence below this
     # vibrato
     vibrato_max_ms: float = 140.0
     # legato / onsets (spectral flux, high band)
@@ -275,6 +278,35 @@ def notes_from_output(out: dict[str, np.ndarray], cfg: PipelineConfig) -> list[N
     return notes
 
 
+def semitone_offset(notes: list[Note], prof: dict, reach: int = 3) -> int:
+    """Semitones the phin is tuned away from the profile, 0 when unclear. The scale must fit clearly better
+    AND the open strings must have moved too: a standard phin played in another key keeps its open strings."""
+    reliable = [n for n in notes if n.amp >= 0.3 and n.end - n.start >= 8]
+    if len(reliable) < 12 or reliable[-1].start - reliable[0].start < 2 * FPS:
+        return 0  # too little played to tell (same bar as detect_phin_lai)
+    weight = [min(n.end - n.start, 30) * n.amp for n in reliable]
+
+    def fit(k: int) -> float:
+        return sum(w for n, w in zip(reliable, weight) if (n.pitch - k) % 12 in prof["scale_pcs"])
+
+    def open_strings(k: int) -> float:
+        return sum(w for n, w in zip(reliable, weight) if n.pitch - k in prof["strings"])
+
+    best = max(range(-reach, reach + 1), key=lambda k: (fit(k), -abs(k)))
+    clear = fit(best) - fit(0) > 0.15 * sum(weight) and open_strings(best) > open_strings(0)
+    return best if clear else 0
+
+
+def shift_bins(m: np.ndarray, bins: int) -> np.ndarray:
+    """Posteriorgram moved down by `bins` pitch bins (up when negative); vacated bins are silent."""
+    out = np.zeros_like(m)
+    if bins > 0:
+        out[:, :-bins] = m[:, bins:]
+    else:
+        out[:, -bins:] = m[:, : m.shape[1] + bins]
+    return out
+
+
 def fold_range(notes: list[Note], lo: int, hi: int) -> list[Note]:
     out = []
     for n in notes:
@@ -374,6 +406,11 @@ def melody_line(notes: list[Note], scale_pcs: set[int] | None, cfg: PipelineConf
             score += cfg.in_scale_bonus
         if n.pitch == top:
             score += cfg.top_voice_bonus
+        if prof and n.pitch in prof["strings"] and any(
+                g.pitch not in prof["strings"] and (g.pitch - n.pitch) % 12 for g in group):  # an octave may be its own harmonic
+            score -= cfg.open_string_penalty
+        if not prof or n.pitch not in prof["drone_pitches"]:  # a struck drone is still the drone
+            score += cfg.struck_bonus * _model_onset_strength(n, onset_gram)
         return -score
 
     cost = [np.array([emit(n, groups[0]) for n in groups[0]])]
@@ -951,6 +988,12 @@ def transcribe(wav: Path, instrument: str = "phin", lai: str | None = None, tuni
     raw_notes = notes_from_output(out, cfg)
     lap("notes")
     detected = detect_phin_lai(raw_notes) if cfg.check_phin_lai and instrument == "phin" else None
+    offset = 0
+    if cfg.key_offset and instrument == "phin" and detected in (None, prof["lai"]):
+        offset = semitone_offset(raw_notes, prof)
+    if offset:
+        out = {k: shift_bins(v, offset * (3 if k == "contour" else 1)) for k, v in out.items()}
+        raw_notes = notes_from_output(out, cfg)
     times = frame_times(out["contour"].shape[0]) / stretch  # back to original time
     if speech:
         raw_notes = mask_speech(raw_notes, speech, times, cfg.speech_amp_scale, cfg.speech_min_ms)
@@ -1054,5 +1097,5 @@ def transcribe(wav: Path, instrument: str = "phin", lai: str | None = None, tuni
         lap("alternate_lai")
         if alternate.events:
             result.alternate_phin_result = alternate
-    result.timings_ms = {**t, "tuning_cents": round(cents, 1)}
+    result.timings_ms = {**t, "tuning_cents": round(cents, 1), "semitone_offset": offset}
     return result
