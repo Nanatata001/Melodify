@@ -120,7 +120,7 @@ def test_onset_refine_config_switch():
 
 # ---------------------------------------------------------------- legato envelope / trills / noise / pairs
 
-from melodify.legato import energy_envelope, highpass, reattack_frames  # noqa: E402
+from melodify.legato import energy_envelope, highpass, reattack_frames, rise_db  # noqa: E402
 from melodify.pipeline import (  # noqa: E402
     FPS,
     MIDI_OFFSET,
@@ -147,6 +147,13 @@ def _legato_case(y: np.ndarray, a: int, b: int, change_s: float = 0.6):
     feats = extract_transient_features(y, SR)
     return tag_legato(notes, onsets, cfg, None, PHIN["strings"], PHIN["max_fret"], reat,
                       times=times, sr=SR, transient_feats=feats)[1], reat
+
+
+def test_reattack_frames_match_rise_db_per_frame():
+    energy = np.random.default_rng(0).random(400) ** 8
+    times = np.arange(-2, 405) * 256 / SR
+    want = [i for i, t in enumerate(times) if rise_db(energy, t * SR / 256, SR) > 3.0]
+    assert want and reattack_frames(energy, times, SR, 3.0).tolist() == want
 
 
 def test_hammer_on_without_reexcitation_is_tagged_h():
