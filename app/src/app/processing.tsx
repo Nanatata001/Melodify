@@ -55,12 +55,15 @@ function ProcessingScreen() {
   );
 }
 
+/** This section's job, or the newest one when the address names none. */
+const findJob = (sectionId?: string, jobs = getState().jobs) => (sectionId ? jobs.find((job) => job.sectionId === sectionId) : jobs.at(-1));
+
 /** The user gave up on this section's job: forget it here and on the server. */
 function dropJob(sectionId?: string) {
-  const job = getState()?.activeJob;
-  if (sectionId && job?.sectionId !== sectionId) return;
-  if (job && job.apiBase === getApiBase()) cancelQueueJob(job.jobId);
-  clearActiveJob?.();
+  const job = findJob(sectionId);
+  if (!job) return;
+  if (job.jobId && job.apiBase === getApiBase()) cancelQueueJob(job.jobId);
+  clearActiveJob(job.sectionId);
 }
 
 /** Seconds since the current step began, ticking while the job runs. */
@@ -96,7 +99,7 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
     dialogContent: { alignItems: 'center', gap: S.md, padding: S.xl },
   }));
   const { isCompact } = useLayout();
-  const activeJob = useStore((s) => s.activeJob);
+  const activeJob = useStore((s) => findJob(sectionId, s.jobs));
   const id = sectionId || activeJob?.sectionId || '';
   const section = useStore((s) => s.sections[id]);
   const instrument = useStore((s) => (section ? s.projects[section.projectId]?.instrument : undefined) ?? activeJob?.instrument);
@@ -120,8 +123,8 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
     if (!exists) return;
     const ctrl = new AbortController();
     const curState = getState?.();
-    const job = curState?.activeJob;
-    const resumable = job && job.sectionId === id && job.apiBase === getApiBase() && hasToken() ? job : null;
+    const job = findJob(id);
+    const resumable = job?.jobId && job.apiBase === getApiBase() && hasToken() ? job : null;
 
     if (!resumable && curState?.sections[id]?.state === 'ok') {
       queueMicrotask(() => {
@@ -133,7 +136,7 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
     const handleErr = (e: unknown) => {
       if (ctrl.signal.aborted || isAbort(e)) return;
       // The job goes on while the connection is down: trying again reconnects to it instead of sending the audio twice.
-      if (!isUnreachable(e)) clearActiveJob?.();
+      if (!isUnreachable(e)) clearActiveJob(id);
       setErrMsg(isUnreachable(e)
         ? (isLocalServerUrl(getApiBase())
           ? jobText('processingCannotReachTheProcessingServer')
@@ -164,7 +167,6 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
             doMidi: c.doMidi, tuningKey: c.tuningKey, capo: resumable.capo ?? 0, scale: c.scale, serverJobId: res.job_id, sha: res.sha,
             audioStart: resumable.audioStart,
           });
-          clearActiveJob?.();
           setStatus('done');
           const suggested = res.suggested_phin_lai;
           const selected = resumable.lai;
@@ -176,8 +178,9 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
         })
         .catch((e: unknown) => {
           if (ctrl.signal.aborted || !isJobLost(e)) return handleErr(e);
+          if (getState().sections[id]?.state === 'ok') return setStatus('done'); // the notes came before, only its song is missing
           // Same as the retry button: without the active job the next run submits the section again.
-          clearActiveJob?.();
+          clearActiveJob(id);
           setProg(null);
           setAttempt((n) => n + 1);
         });
@@ -192,10 +195,10 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
       const jobCapo = pinned?.capo ?? (jobInstr === 'guitar' ? draft?.capo ?? 0 : 0);
       const jobSep = pinned?.separation ?? draft?.separation ?? 'off';
 
-      setQueueJobStartedHandler?.((queueId) => {
+      const keepJob = (jobId: string) => {
         if (ctrl.signal.aborted || !sec) return;
-        setActiveJob?.({
-          jobId: queueId,
+        setActiveJob({
+          jobId,
           sectionId: id,
           projectId: sec.projectId,
           title: sec.name,
@@ -208,7 +211,9 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
           audioStart: sec.a,
           startedAt: Date.now(),
         });
-      });
+      };
+      keepJob(''); // left during the upload, Home still leads back here and the kept audio is sent again
+      setQueueJobStartedHandler?.(keepJob);
 
       transcribeSection(
         id,
@@ -220,7 +225,6 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
       )
         .then((r) => {
           if (ctrl.signal.aborted) return;
-          clearActiveJob?.();
           setStatus('done');
           setSuggestion(r.phinLai);
           if (!r.phinLai) AccessibilityInfo.announceForAccessibility(jobText('processingTranscriptionCompleteNotesToReview', { v1: r.noteCount, v2: r.flagged }));
@@ -239,10 +243,12 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
   useEffect(() => {
     if (status !== 'done' || suggestion || !instrument) return;
     const completed = getState?.().sections[id];
-    if (completed?.state !== 'ok' || !completed.notes.length) return;
+    if (completed?.state !== 'ok') return;
+    if (!completed.notes.length) return clearActiveJob(id);
     const ctrl = new AbortController();
     void importTranscribedSection(completed, instrument, ctrl.signal).then(() => {
       if (ctrl.signal.aborted) return;
+      clearActiveJob(id); // only now: until its song is there, Home leads back to it
       resetDraft(getState().draft.projectId);
       // Also closes an upload form still open under this card.
       router.dismissTo('/score');
@@ -398,6 +404,10 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
               }} />
             ) : null}
             <Button label={t('processingTryAgain')} icon="repeat" kind={isDemoMode() && getConfiguredApiBase() ? 'soft' : 'primary'} block onPress={retry} />
+            <Button kind="ghost" label={t('uploadChooseAnotherFile')} block onPress={() => {
+              dropJob(id);
+              router.replace('/new');
+            }} />
             <Button kind="ghost" label={t('processingGoToAccount')} block onPress={() => router.push('/sign-in')} />
             <Button kind="ghost" label={t('processingBackToHome')} block onPress={cancel} />
           </Stack>

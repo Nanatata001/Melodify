@@ -3,6 +3,8 @@ import { Platform } from 'react-native';
 
 const mockRead = jest.fn();
 const mockWrite = jest.fn();
+const mockDraft = jest.fn();
+const mockClearDraft = jest.fn();
 const mockVerify = jest.fn();
 const mockRestore = jest.fn();
 const mockRevoke = jest.fn();
@@ -13,6 +15,7 @@ let mockBase = 'https://api.example.org';
 let mockExpired: (() => void) | undefined;
 jest.mock('@/state/persistence', () => ({
   readSavedState: () => mockRead(), writeSavedState: (value: string) => mockWrite(value),
+  readPendingDraft: () => mockDraft(), clearPendingDraft: () => mockClearDraft(),
 }));
 jest.mock('@/lib/audio-store', () => ({
   forgetAudio: (...args: unknown[]) => mockForgetAudio(...args), keepAudio: (...args: unknown[]) => mockKeepAudio(...args), restoreAudio: (...args: unknown[]) => mockRestoreAudio(...args),
@@ -30,6 +33,7 @@ jest.mock('@/lib/api', () => ({
   revokeGoogleSession: () => mockRevoke(),
   setSessionExpiredHandler: (handler: () => void) => { mockExpired = handler; },
   setWebSession: jest.fn(), setToken: jest.fn(),
+  hasToken: () => true, deleteAccount: async () => ({ ok: true, status: 'deleted' }),
 }));
 jest.mock('expo-file-system', () => ({ File: jest.fn(), Paths: {} }));
 
@@ -39,6 +43,8 @@ beforeEach(() => {
   mockExpired = undefined;
   mockRead.mockReset().mockResolvedValue(null);
   mockWrite.mockReset().mockResolvedValue(undefined);
+  mockDraft.mockReset().mockResolvedValue(null);
+  mockClearDraft.mockReset().mockResolvedValue(undefined);
   mockRestore.mockReset().mockResolvedValue(null);
   mockRevoke.mockReset().mockResolvedValue(undefined);
   mockVerify.mockReset();
@@ -48,7 +54,7 @@ beforeEach(() => {
   Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
 });
 
-test.each(['section', 'project', 'wipe'] as const)('keeps shared audio in another workspace when deleting %s', async (action) => {
+test.each(['section', 'project'] as const)('keeps shared audio in another workspace when deleting %s', async (action) => {
   const section = { id: 's', projectId: 'p', notes: [], origNotes: [], audioUri: 'file://shared', audioKey: 'shared' };
   const workspace = { projects: { p: { id: 'p', name: 'Work', sectionIds: ['s'], instrument: 'phin' } },
     sections: { s: section }, lastSectionId: null, draft: { projectId: null } };
@@ -62,7 +68,6 @@ test.each(['section', 'project', 'wipe'] as const)('keeps shared audio in anothe
   await store.restoreSession();
   if (action === 'section') store.removeSection('s');
   if (action === 'project') store.removeProject('p');
-  if (action === 'wipe') await store.wipeEverything();
   expect(mockForgetAudio).not.toHaveBeenCalled();
   await store.signOut();
   mockVerify.mockResolvedValue({ email: 'b@example.org', session_id: 'b' });
@@ -243,6 +248,44 @@ test('delayed audio attachment cannot write into a different account with the sa
   complete({ key: 'private-key', uri: 'blob:private' });
   await pending;
   expect(store.getState().sections[id].audioKey).not.toBe('private-key');
+});
+
+test.each(['wipeLocalData', 'deleteAccountAndData', 'wipeEverything'] as const)('%s leaves nobody\'s work, address or unsent file behind', async (wipe) => {
+  const section = (audioKey: string) => ({ id: 's', projectId: 'p', notes: [], origNotes: [], audioUri: null, audioKey });
+  const workspace = (audioKey: string) => ({ projects: { p: { id: 'p', name: 'Private work', sectionIds: ['s'], instrument: 'phin' } },
+    sections: { s: section(audioKey) }, lastSectionId: null, draft: { projectId: null } });
+  mockRead.mockResolvedValue(JSON.stringify({ serverBase: mockBase, projects: {}, sections: {}, workspaces: {
+    [`account:${mockBase}:a@example.org`]: workspace('a-audio'), [`account:${mockBase}:b@example.org`]: workspace('b-audio'),
+  } }));
+  mockDraft.mockResolvedValue(JSON.stringify({ owner: 'b@example.org', draft: {}, audioKey: 'draft-audio' }));
+  mockRestore.mockResolvedValue({ email: 'a@example.org', session_id: 'a' });
+  const store = require('../src/state/store') as typeof import('../src/state/store');
+  await store.hydrateState();
+  await store.restoreSession();
+  await store[wipe]();
+  store.setState({ tips: false });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const saved = String(mockWrite.mock.calls.at(-1)![0]);
+  expect(saved).not.toContain('Private work');
+  expect(saved).not.toContain('b@example.org');
+  if (wipe === 'deleteAccountAndData') expect(saved).not.toContain('a@example.org');
+  expect(mockForgetAudio.mock.calls.map(([key]) => key).sort()).toEqual(['a-audio', 'b-audio', 'draft-audio']);
+  expect(mockClearDraft).toHaveBeenCalled();
+});
+
+test('two running transcriptions are both kept, also from a save that knew only one', async () => {
+  const job = (sectionId: string) => ({ sectionId, jobId: `q-${sectionId}`, title: sectionId }) as import('../src/state/store').ActiveJob;
+  mockRead.mockResolvedValue(JSON.stringify({ serverBase: mockBase, projects: {}, sections: {}, workspaces: {
+    [`guest:${mockBase}`]: { projects: {}, sections: {}, lastSectionId: null, draft: { projectId: null }, activeJob: job('one') },
+  } }));
+  const store = require('../src/state/store') as typeof import('../src/state/store');
+  await store.hydrateState();
+  await store.restoreSession();
+  store.setActiveJob(job('two'));
+  store.setActiveJob({ ...job('two'), jobId: 'sent' });
+  expect(store.getState().jobs.map(({ jobId }) => jobId)).toEqual(['q-one', 'sent']);
+  store.clearActiveJob('one');
+  expect(store.getState().jobs.map(({ jobId }) => jobId)).toEqual(['sent']);
 });
 
 test('a wipe that leaves data on the device says what stayed, after clearing the rest', async () => {

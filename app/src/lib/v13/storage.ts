@@ -9,7 +9,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { AppState, Platform, ToastAndroid } from 'react-native';
 
-import { getApiBase, getSessionGeneration, hasSessionHint, hasStorageSession, subscribeApiSession } from '@/lib/api';
+import { getApiBase, getSessionGeneration, hasSessionHint, hasStorageSession, isUnreachable, subscribeApiSession } from '@/lib/api';
 import { restoreAudio } from '@/lib/audio-store';
 import type { FingeringPreference } from '@/lib/v13/fingering';
 import { showAlert } from '@/lib/dialog-queue';
@@ -688,6 +688,7 @@ async function clearWorkspace(): Promise<void> {
   syncOwners.clear();
   syncDeletes.clear();
   syncBases.clear();
+  syncSent.clear();
   workspaceOwner = undefined;
   otherWorkspaces.clear();
   migratedLegacySections.clear();
@@ -773,6 +774,10 @@ let syncEpoch = 0;
 let syncOwner: string | undefined;
 let pendingCloud: Promise<unknown> = Promise.resolve();
 let lastPull = 0;
+const SYNC_RETRY_MS = 15_000;
+let syncRetry = SYNC_RETRY_MS;
+/** The version of each project sent last, to know it again when its answer was lost. */
+const syncSent = new Map<string, number>();
 /** How long Home offers to undo a delete. The server hears of it after that, or its share links would be gone for good. */
 export const UNDO_DELETE_MS = 6000;
 let deletesHeldUntil = 0;
@@ -814,13 +819,14 @@ function showWorkspace(owner: string) {
       };
     }
   }
+  const switched = workspaceOwner !== undefined;
   workspaceOwner = owner;
   const shown = next.projects.length ? next.projects : [createStarterProject()];
   const active = shown.find(({ id }) => id === next.activeProjectId)?.id ?? shown[0].id;
   projectsSeen = shown;
   setV13Projects(shown, active);
   // Also clears undo, so Undo cannot bring back a project that was just put away.
-  if (active !== activeProjectId) selectV13Project(active);
+  if (switched || active !== activeProjectId) selectV13Project(active);
   void saveV13Workspace().catch(() => undefined);
 }
 
@@ -831,14 +837,19 @@ function isPlaceholder(project: StudioProject): boolean {
 
 function invalidateSync() {
   clearTimeout(syncTimer);
+  syncTimer = undefined;
   syncEpoch++;
   syncOwner = undefined;
 }
 
 function scheduleSync(delay = 600) {
   clearTimeout(syncTimer);
+  syncTimer = undefined;
   if (!hasStorageSession() || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
-  syncTimer = setTimeout(() => void syncProjects(), delay);
+  syncTimer = setTimeout(() => {
+    syncTimer = undefined;
+    void syncProjects();
+  }, delay);
 }
 
 function startSync() {
@@ -997,7 +1008,16 @@ async function prepareSync(isCurrent: () => boolean) {
   return isCurrent() ? syncOwner : undefined;
 }
 
-async function syncProject(id: string, owner: string, isCurrent: () => boolean) {
+/** Older versions gave everyone's demo song one id, so on a shared device it may belong to another account: give it its own. */
+function ownProjectId(project: StudioProject): string {
+  const { projects, activeProjectId } = getV13State();
+  const own = { ...createV13ConflictCopy(project, ''), title: project.title };
+  projectsSeen = projects.map((p) => (p === project ? own : p));
+  setV13Projects(projectsSeen, activeProjectId === project.id ? own.id : activeProjectId);
+  return own.id;
+}
+
+async function syncProject(id: string, owner: string, isCurrent: () => boolean): Promise<string | null | undefined> {
   const boundOwner = syncOwners.get(id);
   if (!isCurrent() || (boundOwner && boundOwner !== owner)) return;
   const latest = () => syncDeletes.get(id) ?? getV13State().projects.find((p) => p.id === id);
@@ -1006,6 +1026,8 @@ async function syncProject(id: string, owner: string, isCurrent: () => boolean) 
   await saveV13Workspace();
   const project = latest(); // the save may have brought a newer version from another tab
   if (!isCurrent() || !project || syncOwners.get(id) !== owner) return;
+  const sentBefore = syncSent.get(id);
+  syncSent.set(id, project.updatedAt);
   let result = await pushV13CloudProject(project, syncBases.get(id)?.revision ?? null);
   if (!isCurrent()) return;
   if ('conflict' in result && !result.conflict) {
@@ -1021,6 +1043,12 @@ async function syncProject(id: string, owner: string, isCurrent: () => boolean) 
     if (syncDeletes.get(id) === project) syncDeletes.delete(id);
     await saveV13Workspace();
     return result.saved.id;
+  }
+
+  if (result.conflict && result.conflict.snapshot.updatedAt === sentBefore) {
+    // Not another device: the server saved the last try and only its answer was lost. Go on from there.
+    syncBases.set(id, { revision: result.conflict.revision, updatedAt: sentBefore });
+    return syncProject(id, owner, isCurrent);
   }
 
   const { projects, activeProjectId } = getV13State();
@@ -1058,6 +1086,7 @@ async function syncProjects() {
     await queueCloud(async (isCurrent) => {
       const owner = await prepareSync(isCurrent);
       if (!owner) return;
+      let failure: unknown;
       for (const { id, updatedAt } of [...getV13State().projects, ...syncDeletes.values()]) {
         if (!isCurrent()) return;
         const held = deletesHeldUntil - Date.now();
@@ -1068,11 +1097,22 @@ async function syncProjects() {
         const project = getV13State().projects.find((p) => p.id === id);
         if (project && isPlaceholder(project)) continue;
         if (syncDeletes.has(id) || syncBases.get(id)?.updatedAt !== updatedAt) {
-          await syncProject(id, owner, isCurrent);
+          const bound = syncOwners.get(id);
+          try {
+            await syncProject(project && bound && bound !== owner ? ownProjectId(project) : id, owner, isCurrent);
+          } catch (e) {
+            // A song the server refuses must not hold back the ones after it.
+            if (isUnreachable(e)) throw e;
+            failure = e;
+          }
         }
       }
+      if (failure) throw failure;
     });
+    syncRetry = SYNC_RETRY_MS;
   } catch {
-    // Keep unsynced edits on-device so a later change, reconnect or sign-in can retry.
+    // Unsynced edits stay on this device: try again by itself, less and less often.
+    if (!syncTimer) scheduleSync(syncRetry);
+    syncRetry = Math.min(syncRetry * 2, 300_000);
   }
 }

@@ -42,6 +42,8 @@ const TABS: SourceTab<Source>[] = [
 ];
 
 type PendingDraftPayload = {
+  /** email of who made it, '' when signed out */
+  owner?: string;
   draft: Draft;
   audioKey?: string | null;
 };
@@ -136,7 +138,7 @@ function NewTranscriptionForm() {
         if (getState().draft.audio?.uri !== audio.uri) return; // another file was picked meanwhile
         if (kept) draftAudioKeyRef.current = kept.key;
       }
-      const payload: PendingDraftPayload = { draft: getState().draft, audioKey: draftAudioKeyRef.current };
+      const payload: PendingDraftPayload = { owner: getState().user?.email ?? '', draft: getState().draft, audioKey: draftAudioKeyRef.current };
       await writePendingDraft(JSON.stringify(payload));
     } catch {
       /* best-effort draft persistence */
@@ -169,6 +171,8 @@ function NewTranscriptionForm() {
       try {
         const parsed = JSON.parse(raw) as PendingDraftPayload;
         if (!parsed?.draft || parsed.draft.projectId !== context) return;
+        // One person's file never shows to the next one on this device; a draft made signed out follows the sign-in.
+        if (parsed.owner !== '' && parsed.owner !== user?.email) return;
         const saved = parsed.draft;
         const open = getState().draft.audio;
         if (open) {

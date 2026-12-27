@@ -474,7 +474,7 @@ export async function pollTranscription(
   for (;;) {
     if (signal?.aborted) throw new Error('ยกเลิกการถอดเสียงแล้ว');
     if (Date.now() > deadline) throw Object.assign(new Error('Transcription timed out'), { name: 'TimeoutError' });
-    const pollRes = await pollWithRateLimit(() => retryWhileWaking(() => request('GET'), { signal, maxAttempts: isLocalServerUrl(base) ? 1 : POLL_ATTEMPTS }), signal, deadline);
+    const pollRes = await pollWithRateLimit(() => retryWhileWaking(() => request('GET'), { signal, maxAttempts: isLocalServerUrl(base) ? 1 : POLL_ATTEMPTS, polling: true }), signal, deadline);
     if (pollRes.status === 404) throw jobLost('ตรวจสถานะคิวไม่สำเร็จ (404)');
     if (!pollRes.ok) throw new Error(`ตรวจสถานะคิวไม่สำเร็จ (${pollRes.status})`);
     const status = (await pollRes.json()) as QueueStatus;

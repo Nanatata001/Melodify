@@ -13,7 +13,7 @@ import { clearV13Workspace, LocalDataNotCleared, type LocalDataPart } from '@/li
 import { forgetAudio, keepAudio, restoreAudio } from '@/lib/audio-store';
 import { INSTR, reserveNoteIds, setScoreContext, type Instrument, type Note } from '@/lib/music';
 import { seedState } from './mock';
-import { readSavedState, writeSavedState } from './persistence';
+import { clearPendingDraft, readPendingDraft, readSavedState, writeSavedState } from './persistence';
 
 
 export type SectionState = 'ok' | 'edit' | 'exp' | 'none';
@@ -100,6 +100,7 @@ export type Draft = {
 };
 
 export type ActiveJob = {
+  /** '' until the server has the whole upload */
   jobId: string;
   sectionId: string;
   projectId: string;
@@ -125,7 +126,8 @@ export type AppState = {
   sections: Record<string, Section>;
   /** most recently practised section, for "ฝึกต่อ" on the home screen */
   lastSectionId: string | null;
-  activeJob?: ActiveJob | null;
+  /** transcriptions whose song is not made yet, oldest first */
+  jobs: ActiveJob[];
   draft: Draft;
   /** first-use coach tips on/off */
   tips: boolean;
@@ -149,14 +151,15 @@ const listeners = new Set<() => void>();
 let saveChain = Promise.resolve();
 let hydrated = false;
 
-type Workspace = Pick<AppState, 'projects' | 'sections' | 'lastSectionId' | 'draft'> & { activeJob?: ActiveJob | null };
-type SavedWorkspace = Workspace;
+type Workspace = Pick<AppState, 'projects' | 'sections' | 'lastSectionId' | 'draft' | 'jobs'>;
+/** Older saves kept one job. */
+type SavedWorkspace = Omit<Workspace, 'jobs'> & { jobs?: ActiveJob[]; activeJob?: ActiveJob | null };
 let workspaces: Record<string, SavedWorkspace> = {};
 let activeWorkspace = 'locked';
 
 function freshWorkspace(): Workspace {
   const seed = seedState();
-  return { projects: seed.projects, sections: seed.sections, lastSectionId: seed.lastSectionId, activeJob: null, draft: seed.draft };
+  return { projects: seed.projects, sections: seed.sections, lastSectionId: seed.lastSectionId, jobs: [], draft: seed.draft };
 }
 
 function workspaceFor(user: User, server: string): string {
@@ -169,7 +172,7 @@ function saveWorkspace() {
   const { audio, audioHint, consent, ...draftSettings } = state.draft;
   workspaces[activeWorkspace] = {
     projects: state.projects, sections: state.sections, lastSectionId: state.lastSectionId,
-    activeJob: state.activeJob ?? null,
+    jobs: state.jobs,
     draft: { ...draftSettings, audio: null, consent: false, audioHint: audio ? { name: audio.name, dur: audio.dur } : audioHint },
   };
 }
@@ -179,8 +182,8 @@ function switchWorkspace(user: User, server: string) {
   if (target === activeWorkspace) return;
   saveWorkspace();
   activeWorkspace = target;
-  const selected = workspaces[target] ?? freshWorkspace();
-  state = { ...state, ...selected, activeJob: selected.activeJob ?? null, draft: { ...seedState().draft, ...selected.draft } };
+  const { activeJob, jobs = activeJob ? [activeJob] : [], ...selected }: SavedWorkspace = workspaces[target] ?? freshWorkspace();
+  state = { ...state, ...selected, jobs, draft: { ...seedState().draft, ...selected.draft } };
   reserveNoteIds(Object.values(state.sections).flatMap((section) => [...section.notes, ...section.origNotes]));
   void restoreKeptAudio(target);
 }
@@ -505,24 +508,27 @@ function clearSignIn() {
   setState({ user: null });
 }
 
-export function setActiveJob(activeJob: ActiveJob | null) {
-  setState({ activeJob });
+export function setActiveJob(job: ActiveJob) {
+  setState((s) => ({ jobs: [...s.jobs.filter(({ sectionId }) => sectionId !== job.sectionId), job] }));
 }
 
-export function clearActiveJob() {
-  setState({ activeJob: null });
+export function clearActiveJob(sectionId: string) {
+  setState((s) => ({ jobs: s.jobs.filter((job) => job.sectionId !== sectionId) }));
 }
 
-/** Forget the kept audio of this workspace's sections that no other workspace uses; failures go into `failed`. */
-async function forgetWorkspaceAudio(failed: LocalDataPart[]) {
-  const seen = new Set<string>();
-  const removed = new Set(Object.keys(state.sections));
-  for (const sec of Object.values(getState().sections)) {
-    if (!sec.audioKey || seen.has(sec.audioKey)) continue;
-    seen.add(sec.audioKey);
-    if (audioReferencedElsewhere(sec.audioKey, removed)) continue;
-    await forgetAudio(sec.audioKey, sec.audioUri).catch(() => failed.push('audio'));
+/** Forget everyone's sections, kept audio and unsent upload, as clearing the v1.3 songs does; failures go into `failed`. */
+async function forgetLocalWork(failed: LocalDataPart[]) {
+  const audio = new Map<string, string | null>();
+  for (const { sections } of [...Object.values(workspaces), state]) {
+    for (const { audioKey, audioUri } of Object.values(sections)) if (audioKey) audio.set(audioKey, audioUri);
   }
+  const draft = await readPendingDraft().catch(() => null);
+  const draftKey = draft?.match(/"audioKey":"([^"]+)"\}$/)?.[1];
+  if (draftKey) audio.set(draftKey, null);
+  for (const [key, uri] of audio) await forgetAudio(key, uri).catch(() => failed.push('audio'));
+  await clearPendingDraft().catch(() => failed.push('projects'));
+  workspaces = {};
+  state = { ...state, legacyAvailable: false };
 }
 
 /** Clear v1.3 projects and media; what stays on the device goes into `failed`. */
@@ -533,13 +539,13 @@ function clearStudioData(failed: LocalDataPart[]) {
 }
 
 /**
- * Delete every local project, section and kept audio in the current workspace, keeping the account signed in.
+ * Delete every local project, section and kept audio, keeping the account signed in.
  * Rejects with LocalDataNotCleared, after clearing what it can, when something stays on the device.
  */
 export async function wipeLocalData(): Promise<void> {
   const failed: LocalDataPart[] = [];
-  await forgetWorkspaceAudio(failed);
-  setState({ projects: {}, sections: {}, lastSectionId: null, activeJob: null });
+  await forgetLocalWork(failed);
+  setState({ projects: {}, sections: {}, lastSectionId: null, jobs: [], draft: seedState().draft });
   await clearStudioData(failed);
   if (failed.length) throw new LocalDataNotCleared(failed);
 }
@@ -554,12 +560,12 @@ export async function deleteAccountAndData(): Promise<DeleteAccountResult & { no
     result = await deleteAccount();
   }
   const failed: LocalDataPart[] = [];
-  await forgetWorkspaceAudio(failed);
-  if (activeWorkspace !== 'locked') delete workspaces[activeWorkspace];
+  await forgetLocalWork(failed);
+  activeWorkspace = 'locked'; // or the switch below would save the deleted account's work again
   await forgetNativeSession().catch(() => undefined);
   setToken(null);
   switchWorkspace(null, getApiBase());
-  setState({ projects: {}, sections: {}, lastSectionId: null, activeJob: null, user: null });
+  setState({ projects: {}, sections: {}, lastSectionId: null, jobs: [], user: null });
   await clearStudioData(failed);
   return failed.length ? { ...result, notCleared: [...new Set(failed)] } : result;
 }
@@ -567,10 +573,10 @@ export async function deleteAccountAndData(): Promise<DeleteAccountResult & { no
 /** Delete every local project, section and kept audio, and end the session on this device. */
 export async function wipeEverything(): Promise<void> {
   const failed: LocalDataPart[] = [];
-  await forgetWorkspaceAudio(failed);
+  await forgetLocalWork(failed);
   await revokeGoogleSession().catch(() => undefined);
   setToken(null);
-  setState({ projects: {}, sections: {}, lastSectionId: null, activeJob: null, user: null });
+  setState({ projects: {}, sections: {}, lastSectionId: null, jobs: [], draft: seedState().draft, user: null });
   await clearStudioData(failed);
   if (failed.length) throw new LocalDataNotCleared(failed);
 }
