@@ -88,6 +88,19 @@ interface PersistedWorkspace {
   otherWorkspaces?: Record<string, OwnerWorkspace>;
 }
 
+/** A saved workspace the way this module keeps it in memory. */
+type Workspace = Pick<PersistedWorkspace, 'projects' | 'activeProjectId' | 'owner'> & Partial<Pick<PersistedWorkspace, 'prefs' | 'masterVol'>> & {
+  syncOwners: Map<string, string>;
+  syncDeletes: Map<string, V13DeletedProject>;
+  syncBases: Map<string, SyncBase>;
+  jobs: Map<string, PendingTranscription>;
+  others: Map<string, OwnerWorkspace>;
+};
+/** The workspace this tab last read or wrote: `text` is what was stored, and anything different in memory was changed here since. */
+let lastSeen: (Workspace & { text?: string }) | undefined;
+/** Web: tells the other open tabs that this one saved. */
+let tabs: BroadcastChannel | undefined;
+
 type MediaUri = string | null | undefined;
 
 function mapProjectMedia(project: StudioProject, map: (uri: MediaUri, key: string) => MediaUri): StudioProject {
@@ -288,38 +301,62 @@ export function hasMigratedLegacySection(id: string): boolean {
 
 export function saveV13LegacyMigration(sectionIds: string[]): Promise<void> {
   return serializeStorage(async () => {
-    const next = new Set([...migratedLegacySections, ...sectionIds]);
-    await writeWorkspace(next);
+    await writeWorkspace(sectionIds);
     for (const id of sectionIds) migratedLegacySections.add(id);
   });
 }
 
-async function writeWorkspace(migrated = migratedLegacySections): Promise<void> {
+function inMemory(): Workspace & Pick<PersistedWorkspace, 'prefs' | 'masterVol'> {
+  const { projects, activeProjectId, prefs, transport } = getV13State();
+  return {
+    projects, activeProjectId, prefs, masterVol: transport.masterVol, owner: workspaceOwner, others: new Map(otherWorkspaces),
+    syncOwners: new Map(syncOwners), syncDeletes: new Map(syncDeletes), syncBases: new Map(syncBases),
+    jobs: new Map(pendingTranscriptions.map((job) => [job.queueId, job])),
+  };
+}
+
+async function writeWorkspace(migrating: string[] = []): Promise<void> {
   if (writesBlocked) throw new Error('The saved workspace could not be read, so it is not overwritten');
-  const s = getV13State();
+  const now = inMemory();
   const payload: PersistedWorkspace = {
-    projects: s.projects,
-    activeProjectId: s.activeProjectId,
-    prefs: s.prefs,
-    masterVol: s.transport.masterVol,
-    syncOwners: Object.fromEntries(syncOwners),
-    syncDeletes: [...syncDeletes.values()],
-    syncBases: Object.fromEntries(syncBases),
-    migratedLegacySections: [...migrated],
-    pendingTranscriptions,
-    owner: workspaceOwner,
-    otherWorkspaces: Object.fromEntries(otherWorkspaces),
+    projects: now.projects,
+    activeProjectId: now.activeProjectId,
+    prefs: now.prefs,
+    masterVol: now.masterVol,
+    syncOwners: Object.fromEntries(now.syncOwners),
+    syncDeletes: [...now.syncDeletes.values()],
+    syncBases: Object.fromEntries(now.syncBases),
+    migratedLegacySections: [...new Set([...migratedLegacySections, ...migrating])],
+    pendingTranscriptions: [...now.jobs.values()],
+    owner: now.owner,
+    otherWorkspaces: Object.fromEntries(now.others),
   };
 
   if (Platform.OS === 'web') {
     payload.projects = await encodeWebProjects(payload.projects);
-    for (const [owner, other] of otherWorkspaces) {
+    for (const [owner, other] of now.others) {
       payload.otherWorkspaces![owner] = { ...other, projects: await encodeWebProjects(other.projects) };
     }
     const json = JSON.stringify(payload);
+    let found: unknown;
+    // Every tab saves the whole workspace, so write only over what this tab last read or wrote.
+    const mayReplace = (text: unknown) => text === lastSeen?.text;
     // IndexedDB, not localStorage: localStorage holds only ~5 MB and long transcriptions outgrow it.
     // shortcut: no localStorage fallback when IndexedDB is missing (saves show as failed); add one if a supported browser lacks it.
-    await mutateWebMedia((store) => { store.put(json, STORAGE_KEY); });
+    await mutateWebMedia((store) => {
+      const stored = store.get(STORAGE_KEY);
+      stored.onsuccess = () => {
+        found = stored.result;
+        if (found !== json && mayReplace(found)) store.put(json, STORAGE_KEY);
+      };
+    });
+    if (found !== json && !mayReplace(found)) {
+      if (typeof found !== 'string') throw new Error('Workspace was cleared in another tab');
+      await takeOtherTab(found);
+      return writeWorkspace(migrating);
+    }
+    lastSeen = { ...now, text: json };
+    if (found !== json) tabs?.postMessage('saved');
     window.localStorage?.removeItem(STORAGE_KEY);
     return;
   }
@@ -339,17 +376,153 @@ export function loadV13Workspace({ strict = false } = {}): Promise<boolean> {
   }).finally(startSync);
 }
 
+/** The workspace text in IndexedDB, if there is one. */
+async function storedText(): Promise<string | undefined> {
+  let stored: unknown;
+  await mutateWebMedia((store) => {
+    const request = store.get(STORAGE_KEY);
+    request.onsuccess = () => { stored = request.result; };
+  });
+  return typeof stored === 'string' ? stored : undefined;
+}
+
+async function decodeWorkspace(parsed: Partial<PersistedWorkspace>): Promise<Workspace> {
+  const decode = async (projects: StudioProject[]) => Platform.OS === 'web' ? decodeWebProjects(projects) : projects;
+  const others = new Map(Object.entries(parsed.otherWorkspaces ?? {}));
+  for (const [owner, other] of others) others.set(owner, { ...other, projects: await decode(other.projects) });
+  return {
+    projects: Array.isArray(parsed.projects) ? await decode(parsed.projects) : [],
+    activeProjectId: parsed.activeProjectId ?? null, prefs: parsed.prefs, masterVol: parsed.masterVol, owner: parsed.owner, others,
+    syncOwners: new Map(Object.entries(parsed.syncOwners ?? {})),
+    syncDeletes: new Map((parsed.syncDeletes ?? []).map((snapshot) => [snapshot.id, snapshot])),
+    syncBases: new Map(Object.entries(parsed.syncBases ?? {})),
+    jobs: new Map((Array.isArray(parsed.pendingTranscriptions) ? parsed.pendingTranscriptions : []).map((job) => [job.queueId, job])),
+  };
+}
+
+/** What another tab saved, with everything added, edited or removed here since `before` put back on top. */
+function withOwnChanges<T>(before: Map<string, T>, now: Map<string, T>, theirs: Map<string, T>): Map<string, T> {
+  const merged = new Map(theirs);
+  for (const [id, value] of now) if (value !== before.get(id)) merged.set(id, value);
+  for (const id of before.keys()) if (!now.has(id)) merged.delete(id);
+  return merged;
+}
+
+/** Every project in a workspace, set-aside ones included, and whose each one is. */
+function byId({ owner, projects, others }: Workspace) {
+  const all = [...[...others].map(([whose, other]) => [whose, other.projects] as const), [owner, projects] as const];
+  return {
+    projects: new Map(all.flatMap(([, list]) => list.map((project) => [project.id, project] as const))),
+    owners: new Map(all.flatMap(([whose, list]) => list.map(({ id }) => [id, whose] as const))),
+  };
+}
+
+/**
+ * Another tab saved since this one last read or wrote: show its work here and keep what changed here since. When both
+ * changed the same project, both versions stay. Which account's projects are on screen never changes.
+ */
+async function takeOtherTab(text: string): Promise<void> {
+  const parsed = JSON.parse(text) as Partial<PersistedWorkspace>;
+  const read = await decodeWorkspace(parsed);
+  // No await from here on: an edit made while that was read is a change made here like any other.
+  const now = inMemory();
+  const before = lastSeen ?? now;
+  const known = byId(before);
+  const mine = byId(now);
+  // A project they did not touch keeps its object, so nothing redraws for it.
+  const same = (project: StudioProject) => {
+    const had = known.projects.get(project.id);
+    return had && had.updatedAt === project.updatedAt && JSON.stringify(had) === JSON.stringify(project) ? had : project;
+  };
+  const theirs: Workspace = {
+    ...read, projects: read.projects.map(same),
+    others: new Map([...read.others].map(([owner, other]) => [owner, { ...other, projects: other.projects.map(same) }])),
+  };
+  const their = byId(theirs);
+  const projects = withOwnChanges(known.projects, mine.projects, their.projects);
+  const owners = withOwnChanges(known.owners, mine.owners, their.owners);
+  let copied = false;
+  for (const [id, project] of their.projects) {
+    const own = mine.projects.get(id);
+    const was = known.projects.get(id);
+    if (own && own !== was && now.owner === undefined && their.owners.get(id)) {
+      // The first sign-in claimed the original while the guest was still editing.
+      const copy = createV13ConflictCopy(own, translate(now.prefs.lang, 'cloudConflictCopy'));
+      projects.set(id, project);
+      projects.set(copy.id, copy);
+      owners.set(copy.id, '');
+      copied = true;
+      continue;
+    }
+    if (own === was || project === was) continue;
+    // Identical results can arrive independently. Equal timestamps alone do not imply equal edits.
+    if (own && JSON.stringify({ ...own, updatedAt: 0 }) === JSON.stringify({ ...project, updatedAt: 0 })) continue;
+    const copy = createV13ConflictCopy(project, translate(now.prefs.lang, 'cloudConflictCopy', 'สำเนาจากเครื่องนี้'));
+    projects.set(copy.id, copy);
+    owners.set(copy.id, their.owners.get(id));
+    copied = true;
+  }
+
+  // Only a verified sign-in in this tab can select a private workspace.
+  if (workspaceOwner === undefined && theirs.owner !== undefined) workspaceOwner = '';
+  const lists = new Map<string | undefined, StudioProject[]>([[workspaceOwner, []]]);
+  for (const [id, project] of projects) {
+    const owner = owners.get(id) ?? workspaceOwner;
+    const list = lists.get(owner);
+    if (list) list.push(project);
+    else lists.set(owner, [project]);
+  }
+  const shown = lists.get(workspaceOwner)!;
+  const activeIn = (workspace: Workspace, owner: string) => (
+    workspace.owner === owner ? workspace.activeProjectId : workspace.others.get(owner)?.activeProjectId);
+  otherWorkspaces = new Map([...lists].flatMap(([owner, list]) => owner === undefined || owner === workspaceOwner ? []
+    : [[owner, { projects: list, activeProjectId: activeIn(now, owner) ?? activeIn(theirs, owner) ?? null }]]));
+  syncOwners = withOwnChanges(before.syncOwners, now.syncOwners, theirs.syncOwners);
+  syncDeletes = withOwnChanges(before.syncDeletes, now.syncDeletes, theirs.syncDeletes);
+  for (const { id } of shown) syncDeletes.delete(id);
+  syncBases = withOwnChanges(before.syncBases, now.syncBases, theirs.syncBases);
+  pendingTranscriptions = [...withOwnChanges(before.jobs, now.jobs, theirs.jobs).values()];
+  for (const id of parsed.migratedLegacySections ?? []) migratedLegacySections.add(id);
+
+  lastSeen = { ...theirs, text };
+  if (now.prefs === before.prefs) {
+    // Only when they differ: a new object would be saved again, and two tabs would answer each other forever.
+    if (Object.entries(theirs.prefs ?? {}).some(([key, value]) => value !== now.prefs[key as keyof V13Prefs])) patchV13Prefs(theirs.prefs!);
+    lastSeen.prefs = getV13State().prefs;
+  }
+  if (now.masterVol === before.masterVol && theirs.masterVol !== undefined) patchV13Transport({ masterVol: clampMasterVolume(theirs.masterVol) });
+  showProjects(shown.length ? shown : [createStarterProject()], [now.activeProjectId, theirs.activeProjectId]);
+  if (copied) scheduleSync();
+}
+
+/** Out of sight this waits until the tab is in front again: redrawing there could slow the tab in use. */
+function showOtherTabsWork(): void {
+  if (Platform.OS !== 'web' || AppState.currentState === 'background') return;
+  void serializeStorage(async () => {
+    const text = await storedText();
+    if (text !== undefined && text !== lastSeen?.text) await takeOtherTab(text);
+  }).catch(() => undefined); // the next save here meets the same text and tries again
+}
+
+/** Undo history goes when the open project was replaced, or Undo would bring the older one back over it. */
+function showProjects(next: StudioProject[], wanted: (string | null)[]) {
+  const { projects, activeProjectId } = getV13State();
+  if (next.length === projects.length && next.every((project, index) => project === projects[index])) return;
+  const byProjectId = new Map(next.map((project) => [project.id, project]));
+  const active = byProjectId.get(wanted.find((id) => id !== null && byProjectId.has(id)) ?? '') ?? next[0];
+  projectsSeen = next;
+  setV13Projects(next, active?.id);
+  if (active && active !== projects.find(({ id }) => id === activeProjectId)) selectV13Project(active.id);
+}
+
 async function readWorkspace(strict: boolean): Promise<boolean> {
   try {
     let raw: string | null = null;
+    let text: string | undefined;
     if (Platform.OS === 'web') {
-      let stored: unknown;
-      await mutateWebMedia((store) => {
-        const request = store.get(STORAGE_KEY);
-        request.onsuccess = () => { stored = request.result; };
-      });
+      text = await storedText();
       // Older builds kept it in localStorage; the save that follows a good read moves it into IndexedDB.
-      raw = typeof stored === 'string' ? stored : window.localStorage?.getItem(STORAGE_KEY) ?? null;
+      raw = text ?? window.localStorage?.getItem(STORAGE_KEY) ?? null;
     } else {
       const path = nativeStorePath();
       if (path) {
@@ -358,35 +531,29 @@ async function readWorkspace(strict: boolean): Promise<boolean> {
       }
     }
     writesBlocked = false;
+    lastSeen = { ...inMemory(), text };
     if (!raw) return false;
     let parsed: Partial<PersistedWorkspace>;
     try {
       parsed = JSON.parse(raw) as Partial<PersistedWorkspace>;
     } catch {
       await keepUnreadableWorkspace(raw);
+      lastSeen.text = undefined;
       return false;
     }
+    const read = await decodeWorkspace(parsed);
     migratedLegacySections.clear();
     for (const id of parsed.migratedLegacySections ?? []) migratedLegacySections.add(id);
-    pendingTranscriptions = Array.isArray(parsed.pendingTranscriptions) ? parsed.pendingTranscriptions : [];
-    syncOwners = new Map(Object.entries(parsed.syncOwners ?? {}));
-    syncDeletes = new Map((parsed.syncDeletes ?? []).map((snapshot) => [snapshot.id, snapshot]));
-    syncBases = new Map(Object.entries(parsed.syncBases ?? {}));
-    workspaceOwner = parsed.owner;
-    otherWorkspaces = new Map(Object.entries(parsed.otherWorkspaces ?? {}));
-    if (Platform.OS === 'web') {
-      for (const [owner, other] of otherWorkspaces) otherWorkspaces.set(owner, { ...other, projects: await decodeWebProjects(other.projects) });
+    pendingTranscriptions = [...read.jobs.values()];
+    ({ syncOwners, syncDeletes, syncBases, owner: workspaceOwner, others: otherWorkspaces } = read);
+    if (read.projects.length) {
+      for (const project of read.projects) syncDeletes.delete(project.id);
+      projectsSeen = read.projects;
+      setV13Projects(read.projects, read.activeProjectId ?? read.projects[0].id);
     }
-    if (Array.isArray(parsed.projects) && parsed.projects.length > 0) {
-      const projects = Platform.OS === 'web' ? await decodeWebProjects(parsed.projects) : parsed.projects;
-      for (const project of projects) syncDeletes.delete(project.id);
-      projectsSeen = projects;
-      setV13Projects(projects, parsed.activeProjectId ?? projects[0].id);
-    }
-    if (parsed.prefs) patchV13Prefs(parsed.prefs);
-    if (parsed.masterVol !== undefined) {
-      patchV13Transport({ masterVol: clampMasterVolume(parsed.masterVol) });
-    }
+    if (read.prefs) patchV13Prefs(read.prefs);
+    if (read.masterVol !== undefined) patchV13Transport({ masterVol: clampMasterVolume(read.masterVol) });
+    lastSeen = { ...inMemory(), text };
     // A web session that ended while the app was closed leaves no sign-in hint: put its projects away.
     if (workspaceOwner && Platform.OS === 'web' && !hasStorageSession() && !hasSessionHint()) showWorkspace('');
     if (Platform.OS === 'web' && Array.isArray(parsed.projects)) {
@@ -476,7 +643,9 @@ async function clearWorkspace(): Promise<void> {
   writesBlocked = false;
   invalidateSync();
   projectsSeen = undefined;
+  lastSeen = undefined;
   resetV13Store();
+  tabs?.postMessage('cleared');
   if (failed.length) throw new LocalDataNotCleared(failed);
 }
 
@@ -643,8 +812,22 @@ function startSync() {
     if (Date.now() - lastPull >= 60_000) syncOwner = undefined;
     scheduleSync();
   };
-  AppState.addEventListener('change', (state) => { if (state === 'active') refresh(); });
-  if (Platform.OS === 'web' && typeof window !== 'undefined') window.addEventListener('online', refresh);
+  AppState.addEventListener('change', (state) => {
+    if (state !== 'active') return;
+    showOtherTabsWork();
+    refresh();
+  });
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    window.addEventListener('online', refresh);
+    if (window.BroadcastChannel) {
+      tabs = new window.BroadcastChannel(STORAGE_KEY);
+      tabs.onmessage = ({ data }) => {
+        // Another tab erased this device's data: start over, or this tab would save its copy back.
+        if (data === 'cleared') window.location.reload();
+        else showOtherTabsWork();
+      };
+    }
+  }
   scheduleSync();
 }
 
@@ -676,12 +859,7 @@ function applyCloudProjects(rows: V13CloudProject[], owner: string) {
     const restored = mapProjectMedia(snapshot, (uri, key) => uri ?? localUris.get(key));
     merged.set(snapshot.id, { ...restored, sourceAudioUri: snapshot.sourceAudioUri ?? local?.sourceAudioUri });
   }
-  const next = [...merged.values()];
-  if (next.length === projects.length && next.every((project, index) => project === projects[index])) return;
-  const active = activeProjectId && merged.has(activeProjectId) ? activeProjectId : next[0]?.id;
-  projectsSeen = next;
-  setV13Projects(next, active);
-  if (active && merged.get(active) !== projects.find(({ id }) => id === activeProjectId)) selectV13Project(active);
+  showProjects([...merged.values()], [activeProjectId]);
 }
 
 let webNoticeTimer: ReturnType<typeof setTimeout>;
@@ -726,6 +904,8 @@ async function prepareSync(isCurrent: () => boolean) {
     const { owner } = await getV13SyncOwner();
     if (!isCurrent()) return;
     const rows = await listV13CloudProjects();
+    // Meet what other tabs saved first: their copy of a project also knows where its audio is kept on this device.
+    await saveV13Workspace();
     if (!isCurrent()) return;
     syncOwner = JSON.stringify([getApiBase(), owner]);
     lastPull = Date.now();
@@ -739,11 +919,12 @@ async function prepareSync(isCurrent: () => boolean) {
 async function syncProject(id: string, owner: string, isCurrent: () => boolean) {
   const boundOwner = syncOwners.get(id);
   if (!isCurrent() || (boundOwner && boundOwner !== owner)) return;
-  const project = syncDeletes.get(id) ?? getV13State().projects.find((p) => p.id === id);
-  if (!project) return;
+  const latest = () => syncDeletes.get(id) ?? getV13State().projects.find((p) => p.id === id);
+  if (!latest()) return;
   syncOwners.set(id, owner);
   await saveV13Workspace();
-  if (!isCurrent() || (!('layers' in project) && syncDeletes.get(id) !== project)) return;
+  const project = latest(); // the save may have brought a newer version from another tab
+  if (!isCurrent() || !project || syncOwners.get(id) !== owner) return;
   let result = await pushV13CloudProject(project, syncBases.get(id)?.revision ?? null);
   if (!isCurrent()) return;
   if ('conflict' in result && !result.conflict) {

@@ -225,14 +225,25 @@ export function updateActiveV13Project(
     nextProj.scoreRevision = (current.scoreRevision ?? 0) + 1;
     nextProj.scoreEdited = !opts.transcription;
   }
+  // Carry unrecorded typing through existing history without adding a step per keystroke.
+  const patch: Partial<StudioProject> = {};
+  if (opts.recordUndo === false) {
+    for (const key of ['title', 'composer', 'lyrics'] as const) {
+      if (nextProj[key] !== current[key]) patch[key] = nextProj[key];
+    }
+    if (nextProj.videoHidden !== current.videoHidden) patch.videoHidden = nextProj.videoHidden;
+  }
+  const preserve = (stack: StudioProject[]) => Object.keys(patch).length
+    ? stack.map((entry) => ({ ...entry, ...patch }))
+    : stack;
   const undoStack = opts.recordUndo !== false
     ? [...state.undoStack.slice(-(MAX_UNDO - 1)), current]
-    : state.undoStack;
+    : preserve(state.undoStack);
   state = {
     ...state,
     projects: state.projects.map((p) => (p.id === current.id ? nextProj : p)),
     undoStack,
-    redoStack: opts.recordUndo !== false ? [] : state.redoStack,
+    redoStack: opts.recordUndo !== false ? [] : preserve(state.redoStack),
   };
   emit();
 }
@@ -367,7 +378,7 @@ export function undoV13(): boolean {
   const previous = state.undoStack[state.undoStack.length - 1];
   state = {
     ...state,
-    projects: state.projects.map((p) => (p.id === current.id ? { ...previous, scoreRevision: (current.scoreRevision ?? 0) + 1 } : p)),
+    projects: state.projects.map((p) => (p.id === current.id ? { ...previous, updatedAt: Date.now(), scoreRevision: (current.scoreRevision ?? 0) + 1 } : p)),
     undoStack: state.undoStack.slice(0, -1),
     redoStack: [...state.redoStack.slice(-(MAX_UNDO - 1)), current],
   };
@@ -382,7 +393,7 @@ export function redoV13(): boolean {
   const next = state.redoStack[state.redoStack.length - 1];
   state = {
     ...state,
-    projects: state.projects.map((p) => (p.id === current.id ? { ...next, scoreRevision: (current.scoreRevision ?? 0) + 1 } : p)),
+    projects: state.projects.map((p) => (p.id === current.id ? { ...next, updatedAt: Date.now(), scoreRevision: (current.scoreRevision ?? 0) + 1 } : p)),
     redoStack: state.redoStack.slice(0, -1),
     undoStack: [...state.undoStack.slice(-(MAX_UNDO - 1)), current],
   };

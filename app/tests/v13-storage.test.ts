@@ -387,7 +387,6 @@ test('opening the app deletes only effect audio nothing mentions, and only when 
     expect(media()).toEqual(all);
     otherTab = false;
     await loadV13Workspace();
-    await new Promise((resolve) => setTimeout(resolve, 20)); // the fake database reports completion early
     expect(media()).toEqual(all.filter((key) => key !== 'med_fx_orphan'));
     expect(request).toHaveBeenLastCalledWith('melodify-studio', { mode: 'shared' }, expect.any(Function));
   } finally {
