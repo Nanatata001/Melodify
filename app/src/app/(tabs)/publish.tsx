@@ -45,6 +45,7 @@ export default function PublishScreen() {
   const { t } = useI18n();
   const { width } = useWindowDimensions();
   const project = useV13Store((s): ProjectWithCorrectionHistory | null => getActiveV13Project(s));
+  const fingeringPref = useV13Store((s) => s.prefs.fingeringPref);
   const pdfPrintMode = useV13Store((s) => s.ui.pdfPrintMode);
   const user = useStore((s) => s.user);
   const serverBase = useStore((s) => s.serverBase);
@@ -84,8 +85,8 @@ export default function PublishScreen() {
   // Only the fields the notation reads, so a rename or a mix change does not redraw the preview.
   const { compositionItems, bpm, instrument, tuning, capo, strings, musicalKey } = project ?? {};
   const sheet = useMemo(
-    () => (compositionItems ? compositionItemsToSheet(compositionItems, { bpm, instrument, tuning, capo, strings, musicalKey }) : null),
-    [compositionItems, bpm, instrument, tuning, capo, strings, musicalKey],
+    () => (compositionItems ? compositionItemsToSheet(compositionItems, { bpm, instrument, tuning, capo, strings, musicalKey, fingeringPref }) : null),
+    [compositionItems, bpm, instrument, tuning, capo, strings, musicalKey, fingeringPref],
   );
 
   const restoreProject = async (format: 'json' | 'musicxml') => {
@@ -199,6 +200,8 @@ export default function PublishScreen() {
           const xml = exportSheetToMusicXml(sheet, {
             title: project.title,
             composer: project.composer,
+            musicalKey: project.musicalKey,
+            lyrics: project.lyrics,
             stringsCount: project.strings ?? (project.instrument === 'guitar' ? 6 : 3),
             capo: resolveCapo(project.instrument, project.capo),
           });

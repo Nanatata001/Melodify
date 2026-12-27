@@ -134,6 +134,8 @@
   "scoreInputPiano": "ピアノ",
   "scoreInputPad": "タイ式パッド",
   "scoreMetronome": "メトロノーム",
+  "scoreSheetExpand": "音符編集パネルを広げる",
+  "scoreSheetCollapse": "音符編集パネルを折りたたむ",
   "scoreEditTitle": "タイトルと作曲者を編集",
   "scoreDelLast": "末尾削除",
   "scoreTuningLbl": "調弦:",

@@ -46,7 +46,7 @@ export function transcriptionProjectFields(section: Section, instrument: Instrum
       if (Number.isFinite(fret) && fret >= 0 && fret <= maxFret) { item.stringIdx = note.s - 1; item.fret = fret; }
     }
   }
-  const compositionItems = !arrange ? items : applySmartFingering(items, { instrument, tuning, bpm, capo, preference: getV13State().ui.fingeringPref });
+  const compositionItems = !arrange ? items : applySmartFingering(items, { instrument, tuning, bpm, capo, preference: getV13State().prefs.fingeringPref });
   return { capo,
     id: `proj_transcription_${section.id}`, title: section.name, instrument, tuning, bpm, compositionItems,
     strings: instrument === 'guitar' ? 6 : 3,

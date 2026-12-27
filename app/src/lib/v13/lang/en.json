@@ -134,6 +134,8 @@
   "scoreInputPiano": "Piano",
   "scoreInputPad": "Thai pad",
   "scoreMetronome": "Metronome",
+  "scoreSheetExpand": "Expand note editor",
+  "scoreSheetCollapse": "Collapse note editor",
   "scoreEditTitle": "Edit title and composer",
   "scoreDelLast": "Delete Last",
   "scoreTuningLbl": "Tuning:",

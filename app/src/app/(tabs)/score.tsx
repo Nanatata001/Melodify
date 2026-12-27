@@ -34,7 +34,7 @@ import { onWidth } from '@/hooks/use-layout';
 import { useI18n } from '@/lib/v13/i18n';
 import { fretForSemitones } from '@/lib/music';
 import { applySmartFingering, compositionItemsToSheet, resolveTuning } from '@/lib/v13/score-bridge';
-import { getActiveV13Project, getV13State, patchV13Ui, redoV13, undoV13, updateActiveV13Project, useV13Store, useV13StoreLive } from '@/state/v13-store';
+import { getActiveV13Project, getV13State, patchV13Prefs, patchV13Ui, redoV13, undoV13, updateActiveV13Project, useV13Store, useV13StoreLive } from '@/state/v13-store';
 import { V13_DARK as T } from '@/theme/v13-tokens';
 import type { CompositionItem, StudioProject } from '@/types/v13';
 
@@ -93,7 +93,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   const guitar = project.instrument === 'guitar';
   const view = scoreView(ui.scoreViewFilter, guitar);
   const compact = width < 740;
-  const preference = ui.fingeringPref ?? 'auto';
+  const preference = useV13Store((s) => s.prefs.fingeringPref ?? 'auto');
 
   const sheet = useMemo(() => compositionItemsToSheet(project.compositionItems, {
     bpm: project.bpm, instrument: project.instrument, tuning: project.tuning,
@@ -199,9 +199,9 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
       lai: id === 'Gm' ? 'noi' : id === 'Am' ? 'yai' : p.lai,
       // Preserve pitch and keep the chosen string wherever that string still has the pitch.
       compositionItems: p.compositionItems.map((item) => {
-        if (item.type !== 'note' || item.stringIdx === undefined || item.fingerLocked) return item; // a locked note keeps its place and shows unresolved
+        if (item.type !== 'note' || item.stringIdx === undefined) return item;
         const fret = fretForSemitones(item.midi - next.open[item.stringIdx + 1], p.instrument === 'phin');
-        return fret >= 0 && fret <= next.maxFret
+        return Number.isInteger(fret) && fret >= 0 && fret <= next.maxFret
           ? { ...item, fret }
           : { ...item, stringIdx: undefined, fret: undefined, fingerLocked: undefined };
       }),
@@ -343,6 +343,8 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
       event.preventDefault();
       if ('midi' in shortcut && shortcut.midi !== undefined) addNote(shortcut.midi);
       else if (shortcut.chord) addChord(shortcut.chord);
+      // Continue entering notes until the user explicitly selects one for editing.
+      setSelectedId(null);
     };
     document.addEventListener('keydown', keydown);
     return () => document.removeEventListener('keydown', keydown);
@@ -354,7 +356,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   const modeOptions = scoreModes.map(([key, label]) => ({ key, label: t(label) }));
   const fingerOptions = preferences.map(([key, label]) => ({ key, label: t(label) }));
   const setPreference = (fingeringPref: typeof preference) => {
-    patchV13Ui({ fingeringPref });
+    patchV13Prefs({ fingeringPref });
     setStatus('');
   };
   const addOpenNote = () => addNote(strings[0] ?? 64);
@@ -488,7 +490,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
             onPressBar={practice ? pressBar : undefined} loopBars={practice ? loopRange : null}
           />
           {canEdit && (
-            <ScoreInputs guitar={guitar} tuning={tuning.id} strings={strings} scaleLock={ui.scaleLock} root={sheet.doPc}
+            <ScoreInputs guitar={guitar} tuning={tuning.id} strings={strings} scaleLock={ui.scaleLock ?? (guitar ? 'free' : 'am_phin')} root={sheet.doPc}
               input={ui.scoreInput ?? 'neck'} onInput={(scoreInput) => patchV13Ui({ scoreInput })}
               onTune={setTuning} onScale={(scaleLock) => patchV13Ui({ scaleLock })} onNote={addNote} onChord={addChord} />
           )}

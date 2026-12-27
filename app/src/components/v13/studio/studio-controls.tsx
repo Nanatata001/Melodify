@@ -135,7 +135,10 @@ export function StudioControls({ project, layer, compact, busy, hasClip, noAudio
             <StudioButton key={instrument} compact label={t(label)} active={(layer?.instrument ?? project.instrument) === instrument} style={styles.option}
               onPress={() => {
                 updateActiveV13Project((p) => ({
-                  ...p, instrument, layers: p.layers.map((l) => l.id === layer?.id ? { ...l, instrument } : l),
+                  ...p, instrument,
+                  ...(instrument === 'guitar' && p.instrument !== 'guitar' ? { strings: 6, tuning: 'standard', capo: 0 }
+                    : instrument === 'phin' && p.instrument !== 'phin' ? { strings: 3, tuning: p.lai === 'noi' ? 'Gm' : 'Am', capo: 0 } : {}),
+                  layers: p.layers.map((l) => l.id === layer?.id ? { ...l, instrument } : l),
                 }));
                 setSelect(null);
               }} />

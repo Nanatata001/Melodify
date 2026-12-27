@@ -32,3 +32,18 @@ test.each([
 ])('rejects malformed or unsupported MusicXML: %s', (xml) => {
   expect(() => importMusicXml(xml)).toThrow();
 });
+
+test('preserves key, lyrics, Drop D and technique destinations without inventing a composer', () => {
+  const sheet = compositionItemsToSheet([
+    { id: 'a', type: 'note', midi: 67, dur: 1, accent: true },
+    { id: 'b', type: 'note', midi: 69, dur: 1, tag: 'h' },
+    { id: 'c', type: 'note', midi: 67, dur: 1, tag: 'p', slide: true },
+    { id: 'd', type: 'note', midi: 71, dur: 1, tag: '~' },
+  ], { bpm: 120, instrument: 'guitar', tuning: 'drop_d' });
+  const xml = exportSheetToMusicXml(sheet, { stringsCount: 6, musicalKey: 'G_major', lyrics: 'A & B\n<C>' });
+  expect(xml).toContain('<fifths>1</fifths>');
+  expect(importMusicXml(xml)).toMatchObject({
+    composer: '', musicalKey: 'G_major', lyrics: 'A & B\n<C>', tuning: 'drop_d',
+    compositionItems: [{ accent: true }, { tag: 'h' }, { tag: 'p', slide: true }, { tag: '~' }],
+  });
+});

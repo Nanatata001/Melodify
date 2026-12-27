@@ -272,8 +272,8 @@ export function renderScoreSheet(
             out.push(path(`M${r1(x - 8)} ${top - 12}q2 -4 4 0t4 0t4 0t4 0`, 1.2));
           } else if (note.tag) {
             used.add(note.tag);
-            const to = target && struck?.x;
-            if (to) out.push(path(`M${r1(x + 4)} ${y - 7}Q${r1((x + to) / 2)} ${y - 15} ${r1(to - 4)} ${y - 7}`, 1.1), text((x + to) / 2, top - 13, note.tag.toUpperCase(), 9, { bold: true, anchor: 'middle' }));
+            const from = prev?.notes.some((n) => n.string === note.string) && prev.x;
+            if (from) out.push(path(`M${r1(from + 4)} ${y - 7}Q${r1((from + x) / 2)} ${y - 15} ${r1(x - 4)} ${y - 7}`, 1.1), text((from + x) / 2, top - 13, note.tag.toUpperCase(), 9, { bold: true, anchor: 'middle' }));
             else lane.push(note.tag.toUpperCase());
           }
           if (item?.slide) {

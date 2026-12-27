@@ -1,6 +1,8 @@
+import { renderHook } from '@testing-library/react-native';
 import { insertNoteAt, withTempo, type NoteItem } from '@/components/v13/score/editor-items';
-import { moveNoteItem, nearestPitchForPc, nudgeNoteItem } from '@/components/v13/score/score-editor-panel';
-import { createStarterProject } from '@/state/v13-store';
+import { moveNoteItem, nearestPitchForPc, nudgeNoteItem, useNoteMutations } from '@/components/v13/score/score-editor-panel';
+import { compositionItemsToSheet } from '@/lib/v13/score-bridge';
+import { createStarterProject, createV13Project, getActiveV13Project } from '@/state/v13-store';
 import type { CompositionItem } from '@/types/v13';
 
 const timed = (id: string, midi: number, startMs: number, endMs: number): CompositionItem =>
@@ -62,4 +64,13 @@ test('a new tempo keeps written notes on their beats but not notes that go with 
   const written = { ...createStarterProject(), bpm: 120, compositionItems: [timed('a', 60, 0, 500), timed('b', 62, 500, 1000), plain('c', 64)] };
   expect(times(withTempo(written, 60).compositionItems)).toEqual([['a', 0, 1000], ['b', 1000, 2000], ['c', undefined, undefined]]);
   expect(withTempo({ ...written, lastJobId: 7 }, 60).compositionItems).toBe(written.compositionItems);
+});
+
+test('duration edits change the end of a timed note without moving its onset', async () => {
+  const project = createV13Project({ bpm: 120, compositionItems: [timed('a', 60, 125, 625)] });
+  const sheet = compositionItemsToSheet(project.compositionItems, project);
+  const { result } = await renderHook(() => useNoteMutations(project, 0, sheet));
+  result.current.mutate({ dur: 4 });
+  const edited = getActiveV13Project()!;
+  expect(compositionItemsToSheet(edited.compositionItems, edited).notes[0]).toMatchObject({ start_ms: 125, end_ms: 2125 });
 });

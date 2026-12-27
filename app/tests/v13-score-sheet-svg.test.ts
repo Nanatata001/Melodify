@@ -44,3 +44,9 @@ test('the phin neck under the title grows with the title and stays on the page',
   }
   expect(ends(heading('Song', 720, 'guitar'))).toEqual([]);
 });
+
+test('a hammer-on ends on the marked fret even when it is the final note', () => {
+  const svg = draw([67, 1, { stringIdx: 0, fret: 3, fingerLocked: true }],
+    [69, 1, { stringIdx: 0, fret: 5, fingerLocked: true, tag: 'h' }]);
+  expect(svg).toMatch(/<path [^>]*Q[^>]*stroke-width="1.1"[^>]*\/>\s*<text [^>]*>H<\/text>/);
+});

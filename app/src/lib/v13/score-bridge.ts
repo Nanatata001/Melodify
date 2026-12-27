@@ -33,6 +33,8 @@ export interface BridgeMappedNote {
   midi: number;
   confidence: number;
   tag: 'h' | 'p' | '~' | null;
+  accent?: boolean;
+  slide?: boolean;
   degree: number;
   octave: number;
   syllable: string;
@@ -459,6 +461,8 @@ export function compositionItemsToSheet(
       midi: it.midi,
       confidence: 1,
       tag,
+      accent: it.accent,
+      slide: it.slide,
       degree,
       octave,
       syllable,

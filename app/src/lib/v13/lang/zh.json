@@ -134,6 +134,8 @@
   "scoreInputPiano": "钢琴",
   "scoreInputPad": "泰语音符板",
   "scoreMetronome": "节拍器",
+  "scoreSheetExpand": "展开音符编辑面板",
+  "scoreSheetCollapse": "收起音符编辑面板",
   "scoreEditTitle": "编辑标题和作曲者",
   "scoreDelLast": "删除末尾",
   "scoreTuningLbl": "定弦:",

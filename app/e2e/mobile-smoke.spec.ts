@@ -51,6 +51,16 @@ test('a signed-out phone user can edit the demo score and reach every workspace'
   await expect(tab('หน้าหลัก')).toHaveAttribute('aria-selected', 'true');
 });
 
+test('keyboard entry appends consecutive notes without Escape', async ({ page }) => {
+  await page.goto('/score');
+  const notes = page.getByRole('button', { name: /^ลบ .+ \([A-G]#?\d\)$/ });
+  await expect(notes.first()).toBeVisible();
+  const count = await notes.count();
+  for (const key of ['a', 's', 'd', 'f', 'g']) await page.keyboard.press(key);
+  await expect(notes).toHaveCount(count + 5);
+  await expect(notes.last()).toHaveAccessibleName(/G4/);
+});
+
 test('phone: a tapped note opens the edit sheet in place of the play bar; practice loops a tapped bar', async ({ page }) => {
   await page.goto('/score');
   const button = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' });

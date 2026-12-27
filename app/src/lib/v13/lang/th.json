@@ -134,6 +134,8 @@
   "scoreInputPiano": "เปียโน",
   "scoreInputPad": "แป้นโน้ตไทย",
   "scoreMetronome": "เมโทรนอม",
+  "scoreSheetExpand": "ขยายแผงแก้โน้ต",
+  "scoreSheetCollapse": "ย่อแผงแก้โน้ต",
   "scoreEditTitle": "แก้ชื่อเพลงและผู้แต่ง",
   "scoreDelLast": "ลบตัวท้าย",
   "scoreTuningLbl": "ตั้งสาย:",

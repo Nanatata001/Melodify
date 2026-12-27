@@ -113,6 +113,10 @@ export function useNoteMutations(project: StudioProject, selectedNoteIndex: numb
       const cur = next[rawIdx];
       if (cur && cur.type === 'note') {
         const updated: NoteItem = { ...cur, ...patch, userEdited: true };
+        if (patch.dur !== undefined) {
+          // A stored end overrides the beat duration in playback and exports.
+          updated.endMs = cur.startMs == null ? undefined : cur.startMs + patch.dur * 60000 / (p.bpm || 108);
+        }
         delete updated.unsure;
         if (patch.stringIdx !== undefined || patch.fret !== undefined) {
           updated.fingerLocked = true;

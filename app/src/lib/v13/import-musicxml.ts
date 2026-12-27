@@ -1,3 +1,4 @@
+import { keyFifths } from '@/lib/v13/export-musicxml';
 import { resolveTuning } from '@/lib/v13/score-bridge';
 import type { CompositionItem, StudioProject } from '@/types/v13';
 
@@ -76,6 +77,13 @@ export function importMusicXml(xml: string): Partial<StudioProject> {
   let divisions = 1;
   let bpm: number | undefined;
   let staffDetails: Element | undefined;
+  const key = child(child(measures[0], 'attributes'), 'key');
+  const mode = value(key, 'mode') ?? 'major';
+  const musicalKey = (Object.keys(keyFifths) as (keyof typeof keyFifths)[]).find((id) =>
+    keyFifths[id] === Number(value(key, 'fifths')) &&
+    (id === 'phin_pentatonic' ? mode === 'none' : id.endsWith('_' + mode)));
+  const lyrics = children(child(child(root, 'identification'), 'miscellaneous'), 'miscellaneous-field')
+    .find((field) => attribute(field, 'name') === 'melodify-lyrics')?.text;
   let isTab = false;
   let tied = false;
 
@@ -124,6 +132,11 @@ export function importMusicXml(xml: string): Partial<StudioProject> {
       } else {
         compositionItems.push({
           id, type: 'note', midi, dur,
+          tag: children(technical, 'hammer-on').some((e) => attribute(e, 'type') === 'stop') ? 'h'
+            : children(technical, 'pull-off').some((e) => attribute(e, 'type') === 'stop') ? 'p'
+            : child(child(notations, 'ornaments'), 'wavy-line') ? '~' : null,
+          accent: !!child(child(notations, 'articulations'), 'accent'),
+          slide: children(notations, 'slide').some((e) => attribute(e, 'type') === 'start'),
           ...(Number.isInteger(string) && string >= 1 && string <= 6 ? { stringIdx: string - 1 } : {}),
           ...(Number.isSafeInteger(fret) && fret >= 0 ? { fret } : {}),
         });
@@ -139,15 +152,18 @@ export function importMusicXml(xml: string): Partial<StudioProject> {
   const capo = Number(value(staffDetails, 'capo') ?? 0);
   if (!Number.isInteger(capo) || capo < 0 || capo > (instrument === 'guitar' ? 7 : 0)) invalid();
   const tunings = children(staffDetails, 'staff-tuning');
-  const tuning = instrument === 'guitar' ? 'standard' : ['Am', 'Gm', 'Em'].find((id) => {
+  const choices = instrument === 'guitar' ? ['standard', 'drop_d', 'eb', 'phin'] : ['Am', 'Gm', 'Em'];
+  const tuning = choices.find((id) => {
     const { open } = resolveTuning(instrument, id);
     return tunings.length === strings && tunings.every((line) =>
       open[strings + 1 - Number(attribute(line, 'line'))] === pitch(line, 'tuning-'));
-  }) ?? 'Am';
+  }) ?? choices[0];
   return {
     title: value(child(root, 'work'), 'work-title') || value(root, 'movement-title'),
     composer: children(child(root, 'identification'), 'creator')
       .find((creator) => attribute(creator, 'type') === 'composer')?.text.trim() ?? '',
+    ...(musicalKey && { musicalKey }),
+    ...(lyrics && { lyrics }),
     bpm: bpm ?? 108,
     instrument,
     strings,

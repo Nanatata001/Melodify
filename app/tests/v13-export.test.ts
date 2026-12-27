@@ -29,6 +29,20 @@ test('light accent meets WCAG AA contrast against the light background', () => {
 });
 
 describe('v13 MusicXML & TAB exporters', () => {
+  test('a held bass does not delay a later melody or add a measure', () => {
+    const sheet = compositionItemsToSheet([
+      { id: 'bass', type: 'note', midi: 40, dur: 4, startMs: 0 },
+      { id: 'top', type: 'note', midi: 64, dur: 1, startMs: 500 },
+    ], { bpm: 120, instrument: 'guitar' });
+    const xml = exportSheetToMusicXml(sheet);
+    expect(xml.match(/<measure /g)).toHaveLength(1);
+    const notes = xml.split('<note>').slice(1);
+    expect(notes[0]).toContain('<duration>4</duration>');
+    expect(notes[1]).toContain('<tie type="stop"/>');
+    expect(notes[2]).toMatch(/^<chord\/>\s*<pitch><step>E<\/step><octave>4/);
+    expect(notes[3]).toContain('<duration>8</duration>');
+  });
+
   test('simultaneous notes advance once, including across a barline', () => {
     const sheet = compositionItemsToSheet([
       { id: 'a', type: 'note', midi: 60, dur: 2, startMs: 1500 },

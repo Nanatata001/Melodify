@@ -183,6 +183,8 @@ export interface StudioProject {
 }
 
 export interface V13Prefs {
+  /** Hand-position preference for Smart Fingering (Auto / Open 0-4 / Mid 5-8 / High 9-12). */
+  fingeringPref?: FingeringPreference;
   lang: 'th' | 'en' | 'zh' | 'yue' | 'nan' | 'ja';
   beginnerMode: boolean;
   soundEnabled: boolean;
@@ -233,9 +235,7 @@ export interface V13UiState {
   tabDisplayMode: TabDisplayMode;
   pdfPrintMode: PdfPrintMode;
   phinTuning: PhinTuningId;
-  scaleLock: ScaleLockId;
-  /** Hand-position preference for Smart Fingering (Auto / Open 0-4 / Mid 5-8 / High 9-12). */
-  fingeringPref?: FingeringPreference;
+  scaleLock?: ScaleLockId;
   /** Score input tool shown in edit mode. */
   scoreInput?: 'neck' | 'piano' | 'pad';
   /** Practice metronome: one-bar count-in, then a click on every beat. */

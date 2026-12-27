@@ -118,8 +118,6 @@ function initialV13State(project: StudioProject): V13StoreState {
       tabDisplayMode: 'tab_only',
       pdfPrintMode: 'tab_only',
       phinTuning: 'Am',
-      scaleLock: 'am_phin',
-      fingeringPref: 'auto',
       scoreInput: 'neck',
       metronome: false,
     },
