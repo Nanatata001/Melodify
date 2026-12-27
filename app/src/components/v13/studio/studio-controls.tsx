@@ -134,10 +134,15 @@ export function StudioControls({ project, layer, compact, busy, hasClip, noAudio
           )) : (Object.entries(INSTRUMENTS) as [StudioInstrument, string][]).map(([instrument, label]) => (
             <StudioButton key={instrument} compact label={t(label)} active={(layer?.instrument ?? project.instrument) === instrument} style={styles.option}
               onPress={() => {
+                const guitar = instrument === 'guitar';
                 updateActiveV13Project((p) => ({
                   ...p, instrument,
-                  ...(instrument === 'guitar' && p.instrument !== 'guitar' ? { strings: 6, tuning: 'standard', capo: 0 }
-                    : instrument === 'phin' && p.instrument !== 'phin' ? { strings: 3, tuning: p.lai === 'noi' ? 'Gm' : 'Am', capo: 0 } : {}),
+                  ...(guitar !== (p.instrument === 'guitar') && {
+                    strings: guitar ? 6 : 3, tuning: guitar ? 'standard' : p.lai === 'noi' ? 'Gm' : 'Am', capo: 0,
+                    // A string and fret belong to the instrument they were chosen on.
+                    compositionItems: p.compositionItems.map((item) => item.type === 'note'
+                      ? { ...item, stringIdx: undefined, fret: undefined, fingerLocked: undefined } : item),
+                  }),
                   layers: p.layers.map((l) => l.id === layer?.id ? { ...l, instrument } : l),
                 }));
                 setSelect(null);

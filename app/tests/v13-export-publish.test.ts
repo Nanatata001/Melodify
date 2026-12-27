@@ -54,9 +54,9 @@ test('web Publish passes the selected LUFS setting through to WAV export', async
 test('Publish previews the real score for paper formats only and names the format on the button', async () => {
   await render(createElement(Publish));
   await fireEvent.press(screen.getByRole('radio', { name: /\.txt/ }));
-  expect(screen.getByText(/Tuning/)).toBeTruthy();
+  expect(screen.getByText(/1=E4/)).toBeTruthy();
   await fireEvent.press(screen.getByRole('radio', { name: /MIDI/ }));
-  expect(screen.queryByText(/Tuning/)).toBeNull();
+  expect(screen.queryByText(/1=E4/)).toBeNull();
   expect(screen.getByRole('button', { name: `${t('btnExportNow')} MIDI` })).toBeTruthy();
 });
 

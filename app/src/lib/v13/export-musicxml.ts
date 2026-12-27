@@ -5,6 +5,7 @@
  * - <hammer-on>/<pull-off> (+ <slur>) start on the note before the tagged one and stop on it; <wavy-line> spans the tagged note.
  * - TAB clef and tuning reflect the instrument's strings.
  * - Thai solfege <lyric> attached to every note.
+ * - Chords are <harmony> symbols over the notes; rests run on under chords that outlast the notes.
  */
 import { formatThaiOctave, resolveTuning, type BridgeSheet } from '@/lib/v13/score-bridge';
 import type { MusicalKeyId } from '@/types/v13';
@@ -79,6 +80,7 @@ export function exportSheetToMusicXml(
   const measureCapacity = 4 * divisions;
   type Note = BridgeSheet['notes'][number];
   type Fragment = {
+    at: number;
     note: Note | null;
     chord: boolean;
     value: (typeof NOTE_VALUES)[number];
@@ -88,12 +90,18 @@ export function exportSheetToMusicXml(
   const measures: Fragment[][] = [[]];
   let cursor = 0;
 
+  const slot = (ms: number) => Math.max(0, Math.round(ms * divisions / msPerQuarter));
   // Split sustained voices at each new onset. Only the first pitch in a chord advances time.
   const events = sheet.notes.flatMap((note) => {
-    const start = Math.max(0, Math.round(note.start_ms * divisions / msPerQuarter));
-    const end = Math.max(start + 1, Math.round(note.end_ms * divisions / msPerQuarter));
+    const start = slot(note.start_ms);
+    const end = Math.max(start + 1, slot(note.end_ms));
     return Number.isFinite(start) && Number.isFinite(end) ? [{ note, start, end }] : [];
   });
+  const harmonies = sheet.chords.flatMap(({ chord, dur, startMs }) => {
+    const [, step, accidental, suffix] = /^([A-G])([#b]?)(.*)$/.exec(chord) ?? [];
+    return step ? [{ step, accidental, suffix, start: slot(startMs), end: Math.max(slot(startMs) + 1, slot(startMs + dur * msPerQuarter)) }] : [];
+  });
+  const harmoniesEnd = Math.max(0, ...harmonies.map(({ end }) => end));
   let active: typeof events = [];
   let i = 0;
   do {
@@ -102,13 +110,13 @@ export function exportSheetToMusicXml(
     const available = Math.min(measureCapacity - cursor % measureCapacity, limit - cursor);
     const value = NOTE_VALUES.find(([length]) => length <= available)!;
     const measure = measures[Math.floor(cursor / measureCapacity)] ??= [];
-    if (!active.length) measure.push({ note: null, value, chord: false, first: true, last: true });
+    if (!active.length) measure.push({ at: cursor, note: null, value, chord: false, first: true, last: true });
     active.forEach(({ note, start, end }, index) => measure.push({
-      note, value, chord: index > 0, first: cursor === start, last: cursor + value[0] === end,
+      at: cursor, note, value, chord: index > 0, first: cursor === start, last: cursor + value[0] === end,
     }));
     cursor += value[0];
     active = active.filter(({ end }) => end > cursor);
-  } while (active.length || i < events.length);
+  } while (active.length || i < events.length || cursor < harmoniesEnd);
 
   // A tag sits on the note reached by the technique (ร(h)): the arc starts on the note before it.
   const nextNote = new Map(sheet.notes.map((n, i) => [n, sheet.notes[i + 1]]));
@@ -133,9 +141,12 @@ export function exportSheetToMusicXml(
           : '';
 
       const noteNodes = mNotes
-        .map(({ note: n, value: [duration, type, dotted], first, last, chord }) => {
+        .map(({ at, note: n, value: [duration, type, dotted], first, last, chord }) => {
           const rhythm = `<type>${type}</type>${dotted ? '<dot/>' : ''}`;
-          if (!n) return `<note><rest/><duration>${duration}</duration>${rhythm}</note>`;
+          const symbols = chord ? '' : harmonies.filter(({ start }) => start >= at && start < at + duration).map(({ step, accidental, suffix, start }) =>
+            `<harmony><root><root-step>${step}</root-step>${accidental ? `<root-alter>${accidental === '#' ? 1 : -1}</root-alter>` : ''}</root><kind text="${
+              escapeXml(suffix)}">${/^m(?!aj)/.test(suffix) ? 'minor' : 'major'}</kind>${start > at ? `<offset>${start - at}</offset>` : ''}</harmony>`).join('');
+          if (!n) return `${symbols}<note><rest/><duration>${duration}</duration>${rhythm}</note>`;
           const techParts: string[] = [];
           const ornParts: string[] = [];
           const marks: string[] = [];
@@ -162,7 +173,7 @@ export function exportSheetToMusicXml(
             ornParts.length ? `<ornaments>${ornParts.join('')}</ornaments>` : ''
           }${techParts.length ? `<technical>${techParts.join('')}</technical>` : ''}</notations>`;
 
-          return `<note>${chord ? '<chord/>' : ''}
+          return `${symbols}<note>${chord ? '<chord/>' : ''}
         <pitch>${pitchXml(n.midi)}</pitch>
         <duration>${duration}</duration>
         ${ties.map((tie) => `<tie type="${tie}"/>`).join('')}

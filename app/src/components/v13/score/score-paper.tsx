@@ -35,18 +35,20 @@ export function ScoreSection({ id, number, label, paper, children }: {
   );
 }
 
-function itemLabel({ item }: ScoreEntry) {
+function itemLabel({ item }: ScoreEntry, doMidi: number) {
   if (item.type === 'chord') return item.chord;
   if (item.type === 'rest') return '–';
-  return `${thaiPitch(item.midi)} (${pitchName(item.midi)})`;
+  return `${thaiPitch(item.midi, doMidi)} (${pitchName(item.midi)})`;
 }
 
 export const ScorePaper = memo(function ScorePaper({
-  project, entries, paper, zoom, sections, compact, startWidth = 0, activeId, activeBar, selectedId, loopBars, onMetadataChange,
+  project, entries, doMidi, paper, zoom, sections, compact, startWidth = 0, activeId, activeBar, selectedId, loopBars, onMetadataChange,
   noteBeats, onAdd, onFirstNote, onSelect, onRemove, onHoverPitch, onPressBar, children,
 }: {
   project: StudioProject;
   entries: ScoreEntry[];
+  /** the sheet's ด */
+  doMidi: number;
   paper: boolean;
   zoom: number;
   sections: ScoreSections;
@@ -92,7 +94,7 @@ export const ScorePaper = memo(function ScorePaper({
     const { item } = entry;
     const chord = item.type === 'chord';
     const active = !paper && (item.id === activeId || item.id === selectedId);
-    const label = itemLabel(entry);
+    const label = itemLabel(entry, doMidi);
     const labelStyle = [scoreStyles.title, ink, chord && { color: paper ? '#4c3810' : T.accent }];
     return (
       <View key={item.id} style={[scoreStyles.inset, insetColors, styles.stamp,
@@ -143,7 +145,7 @@ export const ScorePaper = memo(function ScorePaper({
         )}
         {staffNumber > 0 && (
           <ScoreSection id="staff" number={staffNumber} label={t(onAdd ? 'secStaff' : 'scoreStaff')} paper={paper}>
-            <ScoreStaff entries={entries} bpm={project.bpm} paper={paper} width={width} zoom={zoom}
+            <ScoreStaff entries={entries} doMidi={doMidi} bpm={project.bpm} paper={paper} width={width} zoom={zoom}
               activeId={activeId} activeBar={activeBar} selectedId={selectedId} loopBars={loopBars}
               noteBeats={noteBeats} onAdd={onAdd} onHoverPitch={onHoverPitch} onPressBar={onPressBar} onSelect={onSelect} />
           </ScoreSection>
@@ -157,12 +159,12 @@ export const ScorePaper = memo(function ScorePaper({
                   <View style={{ flexDirection: 'row', gap: 4 }}>
                     {Array.from({ length: 4 }, (_, cell) => {
                       const notes = beatNotes(bar * 4 + cell);
-                      const content = notes.map(({ item }) => (item.type === 'note' ? thaiPitch(item.midi) : '')).join(' ') || '–';
+                      const content = notes.map(({ item }) => (item.type === 'note' ? thaiPitch(item.midi, doMidi) : '')).join(' ') || '–';
                       const active = !paper && notes.some(({ item }) => item.id === activeId);
                       const cellStyle = [styles.cell, paper && styles.paperCell, active && styles.active];
                       const cellText = <Text style={[scoreStyles.title, ink, !notes.length && { opacity: 0.45 }, active && { color: T.accentInk }]}>{content}</Text>;
                       return notes.length && !paper ? (
-                        <Pressable key={cell} accessibilityRole="button" accessibilityLabel={`BAR ${bar + 1} · ${notes.map(itemLabel).join(' ')}`}
+                        <Pressable key={cell} accessibilityRole="button" accessibilityLabel={`BAR ${bar + 1} · ${notes.map((entry) => itemLabel(entry, doMidi)).join(' ')}`}
                           onPress={() => onSelect(notes[0])} style={cellStyle}>{cellText}</Pressable>
                       ) : <View key={cell} style={cellStyle}>{cellText}</View>;
                     })}

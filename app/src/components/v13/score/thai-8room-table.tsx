@@ -49,10 +49,10 @@ const ThaiRow = memo(function ThaiRow({ row, rowIdx, unsure, activeNoteIndex, se
     <View style={[styles.row, border, !paper && SKIP_OFFSCREEN]}>
       {row.map((room, roomIdx) => (
         <View key={`rm-${rowIdx}-${roomIdx}`} style={roomCell}>
-          <View style={styles.subbeatRow}>
+          <View style={[styles.subbeatRow, paper && { gap: 0 }]}>
             {room.tokens.map((tok, subIdx) => {
-              const isPlaying = tok.noteIndex !== null && tok.noteIndex === activeNoteIndex;
-              const isSelected = tok.noteIndex !== null && tok.noteIndex === selectedNoteIndex;
+              const isPlaying = tok.notes.some((index) => index === activeNoteIndex);
+              const isSelected = tok.notes.some((index) => index === selectedNoteIndex);
               const Cell = onPressCell && tok.noteIndex !== null ? Pressable : View;
               return (
                 <Cell
@@ -73,11 +73,12 @@ const ThaiRow = memo(function ThaiRow({ row, rowIdx, unsure, activeNoteIndex, se
                       styles.subbeatText,
                       ink,
                       tok.text === '-' && styles.dotText,
+                      paper && tok.text.length > 2 && { fontSize: 9 },
                       isPlaying && styles.playingText,
                       isSelected && styles.playingText,
                     ]}
                   >
-                    {tok.text}{!paper && tok.noteIndex !== null && unsure.split(',').includes(String(tok.noteIndex)) ? '?' : ''}
+                    {tok.text}{!paper && tok.notes.some((index) => unsure.split(',').includes(String(index))) ? '?' : ''}
                   </Text>
                 </Cell>
               );
@@ -152,10 +153,10 @@ export function Thai8RoomTable({
 
             {/* Song rows */}
             {grid.map((row, rowIdx) => {
-              const mine = (index: number | null) => (index !== null && row.some((room) => room.tokens.some((tok) => tok.noteIndex === index)) ? index : null);
+              const mine = (index: number | null) => (index !== null && row.some((room) => room.tokens.some((tok) => tok.notes.includes(index))) ? index : null);
               return (
                 <ThaiRow key={`r-${rowIdx}`} row={row} rowIdx={rowIdx} paper={paper}
-                  unsure={row.flatMap((room) => room.tokens).map((tok) => tok.noteIndex).filter((i) => i !== null && sheet.notes[i]?.unsure).join()} onPressCell={onPressCell}
+                  unsure={row.flatMap((room) => room.tokens).flatMap((tok) => tok.notes).filter((i) => sheet.notes[i]?.unsure).join()} onPressCell={onPressCell}
                   activeNoteIndex={mine(activeNoteIndex)} selectedNoteIndex={mine(selectedNoteIndex)} />
               );
             })}

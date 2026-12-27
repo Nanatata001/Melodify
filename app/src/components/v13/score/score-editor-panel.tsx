@@ -10,7 +10,7 @@ import { Platform, StyleSheet, Text, View } from 'react-native';
 
 import { pitchName, scoreDurations } from './score-model';
 import { unsureStrings } from './strings';
-import { insertNoteAfter, mergeTremoloRun, recordScoreEdit, timeEditorItems, type NoteItem } from './editor-items';
+import { insertNoteAfter, mergeTremoloRun, recordScoreEdit, timeEditorItems, withNoteLength, type NoteItem } from './editor-items';
 import {
   GlassBadge,
   GlassButton,
@@ -109,37 +109,35 @@ export function useNoteMutations(project: StudioProject, selectedNoteIndex: numb
   const mutate = (patch: Partial<NoteItem>, op = 'update') => {
     if (rawIdx < 0) return;
     updateActiveV13Project((p) => {
-      const next = [...p.compositionItems];
-      const cur = next[rawIdx];
-      if (cur && cur.type === 'note') {
-        const updated: NoteItem = { ...cur, ...patch, userEdited: true };
-        if (patch.dur !== undefined) {
-          // A stored end overrides the beat duration in playback and exports.
-          updated.endMs = cur.startMs == null ? undefined : cur.startMs + patch.dur * 60000 / (p.bpm || 108);
+      const cur = p.compositionItems[rawIdx];
+      if (cur?.type !== 'note') return p;
+      const next = patch.dur === undefined ? [...p.compositionItems] : withNoteLength(p, rawIdx, patch.dur);
+      const updated: NoteItem = { ...(next[rawIdx] as NoteItem), ...patch, userEdited: true };
+      delete updated.unsure;
+      if (patch.stringIdx !== undefined || patch.fret !== undefined) {
+        updated.fingerLocked = true;
+      }
+      if (patch.midi !== undefined || patch.stringIdx !== undefined || patch.fret !== undefined) {
+        const tInfo = resolveTuning(p.instrument, p.tuning, p.capo);
+        const sIdx = updated.stringIdx ?? activeStringIdx;
+        const sOpen = tInfo.open[sIdx + 1];
+        if (patch.fret !== undefined && typeof sOpen === 'number') {
+          updated.stringIdx = sIdx;
+          updated.midi = sOpen + semitonesForFret(patch.fret, p.instrument === 'phin');
+        } else if (typeof sOpen === 'number' && (updated.fingerLocked || updated.stringIdx !== undefined)) {
+          const f = fretForSemitones(updated.midi - sOpen, p.instrument === 'phin');
+          const playable = Number.isInteger(f) && f >= 0 && f <= tInfo.maxFret;
+          if (!playable && patch.stringIdx !== undefined) return p;
+          updated.fret = playable ? f : undefined;
+          // The new pitch is not on the locked string: let the fingering find another one.
+          if (!playable) updated.stringIdx = updated.fingerLocked = undefined;
+        } else {
+          updated.fret = undefined;
         }
-        delete updated.unsure;
-        if (patch.stringIdx !== undefined || patch.fret !== undefined) {
-          updated.fingerLocked = true;
-        }
-        if (patch.midi !== undefined || patch.stringIdx !== undefined || patch.fret !== undefined) {
-          const tInfo = resolveTuning(p.instrument, p.tuning, p.capo);
-          const sIdx = updated.stringIdx ?? activeStringIdx;
-          const sOpen = tInfo.open[sIdx + 1];
-          if (patch.fret !== undefined && typeof sOpen === 'number') {
-            updated.stringIdx = sIdx;
-            updated.midi = sOpen + semitonesForFret(patch.fret, p.instrument === 'phin');
-          } else if (typeof sOpen === 'number' && (updated.fingerLocked || updated.stringIdx !== undefined)) {
-            const f = fretForSemitones(updated.midi - sOpen, p.instrument === 'phin');
-            if (updated.fingerLocked && (!Number.isInteger(f) || f < 0 || f > tInfo.maxFret)) return p;
-            updated.fret = Number.isInteger(f) && f >= 0 && f <= tInfo.maxFret ? f : undefined;
-          } else if (patch.fret === undefined) {
-            updated.fret = undefined;
-          }
-        }
-        next[rawIdx] = updated;
-        if (updated.midi !== cur.midi) {
-          v13AudioEngine.playNote(updated.midi, p.instrument, 0.4);
-        }
+      }
+      next[rawIdx] = updated;
+      if (updated.midi !== cur.midi) {
+        v13AudioEngine.playNote(updated.midi, p.instrument, 0.4);
       }
       return recordScoreEdit(p, next, { op, index: at, detail: JSON.stringify(patch) });
     });
@@ -410,14 +408,18 @@ export function ScoreEditorPanel({
       {/* String selector */}
       <View style={styles.controlRow}>
         <Text style={[styles.label, { color: T.text2 }]}>{t('stringLabel')}</Text>
-        {Array.from({ length: maxStrings }).map((_, idx) => (
-          <GlassPill
-            key={`s-${idx}`}
-            label={t('stringNumber', { number: idx + 1 })}
-            active={activeStringIdx === idx}
-            onPress={() => mutateNote({ stringIdx: idx })}
-          />
-        ))}
+        {Array.from({ length: maxStrings }).map((_, idx) => {
+          const fret = fretForSemitones(note.midi - tuningInfo.open[idx + 1], phin);
+          return (
+            <GlassPill
+              key={`s-${idx}`}
+              label={t('stringNumber', { number: idx + 1 })}
+              active={activeStringIdx === idx}
+              disabled={!(fret >= 0 && fret <= tuningInfo.maxFret)}
+              onPress={() => mutateNote({ stringIdx: idx })}
+            />
+          );
+        })}
       </View>
 
       <View style={styles.controlRow}>

@@ -31,16 +31,39 @@ export function deleteScoreItem(project: ProjectWithCorrectionHistory, id: strin
   return recordScoreEdit(project, items, { op: 'delete', index });
 }
 
+const isRecorded = (project: StudioProject) =>
+  Boolean(project.lastJobId || project.sourceAudioUri || project.layers.some(({ clips }) => clips.length));
+
 /** Written notes keep their beats at a new tempo; notes that go with a recording keep their times. */
 export function withTempo(project: StudioProject, bpm: number): StudioProject {
-  const recorded = project.lastJobId || project.sourceAudioUri || project.layers.some(({ clips }) => clips.length);
-  if (recorded || !(project.bpm > 0)) return { ...project, bpm };
+  if (isRecorded(project) || !(project.bpm > 0)) return { ...project, bpm };
   const at = (ms?: number) => (ms === undefined ? undefined : (ms * project.bpm) / bpm);
   return {
     ...project, bpm,
     compositionItems: project.compositionItems.map((item) =>
       item.type === 'chord' ? item : { ...item, startMs: at(item.startMs), endMs: at(item.endMs) }),
   };
+}
+
+/** Give one note a new length. What follows a written note moves along; notes that go with a recording keep their times. */
+export function withNoteLength(project: StudioProject, index: number, dur: number): CompositionItem[] {
+  const { compositionItems: items, bpm } = project;
+  const timeline = timeEditorItems(items, bpm);
+  const self = timeline.find((entry) => entry.index === index)!.item;
+  const end = self.startMs + dur * 4 * slotMs(bpm);
+  const slot = slotOf(self.startMs, bpm);
+  const later = new Set(timeline.filter(({ item }) => slotOf(item.startMs, bpm) > slot).map((entry) => entry.index));
+  // In a strum only the longest note holds the next one back.
+  const strum = timeline.filter((entry) => entry.index !== index && slotOf(entry.item.startMs, bpm) === slot).map(({ item }) => item.endMs);
+  const before = Math.max(self.endMs, ...strum);
+  const after = Math.max(end, ...strum);
+  const next = Math.min(...timeline.filter((entry) => later.has(entry.index)).map(({ item }) => item.startMs));
+  const shift = isRecorded(project) ? 0 : Math.max(after - before, Math.min(0, after - next));
+  return items.map((item, i) => {
+    if (i === index) return { ...item, dur, ...(item.type !== 'chord' && item.startMs != null ? { endMs: end } : {}) };
+    if (!later.has(i) || item.type === 'chord' || item.startMs == null) return item;
+    return { ...item, startMs: item.startMs + shift, endMs: item.endMs == null ? undefined : item.endMs + shift };
+  });
 }
 
 /** Resolve missing timings using the score bridge's beat cursor. */

@@ -64,17 +64,18 @@ function Select<T extends string>({ label, value, options, onChange, disabled }:
   );
 }
 
+/** `short` is a text key; a name that is the same in every language stands for itself. */
 const FORMAT_VISUAL: Record<FormatChoice, { short: string; ext: string; descKey: string; desc: string }> = {
   tab_only: { short: 'PDF A4 · TAB', ext: 'pdf', descKey: 'pubDescTabOnly', desc: 'ตารางแท็บพิณอย่างเดียว' },
-  tab_thai: { short: 'PDF A4 · ไทย', ext: 'pdf', descKey: 'pubDescTabThai', desc: 'โน้ตไทยพร้อมแท็บพิณ' },
-  thai_8room: { short: 'PDF A4 · 8 ห้อง', ext: 'pdf', descKey: 'pubDescThai8', desc: 'ตารางโน้ตไทย 8 ห้อง' },
+  tab_thai: { short: 'pubShortTabThai', ext: 'pdf', descKey: 'pubDescTabThai', desc: 'โน้ตไทยพร้อมแท็บพิณ' },
+  thai_8room: { short: 'pubShortThai8', ext: 'pdf', descKey: 'pubDescThai8', desc: 'ตารางโน้ตไทย 8 ห้อง' },
   midi: { short: 'MIDI', ext: 'mid', descKey: 'pubDescMidi', desc: 'เปิดต่อในโปรแกรมแต่งเพลง' },
   wav: { short: 'WAV', ext: 'wav', descKey: 'pubDescWav', desc: 'ไฟล์เสียงคุณภาพสูง' },
   video: { short: 'Video 9:16', ext: 'mp4', descKey: 'pubDescVideo', desc: 'แท็บวิ่งตามเพลง ลงโซเชียลได้' },
   musicxml: { short: 'MusicXML', ext: 'musicxml', descKey: 'pubDescMusicXml', desc: 'ส่งต่อโปรแกรมโน้ตเพลง' },
   tab: { short: 'TXT', ext: 'txt', descKey: 'pubDescTab', desc: 'แท็บพิณเป็นข้อความ' },
   backup: { short: 'JSON', ext: 'json', descKey: 'pubDescBackup', desc: 'สำรองทั้งโปรเจกต์' },
-  correction: { short: 'JSON · ทีม', ext: 'json', descKey: 'pubDescCorrection', desc: 'ชุดแก้ไขส่งทีม' },
+  correction: { short: 'pubShortCorrection', ext: 'json', descKey: 'pubDescCorrection', desc: 'ชุดแก้ไขส่งทีม' },
 };
 
 // Group hues stay clear of gold, which marks the selected card and the main button.
@@ -112,7 +113,7 @@ function FormatGroups({ label, value, options, onChange, disabled }: {
                     <FormatIcon name={option.id} size={24} color={group.color} />
                   </View>
                   <View style={styles.cardText}>
-                    <Text style={styles.cardTitle}>{visual.short}</Text>
+                    <Text style={styles.cardTitle}>{t(visual.short)}</Text>
                     <Text style={styles.cardDesc}>{option.disabled ? t(option.id === 'video' ? PUBLISH_COPY.videoUnavailable : PUBLISH_COPY.wavUnavailable) : t(visual.descKey, visual.desc)}</Text>
                   </View>
                   {checked ? <View style={styles.check}><Icon name="check" size={11} strokeWidth={3} color={T.accentInk} /></View> : null}
@@ -141,7 +142,7 @@ export function ExportForm({ project, sheet, defaultName, printMode, onPrintMode
   busy: boolean;
   status: string | null;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { width } = useWindowDimensions();
   const [filename, setFilename] = useState<string | null>(null);
   const [format, setFormat] = useState<Exclude<ExportFormat, 'print'>>('pdf');
@@ -199,13 +200,13 @@ export function ExportForm({ project, sheet, defaultName, printMode, onPrintMode
           <View style={styles.field}>
             <Text style={styles.label}>{t('pubPreview')}</Text>
             {project && sheet && (choice === 'tab' || format === 'pdf') ? (
-              <ExportPreview format={choice as PaperFormat} sheet={sheet} project={project} />
+              <ExportPreview key={lang} format={choice as PaperFormat} sheet={sheet} project={project} />
             ) : (
               <View style={[styles.fileCard, width > 960 && styles.fileCardWide]}>
                 <View style={[styles.bigTile, { backgroundColor: group.tile }]}>
                   <FormatIcon name={choice} size={44} color={group.color} />
                 </View>
-                <Text style={styles.cardTitle}>{visual.short} (.{extension})</Text>
+                <Text style={styles.cardTitle}>{t(visual.short)} (.{extension})</Text>
                 <Text style={styles.cardDesc}>{t(visual.descKey, visual.desc)}</Text>
               </View>
             )}
@@ -240,7 +241,7 @@ export function ExportForm({ project, sheet, defaultName, printMode, onPrintMode
               <Text style={styles.description}>{t(PUBLISH_COPY.videoHint)}</Text>
             </>
           ) : null}
-          {onCancel ? <GlassButton label={t('btnCancel')} variant="secondary" fullWidth onPress={onCancel} /> : <GlassButton label={`${t('btnExportNow')} ${visual.short}`} variant="primary" fullWidth disabled={disabled}
+          {onCancel ? <GlassButton label={t('btnCancel')} variant="secondary" fullWidth onPress={onCancel} /> : <GlassButton label={`${t('btnExportNow')} ${t(visual.short)}`} variant="primary" fullWidth disabled={disabled}
             style={styles.exportButton} icon={<Icon name="download" size={15} color={T.accentInk} />}
             onPress={() => onExport(format, filename ?? defaultName ?? '', loudness, videoLength)} />}
           {format === 'pdf' && Platform.OS === 'web' ? (

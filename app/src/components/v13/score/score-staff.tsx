@@ -110,13 +110,23 @@ function engrave(system: StaffSystemLayout) {
     low = Math.max(low, bottom + 8, stem && !stem.up ? stem.end : bottom);
   }
   const numberY = Math.min(60, high - 6);
-  const top = numberY - 14 - (system.chords.length ? 30 : 0);
+  // Chord names that would touch go one row up.
+  const rowEnds: number[] = [];
+  const chordY = system.chords.map(({ x }) => {
+    const free = rowEnds.findIndex((end) => end <= x - 20);
+    const row = free < 0 ? rowEnds.length : free;
+    rowEnds[row] = x + 26;
+    return numberY - 40 - row * 26;
+  });
+  const top = numberY - 14 - (rowEnds.length ? rowEnds.length * 26 + 4 : 0);
   const labelY = Math.max(162, low + 22);
-  return { heads, stems, beams, numberY, top, labelY, height: labelY + 8 - top, stemX };
+  return { heads, stems, beams, numberY, chordY, top, labelY, height: labelY + 8 - top, stemX };
 }
 
 interface SystemProps {
   system: StaffSystemLayout;
+  /** the sheet's ด */
+  doMidi: number;
   paper: boolean;
   scale: number;
   activeId?: string;
@@ -134,10 +144,10 @@ interface SystemProps {
 }
 
 const StaffSystem = memo(function StaffSystem({
-  system, paper, scale, activeId, selectedId, activeBar, loopA, loopB, last, noteBeats, onAdd, onHoverPitch, onPressBar, onSelect,
+  system, doMidi, paper, scale, activeId, selectedId, activeBar, loopA, loopB, last, noteBeats, onAdd, onHoverPitch, onPressBar, onSelect,
 }: SystemProps) {
   const { t } = useI18n();
-  const { heads, stems, beams, numberY, top, labelY, height, stemX } = useMemo(() => engrave(system), [system]);
+  const { heads, stems, beams, numberY, chordY, top, labelY, height, stemX } = useMemo(() => engrave(system), [system]);
   const line = paper ? '#4a5160' : '#606b80'; // 3:1 or better on the dark card
   const lineWidth = paper ? 1.2 : 1.6;
   const ink = paper ? '#14171e' : T.text;
@@ -146,7 +156,6 @@ const StaffSystem = memo(function StaffSystem({
   const lastBar = system.bars[system.bars.length - 1];
   const right = lastBar.right;
   const bars = `${system.bars[0].index + 1}${system.bars.length > 1 ? `–${lastBar.index + 1}` : ''}`;
-  const chordRows = new Map<number, number>();
 
   return (
     <View nativeID={`score-staff-bar-${system.bars[0].index}`} style={[{ width: system.width * scale, height: height * scale }, !paper && SKIP_OFFSCREEN]}>
@@ -174,10 +183,8 @@ const StaffSystem = memo(function StaffSystem({
                 fontSize={now ? 13 : 11} fontFamily={now ? F.numBold : F.num}>{bar.index + 1}</SvgText>
             );
           })}
-          {system.chords.map(({ entry, x }) => {
-            const row = chordRows.get(Math.round(x)) ?? 0;
-            chordRows.set(Math.round(x), row + 1);
-            const y = top + 4 + row * 26;
+          {system.chords.map(({ entry, x }, i) => {
+            const y = chordY[i];
             const on = !paper && (entry.item.id === activeId || entry.item.id === selectedId);
             return entry.item.type === 'chord' && (
               <G key={entry.item.id}>
@@ -207,7 +214,7 @@ const StaffSystem = memo(function StaffSystem({
             const dotted = column.value === 12 || column.value === 6 || column.value === 3;
             const active = !paper && list.some(({ entry }) => entry.item.id === activeId);
             const selected = !paper && list.some(({ entry }) => entry.item.id === selectedId);
-            const label = thaiPitch(column.notes[0].item.type === 'note' ? column.notes[0].item.midi : 0);
+            const label = thaiPitch(column.notes[0].item.type === 'note' ? column.notes[0].item.midi : 0, doMidi);
             const unsure = !paper && list.some(({ entry }) => entry.item.type === 'note' && entry.item.unsure);
             const [highY, lowY] = [Math.min(...list.map(({ y }) => y)), Math.max(...list.map(({ y }) => y))];
             const sx = stem ? stemX(column, stem.up) : column.x;
@@ -225,7 +232,7 @@ const StaffSystem = memo(function StaffSystem({
                         const ly = y >= 138 ? 138 + index * 14 : 54 - index * 14;
                         return <Line key={ly} x1={x - 13} x2={x + 13} y1={ly} y2={ly} stroke={line} strokeWidth={paper ? 1 : lineWidth} />;
                       })}
-                      {thaiPitch(midi).includes('#') && <SvgText x={column.x - 19} y={y + 5} fill={accent} fontSize={15}>♯</SvgText>}
+                      {pitchName(midi).includes('#') && <SvgText x={column.x - 19} y={y + 5} fill={accent} fontSize={15}>♯</SvgText>}
                       <Ellipse cx={x} cy={y} rx={7.8} ry={5.6} transform={`rotate(-18 ${x} ${y})`}
                         fill={hollow ? 'none' : color} stroke={color} strokeWidth={2} />
                       {dotted && <Circle cx={dotX} cy={(y - 68) % 14 === 0 ? y - 4 : y} r={2.2} fill={color} />}
@@ -275,7 +282,7 @@ const StaffSystem = memo(function StaffSystem({
         // one target per notehead so every note of a chord can be selected, by touch or screen reader
         return list.map(({ entry, midi, y, dx }) => (
           <Pressable key={`pick-${entry.item.id}`} accessibilityRole="button" hitSlop={list.length > 1 ? 0 : 4}
-            accessibilityLabel={[t('scoreStaffNote', { bar: column.bar + 1, beat, note: `${thaiPitch(midi)} (${pitchName(midi)})` }),
+            accessibilityLabel={[t('scoreStaffNote', { bar: column.bar + 1, beat, note: `${thaiPitch(midi, doMidi)} (${pitchName(midi)})` }),
               entry.item.type === 'note' && entry.item.unsure && t(unsureStrings[entry.item.unsure])].filter(Boolean).join(' · ')}
             onPress={() => onSelect(entry)}
             style={[styles.pick, list.length > 1 && styles.pickChord, {
@@ -299,6 +306,7 @@ const StaffSystem = memo(function StaffSystem({
 
 interface StaffProps {
   entries: ScoreEntry[];
+  doMidi: number;
   bpm: number;
   paper: boolean;
   width: number;
@@ -317,7 +325,7 @@ interface StaffProps {
 }
 
 export const ScoreStaff = memo(function ScoreStaff({
-  entries, bpm, paper, width, zoom, activeId, activeBar = -1, selectedId, loopBars, noteBeats = 1, onAdd, onHoverPitch, onPressBar, onSelect,
+  entries, doMidi, bpm, paper, width, zoom, activeId, activeBar = -1, selectedId, loopBars, noteBeats = 1, onAdd, onHoverPitch, onPressBar, onSelect,
 }: StaffProps) {
   const avail = Math.max(0, width - 22);
   // On screen the lines reflow to the card at the chosen zoom; paper keeps the A4 layout and scales it down.
@@ -341,7 +349,7 @@ export const ScoreStaff = memo(function ScoreStaff({
     const mine = (id?: string | null) => (id && lineOf.get(id) === system.index ? id : undefined);
     const looped = loopBars && loopBars[1] >= first && loopBars[0] <= last;
     return (
-      <StaffSystem key={system.index} system={system} paper={paper} scale={scale}
+      <StaffSystem key={system.index} system={system} doMidi={doMidi} paper={paper} scale={scale}
         activeId={mine(activeId)} selectedId={mine(selectedId)}
         activeBar={activeBar >= first && activeBar <= last ? activeBar : -1}
         loopA={looped ? loopBars[0] : -1} loopB={looped ? loopBars[1] : -1} last={system.index === systems.length - 1}

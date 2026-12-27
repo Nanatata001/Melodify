@@ -211,7 +211,7 @@ export function getActiveV13Project(s: V13StoreState = state): StudioProject | n
 /**
  * Replace the active project, with automatic Undo history. The updater must return new objects for what it
  * changes and never write to its argument: undo keeps the old project itself, and unchanged parts keep
- * their identity so they do not re-render.
+ * their identity so they do not re-render. Returning the argument itself means nothing changed: no undo step.
  */
 export function updateActiveV13Project(
   updater: (proj: StudioProject) => StudioProject,
@@ -219,7 +219,9 @@ export function updateActiveV13Project(
 ): void {
   const current = getActiveV13Project();
   if (!current) return;
-  const nextProj = { ...updater(current), updatedAt: Date.now() };
+  const changed = updater(current);
+  if (changed === current) return;
+  const nextProj = { ...changed, updatedAt: Date.now() };
   if (nextProj.compositionItems !== current.compositionItems || nextProj.instrument !== current.instrument
     || nextProj.tuning !== current.tuning || nextProj.capo !== current.capo || nextProj.bpm !== current.bpm) {
     nextProj.scoreRevision = (current.scoreRevision ?? 0) + 1;

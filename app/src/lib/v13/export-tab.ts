@@ -6,8 +6,10 @@
  * - 'tab_thai'   : แท็บสากล + โน้ตไทย
  * - 'thai_8room' : ตารางโน้ตอักษรไทย 8 ห้องมาตรฐาน พร้อมเลขหน้า 1/N
  */
-import { buildThai8RoomGrid, formatThaiOctave, resolveTuning, type BridgeSheet } from '@/lib/v13/score-bridge';
+import { currentText as t } from '@/lib/v13/i18n';
+import { buildThai8RoomGrid, formatThaiOctave, resolveTuning, writtenStrings, type BridgeSheet } from '@/lib/v13/score-bridge';
 import { renderScoreSheet } from '@/lib/v13/score-sheet-svg';
+import { getV13State } from '@/state/v13-store';
 import type { PdfPrintMode, StudioProject } from '@/types/v13';
 
 export interface TabTextExportOptions {
@@ -20,12 +22,7 @@ const noteName = (midi: number) => `${NOTE_NAMES[((midi % 12) + 12) % 12]}${Math
 // Thai vowel/tone marks take no column in a monospace line.
 const visibleWidth = (text: string) => text.replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g, '').length;
 const padTo = (text: string, width: number, fill = ' ') => text + fill.repeat(Math.max(0, width - visibleWidth(text)));
-const LEGEND: Record<string, string> = {
-  h: 'h = ตบสาย (hammer-on)',
-  p: 'p = เกี่ยวสาย (pull-off)',
-  '~': '~ = สั่นสาย (vibrato)',
-  '?': '? = ไม่มีช่องที่ให้เสียงนี้ (อยู่ระหว่างช่องพิณหรือนอกคอ) ต้องแก้โน้ต',
-};
+const LEGEND = { h: 'sheetHammer', p: 'sheetPull', '~': 'vibrato', '?': 'sheetNoFret' };
 const LINE_WIDTH = 78;
 
 /** Export ASCII TAB (string 1 on top, bars split by |) plus the Thai 8-room table as plain text (.txt). */
@@ -44,29 +41,36 @@ export function exportSheetToTabText(
   const labelWidth = Math.max(...names.map((n) => n.length));
   const header = [
     project.title || 'Melodify Score',
-    `${guitar ? 'กีตาร์' : 'พิณ'} ${open.length} สาย · ${project.bpm ? `${project.bpm} BPM · 4/4` : 'Free-Time'}`,
-    `ตั้งสาย (Tuning): ${open.map((midi, i) => `${i + 1}=${noteName(midi)}`).join('  ')}`,
+    `${t(guitar ? 'guitar6' : 'phin3')} · ${project.bpm ? `${project.bpm} BPM · 4/4` : t('freeTime')}`,
+    `${t('scoreTuningLbl')} ${open.map((midi, i) => `${i + 1}=${noteName(midi)}`).join('  ')}`,
     ...(guitar && project.capo ? [`Capo ${project.capo}`] : []),
     '='.repeat(64),
     '',
   ];
 
   // Bars of columns; a column holds the notes that start together (an empty beat cell = one rest slot).
-  const byOnset = (idx: number[]) => {
-    if (!idx.length) return [[]];
-    const groups = new Map<number, number[]>();
-    for (const i of idx) groups.set(sheet.notes[i]?.start_ms ?? 0, [...(groups.get(sheet.notes[i]?.start_ms ?? 0) ?? []), i]);
+  type Column = { at: number; notes: BridgeSheet['notes']; chords: string[] };
+  const byOnset = (idx: number[], at: number): Column[] => {
+    if (!idx.length) return [{ at, notes: [], chords: [] }];
+    const groups = new Map<number, Column>();
+    for (const note of idx.map((i) => sheet.notes[i])) {
+      if (!groups.has(note.start_ms)) groups.set(note.start_ms, { at: note.start_ms, notes: [], chords: [] });
+      groups.get(note.start_ms)!.notes.push(note);
+    }
     return [...groups.values()];
   };
-  const bars: number[][][] = sheet.bars
-    ? sheet.bars.map((bar) => bar.cells.flatMap((cell) => byOnset(cell.notes)))
-    : (sheet.lines ?? [sheet.notes.map((_, i) => i)]).map((line) => line.map((i) => [i]));
+  const bars = sheet.bars
+    ? sheet.bars.map((bar) => bar.cells.flatMap((cell) => byOnset(cell.notes, cell.startMs)))
+    : (sheet.lines?.length ? sheet.lines : [[]]).map((line) => (line.length ? line.flatMap((i) => byOnset([i], 0)) : byOnset([], 0)));
+  // A chord name goes over the last column that has started by then.
+  const columns = bars.flat();
+  for (const { chord, startMs } of sheet.chords) (columns.filter(({ at }) => at <= startMs + 1).pop() ?? columns[0]).chords.push(chord);
   const used = new Set<string>();
-  const renderBar = (columns: number[][]) => {
-    const cols = columns.map((noteIdx) => {
-      const notes = noteIdx.map((i) => sheet.notes[i]).filter(Boolean);
+  const renderBar = (bar: Column[]) => {
+    const cols = bar.map(({ notes, chords }) => {
+      const strings = writtenStrings(notes, open.length);
       const frets = open.map((_, s) => {
-        const n = notes.find((x) => x.string === s + 1);
+        const n = notes[strings.indexOf(s + 1)];
         if (!n) return '';
         const fret = n.fret === null ? '?' : String(n.fret);
         if (n.fret === null) used.add('?');
@@ -74,10 +78,12 @@ export function exportSheetToTabText(
         return fret + (n.tag ?? '');
       });
       const thai = notes.map((n) => formatThaiOctave(n.syllable, n.octave)).join('');
-      const width = Math.max(2, ...frets.map((t) => t.length + 1), includeThai ? visibleWidth(thai) + 1 : 0);
-      return { frets, thai, width };
+      const chord = chords.join(' ');
+      const width = Math.max(2, ...frets.map((text) => text.length + 1), includeThai ? visibleWidth(thai) + 1 : 0, chord ? chord.length + 1 : 0);
+      return { frets, thai, chord, width };
     });
     return {
+      chords: cols.map((c) => padTo(c.chord, c.width)).join(''),
       thai: cols.map((c) => padTo(c.thai, c.width)).join(''),
       strings: open.map((_, s) => cols.map((c) => padTo(c.frets[s], c.width, '-')).join('')),
     };
@@ -86,7 +92,9 @@ export function exportSheetToTabText(
   let row: ReturnType<typeof renderBar>[] = [];
   const flush = () => {
     if (!row.length) return;
-    if (includeThai) tabLines.push(`${' '.repeat(labelWidth + 2)}${row.map((b) => `${b.thai} `).join('')}`);
+    const chords = row.map((b) => `${b.chords}  `).join('').trimEnd();
+    if (chords) tabLines.push(`${' '.repeat(labelWidth + 2)}${chords}`);
+    if (includeThai) tabLines.push(`${' '.repeat(labelWidth + 2)}${row.map((b) => `${b.thai}  `).join('')}`);
     names.forEach((name, s) => tabLines.push(`${name.padEnd(labelWidth)}|${row.map((b) => `-${b.strings[s]}|`).join('')}`));
     tabLines.push('');
     row = [];
@@ -99,8 +107,8 @@ export function exportSheetToTabText(
   }
   flush();
   tabLines.push(
-    'สาย 1 = สายเสียงสูงสุด อยู่บรรทัดบนสุด · ตัวเลข = ช่อง (0 = สายเปล่า)',
-    ...Object.keys(LEGEND).filter((k) => used.has(k)).map((k) => LEGEND[k]),
+    [t('sheetTopLine'), t('sheetFretNumber'), t('sheetOpenString')].join(' · '),
+    ...Object.entries(LEGEND).filter(([mark]) => used.has(mark)).map(([mark, key]) => `${mark} = ${t(key)}`),
     '',
   );
 
@@ -108,9 +116,11 @@ export function exportSheetToTabText(
   const thaiSection: string[] = [];
   if (include8Room) {
     const grid = buildThai8RoomGrid(sheet);
-    thaiSection.push('[ตารางโน้ตไทย 8 ห้องมาตรฐาน]');
+    thaiSection.push(`[${t('pubDescThai8')}]`);
+    // Two notes that share a cell stand in brackets, so a room still counts four.
+    const cell = (text: string) => (visibleWidth(text.replace(/#/g, '')) > 1 ? `(${text})` : text);
     grid.forEach((row, rIdx) => {
-      const rooms = row.map((rm) => rm.tokens.map((t) => t.text).join('')).join(' | ');
+      const rooms = row.map((rm) => rm.tokens.map(({ text }) => cell(text)).join('')).join(' | ');
       thaiSection.push(`${String(rIdx + 1).padStart(2, '0')} | ${rooms} |`);
     });
   }
@@ -157,7 +167,7 @@ export function exportPrintableA4Html(
   const esc = (s: string) =>
     s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   return `<!doctype html>
-<html lang="th">
+<html lang="${getV13State().prefs.lang}">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>

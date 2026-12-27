@@ -1,6 +1,7 @@
 import { exportSheetToMusicXml } from '@/lib/v13/export-musicxml';
 import { importMusicXml } from '@/lib/v13/import-musicxml';
 import { compositionItemsToSheet } from '@/lib/v13/score-bridge';
+import type { CompositionItem } from '@/types/v13';
 
 test('round-trips pitch, order, rest, string and fret through a measure-spanning tie', () => {
   const sheet = compositionItemsToSheet([
@@ -23,6 +24,37 @@ test('round-trips pitch, order, rest, string and fret through a measure-spanning
       { type: 'note', midi: 62, dur: 0.25, stringIdx: 1, fret: 3 },
     ],
   });
+});
+
+test('chords and notes over each other come back at the same times', () => {
+  const items: CompositionItem[] = [
+    { id: 'am', type: 'chord', chord: 'Am', dur: 2 },
+    { id: 'bb', type: 'chord', chord: 'Bb', dur: 2 },
+    { id: 'bass', type: 'note', midi: 40, dur: 4, startMs: 0 },
+    { id: 'top', type: 'note', midi: 64, dur: 1, startMs: 500 },
+    { id: 'twin', type: 'note', midi: 67, dur: 1, startMs: 500 },
+    { id: 'c', type: 'chord', chord: 'Cmaj7', dur: 1 },
+    { id: 'last', type: 'note', midi: 60, dur: 1, startMs: 2000 },
+    { id: 'g', type: 'chord', chord: 'G', dur: 3 },
+  ];
+  const sheet = (list: CompositionItem[]) => compositionItemsToSheet(list, { bpm: 120, instrument: 'guitar' });
+  const heard = ({ notes, chords }: ReturnType<typeof sheet>) => ({
+    notes: notes.map(({ midi, start_ms, end_ms }) => [midi, start_ms, end_ms]), chords: chords.map(({ chord, startMs, dur }) => [chord, startMs, dur]),
+  });
+  const before = heard(sheet(items));
+  expect(before.chords).toEqual([['Am', 0, 2], ['Bb', 1000, 2], ['Cmaj7', 2000, 1], ['G', 2500, 3]]);
+  const xml = exportSheetToMusicXml(sheet(items));
+  expect(xml.match(/<measure /g)).toHaveLength(2);
+  expect(xml).toContain('<harmony><root><root-step>B</root-step><root-alter>-1</root-alter></root><kind text="">major</kind></harmony>');
+  expect(heard(sheet(importMusicXml(xml).compositionItems!))).toEqual(before);
+});
+
+test('chord names in the middle of one long note keep their beats', () => {
+  const items = ['Am', 'C', 'Dm', 'G'].map((chord, i) => ({ id: `c${i}`, type: 'chord', chord, dur: 1 }) as CompositionItem);
+  const sheet = compositionItemsToSheet([...items, { id: 'n', type: 'note', midi: 64, dur: 4 }], { bpm: 120 });
+  const back = importMusicXml(exportSheetToMusicXml(sheet)).compositionItems!;
+  expect(back.map((item) => (item.type === 'chord' ? item.chord : item.type))).toEqual(['Am', 'C', 'Dm', 'G', 'note']);
+  expect(compositionItemsToSheet(back, { bpm: 120 }).chords.map(({ startMs }) => startMs)).toEqual([0, 500, 1000, 1500]);
 });
 
 test.each([

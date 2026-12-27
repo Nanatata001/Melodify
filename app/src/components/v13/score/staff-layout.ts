@@ -140,7 +140,7 @@ export function layoutStaffSystems(entries: readonly ScoreEntry[], bpm: number, 
   });
 }
 
-/** The 16th-note slot under a press: the notes there, else the nearest beat of that bar (half beat for notes under a beat). */
+/** The 16th-note slot under a press: the notes there, else the nearest beat of that bar (or half beat or 16th, for shorter notes). */
 export function slotAtX({ bars, columns }: StaffSystemLayout, x: number, noteBeats: number): number {
   const near = columns.find((column) => column.notes.length > 0 && Math.abs(column.x - x) <= MIN_COL / 2);
   if (near) return near.slot;
@@ -148,7 +148,7 @@ export function slotAtX({ bars, columns }: StaffSystemLayout, x: number, noteBea
   const beat = Math.max(0, bar.beats.filter((start) => start <= x).length - 1);
   const from = bar.beats[beat];
   const inBeat = Math.max(0, (x - from) / ((bar.beats[beat + 1] ?? bar.right) - from));
-  const step = noteBeats < 1 ? 2 : 4;
+  const step = noteBeats < 0.5 ? 1 : noteBeats < 1 ? 2 : 4;
   return bar.index * SLOTS_PER_BAR + Math.min(SLOTS_PER_BAR - step, Math.round(((beat + inBeat) * 4) / step) * step);
 }
 

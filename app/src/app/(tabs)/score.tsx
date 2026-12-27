@@ -17,8 +17,8 @@ import { ScoreShortcutsModal } from '@/components/v13/score/score-shortcuts-moda
 import { loopBar, ScoreTransport, useClipWave } from '@/components/v13/score/score-transport';
 import { ScoreInputs } from '@/components/v13/score/score-inputs';
 import {
-  buildScoreItems, chordPitches, createScoreDemo, scoreSections, scoreView,
-  scoreDurations, scoreKeys, scoreShortcut, type ScoreEntry,
+  buildScoreItems, createScoreDemo, scoreSections, scoreView,
+  scaleFor, scoreDurations, scoreKeys, scoreShortcut, type ScoreEntry,
 } from '@/components/v13/score/score-model';
 import { ScorePaper, ScoreSection } from '@/components/v13/score/score-paper';
 import { ScorePlaybackSettings, seekScorePlayback, stopScorePlayback, useScorePlayback } from '@/components/v13/score/score-playback-bar';
@@ -33,7 +33,7 @@ import { PracticeSplit } from '@/components/v13/score/practice-split';
 import { onWidth } from '@/hooks/use-layout';
 import { useI18n } from '@/lib/v13/i18n';
 import { fretForSemitones } from '@/lib/music';
-import { applySmartFingering, compositionItemsToSheet, resolveTuning } from '@/lib/v13/score-bridge';
+import { applySmartFingering, chordPitches, compositionItemsToSheet, resolveTuning } from '@/lib/v13/score-bridge';
 import { getActiveV13Project, getV13State, patchV13Prefs, patchV13Ui, redoV13, undoV13, updateActiveV13Project, useV13Store, useV13StoreLive } from '@/state/v13-store';
 import { V13_DARK as T } from '@/theme/v13-tokens';
 import type { CompositionItem, StudioProject } from '@/types/v13';
@@ -338,7 +338,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
         return; // a selected note owns the letter keys: never insert a stray note while editing
       }
       if (event.repeat) return;
-      const shortcut = scoreShortcut(event.code, event.shiftKey);
+      const shortcut = scoreShortcut(event.code, event.shiftKey, sheet.doMidi);
       if (!shortcut) return;
       event.preventDefault();
       if ('midi' in shortcut && shortcut.midi !== undefined) addNote(shortcut.midi);
@@ -349,7 +349,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
     document.addEventListener('keydown', keydown);
     return () => document.removeEventListener('keydown', keydown);
   }, [addChord, addNote, canEdit, confirmReplace, guideOpen, guitar, mutations, nextUnsure, noteEntries, phrases, practice, project.bpm, removeItem,
-    selectEntry, selected, shortcutsOpen, strings.length, togglePlayback, toolsOpen, tuning, unsureEntries.length]));
+    selectEntry, selected, sheet.doMidi, shortcutsOpen, strings.length, togglePlayback, toolsOpen, tuning, unsureEntries.length]));
 
   const lastItem = project.compositionItems.at(-1);
   const toolsLabel = t('scoreToolsTitle', 'เครื่องมือ');
@@ -490,7 +490,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
             onPressBar={practice ? pressBar : undefined} loopBars={practice ? loopRange : null}
           />
           {canEdit && (
-            <ScoreInputs guitar={guitar} tuning={tuning.id} strings={strings} scaleLock={ui.scaleLock ?? (guitar ? 'free' : 'am_phin')} root={sheet.doPc}
+            <ScoreInputs guitar={guitar} tuning={tuning.id} strings={strings} scaleLock={scaleFor(ui.scaleLock, guitar)} doMidi={sheet.doMidi}
               input={ui.scoreInput ?? 'neck'} onInput={(scoreInput) => patchV13Ui({ scoreInput })}
               onTune={setTuning} onScale={(scaleLock) => patchV13Ui({ scaleLock })} onNote={addNote} onChord={addChord} />
           )}
@@ -638,7 +638,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
   );
 }
 
-type ScoreDocumentProps = Omit<React.ComponentProps<typeof ScorePaper>, 'activeId' | 'children'> & {
+type ScoreDocumentProps = Omit<React.ComponentProps<typeof ScorePaper>, 'activeId' | 'doMidi' | 'children'> & {
   sheet: ReturnType<typeof compositionItemsToSheet>;
   selectedIndex: number | null;
   displayMode: 'tab_only' | 'tab_thai';
@@ -685,7 +685,7 @@ function ScoreDocument({ sheet, selectedIndex, displayMode, onPressBar, loopBars
   const tabNumber = sections.indexOf('engraving') + 1;
   const thaiNumber = sections.indexOf('thai-table') + 1;
   return (
-    <ScorePaper {...props} activeId={activeId} activeBar={activeBar} loopBars={loopBars} onPressBar={paper ? undefined : onPressBar}>
+    <ScorePaper {...props} doMidi={sheet.doMidi} activeId={activeId} activeBar={activeBar} loopBars={loopBars} onPressBar={paper ? undefined : onPressBar}>
       {tabNumber > 0 && (
         <ScoreSection id="engraving" number={tabNumber} label={t('tabOnly')} paper={paper}>
           {!paper && (

@@ -18,7 +18,7 @@ function decodeXml(text: string): string {
   });
 }
 
-// shortcut: plain score-partwise XML with one monophonic part, use a cross-platform XML library for broader import.
+// shortcut: plain score-partwise XML with one part and one voice (chords and ties are fine), use a cross-platform XML library for broader import.
 function readXml(xml: string): Element {
   const document: Element = { name: '', attributes: '', text: '', children: [] };
   const stack = [document];
@@ -73,7 +73,15 @@ export function importMusicXml(xml: string): Partial<StudioProject> {
   if (parts.length !== 1) invalid();
   const measures = children(parts[0], 'measure');
   const partName = value(child(child(root, 'part-list'), 'score-part'), 'part-name');
-  const compositionItems: CompositionItem[] = [];
+  // Times are in beats.
+  type Timed = { item: Exclude<CompositionItem, { type: 'chord' }>; start: number; end: number };
+  const timed: Timed[] = [];
+  const symbols: { name: string; start: number; barEnd: number }[] = [];
+  /** Notes tied on to the next note. */
+  let held: Timed[] = [];
+  let at = 0;
+  let onset = 0;
+  const same = (a: number, b: number) => Math.abs(a - b) < 1e-6;
   let divisions = 1;
   let bpm: number | undefined;
   let staffDetails: Element | undefined;
@@ -85,7 +93,6 @@ export function importMusicXml(xml: string): Partial<StudioProject> {
   const lyrics = children(child(child(root, 'identification'), 'miscellaneous'), 'miscellaneous-field')
     .find((field) => attribute(field, 'name') === 'melodify-lyrics')?.text;
   let isTab = false;
-  let tied = false;
 
   for (const measure of measures) {
     for (const entry of measure.children) {
@@ -100,21 +107,39 @@ export function importMusicXml(xml: string): Partial<StudioProject> {
       if (tempo !== undefined) {
         const parsed = Number(tempo);
         if (!Number.isFinite(parsed) || parsed <= 0 || (bpm !== undefined && bpm !== parsed)
-            || (bpm === undefined && compositionItems.length > 0)) invalid();
+            || (bpm === undefined && timed.length > 0)) invalid();
         bpm = parsed;
+      }
+      if (entry.name === 'harmony') {
+        const root = child(entry, 'root');
+        const step = value(root, 'root-step') ?? '';
+        const kind = child(entry, 'kind');
+        const start = at + Number(value(entry, 'offset') ?? 0) / divisions;
+        if (!(step in steps) || !(start >= 0)) continue;
+        const accidental = { '1': '#', '-1': 'b' }[value(root, 'root-alter') ?? ''] ?? '';
+        const suffix = (kind && attribute(kind, 'text')) ?? (kind?.text.trim().startsWith('minor') ? 'm' : '');
+        symbols.push({ name: (step + accidental + suffix).slice(0, 12), start, barEnd: 0 });
       }
       if (entry.name === 'backup') invalid();
       if (entry.name !== 'note' && entry.name !== 'forward') continue;
-      if (child(entry, 'chord') || child(entry, 'grace')) invalid();
+      if (child(entry, 'grace')) invalid();
       const duration = Number(value(entry, 'duration'));
       if (!Number.isFinite(duration) || duration <= 0) invalid();
       const dur = duration / divisions;
-      const id = 'xml_' + compositionItems.length;
-      const previous = compositionItems.at(-1);
+      const id = 'xml_' + timed.length;
+      if (!child(entry, 'chord')) {
+        onset = at;
+        at += dur;
+        if (held.some(({ end }) => !same(end, onset))) invalid(); // a tie that leads nowhere
+      }
+      const end = onset + dur;
       if (entry.name === 'forward' || child(entry, 'rest')) {
-        if (tied) invalid();
-        if (previous?.type === 'rest') previous.dur += dur;
-        else compositionItems.push({ id, type: 'rest', dur });
+        if (held.length) invalid();
+        const previous = timed.at(-1);
+        if (previous?.item.type === 'rest') {
+          previous.item.dur += dur;
+          previous.end = end;
+        } else timed.push({ item: { id, type: 'rest', dur }, start: onset, end });
         continue;
       }
 
@@ -126,11 +151,14 @@ export function importMusicXml(xml: string): Partial<StudioProject> {
       const ties = [...children(entry, 'tie'), ...children(notations, 'tied')];
       const starts = ties.some((tie) => attribute(tie, 'type') === 'start');
       const stops = ties.some((tie) => attribute(tie, 'type') === 'stop');
-      if (tied || stops) {
-        if (!tied || !stops || previous?.type !== 'note' || previous.midi !== midi) invalid();
-        previous.dur += dur;
+      const candidates = held.filter(({ item, end: until }) => stops && item.type === 'note' && item.midi === midi && same(until, onset));
+      let note = candidates.find(({ item }) => item.type === 'note' && item.stringIdx === string - 1) ?? candidates[0];
+      if (note) {
+        note.item.dur += dur;
+        note.end = end;
       } else {
-        compositionItems.push({
+        if (stops) invalid();
+        note = { start: onset, end, item: {
           id, type: 'note', midi, dur,
           tag: children(technical, 'hammer-on').some((e) => attribute(e, 'type') === 'stop') ? 'h'
             : children(technical, 'pull-off').some((e) => attribute(e, 'type') === 'stop') ? 'p'
@@ -139,12 +167,36 @@ export function importMusicXml(xml: string): Partial<StudioProject> {
           slide: children(notations, 'slide').some((e) => attribute(e, 'type') === 'start'),
           ...(Number.isInteger(string) && string >= 1 && string <= 6 ? { stringIdx: string - 1 } : {}),
           ...(Number.isSafeInteger(fret) && fret >= 0 ? { fret } : {}),
-        });
+        } };
+        timed.push(note);
       }
-      tied = starts;
+      held = held.filter((other) => other !== note);
+      if (starts) held.push(note);
     }
+    for (const symbol of symbols) symbol.barEnd ||= at;
   }
-  if (!compositionItems.length || tied) invalid();
+  if (!(timed.length || symbols.length) || held.length) invalid();
+
+  // Where a chord written before item i would start: when the longest note so far ends.
+  const cursors = [0];
+  for (const { end } of timed) cursors.push(Math.max(cursors[cursors.length - 1], end));
+  if (timed.some(({ start }, i) => start < cursors[i] - 1e-6)) {
+    // Notes over each other need their real times; one after another, their lengths say it all.
+    const beatMs = 60000 / (bpm ?? 108);
+    for (const { item, start, end } of timed) Object.assign(item, { startMs: start * beatMs, endMs: end * beatMs });
+  }
+  // A chord symbol holds until the next one, the last to the end of its bar.
+  const chords = symbols.sort((a, b) => a.start - b.start).filter(({ start }, i) => !(i && same(start, symbols[i - 1].start)));
+  const before: CompositionItem[][] = cursors.map(() => []);
+  let place = 0;
+  chords.forEach(({ name, start, barEnd }, i) => {
+    const index = cursors.filter((cursor) => cursor < start + 1e-6).length - 1;
+    // While a note sounds there is no such place: the chord follows the one before it, and their lengths add up.
+    // shortcut: a first chord in the middle of a note moves to the start of that note, give chord items a time to keep it.
+    if (!i || same(cursors[index], start)) place = index;
+    before[place].push({ id: 'xml_chord_' + i, type: 'chord', chord: name, dur: Math.max(0.25, (chords[i + 1]?.start ?? barEnd) - start) });
+  });
+  const compositionItems = before.flatMap((names, i) => [...names, ...timed.slice(i, i + 1).map(({ item }) => item)]);
 
   const lines = Number(value(staffDetails, 'staff-lines'));
   const instrument = /guitar/i.test(partName ?? '') || (isTab && lines > 3) ? 'guitar' : 'phin';

@@ -9,6 +9,7 @@
  * Rules kept from the web bridge:
  * - Chord items are annotations. They are preserved on the sheet, but they never
  *   advance the beat cursor (otherwise every following note lands on a phantom rest).
+ *   A chord right after another chord starts when that one ends.
  * - `musicalKey` decides where ด (do) sits via `DO_MIDI_BY_KEY`.
  * - Em tuning is E4–B3–E3 (string 1 = 64, string 2 = 59, string 3 = 52).
  */
@@ -20,7 +21,7 @@ import {
   type FingeringInput,
   type FingeringPreference,
 } from '@/lib/v13/fingering';
-import { onsetGroups } from '@/lib/strings';
+import { onsetGroups, SIMULTANEOUS_MS } from '@/lib/strings';
 import { solveGuitarFingering } from './fingering-guitar';
 import { solvePhinFingering } from './fingering-phin';
 import type { CompositionItem, MusicalKeyId, StudioProject } from '@/types/v13';
@@ -314,6 +315,33 @@ export function applySmartFingering(items: CompositionItem[], opts: SmartFingeri
   return next;
 }
 
+/** A chord's pitches: the major or minor triad on its root, from C3 up. */
+export function chordPitches(chord: string): number[] {
+  const match = /^([A-G])([#b]?)(m(?!aj))?/.exec(chord);
+  if (!match) return [];
+  const [, name, accidental, minor] = match;
+  const root = 48 + mod12('C D EF G A B'.indexOf(name) + (accidental === '#' ? 1 : accidental === 'b' ? -1 : 0));
+  return [root, root + (minor ? 3 : 4), root + 7];
+}
+
+/** The chords as notes, for files that sound: what the Score page plays. */
+export function chordNotes({ bpm, chords }: Pick<BridgeSheet, 'bpm' | 'chords'>) {
+  return chords.flatMap(({ chord, dur, startMs }) => chordPitches(chord)
+    .map((midi) => ({ midi, start_ms: startMs, end_ms: startMs + dur * 60000 / (bpm || 108) })));
+}
+
+/** The string to write each note of one stroke on: a note no string can play takes the highest one its chord leaves free. */
+export function writtenStrings(notes: Pick<BridgeMappedNote, 'string'>[], strings: number): number[] {
+  const used = new Set(notes.map((n) => n.string));
+  return notes.map(({ string }) => {
+    if (string !== null) return Math.min(strings, Math.max(1, string));
+    let free = 1;
+    while (used.has(free) && free < strings) free++;
+    used.add(free);
+    return free;
+  });
+}
+
 /** Common durations win when a measured length is within tolerance. */
 function snapBeats(raw: number): number {
   if (!Number.isFinite(raw)) return 1;
@@ -382,20 +410,21 @@ function timeline(items: CompositionItem[], bpm?: number) {
   const chords: BridgeChord[] = [];
   let cursorMs = 0;
   let maxEndMs = 0;
+  let chordEndMs: number | null = null; // set while chords follow each other
 
   items.forEach((item, seq) => {
     // Chords float above the next note; advancing the cursor would push every
     // following note into a phantom rest slot.
     if (item.type === 'chord') {
       const chord = item as ChordItem;
-      chords.push({
-        id: chord.id,
-        chord: chord.chord,
-        dur: Number.isFinite(chord.dur) ? chord.dur : 1,
-        startMs: cursorMs,
-      });
+      const dur = Number.isFinite(chord.dur) ? chord.dur : 1;
+      const startMs = chordEndMs ?? cursorMs;
+      chords.push({ id: chord.id, chord: chord.chord, dur, startMs });
+      chordEndMs = startMs + dur * beatMs;
+      maxEndMs = Math.max(maxEndMs, chordEndMs);
       return;
     }
+    chordEndMs = null;
     const durBeats = Math.max(0.05, Number.isFinite(item.dur) ? item.dur : 1);
     const stepMs = durBeats * beatMs;
     const startRaw = item.startMs;
@@ -424,7 +453,8 @@ function timeline(items: CompositionItem[], bpm?: number) {
  * `startMs` when present and the running beat cursor otherwise.
  * Free-Time (`bpm` missing/0): sequential timing plus phrase lines.
  *
- * Chord items are kept in `sheet.chords` at the cursor position but never move it.
+ * Chord items are kept in `sheet.chords` at the cursor position (one after another when
+ * they follow each other) but never move it.
  */
 export function compositionItemsToSheet(
   items: CompositionItem[],
@@ -626,10 +656,12 @@ export function syncProjectSheet(project: SyncableProject, cached?: BridgeSheet 
 /* -------------------------------------------------------------------------- */
 
 export interface ThaiRoomCell {
-  /** Syllable with octave mark, or "." for a silent/held subbeat. */
+  /** Syllable with octave mark, or "-" for a silent/held subbeat. */
   text: string;
-  /** Index into `sheet.notes`, or null for a silent subbeat. */
+  /** Index into `sheet.notes` (the top note of a chord), or null for a silent subbeat. */
   noteIndex: number | null;
+  /** Every note struck on this subbeat. */
+  notes: number[];
 }
 
 export interface ThaiRoom {
@@ -640,62 +672,47 @@ export interface ThaiRoom {
 export type Thai8RoomGrid = ThaiRoom[][];
 
 // Phin and Thai-music teachers write an empty beat as "-".
-const dash = (): ThaiRoomCell => ({ text: '-', noteIndex: null });
+const dash = (): ThaiRoomCell => ({ text: '-', noteIndex: null, notes: [] });
 
 function emptyRoom(): ThaiRoom {
   return { tokens: [dash(), dash(), dash(), dash()] };
 }
 
-function cellText(note: BridgeMappedNote): string {
+/** Two quick notes share a cell in order; two plucked together get a slash; a fuller chord shows its top note, as over the TAB. */
+function thaiCell(notes: BridgeMappedNote[] = []): ThaiRoomCell {
+  if (!notes.length) return dash();
+  const pitches = [...new Map(notes.map((n) => [n.midi, n])).values()];
+  const together = notes[notes.length - 1].start_ms - notes[0].start_ms <= SIMULTANEOUS_MS;
+  if (together) pitches.sort((a, b) => a.midi - b.midi);
+  const top = notes.reduce((a, b) => (b.midi > a.midi ? b : a));
   // Octave marks sit on the base consonant, ahead of any accidental.
-  return formatThaiOctave(note.syllable, note.octave);
+  const text = (pitches.length === 2 ? pitches : [top]).map((n) => formatThaiOctave(n.syllable, n.octave)).join(together ? '/' : '');
+  return { text, noteIndex: top.index, notes: notes.map((n) => n.index) };
 }
 
 /**
  * Build the standard Thai 8-room × 4-subbeat table (โน้ตเพลงไทย / ลายพิณ 8 ห้องต่อแถว).
  *
- * Timed sheets bucket note onsets into their room by beat and into one of four
- * subbeats by fractional position; Free-Time sheets pack notes sequentially
- * (two subbeats per beat). Every row is padded to exactly 8 rooms.
+ * Timed sheets put every onset on the 16th-note grid. A room closes on its beat, as Thai
+ * notation counts: a note on the beat takes the last cell and the notes after it open the
+ * next room. Free-Time sheets pack notes sequentially (two subbeats per beat). Every row
+ * is padded to exactly 8 rooms.
  */
 export function buildThai8RoomGrid(sheet: BridgeSheet): Thai8RoomGrid {
   const rooms: ThaiRoom[] = [];
 
   if (sheet.bars && sheet.bars.length) {
-    const bpm = sheet.bpm && sheet.bpm > 0 ? sheet.bpm : 108;
-    const defaultBeatMs = 60000 / bpm;
-    sheet.bars.forEach((bar, bIdx) => {
-      const nextBar = sheet.bars?.[bIdx + 1];
-      const barDur = nextBar
-        ? Math.max(200, nextBar.startMs - bar.startMs)
-        : Math.max(200, defaultBeatMs * Math.max(1, bar.cells.length));
-      const beatDur = barDur / Math.max(1, bar.cells.length);
-      bar.cells.forEach((cell, beatIdx) => {
-        const tokens = [dash(), dash(), dash(), dash()];
-        const beatStart = bar.startMs + beatIdx * beatDur;
-        const notes = cell.notes
-          .map((ni) => sheet.notes[ni])
-          .filter((n): n is BridgeMappedNote => Boolean(n));
-        if (notes.length === 1) {
-          const n = notes[0];
-          const frac = Math.max(0, Math.min(0.99, (n.start_ms - beatStart) / beatDur));
-          const pos = frac < 0.25 ? 3 : Math.min(3, Math.floor(frac * 4));
-          tokens[pos] = { text: cellText(n), noteIndex: n.index };
-        } else if (notes.length === 2) {
-          tokens[1] = { text: cellText(notes[0]), noteIndex: notes[0].index };
-          tokens[3] = { text: cellText(notes[1]), noteIndex: notes[1].index };
-        } else if (notes.length === 3) {
-          for (let k = 0; k < 3; k++) {
-            tokens[k + 1] = { text: cellText(notes[k]), noteIndex: notes[k].index };
-          }
-        } else if (notes.length >= 4) {
-          for (let k = 0; k < 4; k++) {
-            tokens[k] = { text: cellText(notes[k]), noteIndex: notes[k].index };
-          }
-        }
-        rooms.push({ tokens });
-      });
-    });
+    const cells = new Map<number, BridgeMappedNote[]>();
+    let last = sheet.bars.length * 4 * THAI_SUBBEATS_PER_ROOM - 1;
+    for (const note of sheet.notes) {
+      const slot = Math.max(0, Math.round(note.start_ms * (sheet.bpm || 108) / 15000));
+      const at = slot + THAI_SUBBEATS_PER_ROOM - 1;
+      cells.set(at, [...(cells.get(at) ?? []), note]);
+      last = Math.max(last, at);
+    }
+    for (let first = 0; first <= last; first += THAI_SUBBEATS_PER_ROOM) {
+      rooms.push({ tokens: Array.from({ length: THAI_SUBBEATS_PER_ROOM }, (_, k) => thaiCell(cells.get(first + k))) });
+    }
   } else {
     const bpm = sheet.bpm && sheet.bpm > 0 ? sheet.bpm : 108;
     const beatMs = 60000 / bpm;
@@ -705,7 +722,7 @@ export function buildThai8RoomGrid(sheet: BridgeSheet): Thai8RoomGrid {
       const beats = Math.max(0.5, (n.end_ms - n.start_ms) / beatMs);
       const steps = Math.max(1, Math.round(beats * 2));
       for (let k = 0; k < steps - 1; k++) subbeats.push(dash());
-      subbeats.push({ text: cellText(n), noteIndex: n.index });
+      subbeats.push(thaiCell([n]));
     }
     const totalRooms = Math.max(THAI_ROOMS_PER_ROW, Math.ceil(subbeats.length / THAI_SUBBEATS_PER_ROOM));
     for (let r = 0; r < totalRooms; r++) {

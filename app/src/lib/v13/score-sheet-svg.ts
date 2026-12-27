@@ -7,9 +7,10 @@
  * 4 per row, "-" for an empty beat, row number outside the frame, dot above = high, dot below = low.
  */
 import { timeEditorItems } from '@/components/v13/score/editor-items';
+import { currentText as t } from '@/lib/v13/i18n';
 import { MELODY_LOGO_ART } from '@/lib/v13/melody-logo-art';
 import { PHIN_BODY_ART, PHIN_HEAD_ART } from '@/lib/v13/phin-art';
-import { buildThai8RoomGrid, formatThaiOctave, noteToThai, resolveTuning, type BridgeMappedNote, type BridgeSheet } from '@/lib/v13/score-bridge';
+import { buildThai8RoomGrid, formatThaiOctave, noteToThai, resolveTuning, writtenStrings, type BridgeMappedNote, type BridgeSheet } from '@/lib/v13/score-bridge';
 import type { CompositionItem, PdfPrintMode, StudioProject } from '@/types/v13';
 
 export interface SheetBlock { svg: string; width: number; height: number; keepWithNext?: boolean }
@@ -43,7 +44,7 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
 
 /** Title width in ems. SVG text cannot be measured here, so this goes by letter class; Thai marks above and below take no room. */
 const emWidth = (s: string) => [...s].reduce((sum, ch) => sum + (/\p{Mn}/u.test(ch) ? 0
-  : /[\siljtfrI.,:;'!|()\-เแโใไา]/.test(ch) ? 0.36 : /[\u2e80-\u9fff\uac00-\ud7af\uff00-\uffef]/.test(ch) ? 1 : /[A-Z]/.test(ch) ? 0.68 : 0.62), 0);
+  : /[\siljtfrI.,:;'!|/()\-เแโใไา]/.test(ch) ? 0.36 : /[\u2e80-\u9fff\uac00-\ud7af\uff00-\uffef]/.test(ch) ? 1 : /[A-Z]/.test(ch) ? 0.68 : 0.62), 0);
 
 const PHIN = 1.25; // scale of the phin that underlines the title
 const PHIN_BODY = 62;
@@ -97,12 +98,12 @@ export function renderScoreSheet(
     const neck = Math.max(90, emWidth(shown) * size + 12);
     const centre = wide ? width / 2 : guitar ? 48 + (emWidth(shown) * size) / 2 : 46 + PHIN_BODY + neck / 2;
     const tune = guitar
-      ? `กีตาร์ ${open.length} สาย · ตั้งสาย ${lowToHigh.map(letter).join(' ')}${project.capo ? ` · Capo ${project.capo}` : ''}`
-      : `พิณ ${open.length} สาย · ตั้งสายคีย์ ${tuning.id} ${lowToHigh.map((midi) => noteToThai(midi, 60, 'thai')).join(' ')} (${lowToHigh.map(letter).join(' ')})`;
+      ? `${t('guitar6')} · ${t('scoreTuningLbl')} ${lowToHigh.map(letter).join(' ')}${project.capo ? ` · Capo ${project.capo}` : ''}`
+      : `${t('phin3')} · ${t('sheetPhinTuning', { key: tuning.id })} ${lowToHigh.map((midi) => noteToThai(midi, 60, 'thai')).join(' ')} (${lowToHigh.map(letter).join(' ')})`;
     const metaY = guitar ? 77 : 82;
     const tempoY = wide ? metaY : metaY + 18;
-    const tempo = sheet.bpm ? `= ${Math.round(sheet.bpm)}  ·  4/4` : 'จังหวะอิสระ';
-    const tempoX = wide ? width - tempo.length * 5.6 - 8 : 2;
+    const tempo = sheet.bpm ? `= ${Math.round(sheet.bpm)}  ·  4/4` : t('freeTime');
+    const tempoX = wide ? width - (sheet.bpm ? tempo.length * 5.6 : emWidth(tempo) * 12) - 8 : 2;
     const quarter = sheet.bpm
       ? `<ellipse cx="${r1(tempoX + 3)}" cy="${tempoY - 2}" rx="3.4" ry="2.5" transform="rotate(-20 ${r1(tempoX + 3)} ${tempoY - 2})" fill="${INK}"/>${line(tempoX + 6, tempoY - 3, tempoX + 6, tempoY - 13, 1.1)}` : '';
     return block(tempoY + 14, [
@@ -134,7 +135,11 @@ export function renderScoreSheet(
       if (end >= next - 1 && (i < onsets.length - 1 || end <= next + 1)) return next;
       return end % SLOTS === 1 && end - slot > 1 ? end - 1 : end;
     });
-    const barCount = Math.max(1, Math.ceil((ends[ends.length - 1] ?? 0) / SLOTS));
+    const chords = sheet.chords.map(({ chord, dur, startMs }) => {
+      const slot = Math.max(0, Math.round(startMs / slotMs));
+      return { name: chord, slot, end: Math.max(slot + 1, Math.round((startMs + (dur * 60000) / (sheet.bpm || 108)) / slotMs)) };
+    });
+    const barCount = Math.max(1, Math.ceil(Math.max(ends[ends.length - 1] ?? 0, ...chords.map(({ end }) => end)) / SLOTS));
     const bars: Bar[] = Array.from({ length: barCount }, (_, index) => ({ index, columns: [], rests: [], chords: [], width: 0, xs: new Map() }));
     const addRests = (from: number, to: number) => {
       for (let at = from; at < to;) {
@@ -162,11 +167,8 @@ export function renderScoreSheet(
         at += value;
       }
     });
-    if (onsets.length) addRests(soundsUntil, bars.length * SLOTS);
-    for (const { chord, startMs } of sheet.chords) {
-      const slot = Math.max(0, Math.round(startMs / slotMs));
-      bars[Math.floor(slot / SLOTS)]?.chords.push({ slot: slot % SLOTS, name: chord });
-    }
+    if (onsets.length || chords.length) addRests(soundsUntil, bars.length * SLOTS);
+    for (const { name, slot } of chords) bars[Math.floor(slot / SLOTS)].chords.push({ slot: slot % SLOTS, name });
     for (const bar of bars) {
       let x = LEAD;
       for (const mark of ([...bar.columns, ...bar.rests] as (Rest & Partial<Column>)[]).sort((a, b) => a.slot - b.slot)) {
@@ -175,7 +177,7 @@ export function renderScoreSheet(
         const slides = mark.items?.some((item) => item?.slide) ? 28 + (wide ? 5 : 0) : 0;
         x += Math.max(ADVANCE[mark.value], wide, slides);
       }
-      bar.width = Math.max(90, x);
+      bar.width = Math.max(90, x, LEAD + bar.chords.reduce((sum, { name }) => sum + emWidth(name) * 13 + 8, 0));
     }
     return bars;
   };
@@ -219,12 +221,16 @@ export function renderScoreSheet(
       const placed = system.map((bar, i) => {
         const x = LEFT + system.slice(0, i).reduce((sum, b) => sum + b.width, 0) * stretch;
         const w = bar.width * stretch;
-        // A chord name between two notes sits over the one before it.
-        const at = (slot: number) => x + (bar.xs.get([...bar.xs.keys()].filter((k) => k <= slot).sort((a, b) => b - a)[0]) ?? LEAD) * stretch;
+        // A chord name between two notes sits between them.
+        const marks = [...bar.xs, [SLOTS, bar.width] as const];
+        const at = (slot: number) => {
+          const next = marks.findIndex(([k]) => k > slot);
+          const [[from, x1], [to, x2]] = [marks[next - 1] ?? [0, LEAD], marks[next]];
+          return x + (x1 + ((x2 - x1) * (slot - from)) / (to - from)) * stretch;
+        };
         return { bar, x, w, at };
       });
       const columns = placed.flatMap(({ bar, at }) => bar.columns.map((column) => ({ ...column, bar: bar.index, x: at(column.slot) })));
-      const yOf = (note: BridgeMappedNote) => top + (Math.min(open.length, Math.max(1, note.string ?? 1)) - 1) * gap;
 
       for (const { bar, x, w, at } of placed) {
         out.push(text(x + 2, 10, String(bar.index + 1), 10, { bold: true, fill: GREY_INK }));
@@ -249,12 +255,13 @@ export function renderScoreSheet(
         const struck = columns.slice(c + 1).find((k) => !k.tied);
         const prev = columns[c - 1];
         const lane: string[] = [];
+        const strings = writtenStrings(notes, open.length);
         if (thaiLane && !tied) {
           const high = notes.reduce((a, b) => (b.midi > a.midi ? b : a));
           out.push(text(x, thaiY, formatThaiOctave(high.syllable, high.octave), 16, { bold: true, anchor: 'middle' }));
         }
         notes.forEach((note, i) => {
-          const y = yOf(note);
+          const y = top + (strings[i] - 1) * gap;
           const label = `${tied ? '(' : ''}${note.fret === null ? '?' : note.fret}${tied ? ')' : ''}`;
           if (note.fret === null) used.add('?');
           out.push(`<rect x="${r1(x - label.length * 4 - 1.5)}" y="${r1(y - 6)}" width="${label.length * 8 + 3}" height="12" fill="#ffffff"/>`,
@@ -333,35 +340,39 @@ export function renderScoreSheet(
       text(left - 6, 20, String(r + 1), 11, { bold: true, anchor: 'end', fill: GREY_INK }),
       ...row.flatMap(({ tokens }, i) => [
         line(left + i * room, r ? -1 : 0, left + i * room, 30, i === 0 ? 1.8 : 0.9),
-        ...tokens.map((token, k) => text(left + (i + (k + 0.62) / 4.24) * room, 20.5, token.text, r1(size), {
-          bold: token.noteIndex !== null, anchor: 'middle', fill: token.noteIndex === null ? MUTED : INK,
-        })),
+        ...tokens.map((token, k) => {
+          if (token.text.includes('/')) used.add('together');
+          return text(left + (i + (k + 0.62) / 4.24) * room, 20.5, token.text, r1(Math.min(size, (room / 4.24 - 1) / emWidth(token.text))), {
+            bold: token.noteIndex !== null, anchor: 'middle', fill: token.noteIndex === null ? MUTED : INK,
+          });
+        }),
       ]),
       line(width - 2, r ? -1 : 0, width - 2, 30, 1.8), line(left, 30, width - 2, 30, r === all.length - 1 ? 1.8 : 0.9), '</g>',
     ].join('')));
-    return thaiLane ? [{ ...block(30, text(2, 20, 'โน้ตไทย 8 ห้อง', 13, { bold: true })), keepWithNext: true }, ...rows] : rows;
+    return thaiLane ? [{ ...block(30, text(2, 20, t('pubDescThai8'), 13, { bold: true })), keepWithNext: true }, ...rows] : rows;
   };
 
   const legend = () => {
     const parts = [
-      ...(mode === 'thai_8room' ? [] : ['เส้นบน = สาย 1 (เสียงสูง)', 'เลข = ช่องที่กด', '0 = สายเปล่า']),
-      ...(used.has('h') ? ['H = ตบสาย'] : []), ...(used.has('p') ? ['P = เกี่ยวสาย'] : []),
-      ...(used.has('/') ? ['sl. = รูดสาย'] : []), ...(used.has('~') ? ['เส้นคลื่น = สั่นสาย'] : []),
-      ...(used.has('tie') ? ['( ) = ลากเสียงต่อ'] : []), ...(used.has('tremolo') ? ['ขีดสามเส้นใต้โน้ต = กรอ'] : []), ...(used.has('>') ? ['> = เน้น'] : []),
-      ...(used.has('?') ? ['? = ไม่มีช่องที่ให้เสียงนี้'] : []),
-      ...(mode === 'tab_only' ? [] : ['จุดบน = เสียงสูง', 'จุดล่าง = เสียงต่ำ', '- = เว้นหรือลากเสียง']),
+      ...(mode === 'thai_8room' ? [] : [t('sheetTopLine'), t('sheetFretNumber'), t('sheetOpenString')]),
+      ...(used.has('h') ? [`H = ${t('sheetHammer')}`] : []), ...(used.has('p') ? [`P = ${t('sheetPull')}`] : []),
+      ...(used.has('/') ? [`sl. = ${t('slide')}`] : []), ...(used.has('~') ? [t('sheetWavy')] : []),
+      ...(used.has('tie') ? [`( ) = ${t('sheetHeld')}`] : []), ...(used.has('tremolo') ? [t('sheetTremolo')] : []), ...(used.has('>') ? [`> = ${t('accent')}`] : []),
+      ...(used.has('?') ? [`? = ${t('sheetNoFret')}`] : []),
+      ...(mode === 'tab_only' ? [] : [t('sheetDotAbove'), t('sheetDotBelow'), `- = ${t('sheetRest')}`]),
+      ...(used.has('together') ? [`/ = ${t('sheetTogether')}`] : []),
     ];
     const lines: string[] = [];
     for (const part of parts) {
       const current = lines[lines.length - 1];
-      if (current && (current.length + part.length) * 5.7 < width) lines[lines.length - 1] = `${current}   ·   ${part}`;
+      if (current && emWidth(`${current}   ·   ${part}`) * 11.5 < width) lines[lines.length - 1] = `${current}   ·   ${part}`;
       else lines.push(part);
     }
     const foot = lines.length * 17;
     return block(foot + 34, [
       line(2, 8, width - 2, 8, 0.7, GREY),
       ...lines.map((value, i) => text(2, 26 + i * 17, value, 11.5, { fill: MUTED })),
-      text(width - 2, foot + 28, 'สร้างด้วย Melodify', 10.5, { bold: true, anchor: 'end', fill: GREY_INK }),
+      text(width - 2, foot + 28, t('sheetMadeWith'), 10.5, { bold: true, anchor: 'end', fill: GREY_INK }),
     ].join(''));
   };
 

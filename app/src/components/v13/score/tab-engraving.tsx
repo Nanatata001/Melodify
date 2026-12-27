@@ -13,7 +13,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'r
 import Svg, { G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 
 import { useReducedMotion } from '@/components/ui/motion';
-import { formatThaiOctave, type BridgeSheet } from '@/lib/v13/score-bridge';
+import { formatThaiOctave, writtenStrings, type BridgeSheet } from '@/lib/v13/score-bridge';
 import { timeEditorItems, type NoteItem } from './editor-items';
 import { onWidth, SKIP_OFFSCREEN } from '@/hooks/use-layout';
 import { useStableRows } from '@/hooks/use-stable-rows';
@@ -194,8 +194,8 @@ const TabRow = memo(function TabRow({
         // Rhythmic beam groups (pairs/groups of 4 eighth/sixteenth notes)
         const noteCoords = bar.notes.map((n) => {
           const x = barX + 12 + ((n.slot + 0.5) / SLOTS_PER_BAR) * (barW - 24);
-          const sIdx = Math.min(nStrings - 1, Math.max(0, (n.string ?? 1) - 1));
-          const y = topPad + sIdx * STRING_GAP;
+          const struck = bar.notes.filter(({ slot }) => slot === n.slot);
+          const y = topPad + (writtenStrings(struck, nStrings)[struck.indexOf(n)] - 1) * STRING_GAP;
           return { n, x, y, item: n.item };
         });
 

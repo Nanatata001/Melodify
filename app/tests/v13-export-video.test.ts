@@ -1,4 +1,4 @@
-import { laneSpeed, scoreAudioProject, videoFormat, videoRange } from '@/lib/v13/export-video';
+import { laneSpeed, scoreAudioProject, setWebmLength, videoFormat, videoRange } from '@/lib/v13/export-video';
 import { createStarterProject } from '@/state/v13-store';
 import type { StudioClip } from '@/types/v13';
 
@@ -31,6 +31,17 @@ test('fast songs scroll faster, within limits, and strums do not count as fast',
   expect(laneSpeed(every(40))).toBe(560);
   expect(laneSpeed(every(2000))).toBe(220);
   expect(laneSpeed([{ startMs: 0 }, { startMs: 5 }])).toBe(220);
+});
+
+test('a Firefox recording gets its length, any other file stays as it is', () => {
+  const header = [0x15, 0x49, 0xa9, 0x66, 0xc9, 0x2a, 0xd7, 0xb1, 0x83, 0x0f, 0x42, 0x40, 0x44, 0x89, 0x88, 0, 0, 0, 0, 0, 0, 0, 0, 0x4d, 0x80];
+  const bytes = Uint8Array.from(header);
+  setWebmLength(bytes, 30100);
+  expect(new DataView(bytes.buffer).getFloat64(15)).toBe(30100);
+  expect([...bytes.slice(0, 15), ...bytes.slice(23)]).toEqual([...header.slice(0, 15), ...header.slice(23)]);
+  const other = Uint8Array.from([0x44, 0x89, 0x84, 1, 2, 3, 4]);
+  setWebmLength(other, 30100);
+  expect([...other]).toEqual([0x44, 0x89, 0x84, 1, 2, 3, 4]);
 });
 
 test('reports no video support where the browser APIs are missing', () => {

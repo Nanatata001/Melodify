@@ -8,6 +8,7 @@ import {
   deleteV13Project,
   getActiveV13Project,
   getV13State,
+  patchV13Prefs,
   patchV13Ui,
   redoV13,
   removeV13Layer,
@@ -15,6 +16,7 @@ import {
   updateActiveV13Project,
 } from '@/state/v13-store';
 import { V13_LIGHT } from '@/theme/v13-tokens';
+import type { CompositionItem } from '@/types/v13';
 
 test('light accent meets WCAG AA contrast against the light background', () => {
   const luminance = (hex: string) => {
@@ -122,9 +124,9 @@ describe('v13 MusicXML & TAB exporters', () => {
 
     const txt = exportSheetToTabText(sheet, proj);
     expect(txt).toContain('[TAB]');
-    expect(txt).toContain('[ตารางโน้ตไทย 8 ห้องมาตรฐาน]');
+    expect(txt).toContain('[ตารางโน้ตไทย 8 ห้อง]');
     // string 1 on top with its name, scale frets, bars split by |, tuning header and only the used legend
-    expect(txt).toContain('ตั้งสาย (Tuning): 1=E4  2=A3  3=E3');
+    expect(txt).toContain('ตั้งสาย: 1=E4  2=A3  3=E3');
     // four beats fill one bar: no empty bar after it, though ms rounding ends the last note at beat 4.0003
     expect(txt).toMatch(/^e\|-0-3-4h-5-6-4-\|$/m);
     expect(txt).toContain('h = ตบสาย');
@@ -132,7 +134,7 @@ describe('v13 MusicXML & TAB exporters', () => {
 
     const txtTabOnly = exportSheetToTabText(sheet, proj, { includeThai: false, include8Room: false });
     expect(txtTabOnly).toContain('[TAB]');
-    expect(txtTabOnly).not.toContain('[ตารางโน้ตไทย 8 ห้องมาตรฐาน]');
+    expect(txtTabOnly).not.toContain('[ตารางโน้ตไทย 8 ห้อง]');
     expect(txtTabOnly).not.toContain('ด   ');
 
     // Same marks a player expects on paper; the Thai letters and table appear only in their own modes.
@@ -151,6 +153,44 @@ describe('v13 MusicXML & TAB exporters', () => {
     expect(exportPrintableA4Html(sheet, proj, 'tab_thai')).toContain('โน้ตไทย 8 ห้อง');
     const unsafe = exportPrintableA4Html(sheet, { ...proj, title: '<img onerror=x>' }, 'tab_only');
     expect(unsafe).not.toContain('<img');
+  });
+});
+
+describe('chords, unplayable notes and languages on paper', () => {
+  const items: CompositionItem[] = [
+    { id: 'c1', type: 'chord', chord: 'Am', dur: 2 },
+    { id: 'c2', type: 'chord', chord: 'G', dur: 2 },
+    { id: 'c3', type: 'chord', chord: 'Am', dur: 4 },
+    { id: 'n1', type: 'note', midi: 64, dur: 1, startMs: 0 },
+    { id: 'n2', type: 'note', midi: 30, dur: 1, startMs: 0 }, // below the phin
+    { id: 'n3', type: 'note', midi: 57, dur: 0.125, startMs: 1000 },
+    { id: 'n4', type: 'note', midi: 60, dur: 0.125, startMs: 1050 },
+  ];
+  const song = () => {
+    const proj = createV13Project({ title: 'Song', bpm: 120, compositionItems: items });
+    return { proj, sheet: compositionItemsToSheet(items, { bpm: 120, instrument: 'phin', tuning: 'Am' }) };
+  };
+  afterEach(() => patchV13Prefs({ lang: 'th' }));
+
+  test('text TAB writes chord names over their beats and keeps a note no string can play', () => {
+    const { proj, sheet } = song();
+    const lines = exportSheetToTabText(sheet, proj, { includeThai: false }).split('\n');
+    const top = lines.findIndex((line) => line.startsWith('e|'));
+    const [chords, first, second] = lines.slice(top - 1);
+    expect(chords.trim().split(/\s+/)).toEqual(['Am', 'G', 'Am']);
+    expect(first[chords.indexOf('Am')]).toBe('0');
+    expect(second[chords.indexOf('Am')]).toBe('?');
+    expect(first[chords.lastIndexOf('Am') - 2]).toBe('|'); // the third chord opens bar 2
+    expect(lines.join('\n')).toContain('? = ไม่มีช่องที่ให้เสียงนี้');
+    expect(lines.find((line) => line.startsWith('01 |'))).toMatch(/^01 \| ---\(ฟฺ#\/ม\) \| ---- \| ---\(ลฺด\) \|/);
+  });
+
+  test.each(['en', 'zh', 'yue', 'nan', 'ja'] as const)('files in %s carry no Thai beyond the note letters', (lang) => {
+    patchV13Prefs({ lang });
+    const { proj, sheet } = song();
+    const files = [exportSheetToTabText(sheet, proj), ...(['tab_only', 'tab_thai', 'thai_8room'] as const).map((mode) => exportPrintableA4Html(sheet, proj, mode))];
+    for (const file of files) expect(file.match(/[\u0e00-\u0e7f]/g)?.filter((ch) => !'ดรมฟซลท\u0e3a\u0e4d'.includes(ch)) ?? []).toEqual([]);
+    expect(files[1]).toContain(`<html lang="${lang}">`);
   });
 });
 

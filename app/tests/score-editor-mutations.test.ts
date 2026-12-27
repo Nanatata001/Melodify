@@ -1,8 +1,8 @@
 import { renderHook } from '@testing-library/react-native';
-import { insertNoteAt, withTempo, type NoteItem } from '@/components/v13/score/editor-items';
+import { insertNoteAt, withNoteLength, withTempo, type NoteItem } from '@/components/v13/score/editor-items';
 import { moveNoteItem, nearestPitchForPc, nudgeNoteItem, useNoteMutations } from '@/components/v13/score/score-editor-panel';
 import { compositionItemsToSheet } from '@/lib/v13/score-bridge';
-import { createStarterProject, createV13Project, getActiveV13Project } from '@/state/v13-store';
+import { createStarterProject, createV13Project, getActiveV13Project, getV13State } from '@/state/v13-store';
 import type { CompositionItem } from '@/types/v13';
 
 const timed = (id: string, midi: number, startMs: number, endMs: number): CompositionItem =>
@@ -73,4 +73,27 @@ test('duration edits change the end of a timed note without moving its onset', a
   result.current.mutate({ dur: 4 });
   const edited = getActiveV13Project()!;
   expect(compositionItemsToSheet(edited.compositionItems, edited).notes[0]).toMatchObject({ start_ms: 125, end_ms: 2125 });
+});
+
+test('a new length moves what follows a written note once per strum, and nothing in a recorded song', () => {
+  const written = { ...createStarterProject(), bpm: 120, compositionItems: [
+    timed('a', 60, 0, 500), timed('b', 64, 0, 500), timed('c', 62, 500, 1000), plain('d', 64)] };
+  const longer = withNoteLength(written, 0, 2);
+  expect(times(longer)).toEqual([['a', 0, 1000], ['b', 0, 500], ['c', 1000, 1500], ['d', undefined, undefined]]);
+  expect(times(withNoteLength({ ...written, compositionItems: longer }, 1, 2))).toEqual([['a', 0, 1000], ['b', 0, 1000], ['c', 1000, 1500], ['d', undefined, undefined]]);
+  expect(times(withNoteLength(written, 2, 0.5))).toEqual([['a', 0, 500], ['b', 0, 500], ['c', 500, 750], ['d', undefined, undefined]]);
+  expect(times(withNoteLength({ ...written, lastJobId: 7 }, 0, 2)).slice(0, 3)).toEqual([['a', 0, 1000], ['b', 0, 500], ['c', 500, 1000]]);
+});
+
+test('a pitch the locked string cannot play releases the lock; a string that cannot play the pitch changes nothing', async () => {
+  // C4 is fret 3 of the phin's second string (A3): below string 1, and C#4 falls between two frets.
+  const project = createV13Project({ bpm: 120, instrument: 'phin', tuning: 'Am',
+    compositionItems: [{ id: 'a', type: 'note', midi: 60, dur: 1, stringIdx: 1, fret: 3, fingerLocked: true }] });
+  const sheet = compositionItemsToSheet(project.compositionItems, project);
+  const { result } = await renderHook(() => useNoteMutations(project, 0, sheet));
+  const steps = getV13State().undoStack.length;
+  result.current.mutate({ stringIdx: 0 });
+  result.current.mutate({ midi: 61 });
+  expect(getActiveV13Project()!.compositionItems[0]).toMatchObject({ midi: 61, stringIdx: undefined, fret: undefined, fingerLocked: undefined });
+  expect(getV13State().undoStack).toHaveLength(steps + 1);
 });

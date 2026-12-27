@@ -6,11 +6,12 @@ import { GlassIconButton, GlassSegmented } from '@/components/v13/glass/controls
 import { GlassButton } from '@/components/v13/glass/primitives';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
 import { useI18n } from '@/lib/v13/i18n';
+import { chordPitches } from '@/lib/v13/score-bridge';
 import { getActiveV13Project, getV13State, patchV13Transport, patchV13Ui, useV13Store, useV13StoreLive } from '@/state/v13-store';
 import type { AudioSourceMode, StudioProject } from '@/types/v13';
 
 import { ScoreButton, ScoreSelect, scoreStyles } from './score-controls';
-import { chordPitches, type ScoreEntry } from './score-model';
+import type { ScoreEntry } from './score-model';
 import { scoreStrings } from './strings';
 
 export const speeds = [0.5, 0.75, 1, 1.25].map((speed) => ({ key: String(speed), label: `${speed}×` }));
