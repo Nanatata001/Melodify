@@ -293,7 +293,7 @@ function StatusBar({ onShortcuts }: { onShortcuts: () => void }) {
         {t('footerReady')}{save && !save.ok ? ` · ${t('footerSaveFailed')}` : ''}
       </Text>
       {Platform.OS === 'web' && wide && (
-        <Pressable accessibilityRole="button" onPress={onShortcuts} hitSlop={8}>
+        <Pressable accessibilityRole="button" onPress={onShortcuts} hitSlop={8} style={s.statusLinkArea}>
           <Text style={s.statusLink}>{t('btnShortcuts')}</Text>
         </Pressable>
       )}
@@ -474,6 +474,7 @@ const s = StyleSheet.create({
   langItem: { width: '48.5%', flexGrow: 1, minHeight: 40, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10 },
   status: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 6, backgroundColor: G.glassBar, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: G.border },
   statusText: { flex: 1, color: G.text3, fontFamily: F.regular, fontSize: 12 },
+  statusLinkArea: { marginVertical: -6, marginRight: -16, paddingVertical: 6, paddingHorizontal: 16 }, // all of the low bar, for a finger
   statusLink: { color: G.text2, fontFamily: F.semibold, fontSize: 12 },
   modalScrim: { flex: 1, backgroundColor: 'rgba(4, 5, 9, 0.72)', alignItems: 'center', justifyContent: 'center', padding: 16 },
   modal: { flexGrow: 0, maxHeight: '100%', width: '100%', maxWidth: 520, padding: 20, borderRadius: 20, backgroundColor: G.glassModal, borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong },
