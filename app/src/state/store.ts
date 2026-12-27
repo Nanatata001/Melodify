@@ -157,6 +157,10 @@ type SavedWorkspace = Omit<Workspace, 'jobs'> & { jobs?: ActiveJob[]; activeJob?
 let workspaces: Record<string, SavedWorkspace> = {};
 /** The saved text this tab last read or wrote. */
 let lastSaved: string | null = null;
+/** Counts this tab's saves. Every save lists the last one it knew of each tab, so a tab can tell that its own was written over. */
+const tabId = Math.random().toString(36).slice(2, 8);
+let saves = 0;
+let knownSaves: Record<string, number> = {};
 let activeWorkspace = 'locked';
 
 function freshWorkspace(): Workspace {
@@ -186,15 +190,22 @@ function takeOtherTab() {
   const text = peekSavedState();
   if (!text || text === lastSaved) return;
   lastSaved = text;
-  const theirs = (JSON.parse(text) as { workspaces?: Record<string, SavedWorkspace> }).workspaces;
+  const { workspaces: theirs, saves: known } = JSON.parse(text) as { workspaces?: Record<string, SavedWorkspace>; saves?: Record<string, number> };
   if (!theirs) return;
+  knownSaves = known ?? {};
   workspaces = theirs;
   const shown = theirs[activeWorkspace];
   if (!shown) return;
-  // An address of kept audio works only in the tab that made it; the kept copy gives this tab its own.
+  // An address of kept audio works only in the tab that made it, so this tab keeps the one it has.
   const sections = Object.fromEntries(Object.entries(shown.sections).map(([id, section]) =>
-    [id, section.audioUri?.startsWith('blob:') ? { ...section, audioUri: state.sections[id]?.audioUri ?? null } : section]));
-  state = { ...state, projects: shown.projects, sections, lastSectionId: shown.lastSectionId, jobs: jobsOf(shown) };
+    [id, { ...section, audioUri: state.sections[id]?.audioUri ?? (section.audioUri?.startsWith('blob:') ? null : section.audioUri) }]));
+  // Both saved at the same moment and theirs came last, without ours: what it lacks was lost, not deleted.
+  const ours: Pick<AppState, 'projects' | 'sections' | 'jobs'> = known && (known[tabId] ?? 0) < saves ? state : { projects: {}, sections: {}, jobs: [] };
+  const jobs = jobsOf(shown);
+  state = {
+    ...state, projects: { ...ours.projects, ...shown.projects }, sections: { ...ours.sections, ...sections }, lastSectionId: shown.lastSectionId,
+    jobs: [...jobs, ...ours.jobs.filter((job) => !jobs.some(({ sectionId }) => sectionId === job.sectionId))],
+  };
   reserveNoteIds(Object.values(sections).flatMap((section) => [...section.notes, ...section.origNotes]));
 }
 
@@ -222,7 +233,8 @@ export async function hydrateState(): Promise<void> {
     // Older browser installs saved an empty demo URL. Adopt the configured
     // server without discarding their separate demo workspace, unless the user chose demo mode.
     setApiBase(saved.serverBase || (saved.demoChosen ? '' : getConfiguredApiBase()));
-    const savedData = saved as Partial<AppState> & { workspaces?: Record<string, SavedWorkspace> };
+    const savedData = saved as Partial<AppState> & { workspaces?: Record<string, SavedWorkspace>; saves?: Record<string, number> };
+    knownSaves = savedData.saves ?? {};
     workspaces = savedData.workspaces ?? {
       legacy: {
         projects: saved.projects, sections: saved.sections, lastSectionId: saved.lastSectionId ?? null,
@@ -287,7 +299,7 @@ const keyByUri = new Map<string, string>();
 export async function attachAudio(sectionId: string, uri: string, name?: string) {
   const workspace = activeWorkspace;
   try {
-    const key = keyByUri.get(uri) ?? newId('a');
+    const key = state.sections[sectionId]?.audioKey ?? keyByUri.get(uri) ?? newId('a');
     keyByUri.set(uri, key);
     const kept = await keepAudio(key, uri, name);
     if (workspace === activeWorkspace && state.sections[sectionId]) updateSection(sectionId, { audioUri: kept.uri, audioKey: key });
@@ -307,6 +319,9 @@ export function setState(update: Partial<AppState> | ((s: AppState) => Partial<A
   if (hydrated) {
     saveWorkspace();
     const { tips, hiddenTips, serverBase, demoChosen, latencyMs, showVib } = state;
+    const { [tabId]: _before, ...others } = knownSaves;
+    // shortcut: only the last 20 tabs are listed; list more if people ever keep that many open
+    knownSaves = { ...Object.fromEntries(Object.entries(others).slice(-19)), [tabId]: ++saves };
     const data = JSON.stringify({
       projects: {},
       sections: {},
@@ -317,8 +332,14 @@ export function setState(update: Partial<AppState> | ((s: AppState) => Partial<A
       latencyMs,
       showVib,
       workspaces,
+      saves: knownSaves,
     });
-    saveChain = saveChain.catch(() => undefined).then(() => writeSavedState(data)).then(() => { lastSaved = data; }).catch((error) => {
+    saveChain = saveChain.catch(() => undefined).then(() => {
+      const written = writeSavedState(data);
+      // Known at once: a change made before the promise settles must not take this for another tab's save.
+      lastSaved = peekSavedState();
+      return written;
+    }).catch((error) => {
       console.error('Melodify: saving local work failed', error);
       notify(currentText('errSaveLocal'), currentText('errSaveDetail'));
     });
@@ -376,11 +397,12 @@ export function useStore<T>(selector: (s: AppState) => T): T {
 const newId = (p: string) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 export function updateProject(id: string, patch: Partial<Project>) {
-  setState((s) => ({ projects: { ...s.projects, [id]: { ...s.projects[id], ...patch, updatedAt: Date.now() } } }));
+  setState((s) => (s.projects[id] ? { projects: { ...s.projects, [id]: { ...s.projects[id], ...patch, updatedAt: Date.now() } } } : {}));
 }
 
 export function updateSection(id: string, patch: Partial<Section>) {
   setState((s) => {
+    if (!s.sections[id]) return {}; // deleted meanwhile, maybe in another tab
     const sec = { ...s.sections[id], ...patch };
     const p = s.projects[sec.projectId];
     return {
@@ -418,8 +440,14 @@ export function addSection(projectId: string, init: Partial<Section> & Pick<Sect
       projects: { ...s.projects, [projectId]: { ...p, sectionIds: [...p.sectionIds, sec.id], updatedAt: Date.now() } },
     };
   });
-  if (sec.audioUri && !sec.audioKey) void attachAudio(sec.id, sec.audioUri, state.draft.audio?.name);
+  if (sec.audioUri) void attachAudio(sec.id, sec.audioUri, state.draft.audio?.name);
   return sec;
+}
+
+/** Whether any song, also one another tab made, plays this kept audio. */
+export function isAudioUsed(key: string): boolean {
+  takeOtherTab();
+  return audioReferencedElsewhere(key, new Set());
 }
 
 /** Saved workspaces can share an audio key after work is recovered or copied. */

@@ -27,7 +27,7 @@ import { checkHealth, fetchMediaLink, hasToken, isUnreachable, isYoutubeImportEn
 import { forgetAudio, keepAudio, restoreAudio } from '@/lib/audio-store';
 import { sendsWholeFile } from '@/lib/transcribe';
 import { clearPendingDraft, readPendingDraft, writePendingDraft } from '@/state/persistence';
-import { addProject, addSection, getState, resetDraft, updateDraft, updateProject, useStore, type Draft } from '@/state/store';
+import { addProject, addSection, getState, isAudioUsed, resetDraft, updateDraft, updateProject, useStore, type Draft } from '@/state/store';
 import { isTouchDevice, MAX_W_READ, MAX_W_WORK } from '@/theme/layout';
 import { R, S, TOUCH, type Colors } from '@/theme/tokens';
 import { GlassCard } from '@/components/v13/glass/primitives';
@@ -235,9 +235,9 @@ function NewTranscriptionForm() {
   if (!youtubeNeedsAudio && !draft.consent) missing.push(t('uploadConsentToSendAudio'));
   const current: 1 | 2 | 3 = !hasAudio ? 1 : missing.length ? 2 : 3;
 
-  /** The kept copy goes with its draft. */
+  /** The kept copy goes with its draft, unless another tab made a song of it. */
   const forgetDraftAudio = () => {
-    if (draftAudioKeyRef.current) void forgetAudio(draftAudioKeyRef.current, null);
+    if (draftAudioKeyRef.current && !isAudioUsed(draftAudioKeyRef.current)) void forgetAudio(draftAudioKeyRef.current, null);
     draftAudioKeyRef.current = null;
   };
 

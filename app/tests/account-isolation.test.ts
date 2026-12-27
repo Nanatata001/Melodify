@@ -316,6 +316,70 @@ test('two tabs keep each other\'s jobs, and a sign-out in one puts the account a
   expect(store.getState()).toMatchObject({ user: null, jobs: [] });
 });
 
+test('a save from another tab never takes the audio of a song from the tab that made it', async () => {
+  let saved: string | null = null;
+  mockPeek.mockImplementation(() => saved);
+  mockWrite.mockImplementation(async (value: string) => { saved = value; });
+  mockKeepAudio.mockImplementation(async (key: string, uri: string) => ({ key, uri }));
+  const store = require('../src/state/store') as typeof import('../src/state/store');
+  await store.hydrateState();
+  await store.restoreSession();
+  const { id } = store.addSection(store.addProject('Mine', 'phin').id, { name: 'Mine', audioUri: 'blob:mine', audioKey: 'draft-1' });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  // kept again under the same key, in case another tab dropped the draft's copy
+  expect(mockKeepAudio).toHaveBeenCalledWith('draft-1', 'blob:mine', undefined);
+  const other = JSON.parse(saved!);
+  for (const workspace of Object.values<{ sections: Record<string, { audioUri: string | null }> }>(other.workspaces)) {
+    if (workspace.sections[id]) workspace.sections[id].audioUri = null;
+  }
+  saved = JSON.stringify({ ...other, savedBy: 'other tab' });
+  expect([store.isAudioUsed('draft-1'), store.isAudioUsed('draft-2')]).toEqual([true, false]);
+  store.updateSection(id, { bpm: 90 });
+  expect(store.getState().sections[id]).toMatchObject({ audioUri: 'blob:mine', audioKey: 'draft-1', bpm: 90 });
+});
+
+test('two tabs that save at the same moment lose nothing, and what one deletes stays deleted', async () => {
+  let saved: string | null = null;
+  mockRead.mockImplementation(async () => saved);
+  mockPeek.mockImplementation(() => saved);
+  mockWrite.mockImplementation(async (value: string) => { saved = value; });
+  mockKeepAudio.mockImplementation(async (key: string, uri: string) => ({ key, uri }));
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const open = async () => {
+    jest.resetModules();
+    const tab = require('../src/state/store') as typeof import('../src/state/store');
+    await tab.hydrateState();
+    await tab.restoreSession();
+    await settle();
+    return tab;
+  };
+  const add = (tab: Awaited<ReturnType<typeof open>>, name: string) => {
+    const { id } = tab.addSection(tab.addProject(name, 'phin').id, { name, audioUri: `blob:${name}` });
+    tab.setActiveJob({ sectionId: id, jobId: '', title: name } as import('../src/state/store').ActiveJob);
+    return id;
+  };
+  const a = await open();
+  const b = await open();
+  // nothing is written until both are done, so the second writes over the first
+  const [one, two] = [add(a, 'one'), add(b, 'two')];
+  await settle();
+  a.updateSection(one, { bpm: 90 });
+  await settle();
+  b.updateSection(two, { bpm: 80 });
+  await settle();
+  for (const tab of [a, b]) {
+    tab.setState({});
+    await settle();
+    expect(tab.getState().jobs.map(({ title }) => title).sort()).toEqual(['one', 'two']);
+    expect(tab.getState().sections).toMatchObject({ [one]: { bpm: 90, notes: [] }, [two]: { bpm: 80, notes: [] } });
+  }
+  b.removeSection(one);
+  await settle();
+  a.updateSection(one, { bpm: 70 });
+  expect(a.getState().sections[one]).toBeUndefined();
+  expect(a.getState().sections[two].bpm).toBe(80);
+});
+
 test('a wipe that leaves data on the device says what stayed, after clearing the rest', async () => {
   const section = { id: 's', projectId: 'p', notes: [], origNotes: [], audioUri: 'file://kept', audioKey: 'kept' };
   mockRead.mockResolvedValue(JSON.stringify({ serverBase: mockBase, projects: {}, sections: {}, workspaces: {
