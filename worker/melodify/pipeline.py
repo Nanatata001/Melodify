@@ -32,6 +32,7 @@ import numpy as np
 from .legato import (
     TransientFeatures,
     band_energy,
+    drum_gate,
     energy_envelope,
     extract_transient_features,
     find_octave_partner,
@@ -122,6 +123,9 @@ class PipelineConfig:
     note_gate: bool = False  # drop notes with amp < note_gate_amp AND shorter than note_gate_min_ms
     note_gate_amp: float = 0.35
     note_gate_min_ms: int = 80
+    drum_gate: bool = True  # phin: drop notes made by drums (legato.drum_gate)
+    drum_max_conf: float = 0.46  # a note on a drum hit needs at least this
+    drum_low_share: float = 0.03  # share of the energy below 130 Hz; solo phin stays under 0.01, drum hits start at 0.04
     # W2-2 noise robustness pre-processing (both off by default; no denoiser, no HPSS)
     normalize_audio: bool = False  # scale decoded audio to normalize_rms_db, capped so the peak stays <= normalize_peak_db
     normalize_rms_db: float = -20.0
@@ -949,9 +953,11 @@ def transcribe(wav: Path, instrument: str = "phin", lai: str | None = None, tuni
         lap("tuning")
 
     raw_notes = notes_from_output(out, cfg)
+    times = frame_times(out["contour"].shape[0]) / stretch  # back to original time
+    if cfg.drum_gate and instrument == "phin":
+        raw_notes = drum_gate(raw_notes, y, sr, times, cfg.drum_max_conf, cfg.drum_low_share, stretch)
     lap("notes")
     detected = detect_phin_lai(raw_notes) if cfg.check_phin_lai and instrument == "phin" else None
-    times = frame_times(out["contour"].shape[0]) / stretch  # back to original time
     if speech:
         raw_notes = mask_speech(raw_notes, speech, times, cfg.speech_amp_scale, cfg.speech_min_ms)
     onsets = np.array([])
