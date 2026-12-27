@@ -61,7 +61,7 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
         const selected = index === state.index;
         return (
           <Pressable key={route.key} ref={tourTarget(route.name)} accessibilityRole="tab"
-            onLayout={(e) => { const { x, width: w } = e.nativeEvent.layout; setBoxes((b) => (b[route.key]?.x === x && b[route.key]?.w === w ? b : { ...b, [route.key]: { x, w } })); }} accessibilityState={{ selected }} aria-selected={selected}
+            onLayout={(e) => { const { x, width: w } = e.nativeEvent.layout; setBoxes((b) => (b[route.key]?.x === x && b[route.key]?.w === w ? b : { ...b, [route.key]: { x, w } })); }} aria-selected={selected}
             style={({ hovered }: PressState) => [s.tab, isCompact && s.tabCompact, !selected && hovered && s.tabHover]}
             onPress={(ev) => {
               const e = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
@@ -138,7 +138,7 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
             <Text style={s.menuLabel}>{t('settingsSecLanguage')}</Text>
             <View accessibilityRole="radiogroup" accessibilityLabel={t('settingsSecLanguage')} style={s.langGrid}>
               {SUPPORTED_LANGS.map((code) => (
-                <Pressable key={code} accessibilityRole="radio" accessibilityState={{ checked: code === lang }}
+                <Pressable key={code} accessibilityRole="radio" aria-checked={code === lang}
                   onPress={() => { setLang(code); setMenuOpen(false); }}
                   style={({ hovered }: PressState) => [s.langItem, (code === lang || hovered) && { backgroundColor: G.accentSoft }]}>
                   <Text numberOfLines={1} style={[s.menuText, code === lang && { color: G.accent }]}>{LANG_LABELS[code].label.replace(/ \(.*\)$/, '')}</Text>
@@ -218,7 +218,7 @@ function BottomTabs() {
         const selected = tab.name === current;
         const color = selected ? G.accent : G.text2;
         return (
-          <Pressable key={tab.name} ref={tourTarget(tab.name)} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
+          <Pressable key={tab.name} ref={tourTarget(tab.name)} accessibilityRole="tab" aria-selected={selected}
             onPress={() => { if (!selected) router.navigate(tab.name === 'index' ? '/' : (`/${tab.name}` as '/studio')); }}
             style={s.bottomTab}>
             <Icon name={tab.icon} size={20} color={color} />

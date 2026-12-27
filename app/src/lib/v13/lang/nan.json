@@ -402,6 +402,8 @@
   "sharingSignInToCopy": "登入才通複製",
   "sharingYouCanViewAndPractice": "無帳戶嘛會使看佮練習。登入了後會使複製去你的樂譜庫，改家己的副本袂影響原版。",
   "sharingLater": "後擺才",
+  "sharingListenPractice": "聽佮練習",
+  "sharingListenPracticeHint": "佇這台機器開做你家己的副本，會使放慢、重複一段，免帳戶。",
   "rootChunkTitle": "頁面已更新抑是連線中斷",
   "rootErrorTitle": "開頁面的時出錯",
   "rootChunkDetail": "載入袂著這頁。程式可能更新矣，抑是連線中斷，請閣載入。",

@@ -1,6 +1,7 @@
 import { createElement, useState, type ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
+import { pressed } from '@/lib/pressed';
 import { GlassModal } from '@/components/v13/glass/primitives';
 import { F } from '@/theme/tokens';
 import { V13_DARK as T, V13_GOLD_AURA, V13_RADIUS } from '@/theme/v13-tokens';
@@ -31,7 +32,7 @@ export function ScoreButton({ label, onPress, accessibilityLabel, disabled, sele
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityState={{ disabled, selected }}
+      aria-disabled={disabled} {...pressed(selected)}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [
@@ -76,7 +77,7 @@ export function ScoreSelect<TValue extends string | number>({ label, value, opti
   return (
     <>
       <Pressable accessibilityRole="button" accessibilityLabel={`${label} ${selected?.[1] ?? ''}`}
-        accessibilityState={{ expanded: open }} onPress={() => setOpen(true)}
+        aria-expanded={open} onPress={() => setOpen(true)}
         style={[styles.button, scoreStyles.inset, styles.select]}>
         <Text style={styles.label}>{selected?.[1]}</Text>
         <Text style={styles.label}>⌄</Text>

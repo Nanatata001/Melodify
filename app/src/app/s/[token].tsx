@@ -6,7 +6,7 @@ import { View } from 'react-native';
 
 import { useI18n } from '@/lib/v13/i18n';
 import { ScoreSheet } from '@/components/score/sheet';
-import { copyProjectToMine } from '@/components/share/copy-to-mine';
+import { copyProjectToMine, openSharedScore } from '@/components/share/copy-to-mine';
 import { Button } from '@/components/ui/button';
 import { Mascot } from '@/components/ui/mascot';
 import { Badge, Card, Chip, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
@@ -36,7 +36,7 @@ const INSTRUMENT_LABELS = {
   khaen: 'studioInstKhaen', ranat: 'studioInstRanat',
 } as const;
 
-function SharedV13Score({ score }: { score: V13SharedScore }) {
+function SharedV13Score({ score, token }: { score: V13SharedScore; token: string }) {
   const { t } = useI18n();
   const instrument = score.instrument && Object.hasOwn(INSTRUMENT_LABELS, score.instrument) ? score.instrument : 'phin';
   const { compositionItems: items, tuning } = score;
@@ -64,6 +64,8 @@ function SharedV13Score({ score }: { score: V13SharedScore }) {
       </Row>
       {sheet ? (
         <>
+          <Button label={t('sharingListenPractice')} icon="play" big onPress={() => void openSharedScore(token, score).then(() => router.push('/score'))} />
+          <T v="small" muted>{t('sharingListenPracticeHint')}</T>
           <T v="h3" accessibilityRole="header">{t('tabOnly')}</T>
           <TabEngraving sheet={sheet} items={items} openMidi={Object.values(resolveTuning(instrument, tuning, score.capo).open)}
             displayMode="tab_only" currentTimeSec={-1} offsetMs={0} selectedNoteIndex={null} paper />
@@ -279,7 +281,7 @@ export default function GuestShare() {
       <View style={styles.root}>
         <TopBar safeTop title={v13Score.title} overline={t('sharingSharedLink')} maxWidth={topBarMaxWidth} />
         <Screen edges={[]} maxWidth={topBarMaxWidth}>
-          <SharedV13Score score={v13Score} />
+          <SharedV13Score score={v13Score} token={token} />
         </Screen>
       </View>
     );

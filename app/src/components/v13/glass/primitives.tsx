@@ -28,6 +28,7 @@ import {
 } from 'react-native';
 import { GlassView, isGlassEffectAPIAvailable } from 'expo-glass-effect';
 
+import { pressed } from '@/lib/pressed';
 import { useI18n } from '@/lib/v13/i18n';
 import { F } from '@/theme/tokens';
 import { useTheme } from '@/theme/use-theme';
@@ -211,7 +212,7 @@ export function GlassButton({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityState={{ disabled }}
+      aria-disabled={disabled}
       testID={testID}
       disabled={disabled}
       hitSlop={size === 'sm' ? 4 : undefined}
@@ -311,7 +312,7 @@ export function GlassPill({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityState={{ selected: active, disabled }}
+      {...pressed(active)} aria-disabled={disabled}
       testID={testID}
       disabled={disabled}
       hitSlop={4}

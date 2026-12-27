@@ -80,7 +80,7 @@ function CommunityRankCard() {
 function SwitchRow({ title, sub, label, value, onChange }: { title: string; sub: string; label: string; value: boolean; onChange: (v: boolean) => void }) {
   const { C } = useTheme();
   return (
-    <Pressable accessibilityRole="switch" accessibilityLabel={label} accessibilityState={{ checked: value }} onPress={() => onChange(!value)}>
+    <Pressable accessibilityRole="switch" accessibilityLabel={label} aria-checked={value} onPress={() => onChange(!value)}>
       <Row style={{ minHeight: TOUCH, justifyContent: 'space-between' }}>
         <View style={{ flex: 1 }}>
           <T v="bodyBold">{title}</T>
@@ -213,7 +213,7 @@ export default function Account() {
         ) : null}
         <CommunityRankCard />
         <Divider />
-        <Pressable accessibilityRole="button" accessibilityState={{ expanded: advanced }} aria-expanded={advanced}
+        <Pressable accessibilityRole="button" aria-expanded={advanced}
           onPress={() => setAdvanced((open) => !open)} style={styles.advancedToggle}>
           <View style={{ flex: 1 }}>
             <T v="bodyBold">{t('accountAdvancedSettings')}</T>

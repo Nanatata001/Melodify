@@ -163,7 +163,7 @@ export function RecordPanel({ onDone }: { onDone: (r: Recording) => void }) {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={st.isRecording ? t('recStop') : t('recStart')}
-          accessibilityState={{ busy }}
+          aria-busy={busy}
           disabled={busy}
           onPress={st.isRecording ? stop : start}
           style={({ pressed }) => [styles.mic, st.isRecording && { backgroundColor: C.roseInk }, pressed && { opacity: 0.85 }]}>

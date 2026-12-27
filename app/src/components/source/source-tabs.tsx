@@ -21,7 +21,7 @@ export function SourceTabs<K extends string>({ tabs, label, value, onChange }: {
       {tabs.map((tab) => {
         const on = tab.key === value;
         return (
-          <Pressable key={tab.key} accessibilityRole="tab" accessibilityLabel={t(tab.label)} accessibilityState={{ selected: on }} aria-selected={on} onPress={() => onChange(tab.key)}
+          <Pressable key={tab.key} accessibilityRole="tab" accessibilityLabel={t(tab.label)} aria-selected={on} onPress={() => onChange(tab.key)}
             style={[styles.tab, on && { backgroundColor: V13_DARK.glass3 }]}>
             <Icon name={tab.icon} size={16} color={on ? C.primaryInk : C.muted} />
             <T v="smallBold" color={on ? C.primaryInk : C.ink} center>{t(tab.label)}</T>

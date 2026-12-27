@@ -1,3 +1,4 @@
+import { useIsFocused } from 'expo-router/react-navigation';
 import { useLayoutEffect, type ReactNode } from 'react';
 import { Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
 
@@ -8,6 +9,8 @@ export function RouteDialog({ title, onClose, maxWidth, children }: {
   title: string; onClose: () => void; maxWidth: number; children: ReactNode;
 }) {
   const { C } = useTheme();
+  // The portal floats over every route, so it must step aside for a page opened on top (sign-in, privacy).
+  const focused = useIsFocused();
   useLayoutEffect(() => {
     if (Platform.OS !== 'web') return;
     const trigger = document.activeElement;
@@ -18,7 +21,7 @@ export function RouteDialog({ title, onClose, maxWidth, children }: {
   }, []);
   if (Platform.OS !== 'web') return <View style={{ flex: 1, backgroundColor: C.bg }}>{children}</View>;
   return (
-    <Modal transparent visible accessibilityLabel={title} onRequestClose={onClose}>
+    <Modal transparent visible={focused} accessibilityLabel={title} onRequestClose={onClose}>
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: S.lg }}>
         <Pressable accessible={false} tabIndex={-1} style={StyleSheet.absoluteFill} onPress={onClose} />
         <View testID="route-panel" style={{ width: '100%', maxWidth, maxHeight: '100%', backgroundColor: C.bg, borderRadius: R.lg, overflow: 'hidden' }}>

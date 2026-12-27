@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
 
+import { pressed } from '@/lib/pressed';
 import { F } from '@/theme/tokens';
 import { V13_DARK as T, V13_GOLD_AURA } from '@/theme/v13-tokens';
 
@@ -39,7 +40,7 @@ export function StudioButton({ label, onPress, icon, compact, active, gold, roun
   return (
     <Pressable
       accessibilityRole="button" accessibilityLabel={label}
-      accessibilityState={{ disabled, selected: active, expanded }}
+      aria-disabled={disabled} {...pressed(active)} aria-expanded={expanded}
       disabled={disabled} onPress={onPress}
       style={({ pressed }) => [styles.button, {
         minHeight: height, minWidth: small || compact ? height : round ? 44 : 32,

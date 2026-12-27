@@ -1,3 +1,4 @@
+import { pressed } from '@/lib/pressed';
 import { useI18n } from '@/lib/v13/i18n';
 import { memo, useMemo } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -285,7 +286,7 @@ const StaffSystem = memo(function StaffSystem({
         const inLoop = bar.index >= loopA && bar.index <= loopB;
         return (
           <Pressable key={`loop-${bar.index}`} accessibilityRole="button" accessibilityLabel={t('tpLoopBar', { bar: bar.index + 1 })}
-            accessibilityState={{ selected: inLoop }} onPress={() => onPressBar(bar.index)}
+            {...pressed(inLoop)} onPress={() => onPressBar(bar.index)}
             style={[styles.barButton, inLoop && styles.barButtonOn, {
               left: bar.left * scale, width: (bar.right - bar.left) * scale, height: Math.max(36, (68 - top) * scale),
             }]} />

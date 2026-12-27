@@ -12,6 +12,7 @@ import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 
+import { pressed } from '@/lib/pressed';
 import { useReducedMotion } from '@/components/ui/motion';
 import { formatThaiOctave, type BridgeSheet } from '@/lib/v13/score-bridge';
 import { timeEditorItems, type NoteItem } from './editor-items';
@@ -496,7 +497,7 @@ export function TabEngraving({
                 const inLoop = !!loopBars && bar.barIndex >= loopBars[0] && bar.barIndex <= loopBars[1];
                 return (
                   <Pressable key={`bar-hit-${bar.barIndex}`} accessibilityRole="button"
-                    accessibilityLabel={t("tpLoopBar", { bar: bar.barIndex + 1 })} accessibilityState={{ selected: inLoop }}
+                    accessibilityLabel={t("tpLoopBar", { bar: bar.barIndex + 1 })} {...pressed(inLoop)}
                     onPress={() => onPressBar(bar.barIndex)}
                     style={[styles.barHitbox, inLoop && styles.barHitboxOn, { left: lefts[localIdx] * scale, width: widths[localIdx] * scale }]} />
                 );

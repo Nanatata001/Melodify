@@ -7,6 +7,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
+import { pressed } from '@/lib/pressed';
 import { isTouchDevice } from '@/theme/layout';
 import { F } from '@/theme/tokens';
 import { V13_DARK as G } from '@/theme/v13-tokens';
@@ -26,7 +27,7 @@ export function GlassSegmented<K extends string>({ options, value, onChange, lab
       {options.map((o) => {
         const on = o.key === value;
         return (
-          <Pressable key={o.key} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={o.label}
+          <Pressable key={o.key} accessibilityRole="radio" aria-checked={on} accessibilityLabel={o.label}
             onPress={() => onChange(o.key)} hitSlop={4} style={({ hovered }: Hover) => [s.segItem, on ? s.segOn : hovered && s.hover]}>
             <Text numberOfLines={1} style={[s.segText, on && s.segTextOn]}>{o.label}</Text>
           </Pressable>
@@ -54,7 +55,7 @@ export function GlassIconButton({ icon, label, onPress, disabled, active, tone, 
     return () => clearTimeout(id);
   }, [tip]);
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, selected: active }}
+    <Pressable accessibilityRole="button" accessibilityLabel={label} aria-disabled={disabled} {...pressed(active)}
       onLongPress={isTouchDevice() ? () => setTip(true) : undefined}
       // `title` gives a native tooltip on react-native-web; ignored on iOS/Android.
       {...({ title: label } as object)}

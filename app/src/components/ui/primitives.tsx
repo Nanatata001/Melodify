@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, View, type StyleProp, type ViewStyle } from 'react-native';
 import * as SafeArea from 'react-native-safe-area-context';
 
+import { pressed } from '@/lib/pressed';
 import { useLayout } from '@/hooks/use-layout';
 import { MAX_W_READ, MAX_W_WORK } from '@/theme/layout';
 import { LIGHT_C, R, S, TOUCH, shadowsFor, type Colors } from '@/theme/tokens';
@@ -114,7 +115,7 @@ export function Chip({ label, selected, onPress, icon, disabled }: { label: stri
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ selected: !!selected, disabled: !!disabled }}
+      {...pressed(!!selected)} aria-disabled={!!disabled}
       onPress={onPress}
       disabled={disabled}
       onFocus={() => setFocused(true)}
@@ -151,7 +152,7 @@ export function Segmented<K extends string>({ options, value, onChange, label }:
             <Pressable
               key={o.key}
               accessibilityRole="tab"
-              accessibilityState={{ selected: on }}
+              aria-selected={on}
               onPress={() => onChange(o.key)}
               onFocus={() => setFocusedKey(o.key)}
               onBlur={() => setFocusedKey((cur) => (cur === o.key ? null : cur))}

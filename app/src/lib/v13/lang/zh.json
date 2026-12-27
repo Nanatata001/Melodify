@@ -402,6 +402,8 @@
   "sharingSignInToCopy": "登录后复制",
   "sharingYouCanViewAndPractice": "无需账户即可查看和练习。登录后可复制到你的曲库，并编辑自己的副本，原版不受影响。",
   "sharingLater": "稍后",
+  "sharingListenPractice": "试听并练习",
+  "sharingListenPracticeHint": "在本设备上打开为你自己的副本，可放慢速度、循环某一段，无需账户。",
   "rootChunkTitle": "页面已更新或连接中断",
   "rootErrorTitle": "打开页面时出错",
   "rootChunkDetail": "无法加载此页面。应用可能已更新，或连接暂时中断。请重新加载页面。",

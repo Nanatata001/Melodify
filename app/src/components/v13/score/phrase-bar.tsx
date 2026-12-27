@@ -108,7 +108,7 @@ export function PhraseBar({ notes, phrases, bpm, custom, maxCardHeight }: {
           <ScrollView style={{ maxHeight: maxCardHeight }} contentContainerStyle={styles.cardBody}>
             <Text accessibilityRole="header" style={scoreStyles.title}>{t('phHow')} · {title}</Text>
             <View style={styles.lines}>{lines.map((line) => <Text key={line} style={styles.line}>•  {line}</Text>)}</View>
-            <Pressable accessibilityRole="button" accessibilityState={{ expanded: cutting }} onPress={() => setCutting((on) => !on)} style={styles.cutToggle}>
+            <Pressable accessibilityRole="button" aria-expanded={cutting} onPress={() => setCutting((on) => !on)} style={styles.cutToggle}>
               <Text style={styles.how}>{t('phCut')} {cutting ? '⌃' : '⌄'}</Text>
             </Pressable>
             {cutting && <Text style={scoreStyles.muted}>{t('phCutHint')}</Text>}
@@ -130,7 +130,7 @@ export function PhraseBar({ notes, phrases, bpm, custom, maxCardHeight }: {
       <View style={styles.bar}>
         <GlassIconButton style={styles.step} label={t('phPrev')} disabled={index === 0} onPress={() => stepPhrase(phrases, -1, bpm)}
           icon={<Text style={styles.arrow}>‹</Text>} />
-        <Pressable accessibilityRole="button" accessibilityLabel={`${title} · ${place} · ${t('phHow')}`} accessibilityState={{ expanded: open }}
+        <Pressable accessibilityRole="button" accessibilityLabel={`${title} · ${place} · ${t('phHow')}`} aria-expanded={open}
           onPress={() => setOpen((on) => !on)} style={({ pressed }) => [styles.name, pressed && styles.pressed]}>
           <Text numberOfLines={1} style={styles.nameText}>{title} <Text style={scoreStyles.muted}>· {place}</Text></Text>
           <Text numberOfLines={1} style={styles.how}>{t('phHow')} {open ? '⌄' : '⌃'}</Text>

@@ -402,6 +402,8 @@
   "sharingSignInToCopy": "ログインしてコピー",
   "sharingYouCanViewAndPractice": "アカウントなしで表示や練習ができます。ログインすると自分のライブラリにコピーでき、元の楽譜に影響せず編集できます。",
   "sharingLater": "後で",
+  "sharingListenPractice": "聴いて練習する",
+  "sharingListenPracticeHint": "この端末に自分用のコピーとして開きます。ゆっくり再生や区間リピートができ、アカウントは不要です。",
   "rootChunkTitle": "ページが更新されたか接続が中断されました",
   "rootErrorTitle": "ページを開く際にエラーが発生しました",
   "rootChunkDetail": "このページを読み込めませんでした。アプリの更新や接続の一時中断が考えられます。ページを再読み込みしてください。",

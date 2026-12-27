@@ -1,3 +1,4 @@
+/// <reference types="node" />
 import { expect, test, type Page } from '@playwright/test';
 
 test.skip(process.platform !== 'win32', 'visual baselines are captured on Windows');
@@ -94,4 +95,34 @@ test('confirm project deletion', async ({ page }) => {
   await expect(page.locator('[aria-modal="true"]')).toHaveCount(1);
   await page.keyboard.press('Escape');
   await expect(trigger).toBeFocused();
+});
+
+test('signing in from the upload window shows the sign-in page, then returns to the same clip', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('melodify.v13.workspace.v1', JSON.stringify({ prefs: { lang: 'en' } })));
+  await page.route('**/api/**', (route) => route.fulfill({ json: route.request().url().endsWith('/api/auth/session')
+    ? { email: 'test@example.org', session_id: 'fixture' } : { status: 'ok', projects: [] } }));
+  await page.route('https://accounts.google.com/**', (route) => route.fulfill({ contentType: 'text/javascript', body: `
+    let answer; window.google = { accounts: { id: { initialize: (o) => { answer = o.callback; }, renderButton: (host) => {
+      const b = document.createElement('button'); b.textContent = 'Google stand-in'; b.onclick = () => answer({ credential: 'x' }); host.append(b); } } } };` }));
+  await page.goto('/new');
+  const seconds = 3, rate = 8000, wav = Buffer.alloc(44 + seconds * rate, 128);
+  wav.write('RIFF', 0); wav.writeUInt32LE(36 + seconds * rate, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate, 28);
+  wav.writeUInt16LE(1, 32); wav.writeUInt16LE(8, 34); wav.write('data', 36); wav.writeUInt32LE(seconds * rate, 40);
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Choose an audio or video file' }).click()]);
+  await chooser.setFiles({ name: 'clip.wav', mimeType: 'audio/wav', buffer: wav });
+  // The page still moves while the clip loads, so a single click can miss the box.
+  await expect(() => page.getByRole('checkbox').first().check({ timeout: 1000 })).toPass();
+  await page.getByRole('button', { name: 'Sign in to transcribe' }).click();
+  const heading = page.getByRole('heading', { name: 'Sign in to Melodify' });
+  await expect(heading).toBeVisible();
+  // "Visible" is not enough: the upload window once covered this page while the address had already changed.
+  await expect.poll(() => heading.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+  })).toBe(true);
+  await page.getByRole('button', { name: 'Google stand-in' }).click();
+  const upload = page.getByRole('dialog', { name: 'Upload / Link' });
+  await expect(upload.getByText('clip.wav').first()).toBeVisible();
+  await expect(upload.getByRole('button', { name: 'Transcribe notes' })).toBeEnabled();
 });

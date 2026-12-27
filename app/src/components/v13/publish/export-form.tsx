@@ -36,7 +36,7 @@ function Select<T extends string>({ label, value, options, onChange, disabled }:
       <Text style={styles.label}>{label}</Text>
       <Pressable accessibilityRole="button"
         accessibilityLabel={`${label}, ${selected?.label ?? ''}`}
-        accessibilityState={{ expanded: open, disabled }}
+        aria-expanded={open} aria-disabled={disabled}
         disabled={disabled}
         onPress={() => setOpen(true)}
         style={({ pressed }) => [styles.control, styles.select, pressed && styles.pressed]}>
@@ -48,7 +48,7 @@ function Select<T extends string>({ label, value, options, onChange, disabled }:
           <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.options}>
             {options.map((option) => (
               <Pressable key={option.id} accessibilityRole="radio" accessibilityLabel={option.label}
-                disabled={option.disabled} accessibilityState={{ checked: value === option.id, disabled: option.disabled }}
+                disabled={option.disabled} aria-checked={value === option.id} aria-disabled={option.disabled}
                 style={({ pressed }) => [styles.control, styles.select, value === option.id && styles.selected, pressed && styles.pressed]}
                 onPress={() => {
                   onChange(option.id);
@@ -104,7 +104,7 @@ function FormatGroups({ label, value, options, onChange, disabled }: {
               const checked = value === option.id;
               return (
                 <Pressable key={option.id} accessibilityRole="radio" accessibilityLabel={option.label}
-                  disabled={off} accessibilityState={{ checked, disabled: off }}
+                  disabled={off} aria-checked={checked} aria-disabled={off}
                   onPress={() => onChange(option.id)}
                   style={({ pressed }) => [styles.card, group.ids.length > 2 && !threeAcross && styles.fullRow,
                     checked && styles.selected, off && styles.off, pressed && styles.pressed]}>

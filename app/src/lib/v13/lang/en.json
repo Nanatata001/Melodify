@@ -402,6 +402,8 @@
   "sharingSignInToCopy": "Sign in to copy",
   "sharingYouCanViewAndPractice": "You can view and practice without an account. Sign in to copy the score to your library and edit your own copy without affecting the original.",
   "sharingLater": "Later",
+  "sharingListenPractice": "Listen and practice",
+  "sharingListenPracticeHint": "Opens as your own copy on this device. Slow it down or loop a part, no account needed.",
   "rootChunkTitle": "Page updated or connection interrupted",
   "rootErrorTitle": "Something went wrong opening this page",
   "rootChunkDetail": "This page could not load. The app may have updated or your connection may have dropped. Reload the page to try again.",

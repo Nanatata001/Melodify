@@ -15,7 +15,7 @@ function Check({ checked, onToggle, children }: { checked: boolean; onToggle: ()
   const { C } = useTheme();
   const styles = useThemedStyles(makeStyles);
   return (
-    <Pressable accessibilityRole="checkbox" accessibilityState={{ checked }} onPress={onToggle} style={styles.check}>
+    <Pressable accessibilityRole="checkbox" aria-checked={checked} onPress={onToggle} style={styles.check}>
       <View style={[styles.box, checked && { backgroundColor: C.primary, borderColor: C.primary }]}>
         {checked ? <Icon name="check" size={18} color={C.onPrimary} strokeWidth={2.6} /> : null}
       </View>
@@ -50,7 +50,7 @@ export function ConsentCard() {
       </Check>
       <Pressable
         accessibilityRole="button"
-        accessibilityState={{ expanded: who }}
+        aria-expanded={who}
         onPress={() => setWho((v) => !v)}
         style={{ minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <T v="smallBold" color={C.primaryInk}>{t('audioPrivacy')}</T>

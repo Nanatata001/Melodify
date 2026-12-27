@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams, type Href } from 'expo-router';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { useI18n } from '@/lib/v13/i18n';
@@ -56,6 +56,11 @@ export default function SignIn() {
     }
     router.replace('/');
   };
+
+  // Signing in is a step on the way to something else: carry on there instead of stopping at the account card.
+  const [cameSignedOut] = useState(!user);
+  const carryOn = useEffectEvent(goBack);
+  useEffect(() => { if (cameSignedOut && user) carryOn(); }, [cameSignedOut, user]);
 
   if (user && returnTarget) {
     const isNew = from === 'new' || from === '/new';

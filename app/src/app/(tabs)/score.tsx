@@ -523,7 +523,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
           {sheetEditor ? (
             <View style={styles.sheet}>
               <View style={scoreStyles.row}>
-                <Pressable accessibilityRole="button" accessibilityState={{ expanded: sheetExpanded }}
+                <Pressable accessibilityRole="button" aria-expanded={sheetExpanded}
                   accessibilityLabel={t(sheetExpanded ? 'scoreSheetCollapse' : 'scoreSheetExpand')}
                   onPress={() => setSheetExpanded((open) => !open)} style={[styles.grip, { flex: 1 }]}>
                   <View style={styles.gripBar} />

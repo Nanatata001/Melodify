@@ -127,7 +127,7 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
 
   const playLabel = playing ? t('tpPause', 'หยุด') : t('tpPlay', 'เล่น');
   const playBtn = (
-    <Pressable accessibilityRole="button" accessibilityLabel={playLabel} accessibilityState={{ disabled: !canPlay }}
+    <Pressable accessibilityRole="button" accessibilityLabel={playLabel} aria-disabled={!canPlay}
       disabled={!canPlay} onPress={onToggle}
       style={({ pressed }) => [styles.play, !canPlay && styles.disabled, pressed && styles.pressed]}>
       <Text style={styles.playIcon}>{playing ? '❚❚' : '▶'}</Text>
@@ -153,7 +153,7 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
     <>
       <ScoreButton label={`‹ ${t('tpPrevRange', 'ช่วงก่อนหน้า')}`} disabled={loopA <= 0} onPress={() => moveRange(-1)} />
       <ScoreButton label={`${t('tpNextRange', 'ช่วงถัดไป')} ›`} disabled={loopB >= total - 1e-3} onPress={() => moveRange(1)} />
-      <Pressable accessibilityRole="button" accessibilityLabel={fineLabel} accessibilityState={{ expanded: fine }}
+      <Pressable accessibilityRole="button" accessibilityLabel={fineLabel} aria-expanded={fine}
         onPress={() => setFine((x) => !x)} style={[styles.fineToggle, fine && styles.fineToggleOn]}>
         <Text style={[scoreStyles.title, fine && { color: T.accent }]}>{fineLabel} {fine ? '⌃' : '⌄'}</Text>
       </Pressable>
