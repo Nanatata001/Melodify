@@ -96,7 +96,7 @@ export default function RootLayout() {
     };
   }, [C, isDark]);
 
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const reportRestoreFailure = useEffectEvent(() => {
     showAlert({ title: t('workspaceUnreadableTitle'), message: t('errOpenDetail'), tone: 'danger' });
   });
@@ -126,6 +126,7 @@ export default function RootLayout() {
 
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    document.documentElement.lang = lang;
     document.documentElement.dataset.theme = scheme;
     document.documentElement.style.colorScheme = scheme;
     document.body.style.backgroundColor = C.bg;
@@ -140,7 +141,7 @@ export default function RootLayout() {
       ].join('\n');
       document.head.appendChild(style);
     }
-  }, [C.bg, scheme]);
+  }, [C.bg, lang, scheme]);
 
   if (!ready) return null;
 

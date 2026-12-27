@@ -26,7 +26,7 @@ export function GlassSegmented<K extends string>({ options, value, onChange, lab
       {options.map((o) => {
         const on = o.key === value;
         return (
-          <Pressable key={o.key} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={o.label}
+          <Pressable key={o.key} accessibilityRole="radio" aria-checked={on} accessibilityState={{ checked: on }} accessibilityLabel={o.label}
             onPress={() => onChange(o.key)} hitSlop={4} style={({ hovered }: Hover) => [s.segItem, on ? s.segOn : hovered && s.hover]}>
             <Text numberOfLines={1} style={[s.segText, on && s.segTextOn]}>{o.label}</Text>
           </Pressable>

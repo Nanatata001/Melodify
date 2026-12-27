@@ -80,16 +80,21 @@ function CommunityRankCard() {
 function SwitchRow({ title, sub, label, value, onChange }: { title: string; sub: string; label: string; value: boolean; onChange: (v: boolean) => void }) {
   const { C } = useTheme();
   return (
-    <Pressable accessibilityRole="switch" accessibilityLabel={label} accessibilityState={{ checked: value }} onPress={() => onChange(!value)}>
+    <Pressable accessibilityRole="switch" accessibilityLabel={label} aria-checked={value} accessibilityState={{ checked: value }} onPress={() => onChange(!value)}>
       <Row style={{ minHeight: TOUCH, justifyContent: 'space-between' }}>
         <View style={{ flex: 1 }}>
           <T v="bodyBold">{title}</T>
           <T v="small" muted>{sub}</T>
         </View>
         <View aria-hidden pointerEvents="none">
-          <Switch value={value} onValueChange={onChange} accessible={false} focusable={false}
-            trackColor={{ true: C.primaryInk, false: C.lineStrong }} thumbColor={C.surface}
-            {...(Platform.OS === 'web' ? { activeThumbColor: C.surface } : {})} />
+          {Platform.OS === 'web' ? (
+            <View style={{ width: 40, padding: 2, borderRadius: 12, backgroundColor: value ? C.primaryInk : C.lineStrong, alignItems: value ? 'flex-end' : 'flex-start' }}>
+              <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: C.surface }} />
+            </View>
+          ) : (
+            <Switch value={value} onValueChange={onChange} accessible={false} focusable={false}
+              trackColor={{ true: C.primaryInk, false: C.lineStrong }} thumbColor={C.surface} />
+          )}
         </View>
       </Row>
     </Pressable>

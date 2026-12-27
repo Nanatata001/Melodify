@@ -138,7 +138,7 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
             <Text style={s.menuLabel}>{t('settingsSecLanguage')}</Text>
             <View accessibilityRole="radiogroup" accessibilityLabel={t('settingsSecLanguage')} style={s.langGrid}>
               {SUPPORTED_LANGS.map((code) => (
-                <Pressable key={code} accessibilityRole="radio" accessibilityState={{ checked: code === lang }}
+                <Pressable key={code} accessibilityRole="radio" aria-checked={code === lang} accessibilityState={{ checked: code === lang }}
                   onPress={() => { setLang(code); setMenuOpen(false); }}
                   style={({ hovered }: PressState) => [s.langItem, (code === lang || hovered) && { backgroundColor: G.accentSoft }]}>
                   <Text numberOfLines={1} style={[s.menuText, code === lang && { color: G.accent }]}>{LANG_LABELS[code].label.replace(/ \(.*\)$/, '')}</Text>
