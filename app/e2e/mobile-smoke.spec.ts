@@ -1,8 +1,10 @@
 import { expect, test } from '@playwright/test';
 
-test.beforeEach(async ({ page }) => {
-  await page.route('**/api/auth/me', (route) => route.fulfill({ status: 401 }));
-  await page.route('**/api/health', (route) =>
+import { wav } from './wav';
+
+test.beforeEach(async ({ context }) => {
+  await context.route('**/api/auth/me', (route) => route.fulfill({ status: 401 }));
+  await context.route('**/api/health', (route) =>
     route.fulfill({ json: { status: 'ok', youtube_import_enabled: false } }),
   );
 });
@@ -77,4 +79,42 @@ test('opening Score after it was drawn in the background and going back Home sta
   await page.getByRole('tab').nth(0).click();
   await expect(page).toHaveURL(/:4181\/$/);
   await expect(page.getByRole('tab').first()).toBeVisible();
+});
+
+test('signing in from the upload panel shows the sign-in page, and Back returns to the chosen file', async ({ page }) => {
+  await page.goto('/');
+  const button = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' });
+
+  await button(/อัปโหลด/).first().click();
+  const chooser = page.waitForEvent('filechooser');
+  await button('เลือกไฟล์เสียงหรือวิดีโอ').click();
+  await (await chooser).setFiles({ name: 'take.wav', mimeType: 'audio/wav', buffer: wav() });
+  await expect(page.getByText('take.wav').first()).toBeVisible(); // a file that has just loaded asks for consent again
+  await page.getByRole('checkbox').first().click();
+  await button('เข้าสู่ระบบก่อนถอดโน้ต').click();
+  await expect(page).toHaveURL(/\/sign-in/);
+  await button('กลับ').click();
+  await expect(page).toHaveURL(/\/new/);
+  await expect(page.getByText('take.wav').first()).toBeVisible();
+  await expect(button('เข้าสู่ระบบก่อนถอดโน้ต')).toBeEnabled();
+});
+
+test('two open tabs show each other\'s edits and never save over them', async ({ page, context }) => {
+  const other = await context.newPage();
+  const notes = (tab: typeof page) => tab.getByRole('button', { name: /^ลบ .+ \([A-G]#?\d\)$/ });
+  const deleteLast = (tab: typeof page) => tab.getByRole('button', { name: 'ลบตัวท้าย', exact: true }).click();
+  for (const tab of [page, other]) {
+    await tab.goto('/score');
+    await expect(notes(tab).first()).toBeVisible();
+  }
+  const count = await notes(page).count();
+
+  await deleteLast(page);
+  await expect(notes(other)).toHaveCount(count - 1);
+  await deleteLast(other);
+  await expect(notes(page)).toHaveCount(count - 2);
+  for (const tab of [page, other]) {
+    await tab.reload();
+    await expect(notes(tab)).toHaveCount(count - 2);
+  }
 });

@@ -169,13 +169,22 @@ describe('v13 store undo/redo and layer rollback', () => {
     removeV13Layer(added!.id, { recordUndo: false });
     expect(getActiveV13Project()!.layers.length).toBe(beforeCount);
 
-    // Test title edit + undo/redo
-    updateActiveV13Project((p) => ({ ...p, title: 'Renamed Title' }));
-    expect(getActiveV13Project()!.title).toBe('Renamed Title');
+    updateActiveV13Project((p) => ({ ...p, bpm: 90 }));
     expect(undoV13()).toBe(true);
-    expect(getActiveV13Project()!.title).toBe('Test Rollback');
+    expect(getActiveV13Project()!.bpm).toBe(112);
     expect(redoV13()).toBe(true);
-    expect(getActiveV13Project()!.title).toBe('Renamed Title');
+    expect(getActiveV13Project()!.bpm).toBe(90);
+  });
+
+  test('undo and redo take back notes, never the title, composer or lyrics typed since', () => {
+    const { compositionItems } = createV13Project({ title: 'Before' });
+    updateActiveV13Project((p) => ({ ...p, compositionItems: [] }));
+    updateActiveV13Project((p) => ({ ...p, title: 'Typed', composer: 'Me', lyrics: 'La' }), { recordUndo: false });
+    undoV13();
+    expect(getActiveV13Project()).toMatchObject({ compositionItems, title: 'Typed', composer: 'Me', lyrics: 'La' });
+    updateActiveV13Project((p) => ({ ...p, lyrics: 'La la' }), { recordUndo: false });
+    redoV13();
+    expect(getActiveV13Project()).toMatchObject({ compositionItems: [], title: 'Typed', composer: 'Me', lyrics: 'La la' });
   });
 
   test('deleteV13Project resets ui selections and undo/redo stacks, and blank guitar project has 6 strings and 0 notes', () => {

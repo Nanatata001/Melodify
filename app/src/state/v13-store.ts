@@ -362,6 +362,9 @@ export function setV13CompositionItems(items: CompositionItem[]): void {
   updateActiveV13Project((p) => ({ ...p, compositionItems: items }));
 }
 
+/** Changed without an undo step of their own, so undo and redo leave them as they are now. */
+const notInUndo = ({ title, composer, lyrics, videoHidden }: StudioProject) => ({ title, composer, lyrics, videoHidden });
+
 export function undoV13(): boolean {
   if (state.undoStack.length === 0) return false;
   const current = getActiveV13Project();
@@ -369,7 +372,7 @@ export function undoV13(): boolean {
   const previous = state.undoStack[state.undoStack.length - 1];
   state = {
     ...state,
-    projects: state.projects.map((p) => (p.id === current.id ? { ...previous, scoreRevision: (current.scoreRevision ?? 0) + 1 } : p)),
+    projects: state.projects.map((p) => (p.id === current.id ? { ...previous, ...notInUndo(current), scoreRevision: (current.scoreRevision ?? 0) + 1 } : p)),
     undoStack: state.undoStack.slice(0, -1),
     redoStack: [...state.redoStack.slice(-(MAX_UNDO - 1)), current],
   };
@@ -384,7 +387,7 @@ export function redoV13(): boolean {
   const next = state.redoStack[state.redoStack.length - 1];
   state = {
     ...state,
-    projects: state.projects.map((p) => (p.id === current.id ? { ...next, scoreRevision: (current.scoreRevision ?? 0) + 1 } : p)),
+    projects: state.projects.map((p) => (p.id === current.id ? { ...next, ...notInUndo(current), scoreRevision: (current.scoreRevision ?? 0) + 1 } : p)),
     redoStack: state.redoStack.slice(0, -1),
     undoStack: [...state.undoStack.slice(-(MAX_UNDO - 1)), current],
   };

@@ -2,24 +2,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 
+import { wav } from './wav';
+
 /** The live site blocks what `public/_headers` does not allow, so exports and effects must work under that exact policy. */
 const ORIGIN = 'http://localhost:4198';
 const POLICY = /^ {2}Content-Security-Policy: (.+)$/m.exec(readFileSync('public/_headers', 'utf8'))![1];
 
 test.skip(!existsSync('dist/index.html'), 'needs `npm run export:web`');
-
-/** Two seconds of a 440 Hz tone. */
-function wav() {
-  const rate = 8000;
-  const samples = rate * 2;
-  const file = Buffer.alloc(44 + samples * 2);
-  file.write('RIFF', 0); file.writeUInt32LE(36 + samples * 2, 4); file.write('WAVEfmt ', 8);
-  file.writeUInt32LE(16, 16); file.writeUInt16LE(1, 20); file.writeUInt16LE(1, 22);
-  file.writeUInt32LE(rate, 24); file.writeUInt32LE(rate * 2, 28); file.writeUInt16LE(2, 32); file.writeUInt16LE(16, 34);
-  file.write('data', 36); file.writeUInt32LE(samples * 2, 40);
-  for (let i = 0; i < samples; i++) file.writeInt16LE(Math.round(Math.sin(i * 2 * Math.PI * 440 / rate) * 9000), 44 + i * 2);
-  return file;
-}
 
 test('every export and the worker effects run under the live content security policy', async ({ page }) => {
   const blocked: string[] = [];

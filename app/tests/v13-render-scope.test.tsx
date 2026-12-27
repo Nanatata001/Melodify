@@ -73,15 +73,15 @@ describe('store', () => {
   test('an edit keeps untouched parts, never writes to the old project, and undo/redo restore it', () => {
     createV13Project({ compositionItems: items });
     const before = deepFreeze(getActiveV13Project()!) as StudioProject;
-    updateActiveV13Project((p) => ({ ...p, title: 'x' }));
+    updateActiveV13Project((p) => ({ ...p, phraseCuts: ['x'] }));
     const after = getActiveV13Project()!;
     expect(after.compositionItems).toBe(before.compositionItems);
     expect(after.layers).toBe(before.layers);
     expect(after.scoreRevision).toBe(before.scoreRevision);
     undoV13();
-    expect(getActiveV13Project()!.title).toBe(before.title);
+    expect(getActiveV13Project()!.phraseCuts).toBe(before.phraseCuts);
     redoV13();
-    expect(getActiveV13Project()!.title).toBe('x');
+    expect(getActiveV13Project()!.phraseCuts).toEqual(['x']);
   });
 
   test('a transport patch that changes nothing wakes nobody', () => {

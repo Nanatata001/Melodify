@@ -143,8 +143,8 @@ test('pulls on sign-in, sends the base revision, and preserves edits made during
     setWebSession('session-1');
     await jest.advanceTimersByTimeAsync(600);
     expect(getActiveV13Project()?.title).toBe('Server project');
-    updateActiveV13Project((p) => ({ ...p, title: 'First edit' }));
-    updateActiveV13Project((p) => ({ ...p, title: 'Final edit', sourceAudioUri: 'file:///private.wav' }));
+    updateActiveV13Project((p) => ({ ...p, bpm: 90 }));
+    updateActiveV13Project((p) => ({ ...p, bpm: 91, title: 'Final edit', sourceAudioUri: 'file:///private.wav' }));
     await jest.advanceTimersByTimeAsync(600);
     const writes = fetch.mock.calls.filter(([, init]) => init?.method === 'PUT');
     expect(writes).toHaveLength(1);
@@ -153,7 +153,7 @@ test('pulls on sign-in, sends the base revision, and preserves edits made during
     expect(undoV13()).toBe(true);
     await jest.advanceTimersByTimeAsync(600);
     const undo = fetch.mock.calls.filter(([, init]) => init?.method === 'PUT').at(-1);
-    expect(JSON.parse(String(undo?.[1]?.body))).toMatchObject({ title: 'First edit', baseRevision: 'c'.repeat(32) });
+    expect(JSON.parse(String(undo?.[1]?.body))).toMatchObject({ bpm: 90, baseRevision: 'c'.repeat(32) });
 
     const current = { ...remote, title: 'Other device', updatedAt: remote.updatedAt - 1 };
     conflictNext = true;
@@ -387,7 +387,6 @@ test('opening the app deletes only effect audio nothing mentions, and only when 
     expect(media()).toEqual(all);
     otherTab = false;
     await loadV13Workspace();
-    await new Promise((resolve) => setTimeout(resolve, 20)); // the fake database reports completion early
     expect(media()).toEqual(all.filter((key) => key !== 'med_fx_orphan'));
     expect(request).toHaveBeenLastCalledWith('melodify-studio', { mode: 'shared' }, expect.any(Function));
   } finally {
