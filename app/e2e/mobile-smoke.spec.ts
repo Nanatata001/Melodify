@@ -222,3 +222,11 @@ test('two open tabs show each other\'s edits and never save over them', async ({
     await expect(notes(tab)).toHaveCount(count - 2);
   }
 });
+
+
+test('a revoked share says it is unavailable even if the legacy service requires sign-in', async ({ page }) => {
+  await page.route('**/api/shared-links/**', (route) => route.fulfill({ status: 401, json: {} }));
+  await page.route('**/api/share/**', (route) => route.fulfill({ status: 404, json: {} }));
+  await page.goto('/s/' + 'a'.repeat(43));
+  await expect(page.getByText('\u0e25\u0e34\u0e07\u0e01\u0e4c\u0e2b\u0e21\u0e14\u0e2d\u0e32\u0e22\u0e38\u0e2b\u0e23\u0e37\u0e2d\u0e16\u0e39\u0e01\u0e22\u0e01\u0e40\u0e25\u0e34\u0e01')).toBeVisible();
+});

@@ -79,3 +79,14 @@ test('preserves key, lyrics, Drop D and technique destinations without inventing
     compositionItems: [{ accent: true }, { tag: 'h' }, { tag: 'p', slide: true }, { tag: '~' }],
   });
 });
+
+
+test('a final open slide survives our MusicXML export and import', () => {
+  const sheet = compositionItemsToSheet([
+    { id: 'a', type: 'note', midi: 67, dur: 1 },
+    { id: 'b', type: 'note', midi: 69, dur: 1, slide: true },
+  ], { bpm: 120, instrument: 'guitar', tuning: 'standard' });
+  const xml = exportSheetToMusicXml(sheet, { stringsCount: 6 });
+  expect(xml).not.toContain('<slide type="start"');
+  expect(importMusicXml(xml).compositionItems).toMatchObject([{ midi: 67 }, { midi: 69, slide: true }]);
+});

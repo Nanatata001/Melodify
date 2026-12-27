@@ -203,7 +203,7 @@ export default function GuestShare() {
             return;
           } catch (workerError) {
             if (!active) return;
-            if (!(workerError instanceof SharedLinkError && workerError.status === 404)) err = workerError;
+            if (!(workerError instanceof SharedLinkError && workerError.status === 404) || (err instanceof SharedLinkError && err.status === 401)) err = workerError;
           }
         }
         if (err instanceof SharedLinkError) {

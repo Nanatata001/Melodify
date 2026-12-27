@@ -65,7 +65,8 @@ export function exportSheetToMusicXml(
   const key = opts.musicalKey ?? 'C_major';
   const mode = key === 'phin_pentatonic' ? 'none' : key.endsWith('_minor') ? 'minor' : 'major';
   const composer = opts.composer ? `<creator type="composer">${escapeXml(opts.composer)}</creator>` : '';
-  const lyrics = opts.lyrics ? `<miscellaneous><miscellaneous-field name="melodify-lyrics">${escapeXml(opts.lyrics)}</miscellaneous-field></miscellaneous>` : '';
+  const fields = [opts.lyrics ? `<miscellaneous-field name="melodify-lyrics">${escapeXml(opts.lyrics)}</miscellaneous-field>` : '', sheet.notes.at(-1)?.slide ? '<miscellaneous-field name="melodify-final-slide">true</miscellaneous-field>' : ''].join('');
+  const lyrics = fields ? `<miscellaneous>${fields}</miscellaneous>` : '';
   const stringsCount = Math.max(3, Math.min(6, Math.round(opts.stringsCount ?? (sheet.tuning === 'standard' ? 6 : 3))));
   const instrument = stringsCount > 3 || sheet.tuning === 'standard' ? 'guitar' : 'phin';
   const tuning = resolveTuning(instrument, sheet.tuning);

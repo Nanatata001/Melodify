@@ -176,6 +176,11 @@ export function importMusicXml(xml: string): Partial<StudioProject> {
     for (const symbol of symbols) symbol.barEnd ||= at;
   }
   if (!(timed.length || symbols.length) || held.length) invalid();
+  const finalSlide = children(child(child(root, 'identification'), 'miscellaneous'), 'miscellaneous-field')
+    .some((field) => attribute(field, 'name') === 'melodify-final-slide' && field.text === 'true');
+  const last = timed[timed.length - 1]?.item;
+  if (finalSlide && last?.type === 'note') last.slide = true;
+
 
   // Where a chord written before item i would start: when the longest note so far ends.
   const cursors = [0];
