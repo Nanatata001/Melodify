@@ -394,7 +394,7 @@ export function RangePicker({ uri, duration, sel, onChange, video = false, maxSe
         </View>
       </View>
       <Row wrap style={{ justifyContent: 'space-between' }}>
-        <T v="num" accessibilityLiveRegion="polite">{`${fmtTime(a)}–${fmtTime(b)} · ${t('processingSeconds', { v1: Math.round(b - a) })}`}</T>
+        <T v="num" accessibilityLiveRegion="polite">{`${fmtTime(a)}–${fmtTime(b)} · ${t('processingSeconds', { v1: Math.floor(b) - Math.floor(a) })}`}</T>
         <T v="small" muted>{t('rangeTotal', { time: fmtTime(duration) })}</T>
       </Row>
       <Row wrap style={{ gap: S.md }}>

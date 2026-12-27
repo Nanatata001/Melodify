@@ -23,7 +23,7 @@ import { TopBar } from '@/components/ui/top-bar';
 import { useLayout } from '@/hooks/use-layout';
 import { fmtTime } from '@/lib/music';
 import { checkHealth, fetchMediaLink, hasToken, isUnreachable, isYoutubeImportEnabled, previewYoutube, YoutubeBotCheckError, type Health } from '@/lib/api';
-import { keepAudio, restoreAudio } from '@/lib/audio-store';
+import { forgetAudio, keepAudio, restoreAudio } from '@/lib/audio-store';
 import { sendsWholeFile } from '@/lib/transcribe';
 import { clearPendingDraft, readPendingDraft, writePendingDraft } from '@/state/persistence';
 import { addProject, addSection, getState, resetDraft, updateDraft, updateProject, useStore, type Draft } from '@/state/store';
@@ -44,6 +44,9 @@ type PendingDraftPayload = {
   draft: Draft;
   audioKey?: string | null;
 };
+
+/** Audio on this device, which a reload loses unless it is kept; the rest is a link. */
+const isBlobAudio = (audio: { uri: string }) => !/^https?:\/\//i.test(audio.uri);
 
 // Social platforms the worker fetches with yt-dlp (any post path; the worker validates further).
 const PLATFORM_HOSTS = ['facebook.com', 'm.facebook.com', 'web.facebook.com', 'fb.watch', 'tiktok.com', 'm.tiktok.com',
@@ -120,24 +123,28 @@ function NewTranscriptionForm() {
   const [fileError, setFileError] = useState<null | 'unreadable' | 'big'>(null);
   const draftAudioKeyRef = useRef<string | null>(null);
   const restoredForRef = useRef<string | null>(null);
+  // The "draft in progress" notice is for work from before, not for the file just picked.
+  const [resumed, setResumed] = useState(true);
 
-  const persistPendingDraft = async (nextDraft: Draft = getState().draft) => {
+  const persistPendingDraft = async () => {
     try {
-      let audioKey = draftAudioKeyRef.current;
-      if (nextDraft.audio && !audioKey && !/^https?:\/\//i.test(nextDraft.audio.uri)) {
+      const { audio } = getState().draft;
+      if (audio && !draftAudioKeyRef.current && isBlobAudio(audio)) {
         const key = `draft-${Date.now().toString(36)}`;
-        const kept = await keepAudio(key, nextDraft.audio.uri, nextDraft.audio.name).catch(() => null);
-        if (kept) {
-          audioKey = kept.key;
-          draftAudioKeyRef.current = kept.key;
-        }
+        const kept = await keepAudio(key, audio.uri, audio.name).catch(() => null);
+        if (getState().draft.audio?.uri !== audio.uri) return; // another file was picked meanwhile
+        if (kept) draftAudioKeyRef.current = kept.key;
       }
-      const payload: PendingDraftPayload = { draft: nextDraft, audioKey };
+      const payload: PendingDraftPayload = { draft: getState().draft, audioKey: draftAudioKeyRef.current };
       await writePendingDraft(JSON.stringify(payload));
     } catch {
       /* best-effort draft persistence */
     }
   };
+  // The saved draft follows every later change (range, settings), so the page comes back as it was left.
+  useEffect(() => {
+    if (draft.audio && (draftAudioKeyRef.current || !isBlobAudio(draft.audio))) void persistPendingDraft();
+  }, [draft]);
 
   useEffect(() => {
     const context = projectId ?? null;
@@ -162,10 +169,16 @@ function NewTranscriptionForm() {
         const parsed = JSON.parse(raw) as PendingDraftPayload;
         if (!parsed?.draft || parsed.draft.projectId !== context) return;
         const saved = parsed.draft;
+        const open = getState().draft.audio;
+        if (open) {
+          // Only this page was closed: the draft in memory is the newest, and its audio is already kept.
+          if (open.name === saved.audio?.name && open.dur === saved.audio.dur) draftAudioKeyRef.current = parsed.audioKey ?? null;
+          return;
+        }
         let restoredAudio = saved.audio;
         if (saved.audio && parsed.audioKey) {
           const uri = await restoreAudio(parsed.audioKey, saved.audio.uri).catch(() => null);
-          restoredAudio = uri ? { ...saved.audio, uri } : (/^https?:\/\//i.test(saved.audio.uri) ? saved.audio : null);
+          restoredAudio = uri ? { ...saved.audio, uri } : (isBlobAudio(saved.audio) ? null : saved.audio);
           draftAudioKeyRef.current = parsed.audioKey;
         } else if (saved.audio?.uri.startsWith('blob:')) {
           restoredAudio = null;
@@ -217,22 +230,32 @@ function NewTranscriptionForm() {
   if (!youtubeNeedsAudio && !draft.consent) missing.push(t('uploadConsentToSendAudio'));
   const current: 1 | 2 | 3 = !hasAudio ? 1 : missing.length ? 2 : 3;
 
+  /** The kept copy goes with its draft. */
+  const forgetDraftAudio = () => {
+    if (draftAudioKeyRef.current) void forgetAudio(draftAudioKeyRef.current, null);
+    draftAudioKeyRef.current = null;
+  };
+
+  /** Other audio needs its own consent. Called as the change starts, so a tick made while a file loads stays. */
+  const askConsentAgain = () => { if (getState().draft.audio) updateDraft({ consent: false }); };
+
   const setAudio = (uri: string, name: string, dur: number, source: Source, video = false) => {
     const current = getState().draft;
     const hint = current.audioHint;
     const restoreRange = source === 'file' && hint?.name === name && Math.abs(hint.dur - dur) < 0.05;
-    draftAudioKeyRef.current = null;
-    const patch: Partial<Draft> = {
+    forgetDraftAudio();
+    updateDraft({
       source, audio: { uri, name, dur, ...(video ? { video } : {}) }, audioHint: undefined,
-      sel: restoreRange ? clampSel(...current.sel, dur, undefined, maxSel) : defaultSel(dur, maxSel), consent: false,
-    };
-    updateDraft(patch);
-    void persistPendingDraft({ ...current, ...patch });
+      sel: restoreRange ? clampSel(...current.sel, dur, undefined, maxSel) : defaultSel(dur, maxSel),
+    });
+    void persistPendingDraft();
     setFileError(null);
+    setResumed(false);
   };
 
   const processPickedFile = async (uri: string, name: string, size?: number, mimeType?: string | null) => {
     if (size && size > MAX_FILE_BYTES) { setFileError('big'); return; }
+    askConsentAgain();
     setReading(true);
     try {
       const dur = await readDuration(uri);
@@ -283,13 +306,13 @@ function NewTranscriptionForm() {
       } as Record<string, unknown>)
     : {};
 
-  const onRecorded = (r: Recording) => setAudio(r.uri, r.name, r.dur, 'record');
+  const onRecorded = (r: Recording) => { askConsentAgain(); setAudio(r.uri, r.name, r.dur, 'record'); };
 
   const go = async () => {
     if (missing.length) return;
     if (!audio) return;
     if (serverBase && (!user || !hasToken())) {
-      await persistPendingDraft(getState().draft);
+      await persistPendingDraft();
       router.push({ pathname: '/sign-in', params: { from: 'new', ...(projectId ? { projectId } : {}) } });
       return;
     }
@@ -303,6 +326,8 @@ function NewTranscriptionForm() {
       name: draft.sectionName.trim() || t('uploadSection'),
       a: draft.sel[0], b: draft.sel[1], state: 'none',
       audioUri: audio.uri, audioStart: draft.sel[0], stored: draft.storeAudio,
+      // The section takes over the copy that was kept for the draft, instead of storing the file twice.
+      ...(Platform.OS === 'web' && draftAudioKeyRef.current ? { audioKey: draftAudioKeyRef.current } : {}),
     });
     if (!canSeparate) updateDraft({ separation: 'off' });
     void clearPendingDraft().catch(() => undefined);
@@ -328,6 +353,7 @@ function NewTranscriptionForm() {
     setYtBotCheck(false);
     const ctrl = new AbortController();
     mediaRequest.current = ctrl;
+    askConsentAgain();
     setYtLoading(true);
     try {
       if (isYoutube) {
@@ -360,13 +386,14 @@ function NewTranscriptionForm() {
     }
   };
 
+  const signedOut = !!serverBase && !user;
   const footer = (
     <>
-      <Button label={!missing.length && serverBase && !user ? t('uploadSignInToTranscribe') : t('uploadTranscribeNotes')} iconRight="right" big block disabled={missing.length > 0} onPress={go} />
+      <Button label={!missing.length && signedOut ? t('uploadSignInToTranscribe') : t('uploadTranscribeNotes')} iconRight="right" big block disabled={missing.length > 0 || reading || ytLoading} onPress={go} />
       <T v="small" muted center accessibilityLiveRegion="polite">
-        {missing.length ? t('uploadStillNeeded', { v1: missing.join(' · ') }) : t('uploadReadyHint', {
+        {missing.length ? t('uploadStillNeeded', { v1: [...missing, ...(signedOut ? [t('btnLogin')] : [])].join(' · ') }) : t('uploadReadyHint', {
           scope: t(sendsWholeFile ? 'uploadSendWhole' : 'uploadSendSelection'),
-          duration: fmtTime(len),
+          duration: fmtTime(Math.floor(draft.sel[1]) - Math.floor(draft.sel[0])),
           eta: eta < 90 ? t('processingSeconds', { v1: Math.round(eta / 10) * 10 }) : t('processingMinutes', { v1: Math.round(eta / 60) }),
           tip: len > 60 ? t('uploadShortRangeTip') : '',
         })}
@@ -540,7 +567,7 @@ function NewTranscriptionForm() {
       <TopBar safeTop maxWidth={isExpanded ? MAX_W_WORK : MAX_W_READ} title={t('btnUploadTop')} overline={project ? project.name : undefined} />
       <Screen dialog edges={['bottom']} maxWidth={isExpanded ? MAX_W_WORK : MAX_W_READ} footer={footer}>
         <Stepper current={current} />
-        {audio || draft.audioHint ? (
+        {resumed && (audio || draft.audioHint) ? (
           <Notice tone="info" icon="file">
             <Stack gap={S.sm}>
               <T v="small" color={C.primaryInk}>
@@ -557,7 +584,7 @@ function NewTranscriptionForm() {
                       setFileError(null);
                       setYtError(null);
                       setYtBotCheck(false);
-                      draftAudioKeyRef.current = null;
+                      forgetDraftAudio();
                       void clearPendingDraft().catch(() => undefined);
                       resetDraft(projectId ?? null);
                     }, 'danger')

@@ -1,8 +1,8 @@
 /// <reference types="node" />
-/** Two seconds of a 440 Hz tone. */
-export function wav() {
+/** A 440 Hz tone. */
+export function wav(seconds = 2) {
   const rate = 8000;
-  const samples = rate * 2;
+  const samples = rate * seconds;
   const file = Buffer.alloc(44 + samples * 2);
   file.write('RIFF', 0); file.writeUInt32LE(36 + samples * 2, 4); file.write('WAVEfmt ', 8);
   file.writeUInt32LE(16, 16); file.writeUInt16LE(1, 20); file.writeUInt16LE(1, 22);

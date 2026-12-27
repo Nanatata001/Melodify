@@ -1,22 +1,24 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { router, Tabs, usePathname } from 'expo-router';
+import { router, Tabs, usePathname, type ErrorBoundaryProps } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
 import type { ComponentProps, ComponentRef, Ref } from 'react';
-import { Animated, Modal, ScrollView, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, AppState, Modal, ScrollView, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ProfileAvatar } from '@/components/account/profile-avatar';
 import { Icon, type IconName } from '@/components/ui/icon';
 import { useReducedMotion } from '@/components/ui/motion';
 import { HomeTour, tourTarget } from '@/components/v13/home/home-tour';
+import { ErrorScreen } from '@/components/v13/shell/error-screen';
 import { MelodyLogo } from '@/components/v13/shell/melody-logo';
+import { PageLoading } from '@/components/v13/shell/page-loading';
 import { openV13Upload } from '@/components/v13/shell/upload-bus';
 import { useLayout } from '@/hooks/use-layout';
 import { panicStopV13, useV13Shortcuts } from '@/hooks/use-v13-shortcuts';
 import { subscribeApiSession } from '@/lib/api';
 import { resumePendingTranscriptions } from '@/lib/v13/clip-transcription';
 import { LANG_LABELS, SUPPORTED_LANGS, useI18n } from '@/lib/v13/i18n';
-import { loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
+import { keepUnsavedProject, loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
 import { createV13ScreenGate, getV13State, subscribeV13, useV13Store, V13ScreenGate } from '@/state/v13-store';
 import { useStore } from '@/state/store';
 import { F, shadowsFor } from '@/theme/tokens';
@@ -105,7 +107,7 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
           )}
           {playing && <IconBtn label={t('btnPanicStop')} onPress={panicStopV13} danger>
             <View style={s.stopGlyph} />
-            <Text style={s.iconBtnText}>{t('btnPanicShort', 'หยุด')}</Text>
+            {!isCompact && <Text style={s.iconBtnText}>{t('btnPanicShort', 'หยุด')}</Text>}
           </IconBtn>}
           {/* One button for account, settings and language: three pills crowded the bar on phones. */}
           <View ref={tourTarget('menu')} collapsable={false}>
@@ -119,34 +121,33 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
       </View>
       {!inline && !phone && nav}
 
-      <Modal visible={menuOpen} transparent animationType="fade" onRequestClose={() => setMenuOpen(false)}>
-        <Pressable style={s.scrim} onPress={() => setMenuOpen(false)} accessibilityLabel="Close">
-          <View style={[s.menu, { top: insets.top + 60 }]}>
-            {user && (
-              <View style={s.menuHead}>
-                <ProfileAvatar user={user} size={36} />
-                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                  <Text numberOfLines={1} style={s.menuText}>{user.name}</Text>
-                  {!!user.email && <Text numberOfLines={1} style={s.menuSub}>{user.email}</Text>}
-                </View>
+      <Modal accessibilityLabel={t('accountMenu')} visible={menuOpen} transparent animationType="fade" onRequestClose={() => setMenuOpen(false)}>
+        <Pressable accessible={false} tabIndex={-1} style={StyleSheet.absoluteFill} onPress={() => setMenuOpen(false)} />
+        <View style={[s.menu, { top: insets.top + 60 }]}>
+          {user && (
+            <View style={s.menuHead}>
+              <ProfileAvatar user={user} size={36} />
+              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <Text numberOfLines={1} style={s.menuText}>{user.name}</Text>
+                {!!user.email && <Text numberOfLines={1} style={s.menuSub}>{user.email}</Text>}
               </View>
-            )}
-            <MenuItem icon="user" label={user ? t('accountManageAccount') : t('btnLogin')}
-              onPress={() => { setMenuOpen(false); router.push('/sign-in'); }} />
-            <MenuItem icon="settings" label={t('btnSettings')}
-              onPress={() => { setMenuOpen(false); router.navigate('/account'); }} />
-            <Text style={s.menuLabel}>{t('settingsSecLanguage')}</Text>
-            <View accessibilityRole="radiogroup" accessibilityLabel={t('settingsSecLanguage')} style={s.langGrid}>
-              {SUPPORTED_LANGS.map((code) => (
-                <Pressable key={code} accessibilityRole="radio" aria-checked={code === lang} accessibilityState={{ checked: code === lang }}
-                  onPress={() => { setLang(code); setMenuOpen(false); }}
-                  style={({ hovered }: PressState) => [s.langItem, (code === lang || hovered) && { backgroundColor: G.accentSoft }]}>
-                  <Text numberOfLines={1} style={[s.menuText, code === lang && { color: G.accent }]}>{LANG_LABELS[code].label.replace(/ \(.*\)$/, '')}</Text>
-                </Pressable>
-              ))}
             </View>
+          )}
+          <MenuItem icon="user" label={user ? t('accountManageAccount') : t('btnLogin')}
+            onPress={() => { setMenuOpen(false); router.push('/sign-in'); }} />
+          <MenuItem icon="settings" label={t('btnSettings')}
+            onPress={() => { setMenuOpen(false); router.navigate('/account'); }} />
+          <Text style={s.menuLabel}>{t('settingsSecLanguage')}</Text>
+          <View accessibilityRole="radiogroup" accessibilityLabel={t('settingsSecLanguage')} style={s.langGrid}>
+            {SUPPORTED_LANGS.map((code) => (
+              <Pressable key={code} accessibilityRole="radio" aria-checked={code === lang} accessibilityState={{ checked: code === lang }}
+                onPress={() => { setLang(code); setMenuOpen(false); }}
+                style={({ hovered }: PressState) => [s.langItem, (code === lang || hovered) && { backgroundColor: G.accentSoft }]}>
+                <Text numberOfLines={1} style={[s.menuText, code === lang && { color: G.accent }]}>{LANG_LABELS[code].label.replace(/ \(.*\)$/, '')}</Text>
+              </Pressable>
+            ))}
           </View>
-        </Pressable>
+        </View>
       </Modal>
     </View>
   );
@@ -335,9 +336,14 @@ function HideWhenBlurred({ children }: { children: React.ReactNode }) {
   useLayoutEffect(() => gate.setActive(focused), [gate, focused]);
   return (
     <V13ScreenGate.Provider value={gate}>
-      <View style={{ flex: 1, display: focused ? 'flex' : 'none' }}>{children}</View>
+      <PageLoading style={{ display: focused ? 'flex' : 'none' }}>{children}</PageLoading>
     </V13ScreenGate.Provider>
   );
+}
+
+/** A page that cannot open keeps the bars and the other tabs around it. */
+function TabError(props: ErrorBoundaryProps) {
+  return <ErrorScreen {...props} shown={useIsFocused()} />;
 }
 
 export default function TabLayout() {
@@ -360,17 +366,35 @@ export default function TabLayout() {
     // Playback patches transport.currentTimeSec every 35 ms; only restart the timer when a persisted slice changed.
     const persisted = () => { const st = getV13State(); return [st.projects, st.activeProjectId, st.prefs, st.transport.masterVol]; };
     let last = persisted();
+    let saved = last;
+    const save = () => {
+      if (saveTimer) clearTimeout(saveTimer);
+      const saving = last;
+      void saveV13Workspace().then(() => { saved = saving; markSave(true); }, () => markSave(false));
+    };
     const unsub = subscribeV13(() => {
       const next = persisted();
       if (next.every((v, i) => v === last[i])) return;
       last = next;
       if (saveTimer) clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => void saveV13Workspace().then(() => markSave(true), () => markSave(false)), 600);
+      saveTimer = setTimeout(save, 600);
     });
+    // Closing, reloading or leaving the app does not wait for the timer, nor for a save that is still running.
+    const leave = () => {
+      if (last === saved) return;
+      keepUnsavedProject();
+      save();
+    };
+    const unsubApp = AppState.addEventListener('change', (state) => { if (state !== 'active') leave(); });
+    if (web) window.addEventListener('pagehide', leave);
     return () => {
       unsub();
       unsubSession();
-      if (web) window.removeEventListener('online', resumePendingTranscriptions);
+      unsubApp.remove();
+      if (web) {
+        window.removeEventListener('online', resumePendingTranscriptions);
+        window.removeEventListener('pagehide', leave);
+      }
       if (saveTimer) clearTimeout(saveTimer);
     };
   }, []);
@@ -393,7 +417,7 @@ export default function TabLayout() {
       <Tabs
         tabBar={(props) => <TopBar {...props} />}
         screenOptions={{ headerShown: false, tabBarPosition: 'top', sceneStyle: { backgroundColor: G.bg }, animation: reduceMotion ? 'none' : 'fade' }}
-        screenLayout={({ children }) => <HideWhenBlurred>{children}</HideWhenBlurred>}>
+        screenLayout={({ children }) => <HideWhenBlurred>{children}</HideWhenBlurred>} unstable_screenErrorBoundary={TabError}>
         {TABS.map((tab) => <Tabs.Screen key={tab.name} name={tab.name} options={{ lazy: !warm.includes(tab.name) }} />)}
         <Tabs.Screen name="account" />
       </Tabs>
@@ -434,7 +458,6 @@ const s = StyleSheet.create({
   iconBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 36, minHeight: 36, paddingHorizontal: 10, justifyContent: 'center', borderRadius: 999, backgroundColor: G.glass1, borderWidth: StyleSheet.hairlineWidth, borderColor: G.border },
   iconBtnText: { color: G.text2, fontFamily: F.semibold, fontSize: 13 },
   stopGlyph: { width: 10, height: 10, borderRadius: 2, borderWidth: 1.6, borderColor: G.text2 },
-  scrim: { flex: 1 },
   // glassModal made opaque: at 92% the page's text showed through the menu.
   menu: { position: 'absolute', right: 16, width: 248, padding: 6, borderRadius: 14, backgroundColor: 'rgb(18, 21, 29)', borderWidth: StyleSheet.hairlineWidth, borderColor: G.borderStrong, ...shadowsFor(true).shadow2 },
   menuHead: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 10, marginBottom: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: G.border },

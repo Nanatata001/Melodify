@@ -91,22 +91,62 @@ test('opening Score after it was drawn in the background and going back Home sta
   await expect(page.getByRole('tab').first()).toBeVisible();
 });
 
-test('signing in from the upload panel shows the sign-in page, and Back returns to the chosen file', async ({ page }) => {
+test('the upload panel keeps the file, range and consent when it is closed and through a sign-in', async ({ page }) => {
   await page.goto('/');
   const button = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' });
+  const consent = page.getByRole('checkbox').first();
+  const oldDraft = page.getByText('มีร่างที่ทำค้างไว้');
 
   await button(/อัปโหลด/).first().click();
   const chooser = page.waitForEvent('filechooser');
   await button('เลือกไฟล์เสียงหรือวิดีโอ').click();
-  await (await chooser).setFiles({ name: 'take.wav', mimeType: 'audio/wav', buffer: wav() });
-  await expect(page.getByText('take.wav').first()).toBeVisible(); // a file that has just loaded asks for consent again
-  await page.getByRole('checkbox').first().click();
+  await (await chooser).setFiles({ name: 'take.wav', mimeType: 'audio/wav', buffer: wav(5) });
+  await consent.click(); // ticked while the file may still be loading
+  await expect(page.getByText('0:00–0:05 · 5 วินาที')).toBeVisible();
+  await expect(consent).toBeChecked();
+  await expect(oldDraft).toHaveCount(0);
+  await button('เลื่อนจบเร็วขึ้น 1 วินาที').click();
+
+  const kept = async () => {
+    await expect(page.getByText('take.wav').first()).toBeVisible();
+    await expect(page.getByText('0:00–0:04 · 4 วินาที')).toBeVisible();
+    await expect(oldDraft).toBeVisible();
+    await expect(button('เข้าสู่ระบบก่อนถอดโน้ต')).toBeEnabled();
+  };
+  await page.goBack();
+  await button(/อัปโหลด/).first().click();
+  await kept();
   await button('เข้าสู่ระบบก่อนถอดโน้ต').click();
   await expect(page).toHaveURL(/\/sign-in/);
+  await page.reload();
   await button('กลับ').click();
   await expect(page).toHaveURL(/\/new/);
-  await expect(page.getByText('take.wav').first()).toBeVisible();
-  await expect(button('เข้าสู่ระบบก่อนถอดโน้ต')).toBeEnabled();
+  await kept();
+});
+
+test('a new song starts blank on Score, keeps an edit made right before a reload, and opens there again from Home', async ({ page }) => {
+  await page.goto('/');
+  const button = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' });
+  const notes = page.getByRole('button', { name: /^ลบ .+ \([A-G]#?\d\)$/ });
+  await button('โปรเจกต์ใหม่').click();
+  await expect(page).toHaveURL(/\/score$/);
+  await expect(button('ลบตัวท้าย')).toBeVisible();
+  await expect(notes).toHaveCount(0);
+  await page.keyboard.press('a');
+  await expect(notes).toHaveCount(1);
+  await page.reload();
+  await expect(notes).toHaveCount(1);
+
+  await page.getByRole('tab', { name: 'หน้าหลัก', exact: true }).click();
+  await button('เปิดใช้งาน โปรเจกต์ใหม่').click();
+  await expect(page).toHaveURL(/\/score$/);
+
+  // Space picks a focused choice, as the web standard says, and does not start playback.
+  const practice = page.getByRole('radio', { name: 'โหมดฝึก' });
+  await practice.focus();
+  await page.keyboard.press('Space');
+  await expect(practice).toBeChecked();
+  await expect(button('เล่น')).toBeVisible();
 });
 
 test('two open tabs show each other\'s edits and never save over them', async ({ page, context }) => {

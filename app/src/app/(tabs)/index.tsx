@@ -15,6 +15,7 @@ import {
   getActiveV13Project,
   getV13State,
   patchV13Transport,
+  patchV13Ui,
   selectV13Project,
   setV13Projects,
   setV13ActiveTab,
@@ -70,6 +71,12 @@ export default function Home() {
     goTo('score');
   };
 
+  const startBlank = () => {
+    createV13Project({ title: t('uploadNewProject'), compositionItems: [] });
+    patchV13Ui({ scoreMode: 'edit' });
+    goTo('score');
+  };
+
   const dateFmt = new Intl.DateTimeFormat(DATE_LOCALE[lang] ?? lang, { dateStyle: 'medium' });
 
   return (
@@ -79,6 +86,8 @@ export default function Home() {
         <HomeHero compact={compact} onDemo={playDemo} />
         <View style={styles.projectsHeader}>
           <Text accessibilityRole="header" style={styles.featureTitle}>{t('recentProjects')}</Text>
+          <GlassButton label={`+ ${t('uploadNewProject')}`} accessibilityLabel={t('uploadNewProject')} size="sm"
+            style={[styles.compactButton, compact && styles.touchTarget]} onPress={startBlank} />
         </View>
         {recentProjects.length === 0 ? (
           <GlassCard>
@@ -139,7 +148,8 @@ export default function Home() {
                         labelStyle={active ? styles.activeLabel : undefined}
                         onPress={() => {
                           if (!active) selectV13Project(project.id);
-                          goTo('studio');
+                          // Studio has nothing to show for a song that was written, not recorded.
+                          goTo(notes && !project.layers.some(({ clips }) => clips.length) ? 'score' : 'studio');
                         }} />
                     </View>
                   </GlassCard>

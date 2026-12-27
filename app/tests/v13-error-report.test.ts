@@ -6,6 +6,7 @@ import { listenForWebErrors, reportClientError } from '@/lib/v13/error-report';
 test('reports boundary and web errors anonymously, with a five-report session limit', async () => {
   const platform = Platform.OS;
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
   const handlers = new Map<string, (event: unknown) => void>();
   const session = new Map<string, string>();
   const removeEventListener = jest.fn((type: string) => { handlers.delete(type); });
@@ -17,6 +18,8 @@ test('reports boundary and web errors anonymously, with a five-report session li
       sessionStorage: { getItem: session.get.bind(session), setItem: session.set.bind(session) },
     },
   });
+  const entry = { getAttribute: () => '/_expo/static/js/web/entry-473d7570b7fed2293712b47766330381.js' };
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { querySelector: () => entry } });
   Platform.OS = 'web';
   setApiBase('https://api.example.com');
   const fetch = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
@@ -34,6 +37,7 @@ test('reports boundary and web errors anonymously, with a five-report session li
     }));
     const payloads = fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
     expect(payloads[0]).toMatchObject({ message: 'Boundary', route: '/score', platform: 'web' });
+    expect(payloads[0].stack).toMatch(/^build 473d7570\nError: Boundary/);
     expect(payloads[1]).toMatchObject({ message: 'Script error', route: '/s/[token]' });
     expect(payloads[2]).toMatchObject({ message: 'Rejected', route: '/s/[token]' });
     expect([...session.values()]).toContain('5');
@@ -45,5 +49,7 @@ test('reports boundary and web errors anonymously, with a five-report session li
     Platform.OS = platform;
     if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
     else Reflect.deleteProperty(globalThis, 'window');
+    if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
   }
 });

@@ -7,6 +7,12 @@ import { memoryIndexedDb } from './mocks/memory-indexeddb';
 
 const workspaceKey = 'melodify.v13.workspace.v1';
 const files = new Map<IDBValidKey, unknown>();
+const local = new Map<string, string>();
+const localStorage = {
+  getItem: (key: string) => local.get(key) ?? null,
+  setItem: (key: string, value: string) => { local.set(key, value); },
+  removeItem: (key: string) => { local.delete(key); },
+};
 const reload = jest.fn();
 /** Messages reach the other tabs only, and only while `hearing`. */
 let hearing = true;
@@ -46,11 +52,12 @@ const globals = ['window', 'indexedDB'].map((key) => [key, Object.getOwnProperty
 beforeEach(async () => {
   Platform.OS = 'web';
   files.clear();
+  local.clear();
   channels = [];
   hearing = true;
   Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: memoryIndexedDb(files) });
   Object.defineProperty(globalThis, 'window', {
-    configurable: true, value: { addEventListener: jest.fn(), location: { reload }, BroadcastChannel: FakeChannel },
+    configurable: true, value: { addEventListener: jest.fn(), location: { reload }, BroadcastChannel: FakeChannel, localStorage },
   });
   const { createStarterProject } = await openTab();
   const projects = ['One', 'Two', 'Three'].map((title) => ({ ...createStarterProject(title), id: title, bpm: 100, updatedAt: 1 }));
@@ -174,10 +181,38 @@ test('signing in or out in one tab never changes whose songs another tab shows, 
 
 test('erasing this device in one tab restarts the others, so none saves its copy back', async () => {
   const a = await openTab();
-  await openTab();
+  const b = await openTab();
+  edit(b, 'One', { bpm: 99 });
   await a.clearV13Workspace();
   expect(reload).toHaveBeenCalledTimes(1);
+  b.keepUnsavedProject();
   expect(files.has(workspaceKey)).toBe(false);
+  expect(local.size).toBe(0);
+});
+
+test('an edit made just before the page closed is there when it opens again, unless a newer one was saved', async () => {
+  hearing = false;
+  const a = await openTab();
+  edit(a, 'Two', { bpm: 102 });
+  a.keepUnsavedProject();
+  const b = await openTab();
+  expect(songs(b.getV13State().projects)).toEqual(['One 100', 'Three 100', 'Two 102']);
+  expect(b.getActiveV13Project()?.id).toBe('Two');
+  expect(songs(stored().projects)).toEqual(['One 100', 'Three 100', 'Two 102']);
+  expect(local.size).toBe(0);
+
+  // A song that was never saved comes back as well.
+  b.createV13Project({ title: 'New', bpm: 100 });
+  b.keepUnsavedProject();
+  const c = await openTab();
+  expect(songs(c.getV13State().projects)).toEqual(['New 100', 'One 100', 'Three 100', 'Two 102']);
+
+  edit(c, 'One', { bpm: 101 });
+  c.keepUnsavedProject();
+  const projects = stored().projects.map((p: StudioProject) => (p.id === 'One' ? { ...p, bpm: 105, updatedAt: Date.now() + 1000 } : p));
+  files.set(workspaceKey, JSON.stringify({ ...stored(), projects }));
+  const d = await openTab();
+  expect(songs(d.getV13State().projects)).toContain('One 105');
 });
 
 test('missing a wipe notification cannot restore the erased workspace', async () => {

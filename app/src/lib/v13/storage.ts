@@ -26,6 +26,7 @@ import {
   clampMasterVolume,
   createStarterProject,
   createV13ConflictCopy,
+  getActiveV13Project,
   getV13State,
   patchV13Prefs,
   patchV13Transport,
@@ -39,6 +40,10 @@ import type { BackendInstrument, BackendTuningKey, StudioProject, V13Prefs } fro
 
 const STORAGE_KEY = 'melodify.v13.workspace.v1';
 const BACKUPS_KEY = `${STORAGE_KEY}.backups`;
+/** Web, localStorage: the open song of a page that closed before it was saved. */
+const UNSAVED_KEY = `${STORAGE_KEY}.unsaved`;
+/** What this tab wrote or found there, until a save here holds it. */
+let leftBehind: string | null = null;
 const MEDIA_REF = 'idb:';
 /** Ids of audio an effect made. Only these are ever cleaned up; imported and recorded files are not. */
 export const FX_MEDIA = 'med_fx';
@@ -70,7 +75,8 @@ export type PendingTranscription = {
 let pendingTranscriptions: PendingTranscription[] = [];
 /** One account's (or the signed-out user's) projects, set aside on this device while someone else uses it. */
 type OwnerWorkspace = { projects: StudioProject[]; activeProjectId: string | null };
-// Set while a saved workspace exists but could not be read, so autosave cannot replace it with the starter state.
+// Set while a saved workspace exists but could not be read, so autosave cannot replace it with the starter state,
+// and once another tab erased this device, so nothing of this tab goes back.
 let writesBlocked = false;
 
 interface PersistedWorkspace {
@@ -177,7 +183,7 @@ async function decodeWebProjects(projects: StudioProject[]) {
 }
 
 async function mutateWebMedia(mutate: (store: IDBObjectStore) => void) {
-  // Studio imports and legacy audio share this database. Only delete v1.3 keys.
+  // Studio imports and legacy audio share this database. Only delete v1.3 keys and the audio of an unsent draft.
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open('melodify-audio', 1);
     request.onupgradeneeded = () => request.result.createObjectStore('files');
@@ -211,7 +217,7 @@ async function clearWebMedia() {
       request.onsuccess = () => {
         const cursor = request.result;
         if (!cursor) return;
-        if (typeof cursor.key === 'string' && (/^(med_|v13-)/.test(cursor.key) || cursor.key.startsWith(STORAGE_KEY))) {
+        if (typeof cursor.key === 'string' && (/^(med_|v13-|draft-)/.test(cursor.key) || cursor.key.startsWith(STORAGE_KEY))) {
           cursor.delete();
         }
         cursor.continue();
@@ -351,13 +357,19 @@ async function writeWorkspace(migrating: string[] = []): Promise<void> {
       };
     });
     if (found !== json && !mayReplace(found)) {
-      if (typeof found !== 'string') throw new Error('Workspace was cleared in another tab');
+      if (typeof found !== 'string') {
+        writesBlocked = true;
+        throw new Error('Workspace was cleared in another tab');
+      }
       await takeOtherTab(found);
       return writeWorkspace(migrating);
     }
     lastSeen = { ...now, text: json };
     if (found !== json) tabs?.postMessage('saved');
     window.localStorage?.removeItem(STORAGE_KEY);
+    // The song this tab left there is saved now; one that another tab left is not this tab's to drop.
+    if (leftBehind && window.localStorage?.getItem(UNSAVED_KEY) === leftBehind) window.localStorage.removeItem(UNSAVED_KEY);
+    leftBehind = null;
     return;
   }
 
@@ -366,6 +378,35 @@ async function writeWorkspace(migrating: string[] = []): Promise<void> {
   // Write beside the old file, then rename over it (atomic on Android): a killed app never leaves half a file.
   await FileSystem.writeAsStringAsync(`${path}.tmp`, JSON.stringify(payload));
   await FileSystem.moveAsync({ from: `${path}.tmp`, to: path });
+}
+
+/** Web: the page may be gone before an IndexedDB save ends, so the open song also goes where it is written at once. */
+export function keepUnsavedProject(): void {
+  const project = getActiveV13Project();
+  if (Platform.OS !== 'web' || writesBlocked || !project) return;
+  const text = JSON.stringify({ owner: workspaceOwner ?? '', project });
+  try {
+    window.localStorage.setItem(UNSAVED_KEY, text);
+    leftBehind = text;
+  } catch {
+    // Too big for localStorage: the save that is running now is its only chance.
+  }
+}
+
+/** Put the song a closing page left behind back into the saved workspace, unless that has a newer version of it. */
+function addLeftBehind(workspace: Partial<PersistedWorkspace>): void {
+  try {
+    leftBehind = window.localStorage?.getItem(UNSAVED_KEY) ?? null;
+    const left = leftBehind ? JSON.parse(leftBehind) as { owner: string; project: StudioProject } : null;
+    if (!left || left.owner !== (workspace.owner ?? '')) return;
+    const projects = workspace.projects ?? [];
+    const saved = projects.find(({ id }) => id === left.project.id);
+    if (saved && saved.updatedAt >= left.project.updatedAt) return;
+    workspace.projects = saved ? projects.map((project) => (project === saved ? left.project : project)) : [left.project, ...projects];
+    workspace.activeProjectId = left.project.id;
+  } catch {
+    // Unreadable: the saved workspace stands as it is.
+  }
 }
 
 export function loadV13Workspace({ strict = false } = {}): Promise<boolean> {
@@ -532,15 +573,16 @@ async function readWorkspace(strict: boolean): Promise<boolean> {
     }
     writesBlocked = false;
     lastSeen = { ...inMemory(), text };
-    if (!raw) return false;
+    if (!raw && !(Platform.OS === 'web' && window.localStorage?.getItem(UNSAVED_KEY))) return false;
     let parsed: Partial<PersistedWorkspace>;
     try {
-      parsed = JSON.parse(raw) as Partial<PersistedWorkspace>;
+      parsed = JSON.parse(raw ?? '{}') as Partial<PersistedWorkspace>;
     } catch {
-      await keepUnreadableWorkspace(raw);
+      await keepUnreadableWorkspace(raw ?? '');
       lastSeen.text = undefined;
       return false;
     }
+    if (Platform.OS === 'web') addLeftBehind(parsed);
     const read = await decodeWorkspace(parsed);
     migratedLegacySections.clear();
     for (const id of parsed.migratedLegacySections ?? []) migratedLegacySections.add(id);
@@ -620,7 +662,7 @@ async function clearWorkspace(): Promise<void> {
     // The workspace and its media go in one IndexedDB transaction, so they fail together.
     await clearWebMedia().catch(() => failed.push('projects', 'audio'));
     try {
-      if (typeof window !== 'undefined') window.localStorage?.removeItem(STORAGE_KEY);
+      if (typeof window !== 'undefined') for (const key of [STORAGE_KEY, UNSAVED_KEY]) window.localStorage?.removeItem(key);
     } catch {
       failed.push('projects');
     }
@@ -823,8 +865,10 @@ function startSync() {
       tabs = new window.BroadcastChannel(STORAGE_KEY);
       tabs.onmessage = ({ data }) => {
         // Another tab erased this device's data: start over, or this tab would save its copy back.
-        if (data === 'cleared') window.location.reload();
-        else showOtherTabsWork();
+        if (data === 'cleared') {
+          writesBlocked = true;
+          window.location.reload();
+        } else showOtherTabsWork();
       };
     }
   }

@@ -7,6 +7,12 @@ const COUNT_KEY = 'melodify.client-error-count';
 let reports = 0;
 const reportedErrors = new WeakSet<Error>();
 
+/** Web: which build is running. Every release so far has the same version number; its entry script has its own name. */
+export function buildId(): string {
+  if (Platform.OS !== 'web' || typeof document === 'undefined') return '';
+  return document.querySelector('script[src*="/entry-"]')?.getAttribute('src')?.match(/entry-(\w{8})/)?.[1] ?? '';
+}
+
 export async function reportClientError(error: unknown, route: string): Promise<void> {
   try {
     const base = getApiBase();
@@ -26,7 +32,8 @@ export async function reportClientError(error: unknown, route: string): Promise<
     try { session?.setItem(COUNT_KEY, String(reports)); } catch {}
     if (error instanceof Error) reportedErrors.add(error);
     const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
-    const stack = error instanceof Error ? error.stack?.slice(0, 700) : undefined;
+    const build = buildId();
+    const stack = [build && `build ${build}`, error instanceof Error && error.stack].filter(Boolean).join('\n').slice(0, 700) || undefined;
     await fetch(`${base}/api/client-errors`, {
       method: 'POST',
       credentials: 'omit',

@@ -7,6 +7,7 @@ import { Row, Screen, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { TopBar } from '@/components/ui/top-bar';
 import { CONTACT_EMAIL, DATA_CONTROLLER } from '@/lib/contact';
+import { buildId } from '@/lib/v13/error-report';
 import { useI18n } from '@/lib/v13/i18n';
 import { S, TOUCH } from '@/theme/tokens';
 import { useTheme } from '@/theme/use-theme';
@@ -61,7 +62,7 @@ export function ReportProblem() {
   const { t } = useI18n();
   if (!CONTACT_EMAIL) return null;
   const device = Platform.OS === 'web' ? navigator.userAgent : `${Platform.OS} ${Platform.Version}`;
-  const body = `\n\n---\nMelodify ${Constants.expoConfig?.version ?? ''} · ${device}`;
+  const body = `\n\n---\nMelodify ${Constants.expoConfig?.version ?? ''} ${buildId()} · ${device}`;
   return (
     <Button label={t('reportProblem')} kind="soft" icon="alert"
       onPress={() => void Linking.openURL(`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('Melodify')}&body=${encodeURIComponent(body)}`)} />

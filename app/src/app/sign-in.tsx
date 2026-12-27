@@ -46,15 +46,10 @@ export default function SignIn() {
 
   const returnTarget = resolveReturnTarget(from, projectId);
   const goBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-      return;
-    }
-    if (returnTarget) {
-      router.replace(returnTarget);
-      return;
-    }
-    router.replace('/');
+    // After a reload the page behind this one is Home, not the page that asked for the sign-in.
+    if (returnTarget) router.dismissTo(returnTarget);
+    else if (router.canGoBack()) router.back();
+    else router.replace('/');
   };
 
   if (user && returnTarget) {
