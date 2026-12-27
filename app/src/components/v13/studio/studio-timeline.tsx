@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import Svg, { Line, Path } from 'react-native-svg';
 
+import { pressedState } from '@/components/v13/glass/primitives';
 import { fadeLevel, syntheticPeaks } from '@/lib/v13/audio-engine';
 import { useI18n } from '@/lib/v13/i18n';
 import { getV13State, patchV13Ui, subscribeV13, updateActiveV13Project, useV13Store } from '@/state/v13-store';
@@ -156,7 +157,7 @@ export function StudioTimeline({
             <View key={layer.id} style={[styles.row, { height: rowHeight, borderBottomWidth: index === project.layers.length - 1 ? 0 : 1 }]}>
               <View style={[styles.header, { width: headerWidth }, selectedLayerId === layer.id && styles.selectedHeader]}>
                 <Pressable accessibilityRole="button" accessibilityLabel={layer.name}
-                  accessibilityState={{ selected: selectedLayerId === layer.id }}
+                  accessibilityState={{ selected: selectedLayerId === layer.id }} {...pressedState(selectedLayerId === layer.id)}
                   onPress={() => select(layer.id)} style={[styles.trackTitle, compact && styles.touchTitle]}>
                   <View style={[styles.dot, { backgroundColor: layer.color }]} />
                   <Text numberOfLines={1} style={styles.trackName}>{layer.name}</Text>
@@ -371,7 +372,7 @@ function ClipBlock({ clip, layer, scale, compact, mode, selected, onSelect, onEd
           grab.current = null;
           setDraggedClip(null);
         }}>
-        <Pressable accessibilityRole="button" accessibilityLabel={clip.name} accessibilityState={{ selected }}
+        <Pressable accessibilityRole="button" accessibilityLabel={clip.name} accessibilityState={{ selected }} {...pressedState(selected)}
           onPress={onSelect} onLongPress={onEdit} style={styles.clipBody}>
           <View pointerEvents="none" style={[styles.clipHead, showGear && { paddingRight: compact ? 45 : 23 }]}>
             <Text numberOfLines={1} style={[styles.clipName, clip.labelColor && { color: clip.labelColor }]}>{[clip.name, clip.tag, clip.fxTag].filter(Boolean).join(' · ')}</Text>

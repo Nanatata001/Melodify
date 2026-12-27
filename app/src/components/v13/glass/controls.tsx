@@ -36,13 +36,12 @@ export function GlassSegmented<K extends string>({ options, value, onChange, lab
   );
 }
 
-export function GlassIconButton({ icon, label, onPress, disabled, active, tone, style }: {
+export function GlassIconButton({ icon, label, onPress, disabled, tone, style }: {
   icon: ReactNode;
   /** Accessible name and web tooltip; never shown as text. */
   label: string;
   onPress?: () => void;
   disabled?: boolean;
-  active?: boolean;
   tone?: 'danger';
   style?: StyleProp<ViewStyle>;
 }) {
@@ -54,12 +53,12 @@ export function GlassIconButton({ icon, label, onPress, disabled, active, tone, 
     return () => clearTimeout(id);
   }, [tip]);
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, selected: active }}
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }}
       onLongPress={isTouchDevice() ? () => setTip(true) : undefined}
       // `title` gives a native tooltip on react-native-web; ignored on iOS/Android.
       {...({ title: label } as object)}
       disabled={disabled} onPress={onPress} hitSlop={4}
-      style={({ hovered }: Hover) => [s.icon, active && s.segOn, hovered && !disabled && s.hover, tone === 'danger' && { borderColor: G.danger }, disabled && { opacity: 0.4 }, style]}>
+      style={({ hovered }: Hover) => [s.icon, hovered && !disabled && s.hover, tone === 'danger' && { borderColor: G.danger }, disabled && { opacity: 0.4 }, style]}>
       {icon}
       {tip && (
         <View pointerEvents="none" style={s.tipWrap}>

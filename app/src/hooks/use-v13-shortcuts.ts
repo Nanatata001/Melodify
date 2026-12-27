@@ -75,7 +75,7 @@ export function useV13Shortcuts(enabled = true, onHelp?: () => void): void {
               loopOn: st.transport.loopOn,
               loopA: st.transport.loopA,
               loopB: st.transport.loopB,
-              onEnded: () => patchV13Transport({ playing: false }),
+              onEnded: () => patchV13Transport({ playing: false, currentTimeSec: 0 }),
             });
           } else if (project && project.compositionItems.some((it) => it.type === 'note')) {
             patchV13Transport({ playing: true });

@@ -36,7 +36,7 @@ function Select<T extends string>({ label, value, options, onChange, disabled }:
       <Text style={styles.label}>{label}</Text>
       <Pressable accessibilityRole="button"
         accessibilityLabel={`${label}, ${selected?.label ?? ''}`}
-        accessibilityState={{ expanded: open, disabled }}
+        aria-expanded={open}
         disabled={disabled}
         onPress={() => setOpen(true)}
         style={({ pressed }) => [styles.control, styles.select, pressed && styles.pressed]}>

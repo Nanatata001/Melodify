@@ -6,7 +6,7 @@ import { useLayout } from '@/hooks/use-layout';
 import { MAX_W_READ, MAX_W_WORK } from '@/theme/layout';
 import { LIGHT_C, R, S, TOUCH, shadowsFor, type Colors } from '@/theme/tokens';
 import { useTheme, useThemedStyles } from '@/theme/use-theme';
-import { GlassCard } from '@/components/v13/glass/primitives';
+import { GlassCard, pressedState } from '@/components/v13/glass/primitives';
 import { V13_DARK, V13_RADIUS } from '@/theme/v13-tokens';
 import { Icon, type IconName } from './icon';
 import { T } from './text';
@@ -115,6 +115,7 @@ export function Chip({ label, selected, onPress, icon, disabled }: { label: stri
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected: !!selected, disabled: !!disabled }}
+      {...pressedState(!!selected)}
       onPress={onPress}
       disabled={disabled}
       onFocus={() => setFocused(true)}
@@ -151,7 +152,7 @@ export function Segmented<K extends string>({ options, value, onChange, label }:
             <Pressable
               key={o.key}
               accessibilityRole="tab"
-              accessibilityState={{ selected: on }}
+              aria-selected={on}
               onPress={() => onChange(o.key)}
               onFocus={() => setFocusedKey(o.key)}
               onBlur={() => setFocusedKey((cur) => (cur === o.key ? null : cur))}

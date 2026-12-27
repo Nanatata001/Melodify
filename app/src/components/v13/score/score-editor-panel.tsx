@@ -3,10 +3,11 @@
  *
  * Allows editing MIDI pitch, string, fret, duration, H/P/~ legato, Slide, Accent, Tremolo,
  * duplicating, or deleting the selected note while preserving all chord items in the project.
- * `variant="compact"` is the one-row peek for a phone bottom sheet; `review` walks AI-unsure notes.
+ * `variant="compact"` is the peek for a phone bottom sheet ('row' = in a single line, for a phone on its side);
+ * `review` walks AI-unsure notes.
  */
 import { useMemo } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { pitchName, scoreDurations } from './score-model';
 import { unsureStrings } from './strings';
@@ -35,8 +36,8 @@ export interface ScoreEditorPanelProps {
   onRemove: (id: string) => void;
   /** Called after a merge changed the score, so the screen can offer Undo. */
   onMerged?: () => void;
-  /** 'compact' = one header line + one action row (phone bottom sheet). */
-  variant?: 'full' | 'compact';
+  /** 'compact' = one header line + one action row (phone bottom sheet); 'row' = the same in one line that scrolls sideways. */
+  variant?: 'full' | 'compact' | 'row';
   /** Renders a close button when given. */
   onClose?: () => void;
   /** Guided review of flagged notes; `index` is 0-based. */
@@ -253,7 +254,7 @@ export function ScoreEditorPanel({
   const exactFret = fretForSemitones(semis, phin);
   const currentFret = Number.isFinite(exactFret) ? exactFret : PHIN_FRET_STEPS.filter((s) => s <= semis).length - 1;
   const isOutOfRange = !Number.isFinite(exactFret) || currentFret < 0 || currentFret > tuningInfo.maxFret;
-  const compact = variant === 'compact';
+  const compact = variant !== 'full';
   const btnSize = compact ? 'md' : 'sm';
   const syllableDegree = mod12(note.midi - sheet.doMidi);
   const timed = note.startMs != null;
@@ -324,27 +325,38 @@ export function ScoreEditorPanel({
   ) : null;
 
   if (compact) {
-    return (
+    const title = (
+      <>
+        <Text style={[styles.noteTitle, { color: T.text }]} numberOfLines={1} accessibilityLiveRegion="polite">
+          {headerText}
+        </Text>
+        {reasonBadge ?? rangeBadge}
+      </>
+    );
+    const actions = (
+      <>
+        {confirmButton}
+        <GlassButton variant="ghost" size="md" label="‹" accessibilityLabel={t('prevNote')} disabled={selectedNoteIndex === 0} onPress={() => goTo(selectedNoteIndex - 1)} />
+        <GlassButton variant="ghost" size="md" label="›" accessibilityLabel={t('nextNote')} disabled={selectedNoteIndex >= noteIndices.length - 1} onPress={() => goTo(selectedNoteIndex + 1)} />
+        <GlassButton variant="ghost" size="md" label="♭" accessibilityLabel={t('semitoneDown')} onPress={() => mutateNote({ midi: Math.max(MIN_MIDI, note.midi - 1) })} />
+        <GlassButton variant="ghost" size="md" label="♯" accessibilityLabel={t('semitoneUp')} onPress={() => mutateNote({ midi: Math.min(MAX_MIDI, note.midi + 1) })} />
+        <GlassButton variant="secondary" size="md" label={t('listen')} onPress={() => v13AudioEngine.playNote(note.midi, project.instrument, 0.45)} />
+        <GlassPill label={t('tremolo')} active={Boolean(note.tremolo)} onPress={() => mutateNote({ tremolo: !note.tremolo })} style={styles.touch} />
+        <GlassButton variant="danger" size="md" label={t('btnDelete')} onPress={() => onRemove(note.id)} />
+      </>
+    );
+    return variant === 'row' ? (
+      <View style={styles.line} accessibilityLabel={t('edPanel', 'แผงแก้โน้ต')}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.line}>{title}{actions}</ScrollView>
+        {closeButton}
+      </View>
+    ) : (
       <GlassCard padding="sm" tone="accent" style={styles.card} accessibilityLabel={t('edPanel', 'แผงแก้โน้ต')}>
         <View style={styles.topRow}>
-          <View style={[styles.titleGroup, styles.flex]}>
-            <Text style={[styles.noteTitle, { color: T.text }]} numberOfLines={1} accessibilityLiveRegion="polite">
-              {headerText}
-            </Text>
-            {reasonBadge ?? rangeBadge}
-          </View>
+          <View style={[styles.titleGroup, styles.flex]}>{title}</View>
           {closeButton}
         </View>
-        <View style={styles.actions}>
-          {confirmButton}
-          <GlassButton variant="ghost" size="md" label="‹" accessibilityLabel={t('prevNote')} disabled={selectedNoteIndex === 0} onPress={() => goTo(selectedNoteIndex - 1)} />
-          <GlassButton variant="ghost" size="md" label="›" accessibilityLabel={t('nextNote')} disabled={selectedNoteIndex >= noteIndices.length - 1} onPress={() => goTo(selectedNoteIndex + 1)} />
-          <GlassButton variant="ghost" size="md" label="♭" accessibilityLabel={t('semitoneDown')} onPress={() => mutateNote({ midi: Math.max(MIN_MIDI, note.midi - 1) })} />
-          <GlassButton variant="ghost" size="md" label="♯" accessibilityLabel={t('semitoneUp')} onPress={() => mutateNote({ midi: Math.min(MAX_MIDI, note.midi + 1) })} />
-          <GlassButton variant="secondary" size="md" label={t('listen')} onPress={() => v13AudioEngine.playNote(note.midi, project.instrument, 0.45)} />
-          <GlassPill label={t('tremolo')} active={Boolean(note.tremolo)} onPress={() => mutateNote({ tremolo: !note.tremolo })} style={styles.touch} />
-          <GlassButton variant="danger" size="md" label={t('btnDelete')} onPress={() => onRemove(note.id)} />
-        </View>
+        <View style={styles.actions}>{actions}</View>
       </GlassCard>
     );
   }
@@ -450,7 +462,7 @@ export function ScoreEditorPanel({
         <GlassPill label={t('slide')} active={Boolean(note.slide)} onPress={() => mutateNote({ slide: !note.slide })} />
         <GlassPill label={`${t('accent')} >`} active={Boolean(note.accent)} onPress={() => mutateNote({ accent: !note.accent })} />
         <GlassPill label={t('tremolo')} active={Boolean(note.tremolo)} onPress={() => mutateNote({ tremolo: !note.tremolo })} />
-        <GlassPill label={t('scoreMergeTremolo', 'รวมเป็นกรอปิ๊ก')} active={false} onPress={mergeTremolo} />
+        <GlassPill label={t('scoreMergeTremolo', 'รวมเป็นกรอปิ๊ก')} onPress={mergeTremolo} />
       </View>
       {Platform.OS === 'web' ? <Text style={[styles.hint, { color: T.text2 }]}>{t('editorKeysHint')}</Text> : null}
     </GlassCard>
@@ -493,6 +505,11 @@ const styles = StyleSheet.create({
   actions: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    gap: 6,
+  },
+  line: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 6,
   },
   controlRow: {

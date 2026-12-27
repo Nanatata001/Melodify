@@ -41,6 +41,9 @@ export type GlassButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 export type GlassButtonSize = 'sm' | 'md' | 'lg';
 export type GlassSpace = keyof typeof V13_SPACE;
 
+/** React Native Web ignores accessibilityState, so a toggle also says its state the web's own way (not in RN's types). */
+export const pressedState = (selected?: boolean) => ({ 'aria-pressed': selected }) as object;
+
 /** Liquid Glass is iOS-only; the module reports `false` everywhere else. */
 const LIQUID_GLASS = Platform.OS === 'ios' && isGlassEffectAPIAvailable();
 
@@ -286,7 +289,7 @@ export function GlassBadge({ label, tone = 'neutral', icon, style, testID }: Gla
 
 export interface GlassPillProps {
   label: string;
-  /** Selected state — accent fill, ink text. */
+  /** Selected state — accent fill, ink text. Leave it out for a plain action. */
   active?: boolean;
   onPress?: () => void;
   icon?: ReactNode;
@@ -298,7 +301,7 @@ export interface GlassPillProps {
 
 export function GlassPill({
   label,
-  active = false,
+  active,
   onPress,
   icon,
   disabled = false,
@@ -312,6 +315,7 @@ export function GlassPill({
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ selected: active, disabled }}
+      {...pressedState(active)}
       testID={testID}
       disabled={disabled}
       hitSlop={4}

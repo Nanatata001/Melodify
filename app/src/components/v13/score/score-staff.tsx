@@ -3,6 +3,7 @@ import { memo, useMemo } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Svg, { Circle, Ellipse, G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 
+import { pressedState } from '@/components/v13/glass/primitives';
 import { mod12 } from '@/lib/v13/score-bridge';
 import { SKIP_OFFSCREEN } from '@/hooks/use-layout';
 import { useStableRows } from '@/hooks/use-stable-rows';
@@ -294,7 +295,7 @@ const StaffSystem = memo(function StaffSystem({
         const inLoop = bar.index >= loopA && bar.index <= loopB;
         return (
           <Pressable key={`loop-${bar.index}`} accessibilityRole="button" accessibilityLabel={t('tpLoopBar', { bar: bar.index + 1 })}
-            accessibilityState={{ selected: inLoop }} onPress={() => onPressBar(bar.index)}
+            accessibilityState={{ selected: inLoop }} {...pressedState(inLoop)} onPress={() => onPressBar(bar.index)}
             style={[styles.barButton, inLoop && styles.barButtonOn, {
               left: bar.left * scale, width: (bar.right - bar.left) * scale, height: Math.max(36, (68 - top) * scale),
             }]} />

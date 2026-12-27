@@ -250,9 +250,15 @@ export function updateActiveV13Project(
   emit();
 }
 
+/** Another song starts from its own beginning: the playhead and loop of the last one mean nothing in it. */
+function transportFor(projectId: string | null): TransportState {
+  return projectId === state.activeProjectId ? state.transport
+    : { ...state.transport, playing: false, currentTimeSec: 0, loopOn: false, loopA: 0, loopB: 8 };
+}
+
 export function setV13Projects(projects: StudioProject[], activeProjectId?: string | null): void {
   const nextActive = activeProjectId ?? state.activeProjectId ?? projects[0]?.id ?? null;
-  state = { ...state, projects, activeProjectId: nextActive };
+  state = { ...state, projects, activeProjectId: nextActive, transport: transportFor(nextActive) };
   emit();
 }
 
@@ -266,6 +272,7 @@ export function selectV13Project(projectId: string): void {
   state = {
     ...state,
     activeProjectId: found.id,
+    transport: transportFor(found.id),
     ui: {
       ...state.ui,
       selectedLayerId: found.layers[0]?.id ?? null,
@@ -291,6 +298,7 @@ export function createV13Project(partial?: Partial<StudioProject>): StudioProjec
     ...state,
     projects: [proj, ...state.projects],
     activeProjectId: proj.id,
+    transport: transportFor(proj.id),
     ui: {
       ...state.ui,
       selectedLayerId: proj.layers[0]?.id ?? null,
@@ -313,6 +321,7 @@ export function deleteV13Project(projectId: string): void {
     ...state,
     projects: nextProjects,
     activeProjectId: nextActive,
+    transport: transportFor(nextActive),
     ui: {
       ...state.ui,
       selectedLayerId: activeProj?.layers[0]?.id ?? null,

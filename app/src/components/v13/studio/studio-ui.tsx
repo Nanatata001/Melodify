@@ -1,6 +1,7 @@
 import { createElement, useState, type ChangeEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
 
+import { pressedState } from '@/components/v13/glass/primitives';
 import { getV13State, useV13Store } from '@/state/v13-store';
 import { F } from '@/theme/tokens';
 import { V13_DARK as T, V13_GOLD_AURA } from '@/theme/v13-tokens';
@@ -56,7 +57,8 @@ export function StudioButton({ label, onPress, icon, compact, active, gold, roun
   return (
     <Pressable
       accessibilityRole="button" accessibilityLabel={label}
-      accessibilityState={{ disabled, selected: active, expanded }}
+      accessibilityState={{ disabled, selected: active }} aria-expanded={expanded}
+      {...pressedState(expanded === undefined ? active : undefined)}
       disabled={disabled} onPress={onPress}
       style={({ pressed }) => [styles.button, {
         minHeight: height, minWidth: small || compact ? height : round ? 44 : 32,

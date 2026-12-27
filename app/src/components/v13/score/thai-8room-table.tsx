@@ -48,7 +48,8 @@ const ThaiRow = memo(function ThaiRow({ row, rowIdx, unsure, activeNoteIndex, se
   return (
     <View style={[styles.row, border, !paper && SKIP_OFFSCREEN]}>
       {row.map((room, roomIdx) => (
-        <View key={`rm-${rowIdx}-${roomIdx}`} style={roomCell}>
+        // One room is one beat; the id lets playback bring it into view.
+        <View key={`rm-${rowIdx}-${roomIdx}`} nativeID={paper ? undefined : `score-thai-room-${rowIdx * THAI_ROOMS_PER_ROW + roomIdx}`} style={roomCell}>
           <View style={[styles.subbeatRow, paper && { gap: 0 }]}>
             {room.tokens.map((tok, subIdx) => {
               const isPlaying = tok.notes.some((index) => index === activeNoteIndex);

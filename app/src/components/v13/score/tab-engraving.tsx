@@ -13,6 +13,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'r
 import Svg, { G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 
 import { useReducedMotion } from '@/components/ui/motion';
+import { pressedState } from '@/components/v13/glass/primitives';
 import { formatThaiOctave, writtenStrings, type BridgeSheet } from '@/lib/v13/score-bridge';
 import { timeEditorItems, type NoteItem } from './editor-items';
 import { onWidth, SKIP_OFFSCREEN } from '@/hooks/use-layout';
@@ -222,7 +223,7 @@ const TabRow = memo(function TabRow({
         }
 
         return (
-          <G key={`bar-${bar.barIndex}`}>
+          <G key={`bar-${bar.barIndex}`} id={paper ? undefined : `score-tab-at-${bar.barIndex}`}>
             {/* Measure number */}
             <SvgText
               x={barX + 4}
@@ -433,7 +434,7 @@ const TabRow = memo(function TabRow({
       const inLoop = !!loopBars && bar.barIndex >= loopBars[0] && bar.barIndex <= loopBars[1];
       return (
         <Pressable key={`bar-hit-${bar.barIndex}`} accessibilityRole="button"
-          accessibilityLabel={t("tpLoopBar", { bar: bar.barIndex + 1 })} accessibilityState={{ selected: inLoop }}
+          accessibilityLabel={t("tpLoopBar", { bar: bar.barIndex + 1 })} accessibilityState={{ selected: inLoop }} {...pressedState(inLoop)}
           onPress={() => onPressBar(bar.barIndex)}
           style={[styles.barHitbox, inLoop && styles.barHitboxOn, { left: lefts[localIdx] * scale, width: widths[localIdx] * scale }]} />
       );

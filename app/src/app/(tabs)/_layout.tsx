@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { router, Tabs, usePathname, type ErrorBoundaryProps } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
 import type { ComponentProps, ComponentRef, Ref } from 'react';
-import { Animated, AppState, Modal, ScrollView, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, AppState, Modal, ScrollView, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ProfileAvatar } from '@/components/account/profile-avatar';
@@ -35,17 +35,18 @@ const TABS: { name: string; key: string; icon: IconName }[] = [
 type BarProps = Parameters<NonNullable<ComponentProps<typeof Tabs>['tabBar']>>[0];
 type PressState = { pressed: boolean; hovered?: boolean };
 
-/** Phones (< 768) get the workspace tabs in a bottom bar; wider windows keep them in the top bar. */
+/** Phones (< 768) get the workspace tabs in a bottom bar; wider windows, and a phone on its side, keep them in the top bar. */
 const PHONE_MAX = 768;
 
 const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
 function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
   const { t, lang, setLang } = useI18n();
-  const { isCompact, width } = useLayout();
-  // Tabs share the first row only when everything fits (friend's desktop layout); otherwise they get their own row.
-  const inline = width >= 1200;
-  const phone = width < PHONE_MAX;
+  const { isCompact, isSideways, width } = useLayout();
+  const small = isCompact || isSideways;
+  // Tabs share the first row when everything fits (friend's desktop layout), or when there is no height for a second one.
+  const inline = width >= 1200 || isSideways;
+  const phone = width < PHONE_MAX && !isSideways;
   const user = useStore((s) => s.user);
   const [menuOpen, setMenuOpen] = useState(false);
   const save = useSaveState();
@@ -55,7 +56,7 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
   const pill = useRef<ComponentRef<typeof View>>(null);
 
   const nav = (
-    <View role="tablist" style={[s.nav, !inline && s.navCompact]}>
+    <View role="tablist" style={[s.nav, !inline && s.navCompact, isSideways && s.navLow]}>
       <NavPill ref={pill} box={boxes[state.routes[state.index]?.key]} />
       {state.routes.map((route, index) => {
         const tab = TABS.find((x) => x.name === route.name);
@@ -64,7 +65,7 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
         return (
           <Pressable key={route.key} ref={tourTarget(route.name)} accessibilityRole="tab"
             onLayout={(e) => { const { x, width: w } = e.nativeEvent.layout; setBoxes((b) => (b[route.key]?.x === x && b[route.key]?.w === w ? b : { ...b, [route.key]: { x, w } })); }} accessibilityState={{ selected }} aria-selected={selected}
-            style={({ hovered }: PressState) => [s.tab, isCompact && s.tabCompact, !selected && hovered && s.tabHover]}
+            style={({ hovered }: PressState) => [s.tab, small && s.tabCompact, !selected && hovered && s.tabHover]}
             onPress={(ev) => {
               const e = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
               if (selected || e.defaultPrevented) return;
@@ -74,7 +75,7 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
               slidePill(pill.current, ev.currentTarget);
               requestAnimationFrame(() => requestAnimationFrame(() => navigateToTab(route.key)));
             }}>
-            {!isCompact && <Icon name={tab.icon} size={15} color={selected ? G.text : G.text2} />}
+            {!small && <Icon name={tab.icon} size={15} color={selected ? G.text : G.text2} />}
             <Text numberOfLines={1} style={[s.tabText, selected && s.tabTextOn]}>{tab.key === 'navScore' ? t('navScoreShort', 'โน้ต') : t(tab.key)}</Text>
           </Pressable>
         );
@@ -83,22 +84,22 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
   );
 
   return (
-    <View style={[s.bar, { paddingTop: insets.top + 8, paddingLeft: insets.left + (isCompact ? 12 : 16), paddingRight: insets.right + (isCompact ? 12 : 16) }]}>
-      <View style={[s.row, isCompact && { gap: 8 }]}>
+    <View style={[s.bar, { paddingTop: insets.top + 8, paddingLeft: insets.left + (small ? 12 : 16), paddingRight: insets.right + (small ? 12 : 16) }, isSideways && { paddingTop: insets.top + 2, paddingBottom: 2 }]}>
+      <View style={[s.row, small && { gap: 8 }]}>
         <Pressable accessibilityRole="button" accessibilityLabel="Melodify" onPress={() => router.navigate('/')} style={s.brand}>
           <MelodyLogo size={34} />
           <View>
-            {width >= 400 && <Text style={s.brandName}>Melodify</Text>}
-            {!isCompact && <Text style={s.brandSub}>{t('brandSub')}</Text>}
+            {width >= 400 && !isSideways && <Text style={s.brandName}>Melodify</Text>}
+            {!small && <Text style={s.brandSub}>{t('brandSub')}</Text>}
           </View>
         </Pressable>
         {inline && nav}
-        <View style={[s.right, isCompact && { gap: 5 }]}>
-          <Pressable ref={tourTarget('upload')} accessibilityRole="button" accessibilityLabel={t('btnUploadTop')} onPress={openV13Upload} style={({ hovered }: PressState) => [s.cta, isCompact && { paddingHorizontal: 10, minWidth: 40, minHeight: 40, justifyContent: 'center' }, hovered && { backgroundColor: G.accentHover }]}>
+        <View style={[s.right, small && { gap: 5 }]}>
+          <Pressable ref={tourTarget('upload')} accessibilityRole="button" accessibilityLabel={t('btnUploadTop')} onPress={openV13Upload} style={({ hovered }: PressState) => [s.cta, small && { paddingHorizontal: 10, minWidth: 40, minHeight: 40, justifyContent: 'center' }, hovered && { backgroundColor: G.accentHover }]}>
             <Icon name="upload" size={15} color={G.accentInk} />
-            {width >= 360 && <Text style={[s.ctaText, isCompact && { fontSize: 12 }]}>{t('btnUploadTop')}</Text>}
+            {width >= 360 && <Text style={[s.ctaText, small && { fontSize: 12 }]}>{t('btnUploadTop')}</Text>}
           </Pressable>
-          {save && inline && (
+          {save && width >= 1200 && (
             <View role="status" aria-live="polite" style={[s.savePill, !save.ok && s.savePillBad]}>
               <Text style={[s.saveText, !save.ok && { color: G.danger }]}>
                 {save.ok ? `✓ ${t('footerSaved')} ` : `! ${t('footerSaveFailed')}`}{save.ok && <Text style={s.mono}>{save.at}</Text>}
@@ -107,13 +108,13 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
           )}
           {playing && <IconBtn label={t('btnPanicStop')} onPress={panicStopV13} danger>
             <View style={s.stopGlyph} />
-            {!isCompact && <Text style={s.iconBtnText}>{t('btnPanicShort', 'หยุด')}</Text>}
+            {!small && <Text style={s.iconBtnText}>{t('btnPanicShort', 'หยุด')}</Text>}
           </IconBtn>}
           {/* One button for account, settings and language: three pills crowded the bar on phones. */}
           <View ref={tourTarget('menu')} collapsable={false}>
           <IconBtn label={user ? `${user.name} · ${t('accountMenu')}` : t('accountMenu')} onPress={() => setMenuOpen(true)}>
             {user ? <ProfileAvatar user={user} size={24} /> : <Icon name="user" size={15} color={G.text2} />}
-            {!phone && user && <Text numberOfLines={1} style={[s.iconBtnText, { maxWidth: 120 }]}>{user.name}</Text>}
+            {!phone && !isSideways && user && <Text numberOfLines={1} style={[s.iconBtnText, { maxWidth: 120 }]}>{user.name}</Text>}
             <Icon name="down" size={12} color={G.text3} />
           </IconBtn>
           </View>
@@ -242,10 +243,11 @@ function BottomTabs() {
 }
 
 function IconBtn({ label, onPress, danger, children }: { label: string; onPress: () => void; danger?: boolean; children: React.ReactNode }) {
-  const { isCompact } = useLayout();
+  const { isCompact, isSideways } = useLayout();
+  const small = isCompact || isSideways;
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={isCompact ? 5 : 4}
-      style={({ hovered }: PressState) => [s.iconBtn, isCompact && { minWidth: 40, minHeight: 40, paddingHorizontal: 0 }, hovered && { borderColor: danger ? G.danger : G.borderStrong }]}>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={small ? 5 : 4}
+      style={({ hovered }: PressState) => [s.iconBtn, small && { minWidth: 40, minHeight: 40, paddingHorizontal: 0 }, hovered && { borderColor: danger ? G.danger : G.borderStrong }]}>
       {children}
     </Pressable>
   );
@@ -282,7 +284,8 @@ function StatusBar({ onShortcuts }: { onShortcuts: () => void }) {
   const { t } = useI18n();
   const { bottom } = useSafeAreaInsets();
   const save = useSaveState();
-  const wide = useWindowDimensions().width >= 600; // phones have no keyboard for shortcuts
+  const { isCompact, isSideways } = useLayout();
+  const wide = !isCompact && !isSideways; // phones have no keyboard for shortcuts
   if (!wide && !(save && !save.ok)) return null; // compact: idle bar is noise; keep it for a failed save
   return (
     <View style={[s.status, { paddingBottom: bottom + 6 }]}>
@@ -350,7 +353,8 @@ export default function TabLayout() {
   const [helpOpen, setHelpOpen] = useState(false);
   const toggleHelp = useCallback(() => setHelpOpen((v) => !v), []);
   useV13Shortcuts(true, toggleHelp);
-  const phone = useWindowDimensions().width < PHONE_MAX;
+  const { width, isSideways } = useLayout();
+  const phone = width < PHONE_MAX && !isSideways;
   const reduceMotion = useReducedMotion();
   const path = usePathname();
   // The tour waits for saved prefs, or it would flash for people who already closed it.
@@ -438,6 +442,7 @@ const s = StyleSheet.create({
   brandSub: { color: G.text3, fontFamily: F.regular, fontSize: 11, lineHeight: 14 },
   nav: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: 999, backgroundColor: G.glass1, borderWidth: StyleSheet.hairlineWidth, borderColor: G.border },
   navCompact: { alignSelf: 'stretch', justifyContent: 'space-between' },
+  navLow: { flexGrow: 1, flexShrink: 1, maxWidth: 480, paddingVertical: 0 },
   tab: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 34, borderRadius: 999 },
   tabCompact: { flex: 1, justifyContent: 'center', paddingHorizontal: 6, minHeight: 44 },
   pill: { position: 'absolute', top: 4, bottom: 4, borderRadius: 999 },

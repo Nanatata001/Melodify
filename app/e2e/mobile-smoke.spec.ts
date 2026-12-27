@@ -61,16 +61,22 @@ test('keyboard entry appends consecutive notes without Escape', async ({ page })
   for (const key of ['a', 's', 'd', 'f', 'g']) await page.keyboard.press(key);
   await expect(notes).toHaveCount(count + 5);
   await expect(notes.last()).toHaveAccessibleName(/G4/);
+
+  // The focused button goes away with its note; the keyboard goes on from the next one, not from the top of the page.
+  await notes.last().focus();
+  await page.keyboard.press('Enter');
+  await expect(notes).toHaveCount(count + 4);
+  await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('role'))).toBe('button');
 });
 
-test('phone: a tapped note opens the edit sheet in place of the play bar; practice loops a tapped bar', async ({ page }) => {
+test('phone: a tapped note opens the edit sheet, with ▶ still at hand; practice loops a tapped bar', async ({ page }) => {
   await page.goto('/score');
   const button = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' });
 
   await expect(button('เล่น')).toBeVisible();
   await button(/^1\. /).click();
   await expect(button('ปิดแผงแก้โน้ต')).toBeVisible();
-  await expect(button('เล่น')).toHaveCount(0);
+  await expect(button('เล่น')).toHaveCount(1);
   await button('ปิดแผงแก้โน้ต').click();
   await expect(button('เล่น')).toBeVisible();
 
@@ -78,6 +84,29 @@ test('phone: a tapped note opens the edit sheet in place of the play bar; practi
   await expect(page.getByText('แตะเลขบาร์เพื่อวนบาร์นั้น', { exact: false })).toBeVisible();
   await button('วนบาร์ 1').click();
   await expect(page.getByText(/วน บาร์ 1/).first()).toBeVisible();
+});
+
+test('phone on its side: one bar above, one line below, and the score has the rest', async ({ page }) => {
+  await page.setViewportSize({ width: 740, height: 360 });
+  await page.goto('/score');
+  await page.getByText('โหมดฝึก', { exact: true }).click();
+  await expect(page.getByRole('tab')).toHaveCount(4);
+  const room = () => page.getByTestId('score-footer').evaluate((footer) =>
+    footer.getBoundingClientRect().top - document.querySelector('[role="tablist"]')!.getBoundingClientRect().bottom);
+  expect(await room()).toBeGreaterThan(360 * 0.6);
+  await page.getByText('โหมดแก้ไขโน้ต', { exact: true }).click();
+  await page.getByRole('button', { name: /^1\. / }).click();
+  await expect(page.getByRole('button', { name: 'ปิดแผงแก้โน้ต' })).toBeVisible();
+  expect(await room()).toBeGreaterThan(360 * 0.6);
+});
+
+test('phone: the TAB, wider than the screen, turns its page with the playhead', async ({ page }) => {
+  await page.goto('/score');
+  await page.getByRole('radio', { name: 'แท็บ', exact: true }).click();
+  const start = () => page.locator('#score-tab-at-0').evaluate((bar) => bar.getBoundingClientRect().left);
+  expect(await start()).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'เล่น', exact: true }).click();
+  await expect.poll(start, { timeout: 10_000 }).toBeLessThan(0);
 });
 
 test('opening Score after it was drawn in the background and going back Home stays in the app', async ({ page }) => {
@@ -114,6 +143,7 @@ test('the upload panel keeps the file, range and consent when it is closed and t
     await expect(button('เข้าสู่ระบบก่อนถอดโน้ต')).toBeEnabled();
   };
   await page.goBack();
+  await expect(button(/อัปโหลด/).first()).toBeFocused(); // a keyboard user goes on from where the panel was opened
   await button(/อัปโหลด/).first().click();
   await kept();
   await button('เข้าสู่ระบบก่อนถอดโน้ต').click();

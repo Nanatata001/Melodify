@@ -31,6 +31,7 @@ export const SCORE_MIN_HEIGHT_RATIO = 0.45;
 
 /** Windows shorter than this get compact chrome (collapsed controls, peek editor). */
 export const SHORT_H = 700;
+export const SIDEWAYS_H = 500;
 /** Fixed-height boxes scale with the system font up to this factor. */
 export const MAX_FONT_SCALE = 1.6;
 
@@ -50,6 +51,8 @@ export type Layout = {
   contentWidth: number;
   isLandscape: boolean;
   isShort: boolean;
+  /** A phone on its side (or as low a window): every pinned bar takes from the little height there is. */
+  isSideways: boolean;
   /** System font scale, capped to MAX_FONT_SCALE. Multiply fixed heights by this. */
   fontScale: number;
 };
@@ -84,6 +87,7 @@ export function computeLayout({ width, height, fontScale }: LayoutInput, { hasNa
     contentWidth: Math.max(0, width - navWidth),
     isLandscape: width > height,
     isShort: height < SHORT_H,
+    isSideways: height < SIDEWAYS_H && width >= BREAKPOINT.medium,
     fontScale: clampFontScale(fontScale),
   };
 }

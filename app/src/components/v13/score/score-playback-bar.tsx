@@ -16,23 +16,25 @@ import { scoreStrings } from './strings';
 
 export const speeds = [0.5, 0.75, 1, 1.25].map((speed) => ({ key: String(speed), label: `${speed}×` }));
 
-function audioUri(project: StudioProject, source: AudioSourceMode) {
+function audioUri(project: StudioProject | null, source: AudioSourceMode) {
+  if (!project) return null;
   const original = project.sourceAudioUri ?? project.layers[0]?.clips[0]?.uri ?? null;
   if (source === 'synth') return null;
   return source === 'separated' ? project.separatedAudioUri ?? original : original;
 }
 
-/** Audio sources to offer. A leftover "separated" choice shows as the original, which is what audioUri plays. */
+/** Audio sources this song has. A leftover choice it has not shows as what audioUri plays instead. */
 export function useAudioSources(guitar: boolean) {
   const { t } = useI18n();
+  const original = useV13Store((s) => !!audioUri(getActiveV13Project(s), 'original'));
   const separated = useV13Store((s) => !!getActiveV13Project(s)?.separatedAudioUri);
   const source = useV13Store((s) => s.transport.audioSource);
   const options: [AudioSourceMode, string][] = [
-    ['original', t('originalAudio')],
+    ...(original ? [['original', t('originalAudio')] as [AudioSourceMode, string]] : []),
     ...(separated ? [['separated', t(guitar ? 'separatedGuitar' : 'separatedPhin')] as [AudioSourceMode, string]] : []),
     ['synth', t('synthAudio')],
   ];
-  return { options, source: separated || source !== 'separated' ? source : 'original' as const };
+  return { options, source: options.some(([id]) => id === source) ? source : original ? 'original' as const : 'synth' as const };
 }
 
 export function stopScorePlayback() {
@@ -62,7 +64,8 @@ export function useScorePlayback(
   const countIn = useRef<ReturnType<typeof setTimeout>[]>([]);
   const beatMs = 60000 / (project.bpm || 108);
   const cancelCountIn = () => { countIn.current.forEach(clearTimeout); countIn.current = []; };
-  useEffect(() => cancelCountIn, []);
+  // Leaving the song ends its sound too, wherever the next one was opened from.
+  useEffect(() => () => { cancelCountIn(); v13AudioEngine.stop(); }, []);
   // shortcut: setInterval clicks drift a few ms against the synth loop; move to a shared clock if tight sync is needed
   useEffect(() => {
     if (!playing || !metronome) return;
@@ -161,19 +164,21 @@ export function useScorePlayback(
 
   const start = () => {
     const transport = getV13State().transport;
+    const from = transport.loopOn ? transport.loopA : transport.currentTimeSec;
     patchV13Transport({ playing: true });
     if (uri) {
       void v13AudioEngine.play({
         uri,
         trimStart: clip ? Math.max(0, clip.trimStart || 0) : undefined,
         duration: clip && clip.duration > 0 ? clip.duration * (clip.stretchRate || 1) : undefined,
-        startSec: transport.loopOn ? transport.loopA : transport.currentTimeSec,
+        startSec: clip && from >= clip.duration - 0.05 ? 0 : from,
         speed: transport.speed,
         masterVol: transport.masterVol,
         loopOn: transport.loopOn,
         loopA: transport.loopA,
         loopB: transport.loopB,
-        onEnded: () => patchV13Transport({ playing: false }),
+        // back to the start, as the synth does, or the next press would play the last instant only
+        onEnded: () => patchV13Transport({ playing: false, currentTimeSec: 0 }),
       }).catch(() => {
         patchV13Transport({ playing: false });
         onError();

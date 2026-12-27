@@ -37,7 +37,7 @@ export function Button({ label, kind = 'primary', icon, iconRight, big, block, b
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ disabled: !!disabled, busy: !!busy }}
+      aria-busy={!!busy}
       disabled={disabled || busy}
       {...rest}
       onFocus={(e) => {

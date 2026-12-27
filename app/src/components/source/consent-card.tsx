@@ -50,7 +50,7 @@ export function ConsentCard() {
       </Check>
       <Pressable
         accessibilityRole="button"
-        accessibilityState={{ expanded: who }}
+        aria-expanded={who}
         onPress={() => setWho((v) => !v)}
         style={{ minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <T v="smallBold" color={C.primaryInk}>{t('audioPrivacy')}</T>
