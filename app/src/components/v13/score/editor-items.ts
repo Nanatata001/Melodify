@@ -31,8 +31,8 @@ export function deleteScoreItem(project: ProjectWithCorrectionHistory, id: strin
   return recordScoreEdit(project, items, { op: 'delete', index });
 }
 
-const isRecorded = (project: StudioProject) =>
-  Boolean(project.lastJobId || project.sourceAudioUri || project.layers.some(({ clips }) => clips.length));
+/** Only a transcription ties notes to a recording; audio the user added next to written notes does not. */
+const isRecorded = (project: StudioProject) => Boolean(project.lastJobId);
 
 /** Written notes keep their beats at a new tempo; notes that go with a recording keep their times. */
 export function withTempo(project: StudioProject, bpm: number): StudioProject {
@@ -84,6 +84,12 @@ export function timeEditorItems(items: readonly CompositionItem[], bpm: number |
   });
 }
 
+/** The same items with every note's and rest's real time written down. */
+export function withTimes(items: CompositionItem[], bpm: number): CompositionItem[] {
+  const timed = new Map<number, CompositionItem>(timeEditorItems(items, bpm).map(({ index, item }) => [index, item]));
+  return items.map((item, index) => timed.get(index) ?? item);
+}
+
 /** Put a note on a 16th-note slot and move nothing else: it joins the notes there, replaces a rest and stops at the next onset. */
 export function insertNoteAt(items: CompositionItem[], bpm: number, note: NoteItem, slot: number) {
   const beatMs = 4 * slotMs(bpm);
@@ -92,8 +98,7 @@ export function insertNoteAt(items: CompositionItem[], bpm: number, note: NoteIt
   const later = timeline.filter(({ item }) => slotOf(item.startMs, bpm) > slot);
   const startMs = here.length ? Math.min(...here.map((item) => item.startMs)) : slot * slotMs(bpm);
   const dur = Math.min(note.dur, ...later.map(({ item }) => (item.startMs - startMs) / beatMs));
-  const timed = new Map<number, CompositionItem>(timeline.map(({ index, item }) => [index, item]));
-  const next = items.map((item, index) => timed.get(index) ?? item);
+  const next = withTimes(items, bpm);
   next.splice(later[0]?.index ?? next.length, 0, { ...note, dur, startMs, endMs: startMs + dur * beatMs });
   return next.filter((item) => item.type !== 'rest' || !here.some(({ id }) => id === item.id));
 }

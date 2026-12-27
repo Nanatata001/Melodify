@@ -82,7 +82,7 @@ export function snapStudioClip(clip: StudioClip, others: StudioClip[], reach: nu
   return { ...clip, startSec };
 }
 
-/** Push clips that `id` now overlaps out of its way: earlier ones left while there is room, the rest right. */
+/** Push clips that `id` now overlaps out of its way, in their order: earlier ones left while there is room, the rest right. */
 export function pushStudioClips(clips: StudioClip[], id: string): StudioClip[] {
   const anchor = clips.find((clip) => clip.id === id);
   if (!anchor) return clips;
@@ -90,17 +90,23 @@ export function pushStudioClips(clips: StudioClip[], id: string): StudioClip[] {
   const others = clips.filter((clip) => clip !== anchor).sort((a, b) => a.startSec - b.startSec);
   const moved = new Map<string, number>();
   const right = others.filter((clip) => middle(clip) >= middle(anchor));
+  const left = others.filter((clip) => middle(clip) < middle(anchor));
   let limit = anchor.startSec;
-  for (const clip of others.filter((c) => middle(c) < middle(anchor)).reverse()) {
+  for (const clip of [...left].reverse()) {
     if (clip.startSec + clip.duration <= limit + 1e-6) break;
-    const startSec = limit - clip.duration;
-    if (startSec < 0) right.unshift(clip);
-    else {
-      moved.set(clip.id, startSec);
-      limit = startSec;
-    }
+    limit -= clip.duration;
+    moved.set(clip.id, limit);
   }
-  let free = anchor.startSec + anchor.duration;
+  if (limit < -1e-6) {
+    // No room before it: the earlier clips close up from the start and this one follows them.
+    limit = 0;
+    for (const clip of left) {
+      moved.set(clip.id, limit);
+      limit += clip.duration;
+    }
+    moved.set(anchor.id, limit);
+  }
+  let free = (moved.get(anchor.id) ?? anchor.startSec) + anchor.duration;
   for (const clip of right) {
     if (clip.startSec >= free - 1e-6) break; // only clips that are in the way move
     moved.set(clip.id, free);
@@ -137,11 +143,12 @@ export function resizeStudioClip(clip: StudioClip, length: number, file?: Studio
 
 export type ClipDrag = 'move' | 'left' | 'right';
 
-export function dragStudioClip(clip: StudioClip, mode: 'trim' | 'stretch', edge: ClipDrag, delta: number): StudioClip {
+export function dragStudioClip(clip: StudioClip, mode: 'trim' | 'stretch', edge: ClipDrag, delta: number, file?: StudioMedia): StudioClip {
   if (edge === 'move') return { ...clip, startSec: Math.max(0, clip.startSec + delta) };
 
   const rate = clip.stretchRate > 0 ? clip.stretchRate : 1;
   const minDuration = 0.05;
+  if (edge === 'right' && mode === 'trim' && file) return resizeStudioClip(clip, Math.max(minDuration, clip.duration + delta), file);
   let startSec = clip.startSec;
   let duration = clip.duration;
   let trimStart = clip.trimStart;
@@ -160,7 +167,9 @@ export function dragStudioClip(clip: StudioClip, mode: 'trim' | 'stretch', edge:
       if (shift > 0) peaks = peaks.slice(Math.round(peaks.length * shift / clip.duration));
     }
   }
-  return { ...clip, startSec, duration, trimStart, peaks, stretchRate: mode === 'stretch' ? rate * clip.duration / duration : rate };
+  const next = { ...clip, startSec, duration, trimStart, peaks };
+  if (edge === 'left' && mode === 'trim' && file) return resizeStudioClip(next, duration, file);
+  return { ...next, stretchRate: mode === 'stretch' ? rate * clip.duration / duration : rate };
 }
 
 /**

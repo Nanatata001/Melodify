@@ -8,7 +8,7 @@
  * - Chords are <harmony> symbols over the notes; rests run on under chords that outlast the notes.
  */
 import { formatThaiOctave, resolveTuning, type BridgeSheet } from '@/lib/v13/score-bridge';
-import type { MusicalKeyId } from '@/types/v13';
+import type { MusicalKeyId, StudioInstrument } from '@/types/v13';
 
 export const keyFifths: Record<MusicalKeyId, number> = {
   C_major: 0, D_major: 2, E_major: 4, F_major: -1, G_major: 1, A_major: 3,
@@ -62,7 +62,7 @@ const NOTE_VALUES = [
 
 export function exportSheetToMusicXml(
   sheet: BridgeSheet,
-  opts: { title?: string; composer?: string; musicalKey?: MusicalKeyId; lyrics?: string; stringsCount?: number; capo?: number } = {},
+  opts: { title?: string; composer?: string; musicalKey?: MusicalKeyId; lyrics?: string; stringsCount?: number; capo?: number; instrument?: StudioInstrument } = {},
 ): string {
   const title = escapeXml(opts.title || 'Melodify Score');
   const key = opts.musicalKey ?? 'C_major';
@@ -73,6 +73,7 @@ export function exportSheetToMusicXml(
   const stringsCount = Math.max(3, Math.min(6, Math.round(opts.stringsCount ?? (sheet.tuning === 'standard' ? 6 : 3))));
   const instrument = stringsCount > 3 || sheet.tuning === 'standard' ? 'guitar' : 'phin';
   const tuning = resolveTuning(instrument, sheet.tuning);
+  const partName = { phin: 'Phin', guitar: 'Guitar', khaen: 'Khaen', piano: 'Piano', ranat: 'Ranat' }[opts.instrument ?? instrument];
   // MusicXML staff lines count from the bottom, TAB strings from the top.
   const staffTuning = Array.from({ length: stringsCount }, (_, index) =>
     `<staff-tuning line="${index + 1}">${pitchXml(tuning.open[stringsCount - index], 'tuning-')}</staff-tuning>`,
@@ -210,8 +211,8 @@ export function exportSheetToMusicXml(
   <work><work-title>${title}</work-title></work>
   <identification>${composer}${lyrics}</identification>
   <part-list>
-    <score-part id="P1"><part-name>${instrument === 'guitar' ? 'Guitar' : 'Phin'}</part-name>
-      <score-instrument id="P1-I1"><instrument-name>${instrument === 'guitar' ? 'Acoustic Guitar' : 'Phin'}</instrument-name></score-instrument>
+    <score-part id="P1"><part-name>${partName}</part-name>
+      <score-instrument id="P1-I1"><instrument-name>${partName === 'Guitar' ? 'Acoustic Guitar' : partName}</instrument-name></score-instrument>
       <midi-instrument id="P1-I1"><midi-channel>1</midi-channel><midi-program>26</midi-program></midi-instrument>
     </score-part>
   </part-list>

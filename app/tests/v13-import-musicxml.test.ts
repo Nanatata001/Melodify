@@ -93,6 +93,32 @@ test('a final open slide survives our MusicXML export and import', () => {
 const file = (measures: string) => `<score-partwise><part-list><score-part id="P1"><part-name>Guitar</part-name></score-part></part-list><part id="P1">${measures}</part></score-partwise>`;
 const quarter = (step: string, octave = 4) => `<note><pitch><step>${step}</step><octave>${octave}</octave></pitch><duration>1</duration></note>`;
 
+test('jumps, a new key and a printed tempo are read or reported, and a pickup survives a key without an entry', () => {
+  const onUnsure = jest.fn();
+  const attributes = (fifths: number) => `<attributes><divisions>1</divisions><key><fifths>${fifths}</fifths><mode>major</mode></key></attributes>`;
+  const direction = (type: string, sound = '') => `<direction><direction-type>${type}</direction-type>${sound}</direction>`;
+  const mark = (beats: number) => direction(`<metronome><beat-unit>half</beat-unit><per-minute>${beats}</per-minute></metronome>`);
+  const bar = (inner = '') => `<measure>${inner}${quarter('C')}${quarter('D')}${quarter('E')}${quarter('F')}</measure>`;
+  expect(importMusicXml(file(bar(attributes(0) + mark(70)) + bar()), onUnsure).bpm).toBe(140);
+  expect(onUnsure).not.toHaveBeenCalled();
+  for (const odd of [mark(80), attributes(1), direction('<segno/>'), direction('<words>D.C. al Fine</words>'), direction('<words>x</words>', '<sound dacapo="yes"/>')]) {
+    importMusicXml(file(bar(attributes(0) + mark(70)) + bar(odd)), onUnsure);
+  }
+  expect(onUnsure).toHaveBeenCalledTimes(5);
+  const flat = importMusicXml(file(`<measure implicit="yes">${attributes(-6)}${quarter('G')}</measure>${bar()}`), onUnsure);
+  expect(flat.compositionItems![0]).toMatchObject({ type: 'rest', dur: 3 });
+  expect(onUnsure).toHaveBeenCalledTimes(6);
+});
+
+test('the instrument and a slide before a closing rest come back', () => {
+  const sheet = compositionItemsToSheet([
+    { id: 'a', type: 'note', midi: 67, dur: 1 }, { id: 'b', type: 'note', midi: 69, dur: 1, slide: true }, { id: 'r', type: 'rest', dur: 2 },
+  ], { bpm: 100, instrument: 'khaen', tuning: 'Am' });
+  const back = importMusicXml(exportSheetToMusicXml(sheet, { instrument: 'khaen', stringsCount: 3 }));
+  expect(back).toMatchObject({ instrument: 'khaen', strings: 3, tuning: 'Am' });
+  expect(back.compositionItems!.find((item) => item.type === 'note' && item.midi === 69)).toMatchObject({ slide: true });
+});
+
 test('a pickup bar, a transposing part and a key without an entry are read right; what cannot be shown is reported', () => {
   const onUnsure = jest.fn();
   const attributes = (inner: string) => `<attributes><divisions>1</divisions>${inner}<time><beats>4</beats><beat-type>4</beat-type></time><transpose><chromatic>0</chromatic><octave-change>-1</octave-change></transpose></attributes>`;

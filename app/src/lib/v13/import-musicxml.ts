@@ -86,6 +86,7 @@ export function importMusicXml(xml: string, onUnsure?: () => void): Partial<Stud
   let divisions = 1;
   let transpose = 0;
   let bpm: number | undefined;
+  let printed = false;
   let staffDetails: Element | undefined;
   const key = child(child(measures[0], 'attributes'), 'key');
   const mode = value(key, 'mode') ?? 'major';
@@ -97,6 +98,7 @@ export function importMusicXml(xml: string, onUnsure?: () => void): Partial<Stud
     .find((field) => attribute(field, 'name') === 'melodify-lyrics')?.text;
   let isTab = false;
   let unsure = !!key && !exactKey;
+  let fullBars = true;
 
   for (const measure of measures) {
     for (const entry of measure.children) {
@@ -106,17 +108,30 @@ export function importMusicXml(xml: string, onUnsure?: () => void): Partial<Stud
         isTab ||= value(child(entry, 'clef'), 'sign') === 'TAB';
         staffDetails ??= child(entry, 'staff-details');
         const time = child(entry, 'time');
-        if (time && Number(value(time, 'beats')) / Number(value(time, 'beat-type')) !== 1) unsure = true;
+        if (time && Number(value(time, 'beats')) / Number(value(time, 'beat-type')) !== 1) { unsure = true; fullBars = false; }
+        const changed = child(entry, 'key');
+        if (changed && value(changed, 'fifths') !== value(key, 'fifths')) unsure = true;
         const moved = child(entry, 'transpose');
         if (moved) transpose = Number(value(moved, 'chromatic') ?? 0) + 12 * Number(value(moved, 'octave-change') ?? 0);
         if (!Number.isInteger(transpose)) invalid();
       }
       if (entry.name === 'barline' && (child(entry, 'repeat') || child(entry, 'ending'))) unsure = true;
       const sound = entry.name === 'sound' ? entry : child(entry, 'sound');
+      const said = children(entry, 'direction-type');
+      if (said.some((type) => child(type, 'segno') || child(type, 'coda') || /\bD\.? ?[CS]\b/.test(child(type, 'words')?.text ?? ''))
+        || (sound && ['dacapo', 'dalsegno', 'tocoda', 'fine'].some((jump) => attribute(sound, jump) !== undefined))) unsure = true;
+      const metronome = said.map((type) => child(type, 'metronome')).find(Boolean);
+      const written = Number(value(metronome, 'per-minute')) * ({ half: 2, quarter: 1, eighth: 0.5 }[value(metronome, 'beat-unit') ?? ''] ?? NaN)
+        * (child(metronome, 'beat-unit-dot') ? 1.5 : 1);
       const tempo = sound && attribute(sound, 'tempo');
+      if (tempo === undefined && metronome) {
+        // Only the printed mark: the first one is the tempo, a later one cannot be followed.
+        if (bpm === undefined && !timed.length && written > 0) { bpm = written; printed = true; }
+        else if (bpm !== written) unsure = true;
+      }
       if (tempo !== undefined) {
         const parsed = Number(tempo);
-        if (!Number.isFinite(parsed) || parsed <= 0 || (bpm !== undefined && bpm !== parsed)
+        if (!Number.isFinite(parsed) || parsed <= 0 || (bpm !== undefined && bpm !== parsed && !(printed && !timed.length))
             || (bpm === undefined && timed.length > 0)) invalid();
         bpm = parsed;
       }
@@ -186,7 +201,7 @@ export function importMusicXml(xml: string, onUnsure?: () => void): Partial<Stud
       if (starts) held.push(note);
     }
     for (const symbol of symbols) symbol.barEnd ||= at;
-    if (measure === measures[0] && measures.length > 1 && at > 0 && at < 4 && !unsure) {
+    if (measure === measures[0] && measures.length > 1 && at > 0 && at < 4 && fullBars) {
       // A pickup bar ends where the first full bar starts, so the silence goes in front of it.
       const lead = 4 - at;
       for (const entry of timed) { entry.start += lead; entry.end += lead; }
@@ -198,7 +213,7 @@ export function importMusicXml(xml: string, onUnsure?: () => void): Partial<Stud
   if (!(timed.length || symbols.length) || held.length) invalid();
   const finalSlide = children(child(child(root, 'identification'), 'miscellaneous'), 'miscellaneous-field')
     .some((field) => attribute(field, 'name') === 'melodify-final-slide' && field.text === 'true');
-  const last = timed[timed.length - 1]?.item;
+  const last = timed.findLast(({ item }) => item.type === 'note')?.item;
   if (finalSlide && last?.type === 'note') last.slide = true;
   if (unsure) onUnsure?.();
 
@@ -224,14 +239,15 @@ export function importMusicXml(xml: string, onUnsure?: () => void): Partial<Stud
   const compositionItems = before.flatMap((names, i) => [...names, ...timed.slice(i, i + 1).map(({ item }) => item)]);
 
   const lines = Number(value(staffDetails, 'staff-lines'));
-  const instrument = /guitar/i.test(partName ?? '') || (isTab && lines > 3) ? 'guitar' : 'phin';
-  const strings = isTab && Number.isInteger(lines) && lines >= 3 && lines <= 6 ? lines : instrument === 'guitar' ? 6 : 3;
+  const named = (['khaen', 'piano', 'ranat'] as const).find((name) => name === partName?.trim().toLowerCase());
+  const fretted = /guitar/i.test(partName ?? '') || (isTab && lines > 3) ? 'guitar' : 'phin';
+  const strings = isTab && Number.isInteger(lines) && lines >= 3 && lines <= 6 ? lines : fretted === 'guitar' ? 6 : 3;
   const capo = Number(value(staffDetails, 'capo') ?? 0);
-  if (!Number.isInteger(capo) || capo < 0 || capo > (instrument === 'guitar' ? 7 : 0)) invalid();
+  if (!Number.isInteger(capo) || capo < 0 || capo > (fretted === 'guitar' ? 7 : 0)) invalid();
   const tunings = children(staffDetails, 'staff-tuning');
-  const choices = instrument === 'guitar' ? ['standard', 'drop_d', 'eb', 'phin'] : ['Am', 'Gm', 'Em'];
+  const choices = fretted === 'guitar' ? ['standard', 'drop_d', 'eb', 'phin'] : ['Am', 'Gm', 'Em'];
   const tuning = choices.find((id) => {
-    const { open } = resolveTuning(instrument, id);
+    const { open } = resolveTuning(fretted, id);
     return tunings.length === strings && tunings.every((line) =>
       open[strings + 1 - Number(attribute(line, 'line'))] === pitch(line, 'tuning-'));
   }) ?? choices[0];
@@ -242,7 +258,7 @@ export function importMusicXml(xml: string, onUnsure?: () => void): Partial<Stud
     ...(musicalKey && { musicalKey }),
     ...(lyrics && { lyrics }),
     bpm: bpm ?? 108,
-    instrument,
+    instrument: named ?? fretted,
     strings,
     tuning,
     ...(capo ? { capo } : {}),

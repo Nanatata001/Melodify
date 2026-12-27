@@ -22,6 +22,19 @@ test('moving later follows play order, skipping chords in the array', () => {
   expect(moveNoteItem(items, [0, 2], 0, 1).map((i) => i.id)).toEqual(['b', 'x', 'a']);
 });
 
+test('a note added without a time still trades places with a timed one', async () => {
+  createV13Project({ ...createStarterProject(), id: 'mixed', bpm: 120, compositionItems: [timed('a', 60, 0, 500), timed('b', 62, 500, 1000), plain('c', 64)] });
+  const project = getActiveV13Project()!;
+  const { result } = await renderHook(() => useNoteMutations(project, 2, compositionItemsToSheet(project.compositionItems, project)));
+  result.current.move(-1);
+  expect(getActiveV13Project()!.compositionItems.map((item) => [item.id, 'startMs' in item && item.startMs])).toEqual([['a', 0], ['c', 500], ['b', 1000]]);
+});
+
+test('audio kept next to written notes does not hold them to their times', () => {
+  const project = { ...createStarterProject(), bpm: 120, sourceAudioUri: 'blob:a', lastJobId: null, compositionItems: [timed('a', 60, 0, 500), timed('b', 62, 500, 1000)] };
+  expect(withTempo(project, 60).compositionItems[1]).toMatchObject({ startMs: 1000, endMs: 2000 });
+});
+
 test('moving past either end leaves the items untouched', () => {
   const items = [plain('a', 60), plain('b', 62)];
   expect(moveNoteItem(items, [0, 1], 0, -1)).toBe(items);

@@ -39,7 +39,7 @@ export function StudioFiles({ project, compact, busy, onImport, onDropFiles, onP
           <Icon name="upload" size={16} color={T.accent} />
           <Text accessibilityRole="header" style={styles.title}>{t('studioFilesTitle')}</Text>
           <Text style={studioStyles.mono}>{files.length}</Text>
-          <Text numberOfLines={1} style={styles.hint}>{web ? t('studioFilesHint') : t('studioFilesHintTouch')}</Text>
+          <Text style={styles.hint}>{web ? t('studioFilesHint') : t('studioFilesHintTouch')}</Text>
           <GlassButton label={t('studioFilesImport')} variant="primary" disabled={busy} onPress={onImport} />
         </View>
         {files.length === 0 ? (

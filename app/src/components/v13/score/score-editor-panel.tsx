@@ -11,7 +11,7 @@ import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { pitchName, scoreDurations } from './score-model';
 import { unsureStrings } from './strings';
-import { insertNoteAfter, mergeTremoloRun, recordScoreEdit, timeEditorItems, withNoteLength, type NoteItem } from './editor-items';
+import { insertNoteAfter, mergeTremoloRun, recordScoreEdit, timeEditorItems, withNoteLength, withTimes, type NoteItem } from './editor-items';
 import {
   GlassBadge,
   GlassButton,
@@ -154,8 +154,11 @@ export function useNoteMutations(project: StudioProject, selectedNoteIndex: numb
   const move = (dir: -1 | 1) => {
     if (rawIdx < 0) return;
     updateActiveV13Project((p) => {
-      const next = moveNoteItem(p.compositionItems, noteIndices, at, dir);
-      return next === p.compositionItems ? p : recordScoreEdit(p, next, { op: 'move', index: at, detail: String(dir) });
+      // Next to a note with a time, one without would keep its place instead of trading it.
+      const items = p.compositionItems.some((item) => item.type !== 'chord' && item.startMs != null)
+        ? withTimes(p.compositionItems, p.bpm) : p.compositionItems;
+      const next = moveNoteItem(items, noteIndices, at, dir);
+      return next === items ? p : recordScoreEdit(p, next, { op: 'move', index: at, detail: String(dir) });
     });
   };
 

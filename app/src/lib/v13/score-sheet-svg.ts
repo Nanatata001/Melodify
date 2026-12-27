@@ -279,8 +279,10 @@ export function renderScoreSheet(
             out.push(path(`M${r1(x - 8)} ${top - 12}q2 -4 4 0t4 0t4 0t4 0`, 1.2));
           } else if (note.tag) {
             used.add(note.tag);
-            const from = prev?.notes.some((n) => n.string === note.string) && prev.x;
-            if (from) out.push(path(`M${r1(from + 4)} ${y - 7}Q${r1((from + x) / 2)} ${y - 15} ${r1(x - 4)} ${y - 7}`, 1.1), text((from + x) / 2, top - 13, note.tag.toUpperCase(), 9, { bold: true, anchor: 'middle' }));
+            const before = prev?.notes.findIndex((n) => n.string === note.string) ?? -1;
+            const from = before >= 0 && prev.x;
+            const slidHere = before >= 0 && prev.items[before]?.slide; // "sl." stands left of this label
+            if (from) out.push(path(`M${r1(from + 4)} ${y - 7}Q${r1((from + x) / 2)} ${y - 15} ${r1(x - 4)} ${y - 7}`, 1.1), text((from + x) / 2 + (slidHere ? 2 : 0), top - 13, note.tag.toUpperCase(), 9, { bold: true, anchor: slidHere ? undefined : 'middle' }));
             else lane.push(note.tag.toUpperCase());
           }
           if (item?.slide) {
@@ -288,7 +290,8 @@ export function renderScoreSheet(
             // No note on this string to slide to (or it is on the next line): a short stroke, never a line to another string.
             const to = target ? struck!.x - 9 : x + 20;
             const rise = (target?.fret ?? 99) >= (note.fret ?? 0) ? 3.5 : -3.5;
-            out.push(line(x + 9, y + rise, to, y - rise, 1.3), text((x + 9 + to) / 2, top - 13, 'sl.', 9, { anchor: 'middle' }));
+            const letterNext = struck === next && !!target?.tag && target.tag !== '~';
+            out.push(line(x + 9, y + rise, to, y - rise, 1.3), text((x + 9 + to) / 2 - (letterNext ? 1 : 0), top - 13, 'sl.', 9, { anchor: letterNext ? 'end' : 'middle' }));
           }
           if (item?.accent && !lane.includes('>')) { used.add('>'); lane.push('>'); }
         });

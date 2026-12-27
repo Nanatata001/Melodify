@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text } from 'react-native';
-import { SvgXml } from 'react-native-svg';
+import { parse, SvgAst, type XmlAST } from 'react-native-svg';
 
 import { keyboardStop } from '@/components/v13/glass/primitives';
 import { exportSheetToTabText } from '@/lib/v13/export-tab';
@@ -19,6 +19,14 @@ const MAX_LINES = 40;
 const MAX_BLOCKS = 12;
 const PADDING = 16;
 
+const ENTITIES: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"' };
+/** react-native-svg leaves XML entities in its text as they are written. */
+function decodeText(node: XmlAST): XmlAST {
+  node.children = node.children.map((child) => typeof child === 'string'
+    ? child.replace(/&(amp|lt|gt|quot);/g, (entity) => ENTITIES[entity]) : decodeText(child));
+  return node;
+}
+
 /** The user's own score, drawn by the same code as the exported file. */
 export function ExportPreview({ format, sheet, project }: { format: PaperFormat; sheet: BridgeSheet; project: StudioProject }) {
   const { t } = useI18n();
@@ -28,7 +36,8 @@ export function ExportPreview({ format, sheet, project }: { format: PaperFormat;
     if (format === 'tab' || room <= 0) return [];
     // Phones get fewer bars per line instead of a shrunken A4 page.
     const all = renderScoreSheet(sheet, project, format, { width: room < 480 ? 400 : 720, fonts: { text: F.regular, bold: F.bold } });
-    return all.length > MAX_BLOCKS ? [...all.slice(0, MAX_BLOCKS - 1), all[all.length - 1]] : all;
+    return (all.length > MAX_BLOCKS ? [...all.slice(0, MAX_BLOCKS - 1), all[all.length - 1]] : all)
+      .map(({ svg, ...size }) => ({ ...size, ast: parse(svg, decodeText) }));
   }, [format, sheet, project, room]);
   return (
     <ScrollView role="region" {...keyboardStop} accessibilityLabel={t('pubPreview')} style={styles.paper} contentContainerStyle={styles.page} nestedScrollEnabled
@@ -38,7 +47,7 @@ export function ExportPreview({ format, sheet, project }: { format: PaperFormat;
           <Text style={styles.tab}>{exportSheetToTabText(sheet, project).split('\n').slice(0, MAX_LINES).join('\n').trimEnd()}</Text>
         </ScrollView>
       ) : blocks.map((block, i) => (
-        <SvgXml key={i} xml={block.svg} width={room} height={(room * block.height) / block.width} style={styles.block} />
+        <SvgAst key={i} ast={block.ast} override={{ width: room, height: (room * block.height) / block.width, style: styles.block }} />
       ))}
     </ScrollView>
   );

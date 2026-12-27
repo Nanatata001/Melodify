@@ -205,6 +205,7 @@ export default function PublishScreen() {
             lyrics: project.lyrics,
             stringsCount: project.strings ?? (project.instrument === 'guitar' ? 6 : 3),
             capo: resolveCapo(project.instrument, project.capo),
+            instrument: project.instrument,
           });
           await save('musicxml', xml, 'application/vnd.recordare.musicxml+xml');
           break;
