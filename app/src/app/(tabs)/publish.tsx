@@ -440,7 +440,8 @@ export default function PublishScreen() {
 }
 
 const styles = StyleSheet.create({
-  scroll: { flex: 1 },
+  // Tab key: what gets the focus scrolls clear of the form's docked button.
+  scroll: { flex: 1, ...(Platform.OS === 'web' ? { scrollPaddingBottom: 100 } as object : null) },
   content: {
     width: '100%', maxWidth: 1460, alignSelf: 'center', paddingTop: 14,
     paddingHorizontal: 18, paddingBottom: 60, gap: 16,

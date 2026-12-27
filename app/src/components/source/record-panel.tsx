@@ -12,7 +12,9 @@ import { S, type Colors } from '@/theme/tokens';
 import { useTheme, useThemedStyles } from '@/theme/use-theme';
 import { readDuration, recordingName } from './source-utils';
 
-const OPTS = { ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true };
+const { HIGH_QUALITY } = RecordingPresets;
+// Web: .ogg where the browser records it (Firefox, whose .webm has no length and cannot be sought), else the browser's own choice.
+const OPTS = { ...HIGH_QUALITY, web: { ...HIGH_QUALITY.web, mimeType: 'audio/ogg' }, isMeteringEnabled: true };
 const BARS = 24;
 
 export type Recording = { uri: string; dur: number; name: string };

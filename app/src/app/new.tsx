@@ -7,11 +7,12 @@ import { useI18n } from '@/lib/v13/i18n';
 import { confirmAction } from '@/components/share/confirm';
 import { ConsentCard } from '@/components/source/consent-card';
 import { RangePicker } from '@/components/source/range-picker';
+import { DropZone } from '@/components/source/drop-zone';
 import { RecordPanel, type Recording } from '@/components/source/record-panel';
 import { SettingsCard } from '@/components/source/settings-card';
 import { SourceTabs, type SourceTab } from '@/components/source/source-tabs';
 import {
-  MAX_FILE_BYTES, MAX_SEL, clampSel, defaultSel, estimateSec, isVideoFile, readDuration, stripExt,
+  MAX_FILE_BYTES, MAX_SEL, clampSel, defaultSel, estimateSec, hasPicture, isVideoFile, readDuration, stripExt,
 } from '@/components/source/source-utils';
 import { SessionGate } from '@/components/account/session-gate';
 import { Button } from '@/components/ui/button';
@@ -259,7 +260,7 @@ function NewTranscriptionForm() {
     setReading(true);
     try {
       const dur = await readDuration(uri);
-      setAudio(uri, name, dur, 'file', isVideoFile(name, mimeType));
+      setAudio(uri, name, dur, 'file', isVideoFile(name, mimeType) && await hasPicture(uri));
     } catch {
       setFileError('unreadable');
     } finally {
@@ -290,21 +291,6 @@ function NewTranscriptionForm() {
     const uri = URL.createObjectURL(file);
     await processPickedFile(uri, file.name, file.size, file.type);
   };
-
-  const webDropProps = Platform.OS === 'web'
-    ? ({
-        onDragEnter: (e: { preventDefault?: () => void }) => { e.preventDefault?.(); setDragOver(true); },
-        onDragOver: (e: { preventDefault?: () => void }) => { e.preventDefault?.(); setDragOver(true); },
-        onDragLeave: (e: { preventDefault?: () => void }) => { e.preventDefault?.(); setDragOver(false); },
-        onDrop: (e: { preventDefault?: () => void; stopPropagation?: () => void; dataTransfer?: { files?: FileList } }) => {
-          e.preventDefault?.();
-          e.stopPropagation?.();
-          setDragOver(false);
-          const f = e.dataTransfer?.files?.[0];
-          if (f) void handleWebDropFile(f);
-        },
-      } as Record<string, unknown>)
-    : {};
 
   const onRecorded = (r: Recording) => { askConsentAgain(); setAudio(r.uri, r.name, r.dur, 'record'); };
 
@@ -504,21 +490,23 @@ function NewTranscriptionForm() {
 
       {draft.source === 'file' ? (
         <Stack gap={S.md}>
-          <View {...webDropProps} style={[styles.drop, dragOver && styles.dropOver]}>
-            <Icon name={audio?.video && !fileError ? 'video' : 'upload'} size={32} color={C.primary} />
-            {audio && !fileError ? (
-              <T v="smallBold" center numberOfLines={2}>{audio.name}</T>
-            ) : (
-              <T v="small" muted center>
-                {Platform.OS === 'web'
-                  ? t(isTouchDevice() ? 'uploadPickAFileOr' : 'uploadDropAFileHereOr', { v1: sendsWholeFile ? t('uploadSendWhole') : t('uploadSendSelection') })
-                  : sendsWholeFile
-                    ? t('uploadMpMAWavMp')
-                    : t('uploadMpMAWavMpDetail')}
-              </T>
-            )}
-            <Button label={audio ? t('uploadChooseAnotherFile') : t('uploadChooseAnAudioOrVideo')} kind={audio ? 'soft' : 'primary'} icon="file" busy={reading} disabled={reading} onPress={pickFile} />
-          </View>
+          <DropZone onDrop={([file]) => { if (file) void handleWebDropFile(file); }} setDragging={setDragOver}>
+            <View style={[styles.drop, dragOver && styles.dropOver]}>
+              <Icon name={audio?.video && !fileError ? 'video' : 'upload'} size={32} color={C.primary} />
+              {audio && !fileError ? (
+                <T v="smallBold" center numberOfLines={2}>{audio.name}</T>
+              ) : (
+                <T v="small" muted center>
+                  {Platform.OS === 'web'
+                    ? t(isTouchDevice() ? 'uploadPickAFileOr' : 'uploadDropAFileHereOr', { v1: sendsWholeFile ? t('uploadSendWhole') : t('uploadSendSelection') })
+                    : sendsWholeFile
+                      ? t('uploadMpMAWavMp')
+                      : t('uploadMpMAWavMpDetail')}
+                </T>
+              )}
+              <Button label={audio ? t('uploadChooseAnotherFile') : t('uploadChooseAnAudioOrVideo')} kind={audio ? 'soft' : 'primary'} icon="file" busy={reading} disabled={reading} onPress={pickFile} />
+            </View>
+          </DropZone>
           {fileError === 'unreadable' ? (
             <Notice tone="err">
               <T v="small" color={C.roseInk}>

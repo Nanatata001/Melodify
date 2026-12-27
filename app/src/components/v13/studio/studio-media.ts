@@ -34,12 +34,11 @@ export async function keepStudioAsset(id: string, asset: StudioAsset) {
   return asset.uri;
 }
 
-export async function decodeStudioAsset(asset: StudioAsset, uri: string) {
-  const { peaks, duration } = await v13AudioEngine.decodePeaks(uri, 2000);
-  return {
-    peaks,
-    duration: asset.duration || duration || await readDuration(uri).catch(() => 0),
-  };
+/** Null when no sound can be read. Native has no decoder: its peaks are made up, but its length is the file's. */
+export async function decodeStudioAsset(asset: StudioAsset) {
+  const { peaks, duration } = await v13AudioEngine.decodePeaks(asset.uri, 2000);
+  const sec = Platform.OS === 'web' ? duration : asset.duration || await readDuration(asset.uri).catch(() => 0);
+  return sec > 0 ? { peaks, duration: sec } : null;
 }
 
 function restoreClipUri(mediaId: string) {

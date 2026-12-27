@@ -27,6 +27,7 @@ import { studioStyles } from '@/components/v13/studio/studio-ui';
 import { TranscribeClipModal } from '@/components/v13/studio/transcribe-clip-modal';
 import { VideoDock } from '@/components/v13/studio/video-dock';
 import { onWidth } from '@/hooks/use-layout';
+import { hasPicture } from '@/lib/media-kind';
 import { applyClipFx, joinClips, type ClipFx, type RenderedClip } from '@/lib/v13/clip-fx';
 import { useI18n } from '@/lib/v13/i18n';
 import { FX_MEDIA } from '@/lib/v13/storage';
@@ -34,6 +35,7 @@ import {
   addV13Layer, getActiveV13Project, getV13State, patchV13Transport, patchV13Ui, selectV13Project,
   updateActiveV13Project, useV13Store,
 } from '@/state/v13-store';
+import { isTouchDevice } from '@/theme/layout';
 import type { StudioClip, StudioMedia, StudioProject } from '@/types/v13';
 
 type Dialog = 'tools' | 'layer' | 'clip' | 'record' | 'import';
@@ -81,9 +83,9 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
   const [notice, setNotice] = useState<string | null>(null);
   const [playbackNotice, setPlaybackNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const importing = useRef(false);
+  const importing = useRef<Promise<void> | null>(null);
 
-  const compact = width <= 768 || Platform.OS !== 'web';
+  const compact = width <= 768 || isTouchDevice();
   const stacked = width <= 960;
   const layer = project.layers.find((item) => item.id === selectedLayerId) ?? project.layers[0];
   const clip = layer?.clips.find((item) => item.id === selectedClipId);
@@ -104,32 +106,34 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
   const placeMedia = (item: StudioMedia, place?: Place) => {
     const active = getActiveV13Project();
     if (active?.id !== project.id) return;
-    const target = active.layers.find((l) => l.id === (place?.layerId ?? getV13State().ui.selectedLayerId)) ?? active.layers[0];
+    const existing = active.layers.find((l) => l.id === (place?.layerId ?? getV13State().ui.selectedLayerId)) ?? active.layers[0];
+    const target = existing ?? addV13Layer();
     if (!target) return;
     const nextClip = clipFromMedia(item, place?.sec ?? getV13State().transport.currentTimeSec, studioId('clip'));
     updateActiveV13Project((p) => ({
       ...p, layers: p.layers.map((l) => l.id === target.id ? { ...l, clips: [...l.clips, nextClip] } : l),
-    }));
+    }), { recordUndo: !!existing });
     patchV13Ui({ selectedLayerId: target.id, selectedClipId: nextClip.id });
     setNotice(t('clipAdded', { name: item.name }));
   };
 
   const importAsset = async (asset: StudioAsset, mode: ImportMode, recordedAt?: number, place?: Place) => {
     const mediaId = studioId('med');
-    const video = isStudioVideo(asset);
+    const video = (mode === 'video' || isStudioVideo(asset)) && await hasPicture(asset.uri);
+    const decoded = mode === 'video' ? null : await decodeStudioAsset(asset);
+    if (!decoded && (!video || mode === 'transcribe')) throw new Error('Unreadable audio');
     const uri = await keepStudioAsset(mediaId, asset);
-    const decoded = mode === 'video' ? null : await decodeStudioAsset(asset, uri);
     const active = getActiveV13Project();
     if (active?.id !== project.id) return;
 
-    const refVideo = video || mode === 'video'
+    const refVideo = video
       ? { type: 'local' as const, mediaId, title: asset.name, uri: Platform.OS === 'web' ? undefined : uri }
       : null;
     if (!decoded) {
       updateActiveV13Project((p) => ({ ...p, refVideo, videoHidden: false }));
       return;
     }
-    const item: StudioMedia = { id: mediaId, name: asset.name, uri, duration: decoded.duration || 20, peaks: decoded.peaks };
+    const item: StudioMedia = { id: mediaId, name: asset.name, uri, duration: decoded.duration, peaks: decoded.peaks };
     const withMedia = (p: StudioProject): StudioProject => ({
       ...p, media: [...(p.media ?? []), item], sourceAudioUri: p.sourceAudioUri ?? uri,
       refVideo: refVideo ?? p.refVideo, videoHidden: refVideo ? false : p.videoHidden,
@@ -158,19 +162,22 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
   };
 
   const runImport = async (operation: () => Promise<void>, failed = t('importFailed')) => {
-    if (importing.current) return;
-    importing.current = true;
-    setBusy(true);
-    setNotice(null);
-    setPlaybackNotice(null);
-    try {
-      await operation();
-    } catch (error) {
-      setNotice(friendlyError(error, t, failed));
-    } finally {
-      importing.current = false;
-      setBusy(false);
-    }
+    while (importing.current) await importing.current; // one at a time: a file dropped meanwhile waits its turn
+    const run = async () => {
+      setBusy(true);
+      setNotice(null);
+      setPlaybackNotice(null);
+      try {
+        await operation();
+      } catch (error) {
+        setNotice(friendlyError(error, t, failed));
+      } finally {
+        importing.current = null;
+        setBusy(false);
+      }
+    };
+    importing.current = run();
+    await importing.current;
   };
 
   const pick = (mode: ImportMode) => runImport(async () => {
@@ -189,6 +196,7 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
       return;
     }
     let at = place?.sec ?? 0;
+    const failed: string[] = [];
     for (const file of media) {
       if (getActiveV13Project()?.id !== project.id) break;
       const uri = URL.createObjectURL(file);
@@ -198,9 +206,10 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
         if (place) at += getActiveV13Project()?.media?.at(-1)?.duration ?? 0;
       } catch (error) {
         URL.revokeObjectURL(uri);
-        throw error;
+        failed.push(`${file.name}: ${friendlyError(error, t, t('importFailed'))}`);
       }
     }
+    if (failed.length) setNotice(failed.join('\n'));
   });
 
   /** The bytes are kept once per media id, so another project's file is shared, not copied. */

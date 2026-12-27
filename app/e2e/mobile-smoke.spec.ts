@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 
 import { wav } from './wav';
 
@@ -36,6 +36,7 @@ test('a signed-out phone user can edit the demo score and reach every workspace'
 
   await tab('ส่งออก').click();
   await expect(button(/^ส่งออกและดาวน์โหลด/)).toBeEnabled();
+  await expect(button(/^ส่งออกและดาวน์โหลด/)).toBeInViewport({ ratio: 1 }); // the list of formats is taller than the screen
   // toBeEnabled passes even when an overflow:hidden ancestor clips the button.
   const clipped = await button(/^ส่งออกและดาวน์โหลด/).evaluate((el) => {
     for (let node = el.parentElement; node; node = node.parentElement) {
@@ -152,6 +153,29 @@ test('the upload panel keeps the file, range and consent when it is closed and t
   await button('กลับ').click();
   await expect(page).toHaveURL(/\/new/);
   await kept();
+});
+
+test('dropped files: a broken one is named, the others still come in, and sound alone opens no video', async ({ page }) => {
+  const drop = async (target: Locator, ...files: { name: string; type: string; data: Buffer }[]) => {
+    const dataTransfer = await page.evaluateHandle((list) => {
+      const transfer = new DataTransfer();
+      for (const f of list) transfer.items.add(new File([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], f.name, { type: f.type }));
+      return transfer;
+    }, files.map((f) => ({ ...f, data: f.data.toString('base64') })));
+    await target.dispatchEvent('drop', { dataTransfer });
+  };
+  await page.goto('/studio');
+  const panel = page.getByRole('heading', { name: 'ไฟล์', exact: true });
+  await drop(panel, { name: 'voice.webm', type: 'video/webm', data: wav() });
+  // dropped while the first is still being read
+  await drop(panel, { name: 'broken.mp3', type: 'audio/mpeg', data: Buffer.from('not a sound') }, { name: 'phin.wav', type: 'audio/wav', data: wav() });
+  await expect(page.getByText(/^broken\.mp3: ไฟล์อาจเสีย/)).toBeVisible();
+  for (const name of ['voice.webm', 'phin.wav']) await expect(page.getByRole('button', { name: `วางลงแทร็กที่เลือก ตรงหัวเล่น · ${name}` })).toBeVisible();
+  await expect(page.locator('video')).toHaveCount(0);
+
+  await page.goto('/new');
+  await drop(page.getByRole('button', { name: 'เลือกไฟล์เสียงหรือวิดีโอ' }), { name: 'take.wav', type: 'audio/wav', data: wav(5) });
+  await expect(page.getByText('0:00–0:05 · 5 วินาที')).toBeVisible();
 });
 
 test('a new song starts blank on Score, keeps an edit made right before a reload, and opens there again from Home', async ({ page }) => {

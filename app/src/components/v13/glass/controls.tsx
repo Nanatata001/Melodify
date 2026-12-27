@@ -81,7 +81,8 @@ export function GlassMoreMenu({ label, items, style }: {
       <GlassIconButton label={label} onPress={() => setOpen(true)} style={style}
         icon={<Text style={s.dots}>···</Text>} />
       <Modal accessibilityLabel={label} visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable style={s.scrim} onPress={() => setOpen(false)} accessibilityLabel={label}>
+        <View style={s.scrim}>
+          <Pressable accessible={false} tabIndex={-1} style={StyleSheet.absoluteFill} onPress={() => setOpen(false)} />
           <View role="menu" accessibilityLabel={label} style={s.menu}>
             {items.map((it) => (
               <Pressable key={it.label} accessibilityRole="menuitem" disabled={it.disabled}
@@ -91,7 +92,7 @@ export function GlassMoreMenu({ label, items, style }: {
               </Pressable>
             ))}
           </View>
-        </Pressable>
+        </View>
       </Modal>
     </>
   );

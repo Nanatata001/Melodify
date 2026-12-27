@@ -44,6 +44,9 @@ export type GlassSpace = keyof typeof V13_SPACE;
 /** React Native Web ignores accessibilityState, so a toggle also says its state the web's own way (not in RN's types). */
 export const pressedState = (selected?: boolean) => ({ 'aria-pressed': selected }) as object;
 
+/** A box of plain text holds nothing to stop at; as a stop itself it can be scrolled with the arrow keys. */
+export const keyboardStop = Platform.OS === 'web' ? { tabIndex: 0 } as const : null;
+
 /** Liquid Glass is iOS-only; the module reports `false` everywhere else. */
 const LIQUID_GLASS = Platform.OS === 'ios' && isGlassEffectAPIAvailable();
 

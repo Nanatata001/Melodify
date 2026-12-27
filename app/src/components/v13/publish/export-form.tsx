@@ -8,7 +8,7 @@ import type { WavLoudness } from '@/lib/v13/export-wav';
 import { useI18n } from '@/lib/v13/i18n';
 import type { BridgeSheet } from '@/lib/v13/score-bridge';
 import { F } from '@/theme/tokens';
-import { V13_DARK as T } from '@/theme/v13-tokens';
+import { V13_DARK as T, V13_RADIUS, V13_SPACE } from '@/theme/v13-tokens';
 import type { PdfPrintMode, StudioProject } from '@/types/v13';
 
 import { ExportPreview, type PaperFormat } from './export-preview';
@@ -143,7 +143,7 @@ export function ExportForm({ project, sheet, defaultName, printMode, onPrintMode
   status: string | null;
 }) {
   const { t, lang } = useI18n();
-  const { width } = useWindowDimensions();
+  const wide = useWindowDimensions().width > 960;
   const [filename, setFilename] = useState<string | null>(null);
   const [format, setFormat] = useState<Exclude<ExportFormat, 'print'>>('pdf');
   const [loudness, setLoudness] = useState<WavLoudness>('none');
@@ -185,6 +185,17 @@ export function ExportForm({ project, sheet, defaultName, printMode, onPrintMode
     { id: 'none', label: t(PUBLISH_COPY.loudnessNone) },
     { id: 'minus14', label: t('pubLoudStd') },
   ];
+  const message = (
+    <>
+      {status !== null ? <Text accessibilityLiveRegion="polite" style={styles.description}>{status}</Text> : null}
+      {defaultName === null ? <Text style={styles.description}>{t('selectProject')}</Text> : null}
+    </>
+  );
+  const exportButton = onCancel ? <GlassButton label={t('btnCancel')} variant="secondary" fullWidth onPress={onCancel} /> : (
+    <GlassButton label={`${t('btnExportNow')} ${t(visual.short)}`} variant="primary" fullWidth disabled={disabled}
+      style={styles.exportButton} icon={<Icon name="download" size={15} color={T.accentInk} />}
+      onPress={() => onExport(format, filename ?? defaultName ?? '', loudness, videoLength)} />
+  );
 
   return (
     <GlassCard elevated style={styles.form}>
@@ -192,17 +203,17 @@ export function ExportForm({ project, sheet, defaultName, printMode, onPrintMode
         <Text accessibilityRole="header" style={styles.title}>{t('publishTitle')}</Text>
         <Text style={styles.description}>{t(PUBLISH_COPY.subtitle)}</Text>
       </View>
-      <View style={[styles.panes, width > 960 && styles.panesWide]}>
-        <View style={width > 960 && styles.pane}>
+      <View style={[styles.panes, wide && styles.panesWide]}>
+        <View style={wide && styles.pane}>
           <FormatGroups label={t('lblFormat')} value={choice} options={formats} onChange={changeFormat} disabled={disabled} />
         </View>
-        <View style={[styles.output, width > 960 && styles.pane]}>
+        <View style={[styles.output, wide && styles.pane]}>
           <View style={styles.field}>
             <Text style={styles.label}>{t('pubPreview')}</Text>
             {project && sheet && (choice === 'tab' || format === 'pdf') ? (
               <ExportPreview key={lang} format={choice as PaperFormat} sheet={sheet} project={project} />
             ) : (
-              <View style={[styles.fileCard, width > 960 && styles.fileCardWide]}>
+              <View style={[styles.fileCard, wide && styles.fileCardWide]}>
                 <View style={[styles.bigTile, { backgroundColor: group.tile }]}>
                   <FormatIcon name={choice} size={44} color={group.color} />
                 </View>
@@ -241,23 +252,28 @@ export function ExportForm({ project, sheet, defaultName, printMode, onPrintMode
               <Text style={styles.description}>{t(PUBLISH_COPY.videoHint)}</Text>
             </>
           ) : null}
-          {onCancel ? <GlassButton label={t('btnCancel')} variant="secondary" fullWidth onPress={onCancel} /> : <GlassButton label={`${t('btnExportNow')} ${t(visual.short)}`} variant="primary" fullWidth disabled={disabled}
-            style={styles.exportButton} icon={<Icon name="download" size={15} color={T.accentInk} />}
-            onPress={() => onExport(format, filename ?? defaultName ?? '', loudness, videoLength)} />}
+          {wide ? exportButton : null}
           {format === 'pdf' && Platform.OS === 'web' ? (
             <GlassButton label={t('btnPrint')} fullWidth disabled={disabled} style={styles.exportButton}
               onPress={() => onExport('print', filename ?? defaultName ?? '', loudness, videoLength)} />
           ) : null}
         </View>
       </View>
-      {status !== null ? <Text accessibilityLiveRegion="polite" style={styles.description}>{status}</Text> : null}
-      {defaultName === null ? <Text style={styles.description}>{t('selectProject')}</Text> : null}
+      {wide ? message : <View style={styles.dock}>{message}{exportButton}</View>}
     </GlassCard>
   );
 }
 
 const styles = StyleSheet.create({
-  form: { flexGrow: 1, gap: 14 },
+  form: { flexGrow: 1, gap: 14, overflow: 'visible' }, // a card that clips its content would hold the dock still
+  // The list of formats is taller than a phone, so the button stays in sight at the bottom of the screen.
+  // shortcut: native has no `sticky`, there it ends the form; dock it below the list when the phone app ships.
+  dock: {
+    ...(Platform.OS === 'web' ? { position: 'sticky', bottom: 0 } as object : null), gap: 8,
+    marginHorizontal: -V13_SPACE.lg, marginBottom: -V13_SPACE.lg, paddingHorizontal: V13_SPACE.lg, paddingVertical: 10,
+    borderTopWidth: 1, borderTopColor: T.border, backgroundColor: '#12151d', // glassModal, opaque
+    borderBottomLeftRadius: V13_RADIUS.lg, borderBottomRightRadius: V13_RADIUS.lg,
+  },
   heading: { gap: 4 },
   title: { color: T.text, fontFamily: F.bold, fontSize: 21 },
   description: { color: T.text2, fontFamily: F.regular, fontSize: 13, lineHeight: 19 },
