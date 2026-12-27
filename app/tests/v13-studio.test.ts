@@ -1,4 +1,4 @@
-import { crossfadeStudioClips, clipFromMedia, dragStudioClip, reusableMedia, splitStudioClip, studioEdges, studioMediaList, timecode } from '@/components/v13/studio/studio-math';
+import { crossfadeStudioClips, clipFromMedia, dragStudioClip, resizeStudioClip, reusableMedia, splitStudioClip, studioEdges, studioMediaList, timecode } from '@/components/v13/studio/studio-math';
 import { connectClip, fadeLevel } from '@/lib/v13/audio-engine';
 import type { StudioClip, StudioProject } from '@/types/v13';
 
@@ -90,4 +90,11 @@ test('playback started inside a long fade follows the chosen length, forward in 
   expect(param.setValueAtTime).toHaveBeenCalledWith(Math.sin(0.2 * Math.PI / 2), 10);
   expect(ramps.every(([, t], i) => t > 10 && (!i || t >= ramps[i - 1][1]))).toBe(true);
   expect(ramps.at(-1)).toEqual([0, 12.5]);
+});
+
+test('a clip typed to a new length stops at the end of its file and shows the wave that sounds', () => {
+  const file = { id: 'med', name: 'a', uri: 'a', duration: 10, peaks: Array.from({ length: 10 }, (_, i) => i) };
+  const whole = clipFromMedia(file, 0, 'c');
+  expect(resizeStudioClip(whole, 3, file)).toMatchObject({ duration: 3, peaks: [0, 1, 2] });
+  expect(resizeStudioClip({ ...whole, trimStart: 4, duration: 2 }, 60, file)).toMatchObject({ duration: 6, peaks: [4, 5, 6, 7, 8, 9] });
 });

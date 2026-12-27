@@ -4,7 +4,7 @@ import {
 } from 'react';
 import {
   Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
-  type GestureResponderEvent, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent,
+  type GestureResponderEvent, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ViewStyle,
 } from 'react-native';
 import Svg, { Line, Path } from 'react-native-svg';
 
@@ -322,6 +322,7 @@ function ClipBlock({ clip, layer, scale, compact, mode, selected, onSelect, onEd
   const labelColor = clip.labelColor ?? layer.color;
   const waveColor = clip.waveColor ?? layer.color;
   const clipWidth = Math.max(44, clip.duration * scale);
+  const edgeReach = compact ? Math.min(22, clipWidth / 4) : 9; // wide enough for a finger
   const width = Math.max(44, (draggedClip ?? clip).duration * scale);
   const showGear = width >= (compact ? 92 : 65);
   const waveWidth = Math.max(16, width - 21);
@@ -345,26 +346,29 @@ function ClipBlock({ clip, layer, scale, compact, mode, selected, onSelect, onEd
     <View ref={box} style={[styles.clip, {
       left: (draggedClip ?? clip).startSec * scale, width, borderLeftColor: labelColor,
     }, clip.labelColor && { backgroundColor: `${clip.labelColor}1f` }, selected && styles.selectedClip, draggedClip && { zIndex: 1 }]}>
-      <View style={styles.clipGesture}
+      <View style={[styles.clipGesture, selected && Platform.OS === 'web' && styles.draggable]}
         onStartShouldSetResponderCapture={(event) => {
           const x = studioPointerX(event);
           grab.current = {
             x: event.nativeEvent.pageX, y: event.nativeEvent.pageY,
-            edge: x < 9 ? 'left' : x > clipWidth - 9 ? 'right' : 'move',
+            edge: x < edgeReach ? 'left' : x > clipWidth - edgeReach ? 'right' : 'move',
           };
-          return false;
+          // An edge is taken at once: pulled outward, the pointer leaves the clip before it has moved far enough to ask.
+          return selected && grab.current.edge !== 'move';
         }}
         onMoveShouldSetResponderCapture={(event) => {
           const origin = grab.current;
           return selected && Boolean(origin && Math.hypot(event.nativeEvent.pageX - origin.x, event.nativeEvent.pageY - origin.y) > 6);
         }}
+        onResponderTerminationRequest={() => false}
         onResponderMove={(event) => {
           const origin = grab.current;
           if (origin) setDraggedClip(dragStudioClip(clip, mode, origin.edge, (event.nativeEvent.pageX - origin.x) / scale));
         }}
         onResponderRelease={(event) => {
           const origin = grab.current;
-          if (origin) onDrag(origin.edge, event.nativeEvent.pageX - origin.x, event.nativeEvent.pageY - origin.y);
+          const [dx, dy] = origin ? [event.nativeEvent.pageX - origin.x, event.nativeEvent.pageY - origin.y] : [0, 0];
+          if (origin && Math.hypot(dx, dy) > 2) onDrag(origin.edge, dx, dy);
           grab.current = null;
           setDraggedClip(null);
         }}
@@ -427,6 +431,8 @@ const styles = StyleSheet.create({
   },
   selectedClip: { borderTopColor: T.accentBorder, borderBottomColor: T.accentBorder, borderRightColor: T.accentBorder, backgroundColor: '#3a342a' },
   clipGesture: { flex: 1 },
+  // A finger on the selected clip drags it instead of scrolling the timeline.
+  draggable: { touchAction: 'none' } as ViewStyle,
   clipBody: { flex: 1, paddingHorizontal: 8, paddingVertical: 4, justifyContent: 'center', gap: 2 },
   clipHead: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   clipName: { fontFamily: F.semibold, color: T.text, fontSize: 11.5, flex: 1 },

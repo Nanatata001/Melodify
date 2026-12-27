@@ -66,13 +66,16 @@ function FileRow({ item, uses, busy, compact, onPlace, onRemove }: {
     { count: bars, step: 2, bar: 1.4, height: 18, gain: 16, min: 2, radius: 0 }), [item.peaks]);
   const row = (
     <View style={styles.row}>
-      <Text style={styles.grip} aria-hidden>⠿</Text>
-      <Svg width={bars * 2} height={18} pointerEvents="none">
-        <Path d={wave} fill={T.accent} opacity={0.8} />
-      </Svg>
+      {/* A phone has room for the name or the picture of the sound, and only the name tells files apart. */}
+      {!compact && <Text style={styles.grip} aria-hidden>⠿</Text>}
+      {!compact && (
+        <Svg width={bars * 2} height={18} pointerEvents="none">
+          <Path d={wave} fill={T.accent} opacity={0.8} />
+        </Svg>
+      )}
       <Text numberOfLines={1} style={styles.name}>{item.name}</Text>
       <Text style={studioStyles.mono}>{timecode(item.duration)}</Text>
-      <Text style={[studioStyles.mono, styles.uses]}>{uses ? t('studioFilesUsed', { n: uses }) : '—'}</Text>
+      <Text style={[studioStyles.mono, !compact && styles.uses]}>{uses ? t('studioFilesUsed', { n: uses }) : '—'}</Text>
       <StudioButton small compact={compact} label={`${t('studioFilesPlace')} · ${item.name}`} icon="+" disabled={busy} onPress={onPlace} />
       {uses === 0 && <StudioButton small compact={compact} label={`${t('studioFilesRemove')} · ${item.name}`} icon="✕" onPress={onRemove} />}
     </View>

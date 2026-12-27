@@ -126,6 +126,15 @@ export function crossfadeStudioClips(clips: StudioClip[], id?: string): StudioCl
   return patches.size ? clips.map((clip) => ({ ...clip, ...patches.get(clip.id) })) : null;
 }
 
+/** A clip given a new length, never past the end of its file, with the part of the wave that still sounds. */
+export function resizeStudioClip(clip: StudioClip, length: number, file?: StudioMedia): StudioClip {
+  const rate = clip.stretchRate > 0 ? clip.stretchRate : 1;
+  if (!file?.duration) return { ...clip, duration: length };
+  const duration = Math.min(length, Math.max(0.05, (file.duration - clip.trimStart) / rate));
+  const at = (sec: number) => Math.round(file.peaks.length * sec / file.duration);
+  return { ...clip, duration, peaks: file.peaks.slice(at(clip.trimStart), at(clip.trimStart + duration * rate)) };
+}
+
 export type ClipDrag = 'move' | 'left' | 'right';
 
 export function dragStudioClip(clip: StudioClip, mode: 'trim' | 'stretch', edge: ClipDrag, delta: number): StudioClip {

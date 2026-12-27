@@ -15,7 +15,7 @@ import { ClipEditor, LayerEditor, StudioTools } from '@/components/v13/studio/st
 import { StudioEffects } from '@/components/v13/studio/studio-effects';
 import { StudioFiles } from '@/components/v13/studio/studio-files';
 import { StudioImport } from '@/components/v13/studio/studio-import';
-import { clipFromMedia, splitStudioClip, studioEnd, studioMediaList } from '@/components/v13/studio/studio-math';
+import { clipFromMedia, pushStudioClips, splitStudioClip, studioEnd, studioMediaList } from '@/components/v13/studio/studio-math';
 import {
   canImportStudioFile, decodeStudioAsset, isStudioVideo, keepStudioAsset, studioId, useRestoreStudioMedia,
   type StudioAsset,
@@ -111,7 +111,9 @@ function StudioWorkspace({ project, width }: { project: StudioProject; width: nu
     if (!target) return;
     const nextClip = clipFromMedia(item, place?.sec ?? getV13State().transport.currentTimeSec, studioId('clip'));
     updateActiveV13Project((p) => ({
-      ...p, layers: p.layers.map((l) => l.id === target.id ? { ...l, clips: [...l.clips, nextClip] } : l),
+      ...p, layers: p.layers.map((l) => l.id === target.id ? {
+        ...l, clips: getV13State().prefs.sameLayerPushSnap ? pushStudioClips([...l.clips, nextClip], nextClip.id) : [...l.clips, nextClip],
+      } : l),
     }), { recordUndo: !!existing });
     patchV13Ui({ selectedLayerId: target.id, selectedClipId: nextClip.id });
     setNotice(t('clipAdded', { name: item.name }));

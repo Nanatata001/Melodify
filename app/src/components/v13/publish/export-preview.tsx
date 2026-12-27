@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text } from 'react-native';
 import { SvgXml } from 'react-native-svg';
 
+import { keyboardStop } from '@/components/v13/glass/primitives';
 import { exportSheetToTabText } from '@/lib/v13/export-tab';
 import { onWidth } from '@/hooks/use-layout';
 import { useI18n } from '@/lib/v13/i18n';
@@ -30,7 +31,7 @@ export function ExportPreview({ format, sheet, project }: { format: PaperFormat;
     return all.length > MAX_BLOCKS ? [...all.slice(0, MAX_BLOCKS - 1), all[all.length - 1]] : all;
   }, [format, sheet, project, room]);
   return (
-    <ScrollView accessibilityLabel={t('pubPreview')} style={styles.paper} contentContainerStyle={styles.page} nestedScrollEnabled
+    <ScrollView role="region" {...keyboardStop} accessibilityLabel={t('pubPreview')} style={styles.paper} contentContainerStyle={styles.page} nestedScrollEnabled
       onLayout={onWidth(setWidth)}>
       {format === 'tab' ? (
         <ScrollView horizontal>

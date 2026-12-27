@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ViewStyle } from 'react-native';
 
 import { LegalLinks } from '@/components/account/legal';
@@ -73,7 +73,11 @@ export default function Home() {
     goTo('score');
   };
 
+  const lastBlank = useRef(0);
   const startBlank = () => {
+    // A double click is one new project.
+    if (Date.now() - lastBlank.current < 800) return;
+    lastBlank.current = Date.now();
     createV13Project({ title: t('uploadNewProject'), compositionItems: [] });
     patchV13Ui({ scoreMode: 'edit' });
     goTo('score');

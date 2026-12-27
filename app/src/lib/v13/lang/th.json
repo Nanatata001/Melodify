@@ -117,7 +117,7 @@
   "studioMuteMaster": "ปิดเสียงรวม",
   "studioEditLayer": "แก้ไข",
   "confirmDeleteLayerTitle": "ยืนยันการลบ Layer นี้?",
-  "confirmDeleteLayerBody": "คลิปทั้งหมดในเลเยอร์นี้จะถูกลบ (กดย้อนกลับได้ภายใน 5 วินาที หรือ Ctrl+Z)",
+  "confirmDeleteLayerBody": "คลิปทั้งหมดในเลเยอร์นี้จะถูกลบ เอาคืนได้ด้วยปุ่มย้อนกลับหรือ Ctrl+Z",
   "scoreTitlePlaceholder": "ชื่อเพลง / ลายพิณ...",
   "scoreComposerPlaceholder": "ผู้แต่ง / เรียบเรียง",
   "scoreLyricsPlaceholder": "พิมพ์เนื้อร้อง ท่อนร้อง หรือบันทึกเทคนิคการดีดพิณที่นี่...",

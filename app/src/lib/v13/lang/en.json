@@ -117,7 +117,7 @@
   "studioMuteMaster": "Mute master",
   "studioEditLayer": "Edit",
   "confirmDeleteLayerTitle": "Delete this track layer?",
-  "confirmDeleteLayerBody": "All clips on this layer will be removed (Undo available for 5s or Ctrl+Z).",
+  "confirmDeleteLayerBody": "All clips on this layer will be removed. Use Undo or Ctrl+Z to bring them back.",
   "scoreTitlePlaceholder": "Song / Phin Title...",
   "scoreComposerPlaceholder": "Composer / Arranger",
   "scoreLyricsPlaceholder": "Type lyrics, vocal cues, or Phin playing notes here...",

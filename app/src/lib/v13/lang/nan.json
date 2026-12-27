@@ -117,7 +117,7 @@
   "studioMuteMaster": "總靜音",
   "studioEditLayer": "編輯",
   "confirmDeleteLayerTitle": "確定欲刪除這條音軌？",
-  "confirmDeleteLayerBody": "這條音軌的片段攏會移除（5 秒內會當復原抑是揤 Ctrl+Z）。",
+  "confirmDeleteLayerBody": "這條音軌的片段攏會移除。會使用復原抑是 Ctrl+Z 提轉來。",
   "scoreTitlePlaceholder": "歌名 / 旋律標題...",
   "scoreComposerPlaceholder": "作曲 / 編曲",
   "scoreLyricsPlaceholder": "佇遮輸入歌詞抑是演奏筆記...",

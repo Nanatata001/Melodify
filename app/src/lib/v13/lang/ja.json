@@ -117,7 +117,7 @@
   "studioMuteMaster": "全体をミュート",
   "studioEditLayer": "編集",
   "confirmDeleteLayerTitle": "このレイヤーを削除しますか？",
-  "confirmDeleteLayerBody": "このレイヤー上のクリップはすべて削除されます（5秒間または Ctrl+Z で元に戻せます）。",
+  "confirmDeleteLayerBody": "このレイヤー上のクリップはすべて削除されます。元に戻すボタンか Ctrl+Z で復元できます。",
   "scoreTitlePlaceholder": "曲名 / ピン旋律タイトル...",
   "scoreComposerPlaceholder": "作曲 / 編曲",
   "scoreLyricsPlaceholder": "歌詞や演奏メモを入力してください...",

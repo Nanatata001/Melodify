@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { Icon } from '@/components/ui/icon';
@@ -191,10 +191,16 @@ export function ExportForm({ project, sheet, defaultName, printMode, onPrintMode
       {defaultName === null ? <Text style={styles.description}>{t('selectProject')}</Text> : null}
     </>
   );
-  const exportButton = onCancel ? <GlassButton label={t('btnCancel')} variant="secondary" fullWidth onPress={onCancel} /> : (
+  // Cancel takes the button's place, so the second click of a double click must not press it.
+  const startedAt = useRef(0);
+  const exportButton = onCancel ? <GlassButton label={t('btnCancel')} variant="secondary" fullWidth
+    onPress={() => { if (Date.now() - startedAt.current > 800) onCancel(); }} /> : (
     <GlassButton label={`${t('btnExportNow')} ${t(visual.short)}`} variant="primary" fullWidth disabled={disabled}
       style={styles.exportButton} icon={<Icon name="download" size={15} color={T.accentInk} />}
-      onPress={() => onExport(format, filename ?? defaultName ?? '', loudness, videoLength)} />
+      onPress={() => {
+        startedAt.current = Date.now();
+        onExport(format, filename ?? defaultName ?? '', loudness, videoLength);
+      }} />
   );
 
   return (
