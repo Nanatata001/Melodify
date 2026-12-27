@@ -398,6 +398,8 @@
   "sharingPlayScore": "Play score",
   "sharingPracticeFullScreen": "Practice full screen",
   "sharingSpeed": "Speed:",
+  "sharingListenPractice": "Listen and practice",
+  "sharingListenPracticeHint": "Opens as your own copy on this device. Slow it down or loop a part, no account needed.",
   "sharingCouldNotLoadShareLink": "Could not load share link",
   "sharingShareTokenMissing": "Share token missing",
   "sharingProjectOwner": "Project owner",

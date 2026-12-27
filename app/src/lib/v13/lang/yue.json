@@ -398,6 +398,8 @@
   "sharingPlayScore": "播放樂譜",
   "sharingPracticeFullScreen": "全螢幕練習",
   "sharingSpeed": "速度：",
+  "sharingListenPractice": "試聽同練習",
+  "sharingListenPracticeHint": "喺呢部機開做你自己嘅副本，可以放慢、循環一段，唔使帳戶。",
   "sharingCouldNotLoadShareLink": "載入分享連結失敗",
   "sharingShareTokenMissing": "缺少分享權杖",
   "sharingProjectOwner": "項目擁有人",

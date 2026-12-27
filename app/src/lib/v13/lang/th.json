@@ -398,6 +398,8 @@
   "sharingPlayScore": "ฟังโน้ต",
   "sharingPracticeFullScreen": "ฝึกเต็มจอ",
   "sharingSpeed": "ความเร็ว:",
+  "sharingListenPractice": "ฟังและซ้อมเพลงนี้",
+  "sharingListenPracticeHint": "เปิดเป็นสำเนาในเครื่องนี้ เล่นช้าลงและเล่นวนเฉพาะท่อนได้ ไม่ต้องมีบัญชี",
   "sharingCouldNotLoadShareLink": "โหลดลิงก์แชร์ไม่สำเร็จ",
   "sharingShareTokenMissing": "ไม่พบรหัสลิงก์แชร์",
   "sharingProjectOwner": "เจ้าของโปรเจกต์",

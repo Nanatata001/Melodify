@@ -398,6 +398,8 @@
   "sharingPlayScore": "楽譜を再生",
   "sharingPracticeFullScreen": "全画面で練習",
   "sharingSpeed": "速度：",
+  "sharingListenPractice": "聴いて練習する",
+  "sharingListenPracticeHint": "この端末に自分用のコピーとして開きます。ゆっくり再生や区間リピートができ、アカウントは不要です。",
   "sharingCouldNotLoadShareLink": "共有リンクを読み込めませんでした",
   "sharingShareTokenMissing": "共有トークンがありません",
   "sharingProjectOwner": "プロジェクトの所有者",
