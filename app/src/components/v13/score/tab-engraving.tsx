@@ -334,13 +334,13 @@ const TabRow = memo(function TabRow({
                     </SvgText>
                   ))}
 
-                  {/* Slide diagonal line (S + /) to next note */}
+                  {/* Slide line to the next note, or a short stroke when that note is on another string */}
                   {item?.slide && nextCoord && nextCoord.x - x > 16 ? (
                       <Line
                         x1={x + 8}
                         y1={y + 4}
-                        x2={nextCoord.x - 8}
-                        y2={nextCoord.y - 4}
+                        x2={nextCoord.y === y ? nextCoord.x - 8 : x + 16}
+                        y2={y - 4}
                         stroke={ink}
                         strokeWidth={1.4}
                       />

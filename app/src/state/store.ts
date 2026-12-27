@@ -6,9 +6,9 @@
 import { currentText } from '@/lib/v13/i18n';
 import { useSyncExternalStore } from 'react';
 
-import { showAlert } from '@/lib/dialog-queue';
+import { showAlert, showConfirm } from '@/lib/dialog-queue';
 
-import { deleteAccount, forgetNativeSession, getApiBase, getConfiguredApiBase, hasToken, isDemoMode, restoreGoogleSession, restoreNativeGoogleSession, revokeGoogleSession, setApiBase, setSessionExpiredHandler, setToken, setWebSession, verifyGoogleSession, verifyNativeGoogleSession, type DeleteAccountResult } from '@/lib/api';
+import { deleteAccount, forgetNativeSession, getApiBase, getConfiguredApiBase, hasSessionHint, hasToken, isDemoMode, restoreGoogleSession, restoreNativeGoogleSession, revokeGoogleSession, setApiBase, setSessionExpiredHandler, setToken, setWebSession, verifyGoogleSession, verifyNativeGoogleSession, type DeleteAccountResult } from '@/lib/api';
 import { clearV13Workspace, LocalDataNotCleared, type LocalDataPart } from '@/lib/v13/storage';
 import { forgetAudio, keepAudio, restoreAudio } from '@/lib/audio-store';
 import { INSTR, reserveNoteIds, setScoreContext, type Instrument, type Note } from '@/lib/music';
@@ -133,6 +133,8 @@ export type AppState = {
   hiddenTips: Record<string, true>;
   /** API base URL in use; '' = demo mode */
   serverBase: string;
+  /** the user turned the server off in Settings, so a reload must not bring it back */
+  demoChosen?: boolean;
   /**
    * Speaker/headphone delay for this device, ms (SYNC-HP-PLAN Q3). Positive = highlight later.
    * null = the device default (see lib/latency.ts). Saved locally only, so it stays per device.
@@ -192,8 +194,8 @@ export async function hydrateState(): Promise<void> {
     const saved = JSON.parse(raw) as Partial<AppState>;
     if (!saved.projects || !saved.sections || typeof saved.serverBase !== 'string') throw new Error('Invalid saved state');
     // Older browser installs saved an empty demo URL. Adopt the configured
-    // server without discarding their separate demo workspace.
-    setApiBase(saved.serverBase || getConfiguredApiBase());
+    // server without discarding their separate demo workspace, unless the user chose demo mode.
+    setApiBase(saved.serverBase || (saved.demoChosen ? '' : getConfiguredApiBase()));
     const savedData = saved as Partial<AppState> & { workspaces?: Record<string, SavedWorkspace> };
     workspaces = savedData.workspaces ?? {
       legacy: {
@@ -223,7 +225,9 @@ export async function restoreSession(): Promise<void> {
   const server = getApiBase();
   // The user may have signed in, or changed the server, while this waited: that choice wins.
   const stale = () => Boolean(state.user) || server !== getApiBase();
+  const hinted = hasSessionHint();
   const session = await restoreGoogleSession().catch(() => null);
+  if (hinted && !hasSessionHint() && !stale()) tellSessionEnded();
   if (session && !stale()) {
     setWebSession(session.session_id);
     state = { ...state, user: { name: session.name || session.email.split('@')[0], email: session.email, picture: session.picture } };
@@ -275,13 +279,14 @@ export function setState(update: Partial<AppState> | ((s: AppState) => Partial<A
   listeners.forEach((l) => l());
   if (hydrated) {
     saveWorkspace();
-    const { tips, hiddenTips, serverBase, latencyMs, showVib } = state;
+    const { tips, hiddenTips, serverBase, demoChosen, latencyMs, showVib } = state;
     const data = JSON.stringify({
       projects: {},
       sections: {},
       tips,
       hiddenTips,
       serverBase,
+      demoChosen,
       latencyMs,
       showVib,
       workspaces,
@@ -577,9 +582,19 @@ export async function signOut() {
   if (state.user === user && getApiBase() === server) clearSignIn();
 }
 
+/** The account's songs just left the screen: say why, and that they are safe. */
+function tellSessionEnded() {
+  showConfirm({
+    title: currentText('sessionEndedTitle'), message: currentText('sessionEndedDetail'), tone: 'warn',
+    confirmLabel: currentText('btnLogin'), // Loaded when pressed: this store is also used where no router exists.
+    onConfirm: () => void import('expo-router').then(({ router }) => router.push('/sign-in')),
+  });
+}
+
 setSessionExpiredHandler(() => {
   switchWorkspace(null, getApiBase());
   setState({ user: null });
+  tellSessionEnded();
 });
 
 export async function signInWithGoogle(credential: string, remember: boolean, signal: AbortSignal) {
@@ -608,5 +623,5 @@ export function setServer(url: string) {
   clearSignIn();
   setApiBase(url);
   switchWorkspace(null, getApiBase());
-  setState({ serverBase: getApiBase() });
+  setState({ serverBase: getApiBase(), demoChosen: !getApiBase() });
 }

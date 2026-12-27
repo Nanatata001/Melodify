@@ -2,7 +2,7 @@ import { AppState, Platform } from 'react-native';
 
 import { setApiBase, setToken, setWebSession } from '@/lib/api';
 import { loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
-import { createStarterProject, getV13State } from '@/state/v13-store';
+import { createStarterProject, getV13State, setV13Projects } from '@/state/v13-store';
 import type { StudioProject } from '@/types/v13';
 
 import { memoryIndexedDb } from './mocks/memory-indexeddb';
@@ -69,16 +69,23 @@ test('each account sees and syncs only its own projects on a shared device, and 
     setToken(null);
     expect(getV13State().projects.map((p) => p.id)).toEqual(signedOut);
 
+    // A song made signed out joins whoever signs in next; the automatic demo song is nobody's work.
+    const guest = { ...createStarterProject('Made signed out'), updatedAt: 2 };
+    setV13Projects([guest, ...getV13State().projects], guest.id);
     await signIn('a');
-    expect(titles()).toEqual(['Before accounts']);
+    expect(titles()).toEqual(['Made signed out', 'Before accounts']);
+    expect(puts).toContainEqual(['alice', guest.id]);
+    expect(puts.map(([, id]) => id)).not.toContain(signedOut[0]);
     // Restoring or renewing her session must not put her projects away, even for a moment.
     setWebSession('a');
-    expect(titles()).toEqual(['Before accounts']);
+    expect(titles()).toEqual(['Made signed out', 'Before accounts']);
     await jest.advanceTimersByTimeAsync(600);
 
     // Back in front within a minute: no pull; after a minute: pull the latest.
     const onAppState = jest.mocked(AppState.addEventListener).mock.calls.find(([type]) => type === 'change')![1];
-    cloud.alice = [row({ ...createStarterProject('From my phone'), updatedAt: 9 })];
+    // Its audio address, saved by an older version, only worked on the phone: it must not stop this device from saving.
+    const dead = [{ id: 'med_phone', name: 'a.wav', uri: 'blob:https://app/dead' }] as never;
+    cloud.alice = [row({ ...createStarterProject('From my phone'), media: dead, updatedAt: 9 })];
     const pulled = pulls();
     onAppState('active');
     await jest.advanceTimersByTimeAsync(600);
@@ -88,6 +95,8 @@ test('each account sees and syncs only its own projects on a shared device, and 
     await jest.advanceTimersByTimeAsync(600);
     expect(pulls()).toBe(pulled + 1);
     expect(titles()).toEqual(expect.arrayContaining(['Before accounts', 'From my phone']));
+
+    expect(JSON.stringify(getV13State().projects)).not.toContain('blob:');
 
     // Restart after the web session ended while the app was closed: her projects stay put away.
     await saveV13Workspace();

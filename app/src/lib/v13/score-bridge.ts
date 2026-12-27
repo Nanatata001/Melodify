@@ -36,6 +36,7 @@ export interface BridgeMappedNote {
   tag: 'h' | 'p' | '~' | null;
   accent?: boolean;
   slide?: boolean;
+  tremolo?: boolean;
   degree: number;
   octave: number;
   syllable: string;
@@ -493,6 +494,7 @@ export function compositionItemsToSheet(
       tag,
       accent: it.accent,
       slide: it.slide,
+      tremolo: it.tremolo,
       degree,
       octave,
       syllable,

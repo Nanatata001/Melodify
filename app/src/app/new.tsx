@@ -309,7 +309,7 @@ function NewTranscriptionForm() {
       pid = p.id;
     }
     const sec = addSection(pid, {
-      name: draft.sectionName.trim() || t('uploadSection'),
+      name: draft.sectionName.trim() || stripExt(audio.name) || t('uploadSection'),
       a: draft.sel[0], b: draft.sel[1], state: 'none',
       audioUri: audio.uri, audioStart: draft.sel[0], stored: draft.storeAudio,
       // The section takes over the copy that was kept for the draft, instead of storing the file twice.

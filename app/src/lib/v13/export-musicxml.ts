@@ -39,9 +39,12 @@ function escapeXml(s: string): string {
     .replace(/'/g, '&apos;');
 }
 
-function pitchXml(midi: number, prefix = ''): string {
+function pitchXml(midi: number, prefix = '', flats = false): string {
   const m = Math.round(midi);
-  const [step, alter] = STEP_NAMES[((m % 12) + 12) % 12];
+  const pc = ((m % 12) + 12) % 12;
+  // In a flat key a black key is the note above, lowered.
+  const flat = flats && STEP_NAMES[pc][1] > 0;
+  const [step, alter] = flat ? [STEP_NAMES[pc + 1][0], -1] : STEP_NAMES[pc];
   const octave = Math.floor(m / 12) - 1;
   return `<${prefix}step>${step}</${prefix}step>${alter ? `<${prefix}alter>${alter}</${prefix}alter>` : ''}<${prefix}octave>${octave}</${prefix}octave>`;
 }
@@ -122,6 +125,13 @@ export function exportSheetToMusicXml(
   // A tag sits on the note reached by the technique (ร(h)): the arc starts on the note before it.
   const nextNote = new Map(sheet.notes.map((n, i) => [n, sheet.notes[i + 1]]));
   const previousNote = new Map(sheet.notes.map((n, i) => [n, sheet.notes[i - 1]]));
+  const arcFrom = new Map(sheet.notes.flatMap((n, i) => {
+    if (n.tag !== 'h' && n.tag !== 'p') return [];
+    const earlier = sheet.notes.slice(0, i).filter(({ start_ms }) => start_ms < n.start_ms);
+    // The finger lands on the string that was just played, which need not be the last note written.
+    const from = earlier.findLast(({ start_ms, string }) => string === n.string && start_ms === earlier.at(-1)!.start_ms) ?? sheet.notes[i - 1];
+    return from ? [[from, n] as const] : [];
+  }));
   const arc = { h: 'hammer-on', p: 'pull-off' } as const;
 
   const measureXml = measures
@@ -160,11 +170,13 @@ export function exportSheetToMusicXml(
             techParts.push(`<${arc[n.tag]} type="stop" number="1"/>`);
             marks.push('<slur type="stop" number="1"/>');
           }
-          if (last && (next?.tag === 'h' || next?.tag === 'p')) {
-            techParts.push(`<${arc[next.tag]} type="start" number="1">${next.tag.toUpperCase()}</${arc[next.tag]}>`);
+          const to = arcFrom.get(n)?.tag;
+          if (last && (to === 'h' || to === 'p')) {
+            techParts.push(`<${arc[to]} type="start" number="1">${to.toUpperCase()}</${arc[to]}>`);
             marks.push('<slur type="start" number="1"/>');
           }
           if (n.tag === '~' && first) ornParts.push('<wavy-line type="start" number="1"/>');
+          if (n.tremolo) ornParts.push('<tremolo type="single">3</tremolo>');
           if (n.tag === '~' && last) ornParts.push('<wavy-line type="stop" number="1"/>');
 
           // No fret (a pitch between phin scale frets) = no string/fret, so the TAB never shows a wrong position.
@@ -175,7 +187,7 @@ export function exportSheetToMusicXml(
           }${techParts.length ? `<technical>${techParts.join('')}</technical>` : ''}</notations>`;
 
           return `${symbols}<note>${chord ? '<chord/>' : ''}
-        <pitch>${pitchXml(n.midi)}</pitch>
+        <pitch>${pitchXml(n.midi, '', keyFifths[key] < 0)}</pitch>
         <duration>${duration}</duration>
         ${ties.map((tie) => `<tie type="${tie}"/>`).join('')}
         ${rhythm}

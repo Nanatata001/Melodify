@@ -25,6 +25,7 @@ import { translate } from '@/lib/v13/i18n';
 import {
   clampMasterVolume,
   createStarterProject,
+  isUntouchedStarter,
   createV13ConflictCopy,
   getActiveV13Project,
   getV13State,
@@ -145,7 +146,12 @@ async function encodeWebProjects(projects: StudioProject[]) {
   for (const [id, uri] of writes) {
     const previous = id.startsWith('med_') && uri.startsWith('blob:') ? await restoreAudio(id, null) : null;
     if (previous) URL.revokeObjectURL(previous);
-    else await writeWebMedia(id, uri);
+    else {
+      // An address from another device or a closed page holds nothing: it must not stop everything else from being saved.
+      const blob = await readMedia(uri).catch(() => null);
+      if (!blob) continue;
+      await mutateWebMedia((store) => { store.put(blob, id); });
+    }
     liveMedia.set(id, uri);
   }
   return encoded;
@@ -202,10 +208,14 @@ async function mutateWebMedia(mutate: (store: IDBObjectStore) => void) {
   }
 }
 
-async function writeWebMedia(key: string, uri: string) {
+async function readMedia(uri: string): Promise<Blob> {
   const response = await fetch(uri);
   if (!response.ok) throw new Error(`Media read failed (${response.status})`);
-  const blob = await response.blob();
+  return response.blob();
+}
+
+async function writeWebMedia(key: string, uri: string) {
+  const blob = await readMedia(uri);
   await mutateWebMedia((store) => { store.put(blob, key); });
 }
 
@@ -486,8 +496,8 @@ async function takeOtherTab(text: string): Promise<void> {
   for (const [id, project] of their.projects) {
     const own = mine.projects.get(id);
     const was = known.projects.get(id);
-    if (own && own !== was && now.owner === undefined && their.owners.get(id)) {
-      // The first sign-in claimed the original while the guest was still editing.
+    if (own && own !== was && !now.owner && !known.owners.get(id) && their.owners.get(id)) {
+      // A sign-in claimed the original while the guest was still editing.
       const copy = createV13ConflictCopy(own, translate(now.prefs.lang, 'cloudConflictCopy'));
       projects.set(id, project);
       projects.set(copy.id, copy);
@@ -688,6 +698,7 @@ async function clearWorkspace(): Promise<void> {
   lastSeen = undefined;
   resetV13Store();
   tabs?.postMessage('cleared');
+  scheduleSync(); // still signed in: the account's own projects come back
   if (failed.length) throw new LocalDataNotCleared(failed);
 }
 
@@ -762,13 +773,17 @@ let syncEpoch = 0;
 let syncOwner: string | undefined;
 let pendingCloud: Promise<unknown> = Promise.resolve();
 let lastPull = 0;
+/** How long Home offers to undo a delete. The server hears of it after that, or its share links would be gone for good. */
+export const UNDO_DELETE_MS = 6000;
+let deletesHeldUntil = 0;
 let workspaceOwner: string | undefined;
 let otherWorkspaces = new Map<string, OwnerWorkspace>();
 
 /**
  * Put `owner`'s projects on screen ('' = signed out) and keep everyone else's on this device, unsynced work
  * included. A workspace nobody owns yet (new install, older save, cleared data) goes to the first account, as
- * before, minus projects another account already synced.
+ * before, minus projects another account already synced. What was made signed out later joins the account that
+ * signs in too: nobody else would ever find it again.
  */
 function showWorkspace(owner: string) {
   if (owner === workspaceOwner) return;
@@ -785,9 +800,19 @@ function showWorkspace(owner: string) {
       }
     }
   } else {
-    otherWorkspaces.set(workspaceOwner, { projects, activeProjectId });
     next = otherWorkspaces.get(owner) ?? { projects: [], activeProjectId: null };
     otherWorkspaces.delete(owner);
+    const joining = workspaceOwner ? [] : projects.filter((project) => !isPlaceholder(project) && (syncOwners.get(project.id) ?? owner) === owner);
+    otherWorkspaces.set(workspaceOwner, { projects: projects.filter((project) => !joining.includes(project)), activeProjectId });
+    if (joining.length) {
+      const theirs = next.projects.filter((project) => !isPlaceholder(project));
+      const ids = new Set(theirs.map(({ id }) => id));
+      next = {
+        projects: [...joining.map((project) => (ids.has(project.id)
+          ? createV13ConflictCopy(project, translate(getV13State().prefs.lang, 'cloudConflictCopy')) : project)), ...theirs],
+        activeProjectId: joining.some(({ id }) => id === activeProjectId) ? activeProjectId : next.activeProjectId,
+      };
+    }
   }
   workspaceOwner = owner;
   const shown = next.projects.length ? next.projects : [createStarterProject()];
@@ -799,16 +824,21 @@ function showWorkspace(owner: string) {
   void saveV13Workspace().catch(() => undefined);
 }
 
+/** The automatic demo song, unless the server already has it or a transcription is on its way into it. */
+function isPlaceholder(project: StudioProject): boolean {
+  return !syncBases.has(project.id) && !pendingTranscriptions.some(({ projectId }) => projectId === project.id) && isUntouchedStarter(project);
+}
+
 function invalidateSync() {
   clearTimeout(syncTimer);
   syncEpoch++;
   syncOwner = undefined;
 }
 
-function scheduleSync() {
+function scheduleSync(delay = 600) {
   clearTimeout(syncTimer);
   if (!hasStorageSession() || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
-  syncTimer = setTimeout(() => void syncProjects(), 600);
+  syncTimer = setTimeout(() => void syncProjects(), delay);
 }
 
 function startSync() {
@@ -838,6 +868,7 @@ function startSync() {
     for (const { id, updatedAt } of prior) {
       if (!currentIds.has(id) && syncOwners.has(id)) {
         syncDeletes.set(id, { id, updatedAt: Math.max(Date.now(), updatedAt + 1), deleted: true });
+        deletesHeldUntil = Date.now() + UNDO_DELETE_MS;
       }
     }
     scheduleSync();
@@ -875,6 +906,10 @@ function startSync() {
   scheduleSync();
 }
 
+/** Copies saved by older versions name audio by an address that only worked on the device that made it. */
+const withoutLocalMedia = (project: StudioProject) =>
+  mapProjectMedia(project, (uri) => (uri && localMedia(uri) ? undefined : uri));
+
 function applyCloudProjects(rows: V13CloudProject[], owner: string) {
   const { projects, activeProjectId } = getV13State();
   // The server keeps a row even for a deleted project, so one it no longer lists was lost there: send it again as new.
@@ -900,9 +935,11 @@ function applyCloudProjects(rows: V13CloudProject[], owner: string) {
       if (uri) localUris.set(key, uri);
       return uri;
     });
-    const restored = mapProjectMedia(snapshot, (uri, key) => uri ?? localUris.get(key));
-    merged.set(snapshot.id, { ...restored, sourceAudioUri: snapshot.sourceAudioUri ?? local?.sourceAudioUri });
+    const restored = mapProjectMedia(withoutLocalMedia(snapshot), (uri, key) => uri ?? localUris.get(key));
+    merged.set(snapshot.id, { ...restored, sourceAudioUri: restored.sourceAudioUri ?? local?.sourceAudioUri });
   }
+  // The lone demo song only filled an empty account.
+  if (projects.length === 1 && merged.size > 1 && isPlaceholder(projects[0])) merged.delete(projects[0].id);
   showProjects([...merged.values()], [activeProjectId]);
 }
 
@@ -996,7 +1033,7 @@ async function syncProject(id: string, owner: string, isCurrent: () => boolean) 
   else syncBases.delete(id);
   if (copy) syncOwners.set(copy.id, owner);
   const next = projects.filter((p) => p.id !== id);
-  if (remote && 'layers' in remote.snapshot) next.unshift(remote.snapshot);
+  if (remote && 'layers' in remote.snapshot) next.unshift(withoutLocalMedia(remote.snapshot));
   if (copy) next.unshift(copy);
   const active = activeProjectId === id ? copy?.id ?? next[0]?.id : activeProjectId;
   projectsSeen = next;
@@ -1023,6 +1060,13 @@ async function syncProjects() {
       if (!owner) return;
       for (const { id, updatedAt } of [...getV13State().projects, ...syncDeletes.values()]) {
         if (!isCurrent()) return;
+        const held = deletesHeldUntil - Date.now();
+        if (syncDeletes.has(id) && held > 0) {
+          scheduleSync(held);
+          continue;
+        }
+        const project = getV13State().projects.find((p) => p.id === id);
+        if (project && isPlaceholder(project)) continue;
         if (syncDeletes.has(id) || syncBases.get(id)?.updatedAt !== updatedAt) {
           await syncProject(id, owner, isCurrent);
         }

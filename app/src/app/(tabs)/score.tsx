@@ -213,7 +213,7 @@ function ScoreWorkspace({ project }: { project: StudioProject }) {
       // Preserve pitch and keep the chosen string wherever that string still has the pitch.
       compositionItems: p.compositionItems.map((item) => {
         if (item.type !== 'note' || item.stringIdx === undefined) return item;
-        const fret = fretForSemitones(item.midi - next.open[item.stringIdx + 1], p.instrument === 'phin');
+        const fret = fretForSemitones(item.midi - next.open[item.stringIdx + 1], p.instrument !== 'guitar');
         return Number.isInteger(fret) && fret >= 0 && fret <= next.maxFret
           ? { ...item, fret }
           : { ...item, stringIdx: undefined, fret: undefined, fingerLocked: undefined };
@@ -702,7 +702,7 @@ function ScoreDocument({ sheet, selectedIndex, displayMode, onPressBar, loopBars
   const marksNotes = !paper && sections.some((id) => id === 'staff' || id === 'thai-bars' || id === 'stamps');
   const activeId = useV13Store(({ transport: { playing, currentTimeSec, offsetMs } }) => {
     const playhead = currentTimeSec * 1000 + offsetMs;
-    return !marksNotes || !playing ? undefined : entries.find(({ item, startMs, endMs }) =>
+    return !marksNotes || !playing ? undefined : entries.findLast(({ item, startMs, endMs }) =>
       item.type !== 'chord' && startMs <= playhead && endMs > playhead)?.item.id;
   });
   // The bar under the playhead stays marked while paused too, so the reader always sees where ▶ starts.

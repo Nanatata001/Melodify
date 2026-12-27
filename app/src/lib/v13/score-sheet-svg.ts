@@ -82,7 +82,7 @@ export function renderScoreSheet(
   const tuning = resolveTuning(project.instrument, project.tuning);
   const open = Object.values(tuning.open);
   const lowToHigh = [...open].reverse();
-  const names = open.map((midi, i) => (!guitar ? noteToThai(midi, 60, 'thai')
+  const names = open.map((midi, i) => (!guitar ? noteToThai(midi, sheet.doMidi, 'thai')
     : i === 0 && letter(midi) === letter(open[open.length - 1]) ? letter(midi).toLowerCase() : letter(midi)));
   const thaiLane = mode === 'tab_thai';
   const used = new Set<string>();
@@ -99,7 +99,7 @@ export function renderScoreSheet(
     const centre = wide ? width / 2 : guitar ? 48 + (emWidth(shown) * size) / 2 : 46 + PHIN_BODY + neck / 2;
     const tune = guitar
       ? `${t('guitar6')} · ${t('scoreTuningLbl')} ${lowToHigh.map(letter).join(' ')}${project.capo ? ` · Capo ${project.capo}` : ''}`
-      : `${t('phin3')} · ${t('sheetPhinTuning', { key: tuning.id })} ${lowToHigh.map((midi) => noteToThai(midi, 60, 'thai')).join(' ')} (${lowToHigh.map(letter).join(' ')})`;
+      : `${t('phin3')} · ${t('sheetPhinTuning', { key: tuning.id })} ${lowToHigh.map((midi) => noteToThai(midi, sheet.doMidi, 'thai')).join(' ')} (${lowToHigh.map(letter).join(' ')})`;
     const metaY = guitar ? 77 : 82;
     const tempoY = wide ? metaY : metaY + 18;
     const tempo = sheet.bpm ? `= ${Math.round(sheet.bpm)}  ·  4/4` : t('freeTime');

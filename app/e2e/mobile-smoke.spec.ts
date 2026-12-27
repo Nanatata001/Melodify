@@ -223,7 +223,6 @@ test('two open tabs show each other\'s edits and never save over them', async ({
   }
 });
 
-
 test('a revoked share says it is unavailable even if the legacy service requires sign-in', async ({ page }) => {
   await page.route('**/api/shared-links/**', (route) => route.fulfill({ status: 401, json: {} }));
   await page.route('**/api/share/**', (route) => route.fulfill({ status: 404, json: {} }));

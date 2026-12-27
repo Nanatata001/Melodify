@@ -324,6 +324,7 @@ export async function pushV13CloudProject(snapshot: V13CloudProject['snapshot'],
     separatedAudioUri: cloudUri(snapshot.separatedAudioUri),
     refVideo: snapshot.refVideo?.type === 'local'
       ? { ...snapshot.refVideo, uri: cloudUri(snapshot.refVideo.uri) } : snapshot.refVideo,
+    media: snapshot.media?.map((item) => ({ ...item, uri: cloudUri(item.uri) })),
     layers: snapshot.layers.map((layer) => {
       const clips = layer.clips.map((clip) => ({ ...clip, uri: cloudUri(clip.uri) }));
       return { ...layer, clips, missingMedia: clips.some((clip) => Boolean(clip.mediaId && !clip.uri && !clip.synthNotes)) };

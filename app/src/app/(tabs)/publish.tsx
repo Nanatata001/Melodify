@@ -32,7 +32,7 @@ import { printHtml, scorePagesToPdf } from '@/lib/v13/export-pdf';
 import { exportPrintableA4Html, exportSheetToTabText, scorePages } from '@/lib/v13/export-tab';
 import { exportProjectToVideo, videoFormat, videoRange, type VideoLength } from '@/lib/v13/export-video';
 import { exportProjectToWav, type WavLoudness } from '@/lib/v13/export-wav';
-import { useI18n } from '@/lib/v13/i18n';
+import { DATE_LOCALE, useI18n } from '@/lib/v13/i18n';
 import { importMusicXml } from '@/lib/v13/import-musicxml';
 import { compositionItemsToSheet } from '@/lib/v13/score-bridge';
 import { keepBackupMedia } from '@/lib/v13/storage';
@@ -42,7 +42,7 @@ import { F } from '@/theme/tokens';
 import { V13_DARK as T } from '@/theme/v13-tokens';
 
 export default function PublishScreen() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { width } = useWindowDimensions();
   const project = useV13Store((s): ProjectWithCorrectionHistory | null => getActiveV13Project(s));
   const fingeringPref = useV13Store((s) => s.prefs.fingeringPref);
@@ -115,9 +115,10 @@ export default function PublishScreen() {
         if (Platform.OS === 'web' && asset.uri.startsWith('blob:')) URL.revokeObjectURL(asset.uri);
       }
       if (isXml) {
-        const imported = importMusicXml(contents);
+        let check = false;
+        const imported = importMusicXml(contents, () => { check = true; });
         createV13Project({ ...imported, title: imported.title || asset.name.replace(extension, '') });
-        setStatusMsg(t(PUBLISH_COPY.musicXmlImported));
+        setStatusMsg(t(check ? 'publishMusicXmlCheck' : PUBLISH_COPY.musicXmlImported));
         return;
       }
       const parsed: unknown = JSON.parse(contents);
@@ -405,7 +406,7 @@ export default function PublishScreen() {
                                 <Text style={styles.shareMeta}>
                                   {share.expires_at === null
                                     ? t('publishShareNeverExpires', 'ไม่หมดอายุ')
-                                    : `${t('publishShareExpiresOn', 'หมดอายุ')} ${new Date(share.expires_at * 1000).toLocaleDateString()}`}
+                                    : `${t('publishShareExpiresOn', 'หมดอายุ')} ${new Intl.DateTimeFormat(DATE_LOCALE[lang] ?? lang, { dateStyle: 'medium' }).format(share.expires_at * 1000)}`}
                                 </Text>
                               </View>
                               {url ? (

@@ -26,6 +26,14 @@ test('an empty bar is one whole rest and the last bar is filled with rests', () 
   ]);
 });
 
+test('a length no single note can show is written as tied notes', () => {
+  const tied = (entries: ScoreEntry[]) => staffColumns(entries, 120).map((column) => [column.slot, column.value, !!column.tied]);
+  expect(tied([note('a', 60, 0, 1500), note('b', 62, 1500, 2500), note('c', 64, 2500, 4000)])) // over the barline
+    .toEqual([[0, 12, false], [12, 4, false], [16, 4, true], [20, 12, false]]);
+  expect(tied([note('a', 60, 0, 1250), note('b', 62, 1250, 2000)])).toEqual([[0, 8, false], [8, 2, true], [10, 6, false]]); // 2.5 beats
+  expect(tied([note('a', 60, 0, 1500), note('b', 62, 1500, 2130)])).toEqual([[0, 12, false], [12, 4, false]]); // a hair past the end
+});
+
 test('dense bars take more room, beats line up and full lines are justified', () => {
   const sixteenths = Array.from({ length: 32 }, (_, i) => note(`s${i}`, 60 + (i % 5), i * 125, i * 125 + 125));
   const quarters = Array.from({ length: 16 }, (_, i) => note(`q${i}`, 67, 4000 + i * 500, 4500 + i * 500));

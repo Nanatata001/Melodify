@@ -8,7 +8,9 @@ import { GlassButton, GlassCard, GlassModal } from '@/components/v13/glass/primi
 import { HomeHero } from '@/components/v13/home/home-hero';
 import { PROJECT_KEY_LABELS } from '@/components/v13/home/project-key';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
-import { useI18n } from '@/lib/v13/i18n';
+import { DATE_LOCALE, useI18n } from '@/lib/v13/i18n';
+import { UNDO_DELETE_MS } from '@/lib/v13/storage';
+import { useStore } from '@/state/store';
 import {
   createV13Project,
   deleteV13Project,
@@ -26,7 +28,6 @@ import { V13_DARK as T } from '@/theme/v13-tokens';
 import type { StudioProject, WorkspaceTab } from '@/types/v13';
 
 const DEMO_PROJECT_ID = 'proj_home_phin_demo';
-const DATE_LOCALE: Record<string, string> = { yue: 'zh-HK', nan: 'zh-TW' };
 // RN-web passes hovered to Pressable styles; the RN types leave it out.
 type HoverState = { pressed: boolean; hovered?: boolean };
 
@@ -42,11 +43,12 @@ export default function Home() {
   const projectWidth = compact ? '100%' : width <= 960 ? '50%' : '33.3333%';
   const projects = useV13Store((s) => s.projects);
   const activeProjectId = useV13Store((s) => getActiveV13Project(s)?.id);
+  const activeJob = useStore((s) => s.activeJob);
   const [pendingDelete, setPendingDelete] = useState<StudioProject | null>(null);
   const [undoable, setUndoable] = useState<{ project: StudioProject; index: number } | null>(null);
   useEffect(() => {
     if (!undoable) return;
-    const id = setTimeout(() => setUndoable(null), 6000);
+    const id = setTimeout(() => setUndoable(null), UNDO_DELETE_MS);
     return () => clearTimeout(id);
   }, [undoable]);
   const restoreDeleted = () => {
@@ -84,6 +86,13 @@ export default function Home() {
     <ScrollView style={styles.scroll}>
       <View style={[styles.content, compact && styles.compactContent]}>
         <HomeHero compact={compact} onDemo={playDemo} />
+        {activeJob && (
+          <GlassCard tone="accent" style={styles.job}>
+            <Text style={[styles.featureDescription, styles.jobText]}>{t('homeJobRunning', { v1: activeJob.title })}</Text>
+            <GlassButton label={t('homeJobOpen')} size="sm" style={compact && styles.touchTarget}
+              onPress={() => router.push(`/processing?sectionId=${activeJob.sectionId}`)} />
+          </GlassCard>
+        )}
         <View style={styles.projectsHeader}>
           <Text accessibilityRole="header" style={styles.featureTitle}>{t('recentProjects')}</Text>
           <GlassButton label={`+ ${t('uploadNewProject')}`} accessibilityLabel={t('uploadNewProject')} size="sm"
@@ -190,6 +199,8 @@ export default function Home() {
 }
 
 const styles = StyleSheet.create({
+  job: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12 },
+  jobText: { flex: 1, minWidth: 200 },
   scroll: { flex: 1 },
   content: { width: '100%', maxWidth: 1460, alignSelf: 'center', paddingTop: 14, paddingHorizontal: 18, paddingBottom: 60 },
   compactContent: { paddingTop: 10, paddingHorizontal: 10, paddingBottom: 54 },

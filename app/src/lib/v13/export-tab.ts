@@ -22,7 +22,7 @@ const noteName = (midi: number) => `${NOTE_NAMES[((midi % 12) + 12) % 12]}${Math
 // Thai vowel/tone marks take no column in a monospace line.
 const visibleWidth = (text: string) => text.replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g, '').length;
 const padTo = (text: string, width: number, fill = ' ') => text + fill.repeat(Math.max(0, width - visibleWidth(text)));
-const LEGEND = { h: 'sheetHammer', p: 'sheetPull', '~': 'vibrato', '?': 'sheetNoFret' };
+const LEGEND = { h: 'sheetHammer', p: 'sheetPull', '~': 'vibrato', '/': 'sheetSlide', '>': 'accent', '=': 'sheetTremolo', '?': 'sheetNoFret' };
 const LINE_WIDTH = 78;
 
 /** Export ASCII TAB (string 1 on top, bars split by |) plus the Thai 8-room table as plain text (.txt). */
@@ -74,8 +74,9 @@ export function exportSheetToTabText(
         if (!n) return '';
         const fret = n.fret === null ? '?' : String(n.fret);
         if (n.fret === null) used.add('?');
-        if (n.tag) used.add(n.tag);
-        return fret + (n.tag ?? '');
+        const marks = [n.tag, n.tremolo && '=', n.accent && '>', n.slide && '/'].filter((mark) => typeof mark === 'string');
+        for (const mark of marks) used.add(mark);
+        return fret + marks.join('');
       });
       const thai = notes.map((n) => formatThaiOctave(n.syllable, n.octave)).join('');
       const chord = chords.join(' ');

@@ -67,7 +67,8 @@ function pitch(node: Element | undefined, prefix = ''): number {
   return midi;
 }
 
-export function importMusicXml(xml: string): Partial<StudioProject> {
+/** `onUnsure` is called when the file says something the score cannot show, so the notes need a look. */
+export function importMusicXml(xml: string, onUnsure?: () => void): Partial<StudioProject> {
   const root = readXml(xml);
   const parts = children(root, 'part');
   if (parts.length !== 1) invalid();
@@ -83,16 +84,19 @@ export function importMusicXml(xml: string): Partial<StudioProject> {
   let onset = 0;
   const same = (a: number, b: number) => Math.abs(a - b) < 1e-6;
   let divisions = 1;
+  let transpose = 0;
   let bpm: number | undefined;
   let staffDetails: Element | undefined;
   const key = child(child(measures[0], 'attributes'), 'key');
   const mode = value(key, 'mode') ?? 'major';
-  const musicalKey = (Object.keys(keyFifths) as (keyof typeof keyFifths)[]).find((id) =>
-    keyFifths[id] === Number(value(key, 'fifths')) &&
-    (id === 'phin_pentatonic' ? mode === 'none' : id.endsWith('_' + mode)));
+  const sameKeys = (Object.keys(keyFifths) as (keyof typeof keyFifths)[]).filter((id) => keyFifths[id] === Number(value(key, 'fifths')));
+  const exactKey = sameKeys.find((id) => (id === 'phin_pentatonic' ? mode === 'none' : id.endsWith('_' + mode)));
+  // E minor has no entry of its own: G major has the same notes.
+  const musicalKey = exactKey ?? (key && (sameKeys[0] ?? 'C_major'));
   const lyrics = children(child(child(root, 'identification'), 'miscellaneous'), 'miscellaneous-field')
     .find((field) => attribute(field, 'name') === 'melodify-lyrics')?.text;
   let isTab = false;
+  let unsure = !!key && !exactKey;
 
   for (const measure of measures) {
     for (const entry of measure.children) {
@@ -101,7 +105,13 @@ export function importMusicXml(xml: string): Partial<StudioProject> {
         if (!Number.isSafeInteger(divisions) || divisions <= 0) invalid();
         isTab ||= value(child(entry, 'clef'), 'sign') === 'TAB';
         staffDetails ??= child(entry, 'staff-details');
+        const time = child(entry, 'time');
+        if (time && Number(value(time, 'beats')) / Number(value(time, 'beat-type')) !== 1) unsure = true;
+        const moved = child(entry, 'transpose');
+        if (moved) transpose = Number(value(moved, 'chromatic') ?? 0) + 12 * Number(value(moved, 'octave-change') ?? 0);
+        if (!Number.isInteger(transpose)) invalid();
       }
+      if (entry.name === 'barline' && (child(entry, 'repeat') || child(entry, 'ending'))) unsure = true;
       const sound = entry.name === 'sound' ? entry : child(entry, 'sound');
       const tempo = sound && attribute(sound, 'tempo');
       if (tempo !== undefined) {
@@ -143,7 +153,8 @@ export function importMusicXml(xml: string): Partial<StudioProject> {
         continue;
       }
 
-      const midi = pitch(child(entry, 'pitch'));
+      const midi = pitch(child(entry, 'pitch')) + transpose;
+      if (midi < 0 || midi > 127) invalid();
       const notations = child(entry, 'notations');
       const technical = child(notations, 'technical');
       const string = Number(value(technical, 'string'));
@@ -164,6 +175,7 @@ export function importMusicXml(xml: string): Partial<StudioProject> {
             : children(technical, 'pull-off').some((e) => attribute(e, 'type') === 'stop') ? 'p'
             : child(child(notations, 'ornaments'), 'wavy-line') ? '~' : null,
           accent: !!child(child(notations, 'articulations'), 'accent'),
+          ...(child(child(notations, 'ornaments'), 'tremolo') && { tremolo: true }),
           slide: children(notations, 'slide').some((e) => attribute(e, 'type') === 'start'),
           ...(Number.isInteger(string) && string >= 1 && string <= 6 ? { stringIdx: string - 1 } : {}),
           ...(Number.isSafeInteger(fret) && fret >= 0 ? { fret } : {}),
@@ -174,13 +186,21 @@ export function importMusicXml(xml: string): Partial<StudioProject> {
       if (starts) held.push(note);
     }
     for (const symbol of symbols) symbol.barEnd ||= at;
+    if (measure === measures[0] && measures.length > 1 && at > 0 && at < 4 && !unsure) {
+      // A pickup bar ends where the first full bar starts, so the silence goes in front of it.
+      const lead = 4 - at;
+      for (const entry of timed) { entry.start += lead; entry.end += lead; }
+      for (const symbol of symbols) { symbol.start += lead; symbol.barEnd += lead; }
+      timed.unshift({ item: { id: 'xml_pickup', type: 'rest', dur: lead }, start: 0, end: lead });
+      at = 4;
+    }
   }
   if (!(timed.length || symbols.length) || held.length) invalid();
   const finalSlide = children(child(child(root, 'identification'), 'miscellaneous'), 'miscellaneous-field')
     .some((field) => attribute(field, 'name') === 'melodify-final-slide' && field.text === 'true');
   const last = timed[timed.length - 1]?.item;
   if (finalSlide && last?.type === 'note') last.slide = true;
-
+  if (unsure) onUnsure?.();
 
   // Where a chord written before item i would start: when the longest note so far ends.
   const cursors = [0];

@@ -132,7 +132,8 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
 
     const handleErr = (e: unknown) => {
       if (ctrl.signal.aborted || isAbort(e)) return;
-      clearActiveJob?.();
+      // The job goes on while the connection is down: trying again reconnects to it instead of sending the audio twice.
+      if (!isUnreachable(e)) clearActiveJob?.();
       setErrMsg(isUnreachable(e)
         ? (isLocalServerUrl(getApiBase())
           ? jobText('processingCannotReachTheProcessingServer')
@@ -238,12 +239,13 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
   useEffect(() => {
     if (status !== 'done' || suggestion || !instrument) return;
     const completed = getState?.().sections[id];
-    if (completed?.state !== 'ok') return;
+    if (completed?.state !== 'ok' || !completed.notes.length) return;
     const ctrl = new AbortController();
     void importTranscribedSection(completed, instrument, ctrl.signal).then(() => {
       if (ctrl.signal.aborted) return;
       resetDraft(getState().draft.projectId);
-      router.replace('/score');
+      // Also closes an upload form still open under this card.
+      router.dismissTo('/score');
     }).catch(() => {
       if (!ctrl.signal.aborted) setImportError(true);
     });
@@ -270,9 +272,10 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
   const cur = prog ? steps.indexOf(prog.step) : 0;
   // One step can take minutes: creep towards the next step without reaching it, so the bar never looks stuck.
   const creep = prog && prog.step !== 'queued' ? 0.9 * (1 - Math.exp(-(clock.step === prog.step ? clock.inStep : 0) / 45)) / steps.length : 0;
-  const opening = status === 'done' && !suggestion && !importError;
+  const empty = status === 'done' && !section.notes.length;
+  const opening = status === 'done' && !suggestion && !importError && !empty;
   const pct = status === 'done' ? 100 : Math.floor(((prog?.fraction ?? 0) + creep) * 100);
-  const mood = status === 'done' ? 'happy' : status === 'error' ? 'oops' : 'idle';
+  const mood = empty || status === 'error' ? 'oops' : status === 'done' ? 'happy' : 'idle';
   const flagged = status === 'done' ? section.notes.filter(needsCheck).length : 0;
 
   const cancel = () => {
@@ -280,7 +283,6 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
     router.replace('/');
   };
   const retry = () => {
-    clearActiveJob?.();
     setStatus('running');
     setProg(null);
     setAttempt((n) => n + 1);
@@ -316,10 +318,10 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
       <Card style={{ alignItems: 'center', width: '100%', maxWidth: isCompact ? undefined : 560, alignSelf: 'center' }}>
         <Bob active={status === 'running'}><Mascot size={96} mood={mood} /></Bob>
         <T v="h2" center accessibilityRole="header">
-          {status === 'done' ? t('processingTranscriptionComplete') : status === 'error' ? t('processingTranscriptionFailed') : t('processingListeningToYourPerformance')}
+          {empty || status === 'error' ? t('processingTranscriptionFailed') : status === 'done' ? t('processingTranscriptionComplete') : t('processingListeningToYourPerformance')}
         </T>
         <T v="body" muted center accessibilityLiveRegion="polite">
-          {opening ? t('processingOpeningScore') : status === 'done'
+          {empty ? t('processingNoNotes') : opening ? t('processingOpeningScore') : status === 'done'
             ? t('processingTranscriptionCompleteNotesToReview', { v1: section.notes.length, v2: flagged })
             : status === 'error'
               ? t('processingYourAudioAndSettingsAre', { v1: errMsg ? `${errMsg} · ` : '' })
@@ -366,6 +368,13 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
             <T v="small" muted center>{t('processingKeepThisScreenOpenAnd')}</T>
             <Button kind="ghost" label={t('btnCancel')} onPress={cancel} />
           </>
+        ) : null}
+
+        {empty ? (
+          <Stack gap={S.sm} style={{ alignSelf: 'stretch' }}>
+            <Button label={t('uploadChooseAnotherFile')} block onPress={() => router.replace('/new')} />
+            <Button kind="ghost" label={t('processingBackToHome')} block onPress={cancel} />
+          </Stack>
         ) : null}
 
         {importError ? (

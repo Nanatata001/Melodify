@@ -124,9 +124,9 @@ export function useNoteMutations(project: StudioProject, selectedNoteIndex: numb
         const sOpen = tInfo.open[sIdx + 1];
         if (patch.fret !== undefined && typeof sOpen === 'number') {
           updated.stringIdx = sIdx;
-          updated.midi = sOpen + semitonesForFret(patch.fret, p.instrument === 'phin');
+          updated.midi = sOpen + semitonesForFret(patch.fret, p.instrument !== 'guitar');
         } else if (typeof sOpen === 'number' && (updated.fingerLocked || updated.stringIdx !== undefined)) {
-          const f = fretForSemitones(updated.midi - sOpen, p.instrument === 'phin');
+          const f = fretForSemitones(updated.midi - sOpen, p.instrument !== 'guitar');
           const playable = Number.isInteger(f) && f >= 0 && f <= tInfo.maxFret;
           if (!playable && patch.stringIdx !== undefined) return p;
           updated.fret = playable ? f : undefined;
@@ -248,7 +248,7 @@ export function ScoreEditorPanel({
   const thaiLabel = mappedNote.thai;
   const maxStrings = project.instrument === 'guitar' ? 6 : 3;
   const openMidi = tuningInfo.open[activeStringIdx + 1];
-  const phin = project.instrument === 'phin';
+  const phin = project.instrument !== 'guitar'; // the others are written on the phin neck too
   // The pitch decides the fret; a phin pitch between scale frets shows the fret below it and counts as out of range.
   const semis = typeof openMidi === 'number' ? note.midi - openMidi : (note.fret ?? 0);
   const exactFret = fretForSemitones(semis, phin);

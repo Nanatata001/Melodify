@@ -103,7 +103,7 @@ export function useScorePlayback(
       while (next < ordered.length && ordered[next].startMs / 1000 <= now + LOOK_AHEAD_SEC * speed && ordered[next].startMs / 1000 < end) {
         const { item, startMs, endMs } = ordered[next++];
         const pitches = item.type === 'note' ? [item.midi] : item.type === 'chord' ? chordPitches(item.chord) : [];
-        const duration = Math.min(1.5, Math.max(0.12, (endMs - startMs) / 1000 / speed));
+        const duration = Math.max(0.12, (Math.min(endMs / 1000, end) - startMs / 1000) / speed);
         audition(pitches, duration, Math.max(0, (startMs / 1000 - now) / speed));
       }
     };

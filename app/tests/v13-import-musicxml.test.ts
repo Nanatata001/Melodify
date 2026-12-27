@@ -80,7 +80,6 @@ test('preserves key, lyrics, Drop D and technique destinations without inventing
   });
 });
 
-
 test('a final open slide survives our MusicXML export and import', () => {
   const sheet = compositionItemsToSheet([
     { id: 'a', type: 'note', midi: 67, dur: 1 },
@@ -89,4 +88,37 @@ test('a final open slide survives our MusicXML export and import', () => {
   const xml = exportSheetToMusicXml(sheet, { stringsCount: 6 });
   expect(xml).not.toContain('<slide type="start"');
   expect(importMusicXml(xml).compositionItems).toMatchObject([{ midi: 67 }, { midi: 69, slide: true }]);
+});
+
+const file = (measures: string) => `<score-partwise><part-list><score-part id="P1"><part-name>Guitar</part-name></score-part></part-list><part id="P1">${measures}</part></score-partwise>`;
+const quarter = (step: string, octave = 4) => `<note><pitch><step>${step}</step><octave>${octave}</octave></pitch><duration>1</duration></note>`;
+
+test('a pickup bar, a transposing part and a key without an entry are read right; what cannot be shown is reported', () => {
+  const onUnsure = jest.fn();
+  const attributes = (inner: string) => `<attributes><divisions>1</divisions>${inner}<time><beats>4</beats><beat-type>4</beat-type></time><transpose><chromatic>0</chromatic><octave-change>-1</octave-change></transpose></attributes>`;
+  const bar = `<measure>${quarter('C')}${quarter('D')}${quarter('E')}${quarter('F')}</measure>`;
+  const song = importMusicXml(file(`<measure implicit="yes">${attributes('')}${quarter('G')}</measure>${bar}`), onUnsure);
+  expect(song.compositionItems!.slice(0, 3)).toMatchObject([{ type: 'rest', dur: 3 }, { type: 'note', midi: 55 }, { type: 'note', midi: 48 }]);
+  expect(onUnsure).not.toHaveBeenCalled();
+
+  expect(importMusicXml(file(`<measure>${attributes('<key><fifths>1</fifths><mode>minor</mode></key>')}${quarter('E')}</measure>`), onUnsure).musicalKey).toBe('G_major');
+  expect(onUnsure).toHaveBeenCalledTimes(1);
+  importMusicXml(file(`<measure><attributes><divisions>1</divisions><time><beats>3</beats><beat-type>4</beat-type></time></attributes>${quarter('E')}</measure>`), onUnsure);
+  importMusicXml(file(`<measure>${quarter('E')}<barline><repeat direction="backward"/></barline></measure>`), onUnsure);
+  expect(onUnsure).toHaveBeenCalledTimes(3);
+});
+
+test('tremolo survives, flat keys are spelled with flats and an arc starts on the string it is played on', () => {
+  const xml = exportSheetToMusicXml(compositionItemsToSheet([
+    { id: 'a', type: 'note', midi: 64, dur: 1, stringIdx: 1, fret: 5, startMs: 0, endMs: 500 },
+    { id: 'b', type: 'note', midi: 69, dur: 1, stringIdx: 0, fret: 5, startMs: 0, endMs: 500 },
+    { id: 'c', type: 'note', midi: 65, dur: 1, stringIdx: 1, fret: 6, tag: 'h', startMs: 500, endMs: 1000 },
+    { id: 'd', type: 'note', midi: 70, dur: 1, tremolo: true, startMs: 1000, endMs: 1500 },
+  ], { bpm: 120, instrument: 'guitar', tuning: 'standard' }), { stringsCount: 6, musicalKey: 'F_major' });
+  expect(xml).toContain('<step>B</step><alter>-1</alter>');
+  expect(xml).not.toContain('<step>A</step><alter>1</alter>');
+  const starts = xml.split('<note>').filter((part) => part.includes('<hammer-on type="start"'));
+  expect(starts).toHaveLength(1);
+  expect(starts[0]).toContain('<step>E</step>');
+  expect(importMusicXml(xml).compositionItems!.at(-1)).toMatchObject({ midi: 70, tremolo: true });
 });

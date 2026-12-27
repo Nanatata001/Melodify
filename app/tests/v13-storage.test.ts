@@ -175,8 +175,11 @@ test('pulls on sign-in, sends the base revision, and preserves edits made during
     await jest.advanceTimersByTimeAsync(600);
     expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT' && JSON.parse(String(init.body)).deleted)).toBe(false);
 
+    // The server hears of a delete only once it can no longer be undone.
     deleteV13Project(project.id);
-    await jest.advanceTimersByTimeAsync(600);
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT' && JSON.parse(String(init.body)).deleted)).toBe(false);
+    await jest.advanceTimersByTimeAsync(1600);
     expect(fetch.mock.calls.filter(([, init]) => init?.method === 'PUT').map(([, init]) => JSON.parse(String(init?.body))))
       .toContainEqual(expect.objectContaining({ id: project.id, deleted: true, baseRevision: 'd'.repeat(32) }));
   } finally {

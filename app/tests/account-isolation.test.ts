@@ -21,6 +21,8 @@ jest.mock('@/lib/api', () => ({
   getApiBase: () => mockBase,
   setApiBase: (url: string) => { mockBase = url; },
   isDemoMode: () => !mockBase,
+  hasSessionHint: () => false,
+  hasStorageSession: () => false,
   restoreGoogleSession: () => mockRestore(),
   restoreNativeGoogleSession: jest.fn().mockResolvedValue(null),
   forgetNativeSession: jest.fn().mockResolvedValue(undefined),

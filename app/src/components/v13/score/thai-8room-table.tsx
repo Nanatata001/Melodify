@@ -109,7 +109,7 @@ export function Thai8RoomTable({
   const activeNoteIndex = useV13Store(({ transport: { playing, currentTimeSec, offsetMs } }) => {
     if (paper || !playing) return null;
     const now = Math.max(0, currentTimeSec * 1000 + offsetMs);
-    return sheet.notes.find((n) => now >= n.start_ms && now <= n.end_ms)?.index ?? null;
+    return sheet.notes.findLast((n) => now >= n.start_ms && now <= n.end_ms)?.index ?? null;
   });
 
   return (

@@ -2,7 +2,7 @@
  * Melody Studio v1.3 — External Store (useSyncExternalStore)
  * Shared state contract for OpenCode (Home/Score/Publish) and Freebuff CLI (Audio/Studio/Account).
  */
-import { translate, DEFAULT_LANG } from '@/lib/v13/dictionaries';
+import { translate, DEFAULT_LANG, SUPPORTED_LANGS } from '@/lib/v13/dictionaries';
 import { makeId } from '@/lib/id';
 import { createContext, useContext, useSyncExternalStore } from 'react';
 
@@ -82,6 +82,17 @@ export function createStarterProject(title?: string, lang = state.prefs.lang): S
 
 const initialProject = createStarterProject(undefined, DEFAULT_LANG);
 
+/** The demo song the app makes by itself, never edited: a placeholder, not the user's work. */
+export function isUntouchedStarter(project: StudioProject): boolean {
+  if (!SUPPORTED_LANGS.some((lang) => project.title === translate(lang, 'starterTitle') || project.title === translate(lang, 'btnDemoPhin'))) return false;
+  // Ids differ by device, the layer's name by language, and a save drops empty fields.
+  const content = (value: unknown): unknown => (Array.isArray(value) ? value.map(content)
+    : value && typeof value === 'object' ? Object.entries(value)
+      .filter(([key, part]) => part !== null && part !== undefined && !['id', 'title', 'name', 'updatedAt'].includes(key))
+      .sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, part]) => [key, content(part)]) : value);
+  return JSON.stringify(content(project)) === JSON.stringify(content(initialProject));
+}
+
 function initialV13State(project: StudioProject): V13StoreState {
   return {
     projects: [project],
@@ -133,11 +144,13 @@ export function hasInitialV13Projects(): boolean {
 }
 
 /**
- * Back to a fresh workspace (one starter project, default prefs, empty history). Used when the user
+ * Back to a fresh workspace (one starter project, default prefs but the same language, empty history). Used when the user
  * wipes local data or deletes the account, so no v1.3 project outlives the wipe in memory.
  */
 export function resetV13Store(): void {
-  state = initialV13State(createStarterProject(undefined, DEFAULT_LANG));
+  const { lang } = state.prefs;
+  state = initialV13State(createStarterProject());
+  state.prefs.lang = lang;
   emit();
 }
 

@@ -2,6 +2,7 @@ import { memo, useMemo, useState, type ReactNode } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { onWidth } from '@/hooks/use-layout';
+import { keyFifths } from '@/lib/v13/export-musicxml';
 import { useI18n } from '@/lib/v13/i18n';
 import { resolveTuning } from '@/lib/v13/score-bridge';
 import { F } from '@/theme/tokens';
@@ -145,7 +146,7 @@ export const ScorePaper = memo(function ScorePaper({
         )}
         {staffNumber > 0 && (
           <ScoreSection id="staff" number={staffNumber} label={t(onAdd ? 'secStaff' : 'scoreStaff')} paper={paper}>
-            <ScoreStaff entries={entries} doMidi={doMidi} bpm={project.bpm} paper={paper} width={width} zoom={zoom}
+            <ScoreStaff entries={entries} doMidi={doMidi} flats={keyFifths[project.musicalKey] < 0} bpm={project.bpm} paper={paper} width={width} zoom={zoom}
               activeId={activeId} activeBar={activeBar} selectedId={selectedId} loopBars={loopBars}
               noteBeats={noteBeats} onAdd={onAdd} onHoverPitch={onHoverPitch} onPressBar={onPressBar} onSelect={onSelect} />
           </ScoreSection>
