@@ -108,7 +108,7 @@ export function StudioTimeline({
           if (l.id !== from && l.id !== to) return l;
           const clips = from === to ? l.clips.map((c) => c.id === updated.id ? updated : c)
             : l.id === to ? [...l.clips, updated] : l.clips.filter((c) => c.id !== updated.id);
-          return { ...l, clips: push && l.id === to ? pushStudioClips(clips, updated.id) : clips };
+          return { ...l, clips: push && l.id === to ? pushStudioClips(clips, updated.id, edge === 'move' ? undefined : l.clips.find((c) => c.id === updated.id)) : clips };
         }),
       };
     });

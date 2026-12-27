@@ -82,15 +82,16 @@ export function snapStudioClip(clip: StudioClip, others: StudioClip[], reach: nu
   return { ...clip, startSec };
 }
 
-/** Push clips that `id` now overlaps out of its way, in their order: earlier ones left while there is room, the rest right. */
-export function pushStudioClips(clips: StudioClip[], id: string): StudioClip[] {
+/** Push clips that `id` now overlaps out of its way, in their order: earlier ones left while there is room, the rest right. `before` = the clip as it was, when only its edge moved. */
+export function pushStudioClips(clips: StudioClip[], id: string, before?: StudioClip): StudioClip[] {
   const anchor = clips.find((clip) => clip.id === id);
   if (!anchor) return clips;
   const middle = (clip: StudioClip) => clip.startSec + clip.duration / 2;
+  const pivot = middle(before ?? anchor);
   const others = clips.filter((clip) => clip !== anchor).sort((a, b) => a.startSec - b.startSec);
   const moved = new Map<string, number>();
-  const right = others.filter((clip) => middle(clip) >= middle(anchor));
-  const left = others.filter((clip) => middle(clip) < middle(anchor));
+  const right = others.filter((clip) => middle(clip) >= pivot);
+  const left = others.filter((clip) => middle(clip) < pivot);
   let limit = anchor.startSec;
   for (const clip of [...left].reverse()) {
     if (clip.startSec + clip.duration <= limit + 1e-6) break;

@@ -8,12 +8,12 @@ import { useSyncExternalStore } from 'react';
 
 import { showAlert, showConfirm } from '@/lib/dialog-queue';
 
-import { deleteAccount, forgetNativeSession, getApiBase, getConfiguredApiBase, hasSessionHint, hasToken, isDemoMode, restoreGoogleSession, restoreNativeGoogleSession, revokeGoogleSession, setApiBase, setSessionExpiredHandler, setToken, setWebSession, verifyGoogleSession, verifyNativeGoogleSession, type DeleteAccountResult } from '@/lib/api';
+import { deleteAccount, forgetNativeSession, getApiBase, getConfiguredApiBase, hasSessionHint, hasToken, isDemoMode, onOtherTabSignedOut, restoreGoogleSession, restoreNativeGoogleSession, revokeGoogleSession, setApiBase, setSessionExpiredHandler, setToken, setWebSession, verifyGoogleSession, verifyNativeGoogleSession, type DeleteAccountResult } from '@/lib/api';
 import { clearV13Workspace, LocalDataNotCleared, type LocalDataPart } from '@/lib/v13/storage';
 import { forgetAudio, keepAudio, restoreAudio } from '@/lib/audio-store';
 import { INSTR, reserveNoteIds, setScoreContext, type Instrument, type Note } from '@/lib/music';
 import { seedState } from './mock';
-import { clearPendingDraft, readPendingDraft, readSavedState, writeSavedState } from './persistence';
+import { clearPendingDraft, peekSavedState, readPendingDraft, readSavedState, writeSavedState } from './persistence';
 
 
 export type SectionState = 'ok' | 'edit' | 'exp' | 'none';
@@ -155,6 +155,8 @@ type Workspace = Pick<AppState, 'projects' | 'sections' | 'lastSectionId' | 'dra
 /** Older saves kept one job. */
 type SavedWorkspace = Omit<Workspace, 'jobs'> & { jobs?: ActiveJob[]; activeJob?: ActiveJob | null };
 let workspaces: Record<string, SavedWorkspace> = {};
+/** The saved text this tab last read or wrote. */
+let lastSaved: string | null = null;
 let activeWorkspace = 'locked';
 
 function freshWorkspace(): Workspace {
@@ -177,13 +179,33 @@ function saveWorkspace() {
   };
 }
 
+const jobsOf = ({ jobs, activeJob }: SavedWorkspace) => jobs ?? (activeJob ? [activeJob] : []);
+
+/** Every tab saves everyone's sections and jobs, so take in what another tab saved before writing over it. */
+function takeOtherTab() {
+  const text = peekSavedState();
+  if (!text || text === lastSaved) return;
+  lastSaved = text;
+  const theirs = (JSON.parse(text) as { workspaces?: Record<string, SavedWorkspace> }).workspaces;
+  if (!theirs) return;
+  workspaces = theirs;
+  const shown = theirs[activeWorkspace];
+  if (!shown) return;
+  // An address of kept audio works only in the tab that made it; the kept copy gives this tab its own.
+  const sections = Object.fromEntries(Object.entries(shown.sections).map(([id, section]) =>
+    [id, section.audioUri?.startsWith('blob:') ? { ...section, audioUri: state.sections[id]?.audioUri ?? null } : section]));
+  state = { ...state, projects: shown.projects, sections, lastSectionId: shown.lastSectionId, jobs: jobsOf(shown) };
+  reserveNoteIds(Object.values(sections).flatMap((section) => [...section.notes, ...section.origNotes]));
+}
+
 function switchWorkspace(user: User, server: string) {
   const target = workspaceFor(user, server);
   if (target === activeWorkspace) return;
+  if (hydrated) takeOtherTab();
   saveWorkspace();
   activeWorkspace = target;
-  const { activeJob, jobs = activeJob ? [activeJob] : [], ...selected }: SavedWorkspace = workspaces[target] ?? freshWorkspace();
-  state = { ...state, ...selected, jobs, draft: { ...seedState().draft, ...selected.draft } };
+  const { activeJob: _activeJob, ...selected }: SavedWorkspace = workspaces[target] ?? freshWorkspace();
+  state = { ...state, ...selected, jobs: jobsOf(workspaces[target] ?? selected), draft: { ...seedState().draft, ...selected.draft } };
   reserveNoteIds(Object.values(state.sections).flatMap((section) => [...section.notes, ...section.origNotes]));
   void restoreKeptAudio(target);
 }
@@ -193,6 +215,7 @@ function switchWorkspace(user: User, server: string) {
 export async function hydrateState(): Promise<void> {
   if (hydrated) return;
   const raw = await readSavedState();
+  lastSaved = raw;
   if (raw) {
     const saved = JSON.parse(raw) as Partial<AppState>;
     if (!saved.projects || !saved.sections || typeof saved.serverBase !== 'string') throw new Error('Invalid saved state');
@@ -277,6 +300,7 @@ export async function attachAudio(sectionId: string, uri: string, name?: string)
 export const getState = () => state;
 
 export function setState(update: Partial<AppState> | ((s: AppState) => Partial<AppState>)) {
+  if (hydrated) takeOtherTab();
   const patch = typeof update === 'function' ? update(state) : update;
   state = { ...state, ...patch };
   listeners.forEach((l) => l());
@@ -294,7 +318,7 @@ export function setState(update: Partial<AppState> | ((s: AppState) => Partial<A
       showVib,
       workspaces,
     });
-    saveChain = saveChain.catch(() => undefined).then(() => writeSavedState(data)).catch((error) => {
+    saveChain = saveChain.catch(() => undefined).then(() => writeSavedState(data)).then(() => { lastSaved = data; }).catch((error) => {
       console.error('Melodify: saving local work failed', error);
       notify(currentText('errSaveLocal'), currentText('errSaveDetail'));
     });
@@ -518,6 +542,7 @@ export function clearActiveJob(sectionId: string) {
 
 /** Forget everyone's sections, kept audio and unsent upload, as clearing the v1.3 songs does; failures go into `failed`. */
 async function forgetLocalWork(failed: LocalDataPart[]) {
+  takeOtherTab();
   const audio = new Map<string, string | null>();
   for (const { sections } of [...Object.values(workspaces), state]) {
     for (const { audioKey, audioUri } of Object.values(sections)) if (audioKey) audio.set(audioKey, audioUri);
@@ -602,6 +627,9 @@ setSessionExpiredHandler(() => {
   setState({ user: null });
   tellSessionEnded();
 });
+
+// Signed out in another tab: this one puts the account's work away too, instead of showing it until its next request.
+onOtherTabSignedOut(() => { if (state.user) clearSignIn(); });
 
 export async function signInWithGoogle(credential: string, remember: boolean, signal: AbortSignal) {
   const server = getApiBase();

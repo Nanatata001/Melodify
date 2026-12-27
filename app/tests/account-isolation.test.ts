@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 const mockRead = jest.fn();
 const mockWrite = jest.fn();
 const mockDraft = jest.fn();
+const mockPeek = jest.fn();
 const mockClearDraft = jest.fn();
 const mockVerify = jest.fn();
 const mockRestore = jest.fn();
@@ -13,8 +14,10 @@ const mockKeepAudio = jest.fn();
 const mockForgetAudio = jest.fn();
 let mockBase = 'https://api.example.org';
 let mockExpired: (() => void) | undefined;
+let mockOtherTab: (() => void) | undefined;
 jest.mock('@/state/persistence', () => ({
   readSavedState: () => mockRead(), writeSavedState: (value: string) => mockWrite(value),
+  peekSavedState: () => mockPeek(),
   readPendingDraft: () => mockDraft(), clearPendingDraft: () => mockClearDraft(),
 }));
 jest.mock('@/lib/audio-store', () => ({
@@ -31,6 +34,7 @@ jest.mock('@/lib/api', () => ({
   forgetNativeSession: jest.fn().mockResolvedValue(undefined),
   verifyGoogleSession: (...args: unknown[]) => mockVerify(...args),
   revokeGoogleSession: () => mockRevoke(),
+  onOtherTabSignedOut: (listener: () => void) => { mockOtherTab = listener; },
   setSessionExpiredHandler: (handler: () => void) => { mockExpired = handler; },
   setWebSession: jest.fn(), setToken: jest.fn(),
   hasToken: () => true, deleteAccount: async () => ({ ok: true, status: 'deleted' }),
@@ -43,6 +47,7 @@ beforeEach(() => {
   mockExpired = undefined;
   mockRead.mockReset().mockResolvedValue(null);
   mockWrite.mockReset().mockResolvedValue(undefined);
+  mockPeek.mockReset().mockReturnValue(null);
   mockDraft.mockReset().mockResolvedValue(null);
   mockClearDraft.mockReset().mockResolvedValue(undefined);
   mockRestore.mockReset().mockResolvedValue(null);
@@ -286,6 +291,29 @@ test('two running transcriptions are both kept, also from a save that knew only 
   expect(store.getState().jobs.map(({ jobId }) => jobId)).toEqual(['q-one', 'sent']);
   store.clearActiveJob('one');
   expect(store.getState().jobs.map(({ jobId }) => jobId)).toEqual(['sent']);
+});
+
+test('two tabs keep each other\'s jobs, and a sign-out in one puts the account away in both', async () => {
+  const job = (sectionId: string) => ({ sectionId, jobId: `q-${sectionId}`, title: sectionId }) as import('../src/state/store').ActiveJob;
+  mockRestore.mockResolvedValue({ email: 'a@example.org', session_id: 'a' });
+  const store = require('../src/state/store') as typeof import('../src/state/store');
+  await store.hydrateState();
+  await store.restoreSession();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const other = JSON.parse(String(mockWrite.mock.calls.at(-1)![0]));
+  const shown = other.workspaces[`account:${mockBase}:a@example.org`];
+  shown.jobs = [job('theirs')];
+  shown.sections.theirs = { id: 'theirs', projectId: 'p', notes: [], origNotes: [], audioUri: 'blob:other-tab', audioKey: 'k' };
+  mockPeek.mockReturnValue(JSON.stringify(other));
+  store.setActiveJob(job('mine'));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.getState().jobs.map(({ sectionId }) => sectionId)).toEqual(['theirs', 'mine']);
+  expect(store.getState().sections.theirs.audioUri).toBeNull();
+  mockPeek.mockReturnValue(String(mockWrite.mock.calls.at(-1)![0]));
+  store.clearActiveJob('theirs');
+  expect(store.getState().jobs.map(({ sectionId }) => sectionId)).toEqual(['mine']);
+  mockOtherTab!();
+  expect(store.getState()).toMatchObject({ user: null, jobs: [] });
 });
 
 test('a wipe that leaves data on the device says what stayed, after clearing the rest', async () => {

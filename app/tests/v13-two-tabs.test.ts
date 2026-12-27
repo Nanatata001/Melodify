@@ -213,6 +213,15 @@ test('an edit made just before the page closed is there when it opens again, unl
   files.set(workspaceKey, JSON.stringify({ ...stored(), projects }));
   const d = await openTab();
   expect(songs(d.getV13State().projects)).toContain('One 105');
+
+  // Deleted in another tab after that edit: it stays deleted.
+  edit(d, 'Two', { bpm: 110 });
+  d.keepUnsavedProject();
+  const kept = stored();
+  files.set(workspaceKey, JSON.stringify({ ...kept, projects: kept.projects.filter((p: StudioProject) => p.id !== 'Two'),
+    syncDeletes: [{ id: 'Two', updatedAt: Date.now() + 1000, deleted: true }] }));
+  const e = await openTab();
+  expect(songs(e.getV13State().projects).join()).not.toContain('Two');
 });
 
 test('missing a wipe notification cannot restore the erased workspace', async () => {

@@ -412,6 +412,9 @@ function addLeftBehind(workspace: Partial<PersistedWorkspace>): void {
     const projects = workspace.projects ?? [];
     const saved = projects.find(({ id }) => id === left.project.id);
     if (saved && saved.updatedAt >= left.project.updatedAt) return;
+    // A song the account had that is gone now was deleted in another tab: only a newer edit brings it back.
+    const deletedAt = workspace.syncDeletes?.find(({ id }) => id === left.project.id)?.updatedAt ?? workspace.syncBases?.[left.project.id]?.updatedAt;
+    if (!saved && deletedAt !== undefined && deletedAt >= left.project.updatedAt) return;
     workspace.projects = saved ? projects.map((project) => (project === saved ? left.project : project)) : [left.project, ...projects];
     workspace.activeProjectId = left.project.id;
   } catch {

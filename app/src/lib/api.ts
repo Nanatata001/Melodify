@@ -179,6 +179,12 @@ export function hasSessionHint(): boolean {
   return webStorage()?.getItem(SESSION_HINT_KEY) === '1';
 }
 
+/** Browsers tell the other tabs when one of them removes the hint. */
+export function onOtherTabSignedOut(listener: () => void) {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+  window.addEventListener?.('storage', ({ key, newValue }) => { if (key === SESSION_HINT_KEY && !newValue) listener(); });
+}
+
 function setSessionHint(on: boolean) {
   const store = webStorage();
   if (!store) return;

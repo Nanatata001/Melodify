@@ -11,7 +11,7 @@ import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { pitchName, scoreDurations } from './score-model';
 import { unsureStrings } from './strings';
-import { insertNoteAfter, mergeTremoloRun, recordScoreEdit, timeEditorItems, withNoteLength, withTimes, type NoteItem } from './editor-items';
+import { insertNoteAfter, isRecorded, mergeTremoloRun, recordScoreEdit, timeEditorItems, withNoteLength, withTimes, type NoteItem } from './editor-items';
 import {
   GlassBadge,
   GlassButton,
@@ -72,6 +72,8 @@ export function moveNoteItem(items: CompositionItem[], order: readonly number[],
   const [first, second] = dir < 0 ? [other, self] : [self, other];
   const a = items[first];
   const b = items[second];
+  // Struck together: they have no places to trade.
+  if (a.type !== 'chord' && b.type !== 'chord' && a.startMs != null && a.startMs === b.startMs) return items;
   const next = [...items];
   next[first] = b;
   next[second] = a;
@@ -285,7 +287,7 @@ export function ScoreEditorPanel({
     const id = newNoteId();
     updateActiveV13Project((p) => recordScoreEdit(
       p,
-      insertNoteAfter(p.compositionItems, p.bpm, rawIdx, id),
+      insertNoteAfter(p.compositionItems, p.bpm, rawIdx, id, isRecorded(p)),
       { op: 'insert', index: selectedNoteIndex + 1 },
     ));
     onChangeSelected(id);

@@ -108,4 +108,6 @@ test('a clip pushed against the start keeps the order of the track', () => {
   const starts = (clips: StudioClip[]) => clips.map((c) => [c.id, c.startSec]);
   expect(starts(pushStudioClips([at('a', 0, 6.5), at('b', 5.5, 3), at('c', 9, 2)], 'b'))).toEqual([['a', 0], ['b', 6.5], ['c', 9.5]]);
   expect(starts(pushStudioClips([at('a', 1, 4), at('b', 4, 5)], 'b'))).toEqual([['a', 0], ['b', 4]]);
+  // Only an edge moved: the order is the one from before, however long the clip became.
+  expect(starts(pushStudioClips([at('a', 0, 8), at('b', 3, 1), at('c', 4, 5)], 'a', at('a', 0, 3)))).toEqual([['a', 0], ['b', 8], ['c', 9]]);
 });

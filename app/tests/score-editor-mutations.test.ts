@@ -1,5 +1,5 @@
 import { renderHook } from '@testing-library/react-native';
-import { insertNoteAt, withNoteLength, withTempo, type NoteItem } from '@/components/v13/score/editor-items';
+import { insertNoteAfter, insertNoteAt, withNoteLength, withTempo, type NoteItem } from '@/components/v13/score/editor-items';
 import { moveNoteItem, nearestPitchForPc, nudgeNoteItem, useNoteMutations } from '@/components/v13/score/score-editor-panel';
 import { compositionItemsToSheet } from '@/lib/v13/score-bridge';
 import { createStarterProject, createV13Project, getActiveV13Project, getV13State } from '@/state/v13-store';
@@ -33,6 +33,19 @@ test('a note added without a time still trades places with a timed one', async (
 test('audio kept next to written notes does not hold them to their times', () => {
   const project = { ...createStarterProject(), bpm: 120, sourceAudioUri: 'blob:a', lastJobId: null, compositionItems: [timed('a', 60, 0, 500), timed('b', 62, 500, 1000)] };
   expect(withTempo(project, 60).compositionItems[1]).toMatchObject({ startMs: 1000, endMs: 2000 });
+});
+
+test('a note put into a recording leaves the others at their times', () => {
+  const at = (items: CompositionItem[]) => items.map((item) => 'startMs' in item && [item.id, item.startMs, item.endMs]);
+  const items = [timed('a', 60, 0, 400), timed('b', 62, 1000, 1500), timed('c', 64, 1500, 2000)];
+  expect(at(insertNoteAfter(items, 120, 0, 'new', true))).toEqual([['a', 0, 400], ['new', 400, 900], ['b', 1000, 1500], ['c', 1500, 2000]]);
+  expect(at(insertNoteAfter(items, 120, 1, 'new', true))).toEqual([['a', 0, 400], ['b', 1000, 1250], ['new', 1250, 1500], ['c', 1500, 2000]]);
+  expect(at(insertNoteAfter(items, 120, 1, 'new'))).toEqual([['a', 0, 400], ['b', 1000, 1500], ['new', 1500, 2000], ['c', 2000, 2500]]);
+});
+
+test('notes struck together have no places to trade', () => {
+  const items = [timed('a', 60, 0, 500), timed('b', 64, 0, 500), timed('c', 62, 500, 1000)];
+  expect(moveNoteItem(items, [0, 1, 2], 0, 1)).toBe(items);
 });
 
 test('moving past either end leaves the items untouched', () => {

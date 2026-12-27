@@ -32,7 +32,7 @@ export function deleteScoreItem(project: ProjectWithCorrectionHistory, id: strin
 }
 
 /** Only a transcription ties notes to a recording; audio the user added next to written notes does not. */
-const isRecorded = (project: StudioProject) => Boolean(project.lastJobId);
+export const isRecorded = (project: StudioProject) => Boolean(project.lastJobId);
 
 /** Written notes keep their beats at a new tempo; notes that go with a recording keep their times. */
 export function withTempo(project: StudioProject, bpm: number): StudioProject {
@@ -103,7 +103,8 @@ export function insertNoteAt(items: CompositionItem[], bpm: number, note: NoteIt
   return next.filter((item) => item.type !== 'rest' || !here.some(({ id }) => id === item.id));
 }
 
-export function insertNoteAfter(items: CompositionItem[], bpm: number, selectedIndex: number, id: string) {
+/** `recorded`: the notes after it stay with the recording, so the new one fits before the next, or halves the selected one. */
+export function insertNoteAfter(items: CompositionItem[], bpm: number, selectedIndex: number, id: string, recorded = false) {
   const timeline = timeEditorItems(items, bpm);
   const selected = timeline.find(({ index }) => index === selectedIndex);
   if (!selected || selected.item.type !== 'note') return items;
@@ -125,6 +126,18 @@ export function insertNoteAfter(items: CompositionItem[], bpm: number, selectedI
     entry.item.startMs > item.startMs || (entry.item.startMs === item.startMs && entry.index > selectedIndex);
   const earliestFollowing = timeline.reduce((earliest, entry) =>
     followsSelected(entry) ? Math.min(earliest, entry.item.startMs) : earliest, Infinity);
+  if (recorded) {
+    const next = withTimes(items, bpm);
+    const following = timeline.reduce((earliest, entry) => entry.item.startMs > item.startMs ? Math.min(earliest, entry.item.startMs) : earliest, Infinity);
+    let [startMs, endMs] = [item.endMs, Math.min(item.endMs + duration, following)];
+    if (endMs - startMs < slotMs(bpm) / 2) {
+      endMs = Math.min(item.endMs, following);
+      startMs = (item.startMs + endMs) / 2;
+      next[selectedIndex] = { ...item, userEdited: true, endMs: startMs, dur: (startMs - item.startMs) / (4 * slotMs(bpm)) };
+    }
+    next.splice(selectedIndex + 1, 0, { ...inserted, startMs, endMs, dur: (endMs - startMs) / (4 * slotMs(bpm)) });
+    return next;
+  }
   // Clear an existing overlap at the insertion point without closing gaps between later notes.
   const shift = duration + Math.max(0, item.endMs - earliestFollowing);
   const next = [...items];

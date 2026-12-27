@@ -49,6 +49,16 @@ export function RecordPanel({ onDone }: { onDone: (r: Recording) => void }) {
     previewPlayerRef.current = null;
   };
 
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    // expo-audio leaves the microphone on when the page goes away while recording.
+    return () => {
+      gone.current = true;
+      try { if (recorder.isRecording) void recorder.stop().catch(() => undefined); } catch { /* released with the panel (native) */ }
+    };
+  }, [recorder]);
+
   useEffect(() => () => {
     if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
     try { previewPlayerRef.current?.pause(); } catch { /* already paused */ }
@@ -64,9 +74,11 @@ export function RecordPanel({ onDone }: { onDone: (r: Recording) => void }) {
     try {
       const perm = await AudioModule.requestRecordingPermissionsAsync();
       if (!perm.granted) { setDenied(true); return; }
+      if (gone.current) return;
       try { await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true }); } catch { /* web */ }
       await recorder.prepareToRecordAsync();
       recorder.record();
+      if (gone.current) await recorder.stop();
     } catch {
       setMsg('recStartError');
     }
