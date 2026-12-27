@@ -31,6 +31,9 @@ import type { StudioProject, WorkspaceTab } from '@/types/v13';
 // RN-web passes hovered to Pressable styles; the RN types leave it out.
 type HoverState = { pressed: boolean; hovered?: boolean };
 
+/** A delete and its undo do not wait for the save timer: a reload right after must show what the user chose. */
+const saveNow = () => void saveV13Workspace().catch(() => undefined);
+
 function goTo(tab: Exclude<WorkspaceTab, 'home'>) {
   setV13ActiveTab(tab);
   router.push(`/${tab}`);
@@ -62,6 +65,7 @@ export default function Home() {
       const next = [...list];
       next.splice(Math.min(undoable.index, next.length), 0, undoable.project);
       setV13Projects(next);
+      saveNow();
     }
     setUndoable(null);
   };
@@ -187,7 +191,7 @@ export default function Home() {
             if (pendingDelete) {
               setUndoable({ project: pendingDelete, index: getV13State().projects.findIndex((p) => p.id === pendingDelete.id), owner });
               deleteV13Project(pendingDelete.id);
-              void saveV13Workspace().catch(() => undefined); // a reload right now must not bring it back
+              saveNow();
             }
             setPendingDelete(null);
           }} />
