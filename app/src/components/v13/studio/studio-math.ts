@@ -82,25 +82,32 @@ export function snapStudioClip(clip: StudioClip, others: StudioClip[], reach: nu
   return { ...clip, startSec };
 }
 
-/** Push clips that `id` now overlaps out of its way: earlier ones left while there is room, the rest right. */
-export function pushStudioClips(clips: StudioClip[], id: string): StudioClip[] {
+/** Push clips that `id` now overlaps out of its way, in their order: earlier ones left while there is room, the rest right. `before` = the clip as it was, when only its edge moved. */
+export function pushStudioClips(clips: StudioClip[], id: string, before?: StudioClip): StudioClip[] {
   const anchor = clips.find((clip) => clip.id === id);
   if (!anchor) return clips;
   const middle = (clip: StudioClip) => clip.startSec + clip.duration / 2;
+  const pivot = middle(before ?? anchor);
   const others = clips.filter((clip) => clip !== anchor).sort((a, b) => a.startSec - b.startSec);
   const moved = new Map<string, number>();
-  const right = others.filter((clip) => middle(clip) >= middle(anchor));
+  const right = others.filter((clip) => middle(clip) >= pivot);
+  const left = others.filter((clip) => middle(clip) < pivot);
   let limit = anchor.startSec;
-  for (const clip of others.filter((c) => middle(c) < middle(anchor)).reverse()) {
+  for (const clip of [...left].reverse()) {
     if (clip.startSec + clip.duration <= limit + 1e-6) break;
-    const startSec = limit - clip.duration;
-    if (startSec < 0) right.unshift(clip);
-    else {
-      moved.set(clip.id, startSec);
-      limit = startSec;
-    }
+    limit -= clip.duration;
+    moved.set(clip.id, limit);
   }
-  let free = anchor.startSec + anchor.duration;
+  if (limit < -1e-6) {
+    // No room before it: the earlier clips close up from the start and this one follows them.
+    limit = 0;
+    for (const clip of left) {
+      moved.set(clip.id, limit);
+      limit += clip.duration;
+    }
+    moved.set(anchor.id, limit);
+  }
+  let free = (moved.get(anchor.id) ?? anchor.startSec) + anchor.duration;
   for (const clip of right) {
     if (clip.startSec >= free - 1e-6) break; // only clips that are in the way move
     moved.set(clip.id, free);
@@ -126,13 +133,23 @@ export function crossfadeStudioClips(clips: StudioClip[], id?: string): StudioCl
   return patches.size ? clips.map((clip) => ({ ...clip, ...patches.get(clip.id) })) : null;
 }
 
+/** A clip given a new length, never past the end of its file, with the part of the wave that still sounds. */
+export function resizeStudioClip(clip: StudioClip, length: number, file?: StudioMedia): StudioClip {
+  const rate = clip.stretchRate > 0 ? clip.stretchRate : 1;
+  if (!file?.duration) return { ...clip, duration: length };
+  const duration = Math.min(length, Math.max(0.05, (file.duration - clip.trimStart) / rate));
+  const at = (sec: number) => Math.round(file.peaks.length * sec / file.duration);
+  return { ...clip, duration, peaks: file.peaks.slice(at(clip.trimStart), at(clip.trimStart + duration * rate)) };
+}
+
 export type ClipDrag = 'move' | 'left' | 'right';
 
-export function dragStudioClip(clip: StudioClip, mode: 'trim' | 'stretch', edge: ClipDrag, delta: number): StudioClip {
+export function dragStudioClip(clip: StudioClip, mode: 'trim' | 'stretch', edge: ClipDrag, delta: number, file?: StudioMedia): StudioClip {
   if (edge === 'move') return { ...clip, startSec: Math.max(0, clip.startSec + delta) };
 
   const rate = clip.stretchRate > 0 ? clip.stretchRate : 1;
   const minDuration = 0.05;
+  if (edge === 'right' && mode === 'trim' && file) return resizeStudioClip(clip, Math.max(minDuration, clip.duration + delta), file);
   let startSec = clip.startSec;
   let duration = clip.duration;
   let trimStart = clip.trimStart;
@@ -151,7 +168,9 @@ export function dragStudioClip(clip: StudioClip, mode: 'trim' | 'stretch', edge:
       if (shift > 0) peaks = peaks.slice(Math.round(peaks.length * shift / clip.duration));
     }
   }
-  return { ...clip, startSec, duration, trimStart, peaks, stretchRate: mode === 'stretch' ? rate * clip.duration / duration : rate };
+  const next = { ...clip, startSec, duration, trimStart, peaks };
+  if (edge === 'left' && mode === 'trim' && file) return resizeStudioClip(next, duration, file);
+  return { ...next, stretchRate: mode === 'stretch' ? rate * clip.duration / duration : rate };
 }
 
 /**

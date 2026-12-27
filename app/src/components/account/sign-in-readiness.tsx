@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { Platform, Pressable } from 'react-native';
 
 import { useI18n } from '@/lib/v13/i18n';
+import { Button } from '@/components/ui/button';
 import { Notice, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
 import { checkHealth, getApiBase, isLocalServerUrl, type Health } from '@/lib/api';
@@ -18,6 +19,8 @@ export function SignInReadiness({ compact = false }: { compact?: boolean }) {
   const base = getApiBase();
   const [health, setHealth] = useState<Health | null>(null);
   const [unreachable, setUnreachable] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [settled, setSettled] = useState(-1);
 
   useEffect(() => {
     if (!base) return;
@@ -31,9 +34,12 @@ export function SignInReadiness({ compact = false }: { compact?: boolean }) {
       })
       .catch(() => {
         if (!controller.signal.aborted) setUnreachable(true);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setSettled(attempt);
       });
     return () => controller.abort();
-  }, [base]);
+  }, [base, attempt]);
 
   if (!base) return null;
   const origin = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : undefined;
@@ -55,6 +61,9 @@ export function SignInReadiness({ compact = false }: { compact?: boolean }) {
         {problems.map((p) => (
           <T key={p} v="small">{`• ${p}`}</T>
         ))}
+        {unreachable ? (
+          <Button kind="soft" label={t('processingTryAgain')} busy={settled !== attempt} disabled={settled !== attempt} onPress={() => setAttempt((n) => n + 1)} />
+        ) : null}
         {origin && isLocalServerUrl(base) ? (
           <Pressable accessibilityRole="button" accessibilityLabel={t('accountCopyOrigin', 'คัดลอก origin')}
             onPress={() => void navigator.clipboard?.writeText(origin)} style={{ minHeight: 44, justifyContent: 'center' }}>

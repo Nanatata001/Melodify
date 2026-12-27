@@ -55,12 +55,15 @@ function ProcessingScreen() {
   );
 }
 
+/** This section's job, or the newest one when the address names none. */
+const findJob = (sectionId?: string, jobs = getState().jobs) => (sectionId ? jobs.find((job) => job.sectionId === sectionId) : jobs.at(-1));
+
 /** The user gave up on this section's job: forget it here and on the server. */
 function dropJob(sectionId?: string) {
-  const job = getState()?.activeJob;
-  if (sectionId && job?.sectionId !== sectionId) return;
-  if (job && job.apiBase === getApiBase()) cancelQueueJob(job.jobId);
-  clearActiveJob?.();
+  const job = findJob(sectionId);
+  if (!job) return;
+  if (job.jobId && job.apiBase === getApiBase()) cancelQueueJob(job.jobId);
+  clearActiveJob(job.sectionId);
 }
 
 /** Seconds since the current step began, ticking while the job runs. */
@@ -96,7 +99,7 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
     dialogContent: { alignItems: 'center', gap: S.md, padding: S.xl },
   }));
   const { isCompact } = useLayout();
-  const activeJob = useStore((s) => s.activeJob);
+  const activeJob = useStore((s) => findJob(sectionId, s.jobs));
   const id = sectionId || activeJob?.sectionId || '';
   const section = useStore((s) => s.sections[id]);
   const instrument = useStore((s) => (section ? s.projects[section.projectId]?.instrument : undefined) ?? activeJob?.instrument);
@@ -120,8 +123,8 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
     if (!exists) return;
     const ctrl = new AbortController();
     const curState = getState?.();
-    const job = curState?.activeJob;
-    const resumable = job && job.sectionId === id && job.apiBase === getApiBase() && hasToken() ? job : null;
+    const job = findJob(id);
+    const resumable = job?.jobId && job.apiBase === getApiBase() && hasToken() ? job : null;
 
     if (!resumable && curState?.sections[id]?.state === 'ok') {
       queueMicrotask(() => {
@@ -132,7 +135,8 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
 
     const handleErr = (e: unknown) => {
       if (ctrl.signal.aborted || isAbort(e)) return;
-      clearActiveJob?.();
+      // The job goes on while the connection is down: trying again reconnects to it instead of sending the audio twice.
+      if (!isUnreachable(e)) clearActiveJob(id);
       setErrMsg(isUnreachable(e)
         ? (isLocalServerUrl(getApiBase())
           ? jobText('processingCannotReachTheProcessingServer')
@@ -163,7 +167,6 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
             doMidi: c.doMidi, tuningKey: c.tuningKey, capo: resumable.capo ?? 0, scale: c.scale, serverJobId: res.job_id, sha: res.sha,
             audioStart: resumable.audioStart,
           });
-          clearActiveJob?.();
           setStatus('done');
           const suggested = res.suggested_phin_lai;
           const selected = resumable.lai;
@@ -175,8 +178,9 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
         })
         .catch((e: unknown) => {
           if (ctrl.signal.aborted || !isJobLost(e)) return handleErr(e);
+          if (getState().sections[id]?.state === 'ok') return setStatus('done'); // the notes came before, only its song is missing
           // Same as the retry button: without the active job the next run submits the section again.
-          clearActiveJob?.();
+          clearActiveJob(id);
           setProg(null);
           setAttempt((n) => n + 1);
         });
@@ -191,10 +195,10 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
       const jobCapo = pinned?.capo ?? (jobInstr === 'guitar' ? draft?.capo ?? 0 : 0);
       const jobSep = pinned?.separation ?? draft?.separation ?? 'off';
 
-      setQueueJobStartedHandler?.((queueId) => {
+      const keepJob = (jobId: string) => {
         if (ctrl.signal.aborted || !sec) return;
-        setActiveJob?.({
-          jobId: queueId,
+        setActiveJob({
+          jobId,
           sectionId: id,
           projectId: sec.projectId,
           title: sec.name,
@@ -207,7 +211,9 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
           audioStart: sec.a,
           startedAt: Date.now(),
         });
-      });
+      };
+      keepJob(''); // left during the upload, Home still leads back here and the kept audio is sent again
+      setQueueJobStartedHandler?.(keepJob);
 
       transcribeSection(
         id,
@@ -219,7 +225,6 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
       )
         .then((r) => {
           if (ctrl.signal.aborted) return;
-          clearActiveJob?.();
           setStatus('done');
           setSuggestion(r.phinLai);
           if (!r.phinLai) AccessibilityInfo.announceForAccessibility(jobText('processingTranscriptionCompleteNotesToReview', { v1: r.noteCount, v2: r.flagged }));
@@ -239,11 +244,14 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
     if (status !== 'done' || suggestion || !instrument) return;
     const completed = getState?.().sections[id];
     if (completed?.state !== 'ok') return;
+    if (!completed.notes.length) return clearActiveJob(id);
     const ctrl = new AbortController();
     void importTranscribedSection(completed, instrument, ctrl.signal).then(() => {
       if (ctrl.signal.aborted) return;
+      clearActiveJob(id); // only now: until its song is there, Home leads back to it
       resetDraft(getState().draft.projectId);
-      router.replace('/score');
+      // Also closes an upload form still open under this card.
+      router.dismissTo('/score');
     }).catch(() => {
       if (!ctrl.signal.aborted) setImportError(true);
     });
@@ -270,9 +278,10 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
   const cur = prog ? steps.indexOf(prog.step) : 0;
   // One step can take minutes: creep towards the next step without reaching it, so the bar never looks stuck.
   const creep = prog && prog.step !== 'queued' ? 0.9 * (1 - Math.exp(-(clock.step === prog.step ? clock.inStep : 0) / 45)) / steps.length : 0;
-  const opening = status === 'done' && !suggestion && !importError;
+  const empty = status === 'done' && !section.notes.length;
+  const opening = status === 'done' && !suggestion && !importError && !empty;
   const pct = status === 'done' ? 100 : Math.floor(((prog?.fraction ?? 0) + creep) * 100);
-  const mood = status === 'done' ? 'happy' : status === 'error' ? 'oops' : 'idle';
+  const mood = empty || status === 'error' ? 'oops' : status === 'done' ? 'happy' : 'idle';
   const flagged = status === 'done' ? section.notes.filter(needsCheck).length : 0;
 
   const cancel = () => {
@@ -280,7 +289,6 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
     router.replace('/');
   };
   const retry = () => {
-    clearActiveJob?.();
     setStatus('running');
     setProg(null);
     setAttempt((n) => n + 1);
@@ -316,10 +324,10 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
       <Card style={{ alignItems: 'center', width: '100%', maxWidth: isCompact ? undefined : 560, alignSelf: 'center' }}>
         <Bob active={status === 'running'}><Mascot size={96} mood={mood} /></Bob>
         <T v="h2" center accessibilityRole="header">
-          {status === 'done' ? t('processingTranscriptionComplete') : status === 'error' ? t('processingTranscriptionFailed') : t('processingListeningToYourPerformance')}
+          {empty || status === 'error' ? t('processingTranscriptionFailed') : status === 'done' ? t('processingTranscriptionComplete') : t('processingListeningToYourPerformance')}
         </T>
         <T v="body" muted center accessibilityLiveRegion="polite">
-          {opening ? t('processingOpeningScore') : status === 'done'
+          {empty ? t('processingNoNotes') : opening ? t('processingOpeningScore') : status === 'done'
             ? t('processingTranscriptionCompleteNotesToReview', { v1: section.notes.length, v2: flagged })
             : status === 'error'
               ? t('processingYourAudioAndSettingsAre', { v1: errMsg ? `${errMsg} · ` : '' })
@@ -368,6 +376,13 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
           </>
         ) : null}
 
+        {empty ? (
+          <Stack gap={S.sm} style={{ alignSelf: 'stretch' }}>
+            <Button label={t('uploadChooseAnotherFile')} block onPress={() => router.replace('/new')} />
+            <Button kind="ghost" label={t('processingBackToHome')} block onPress={cancel} />
+          </Stack>
+        ) : null}
+
         {importError ? (
           <>
             <Notice tone="warn">{t('footerSaveFailed')}</Notice>
@@ -389,6 +404,10 @@ function ProcessingJob({ sectionId }: { sectionId?: string }) {
               }} />
             ) : null}
             <Button label={t('processingTryAgain')} icon="repeat" kind={isDemoMode() && getConfiguredApiBase() ? 'soft' : 'primary'} block onPress={retry} />
+            <Button kind="ghost" label={t('uploadChooseAnotherFile')} block onPress={() => {
+              dropJob(id);
+              router.replace('/new');
+            }} />
             <Button kind="ghost" label={t('processingGoToAccount')} block onPress={() => router.push('/sign-in')} />
             <Button kind="ghost" label={t('processingBackToHome')} block onPress={cancel} />
           </Stack>

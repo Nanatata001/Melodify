@@ -13,6 +13,8 @@ import { buildScoreItems, buildTextTab } from '../src/components/v13/score/score
 import { CassetteDeck } from '../src/components/v13/studio/cassette-deck';
 import {
   buildThai8RoomGrid,
+  chordNotes,
+  chordPitches,
   compositionItemsToSheet,
   doMidiForKey,
   mod12,
@@ -152,6 +154,21 @@ describe('compositionItemsToSheet', () => {
     expect(sheet.chords[0]).toMatchObject({ chord: 'Am', dur: 2, startMs: 0 });
   });
 
+  test('chords written one after another follow each other in time and get bars of their own', () => {
+    const chord = (id: string, name: string, dur: number): CompositionItem => ({ id, type: 'chord', chord: name, dur });
+    const items = [chord('1', 'Am', 2), chord('2', 'C', 2), note('a', 60, { dur: 4 }), chord('3', 'G', 4), chord('4', 'F', 4)];
+    const sheet = compositionItemsToSheet(items, { bpm: 120 });
+    expect(sheet.chords.map(({ chord: name, startMs }) => [name, startMs])).toEqual([['Am', 0], ['C', 1000], ['G', 2000], ['F', 4000]]);
+    expect(sheet.notes[0].start_ms).toBe(0);
+    expect(sheet.bars).toHaveLength(3);
+    expect(chordNotes(sheet).slice(0, 4)).toEqual([
+      { midi: 57, start_ms: 0, end_ms: 1000 }, { midi: 60, start_ms: 0, end_ms: 1000 }, { midi: 64, start_ms: 0, end_ms: 1000 },
+      { midi: 48, start_ms: 1000, end_ms: 2000 },
+    ]);
+    expect(chordPitches('Bb')).toEqual([58, 62, 65]);
+    expect(chordPitches('Cmaj7')).toEqual([48, 52, 55]); // "maj" is not minor
+  });
+
   test('honours the musical key when choosing ด (doMidi)', () => {
     const items: CompositionItem[] = [note('a', 62, { dur: 1 })];
     const cMajor = compositionItemsToSheet(items, { bpm: 120, musicalKey: 'C_major' });
@@ -288,14 +305,24 @@ describe('buildThai8RoomGrid', () => {
     expect(row.map((room) => room.tokens.find((token) => token.noteIndex !== null)?.noteIndex)).toEqual([0, 1, 2, 3, 4, undefined, undefined, undefined]);
   });
 
-  test('buckets four notes of one beat across the four subbeats', () => {
-    const items: CompositionItem[] = [60, 62, 64, 65].map((midi, i) =>
-      note(`n${i}`, midi, { dur: 0.25, startMs: i * 125, endMs: (i + 1) * 125 }),
-    );
-    const grid = buildThai8RoomGrid(compositionItemsToSheet(items, { bpm: 120 }));
-    const firstRoom = grid[0][0];
-    expect(firstRoom.tokens.map((t) => t.text)).toEqual(['ด', 'ร', 'ม', 'ฟ']);
-    expect(firstRoom.tokens.map((t) => t.noteIndex)).toEqual([0, 1, 2, 3]);
+  const cells = (items: CompositionItem[]) =>
+    buildThai8RoomGrid(compositionItemsToSheet(items, { bpm: 120 }))[0].map((room) => room.tokens.map((t) => t.text).join(''));
+
+  test('a room closes on its beat: the note on the beat is its last cell, the ones after it open the next room', () => {
+    // 120 BPM: a 16th note is 125 ms.
+    const sixteenths = [60, 62, 64, 65].map((midi, i) => note(`n${i}`, midi, { dur: 0.25, startMs: i * 125, endMs: (i + 1) * 125 }));
+    expect(cells(sixteenths).slice(0, 3)).toEqual(['---ด', 'รมฟ-', '----']);
+    // An eighth on the "and" of beat 1, then beat 2: spacing follows time, not how many notes the beat has.
+    expect(cells([note('a', 60, { dur: 0.5 }), note('b', 62, { dur: 0.5 }), note('c', 64)]).slice(0, 2)).toEqual(['---ด', '-ร-ม']);
+  });
+
+  test('notes plucked together share one cell: two with a slash, a fuller chord as its top note', () => {
+    const strum = (...pitches: number[]) => pitches.map((midi, i) => note(`s${i}`, midi, { startMs: i * 5, endMs: 500 }));
+    expect(cells(strum(64, 57))[0]).toBe('---ล\u0E3A/ม');
+    expect(cells(strum(48, 64, 55, 60))[0]).toBe('---ม');
+    expect(buildThai8RoomGrid(compositionItemsToSheet(strum(48, 64, 55), { bpm: 120 }))[0][0].tokens[3]).toMatchObject({ noteIndex: 1, notes: [0, 1, 2] });
+    // Too quick for the grid but one after the other: no slash.
+    expect(cells([note('a', 60, { startMs: 0, endMs: 50 }), note('b', 62, { startMs: 55, endMs: 120 })])[0]).toBe('---ดร');
   });
 
   test('packs Free-Time notes into 4-subbeat rooms with dots', () => {

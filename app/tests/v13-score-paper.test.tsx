@@ -14,12 +14,12 @@ test('a score with 2,000 notes mounts only visible chip batches and keeps the de
   const onRemove = jest.fn();
   const noop = () => {};
   await render(
-    <ScorePaper project={project} entries={entries} sections={['stamps', 'lyrics']} paper={false} zoom={1}
+    <ScorePaper project={project} entries={entries} doMidi={60} sections={['stamps', 'lyrics']} paper={false} zoom={1}
       compact selectedId={null} onMetadataChange={noop} onAdd={noop} onFirstNote={noop} onSelect={noop}
       onRemove={onRemove}>{null}</ScorePaper>,
   );
   await fireEvent.press(screen.getByRole('button', { name: 'แสดงรายการโน้ต (2000)' })); // long lists start collapsed
-  const buttons = screen.getAllByRole('button', { name: `ลบ ${thaiPitch(60)} (${pitchName(60)})` });
+  const buttons = screen.getAllByRole('button', { name: `ลบ ${thaiPitch(60, 60)} (${pitchName(60)})` });
   expect(buttons.length).toBeLessThan(2000);
   await fireEvent.press(buttons[0]);
   expect(onRemove).toHaveBeenCalledWith('0');

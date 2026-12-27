@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { Icon } from '@/components/ui/icon';
@@ -8,7 +8,7 @@ import type { WavLoudness } from '@/lib/v13/export-wav';
 import { useI18n } from '@/lib/v13/i18n';
 import type { BridgeSheet } from '@/lib/v13/score-bridge';
 import { F } from '@/theme/tokens';
-import { V13_DARK as T } from '@/theme/v13-tokens';
+import { V13_DARK as T, V13_RADIUS, V13_SPACE } from '@/theme/v13-tokens';
 import type { PdfPrintMode, StudioProject } from '@/types/v13';
 
 import { ExportPreview, type PaperFormat } from './export-preview';
@@ -36,7 +36,7 @@ function Select<T extends string>({ label, value, options, onChange, disabled }:
       <Text style={styles.label}>{label}</Text>
       <Pressable accessibilityRole="button"
         accessibilityLabel={`${label}, ${selected?.label ?? ''}`}
-        accessibilityState={{ expanded: open, disabled }}
+        aria-expanded={open}
         disabled={disabled}
         onPress={() => setOpen(true)}
         style={({ pressed }) => [styles.control, styles.select, pressed && styles.pressed]}>
@@ -48,7 +48,7 @@ function Select<T extends string>({ label, value, options, onChange, disabled }:
           <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.options}>
             {options.map((option) => (
               <Pressable key={option.id} accessibilityRole="radio" accessibilityLabel={option.label}
-                disabled={option.disabled} accessibilityState={{ checked: value === option.id, disabled: option.disabled }}
+                disabled={option.disabled} aria-checked={value === option.id} accessibilityState={{ checked: value === option.id, disabled: option.disabled }}
                 style={({ pressed }) => [styles.control, styles.select, value === option.id && styles.selected, pressed && styles.pressed]}
                 onPress={() => {
                   onChange(option.id);
@@ -64,17 +64,18 @@ function Select<T extends string>({ label, value, options, onChange, disabled }:
   );
 }
 
+/** `short` is a text key; a name that is the same in every language stands for itself. */
 const FORMAT_VISUAL: Record<FormatChoice, { short: string; ext: string; descKey: string; desc: string }> = {
   tab_only: { short: 'PDF A4 · TAB', ext: 'pdf', descKey: 'pubDescTabOnly', desc: 'ตารางแท็บพิณอย่างเดียว' },
-  tab_thai: { short: 'PDF A4 · ไทย', ext: 'pdf', descKey: 'pubDescTabThai', desc: 'โน้ตไทยพร้อมแท็บพิณ' },
-  thai_8room: { short: 'PDF A4 · 8 ห้อง', ext: 'pdf', descKey: 'pubDescThai8', desc: 'ตารางโน้ตไทย 8 ห้อง' },
+  tab_thai: { short: 'pubShortTabThai', ext: 'pdf', descKey: 'pubDescTabThai', desc: 'โน้ตไทยพร้อมแท็บพิณ' },
+  thai_8room: { short: 'pubShortThai8', ext: 'pdf', descKey: 'pubDescThai8', desc: 'ตารางโน้ตไทย 8 ห้อง' },
   midi: { short: 'MIDI', ext: 'mid', descKey: 'pubDescMidi', desc: 'เปิดต่อในโปรแกรมแต่งเพลง' },
   wav: { short: 'WAV', ext: 'wav', descKey: 'pubDescWav', desc: 'ไฟล์เสียงคุณภาพสูง' },
   video: { short: 'Video 9:16', ext: 'mp4', descKey: 'pubDescVideo', desc: 'แท็บวิ่งตามเพลง ลงโซเชียลได้' },
   musicxml: { short: 'MusicXML', ext: 'musicxml', descKey: 'pubDescMusicXml', desc: 'ส่งต่อโปรแกรมโน้ตเพลง' },
   tab: { short: 'TXT', ext: 'txt', descKey: 'pubDescTab', desc: 'แท็บพิณเป็นข้อความ' },
   backup: { short: 'JSON', ext: 'json', descKey: 'pubDescBackup', desc: 'สำรองทั้งโปรเจกต์' },
-  correction: { short: 'JSON · ทีม', ext: 'json', descKey: 'pubDescCorrection', desc: 'ชุดแก้ไขส่งทีม' },
+  correction: { short: 'pubShortCorrection', ext: 'json', descKey: 'pubDescCorrection', desc: 'ชุดแก้ไขส่งทีม' },
 };
 
 // Group hues stay clear of gold, which marks the selected card and the main button.
@@ -104,7 +105,7 @@ function FormatGroups({ label, value, options, onChange, disabled }: {
               const checked = value === option.id;
               return (
                 <Pressable key={option.id} accessibilityRole="radio" accessibilityLabel={option.label}
-                  disabled={off} accessibilityState={{ checked, disabled: off }}
+                  disabled={off} aria-checked={checked} accessibilityState={{ checked, disabled: off }}
                   onPress={() => onChange(option.id)}
                   style={({ pressed }) => [styles.card, group.ids.length > 2 && !threeAcross && styles.fullRow,
                     checked && styles.selected, off && styles.off, pressed && styles.pressed]}>
@@ -112,7 +113,7 @@ function FormatGroups({ label, value, options, onChange, disabled }: {
                     <FormatIcon name={option.id} size={24} color={group.color} />
                   </View>
                   <View style={styles.cardText}>
-                    <Text style={styles.cardTitle}>{visual.short}</Text>
+                    <Text style={styles.cardTitle}>{t(visual.short)}</Text>
                     <Text style={styles.cardDesc}>{option.disabled ? t(option.id === 'video' ? PUBLISH_COPY.videoUnavailable : PUBLISH_COPY.wavUnavailable) : t(visual.descKey, visual.desc)}</Text>
                   </View>
                   {checked ? <View style={styles.check}><Icon name="check" size={11} strokeWidth={3} color={T.accentInk} /></View> : null}
@@ -141,8 +142,8 @@ export function ExportForm({ project, sheet, defaultName, printMode, onPrintMode
   busy: boolean;
   status: string | null;
 }) {
-  const { t } = useI18n();
-  const { width } = useWindowDimensions();
+  const { t, lang } = useI18n();
+  const wide = useWindowDimensions().width > 960;
   const [filename, setFilename] = useState<string | null>(null);
   const [format, setFormat] = useState<Exclude<ExportFormat, 'print'>>('pdf');
   const [loudness, setLoudness] = useState<WavLoudness>('none');
@@ -184,6 +185,23 @@ export function ExportForm({ project, sheet, defaultName, printMode, onPrintMode
     { id: 'none', label: t(PUBLISH_COPY.loudnessNone) },
     { id: 'minus14', label: t('pubLoudStd') },
   ];
+  const message = (
+    <>
+      {status !== null ? <Text accessibilityLiveRegion="polite" style={styles.description}>{status}</Text> : null}
+      {defaultName === null ? <Text style={styles.description}>{t('selectProject')}</Text> : null}
+    </>
+  );
+  // Cancel takes the button's place, so the second click of a double click must not press it.
+  const startedAt = useRef(0);
+  const exportButton = onCancel ? <GlassButton label={t('btnCancel')} variant="secondary" fullWidth
+    onPress={() => { if (Date.now() - startedAt.current > 800) onCancel(); }} /> : (
+    <GlassButton label={`${t('btnExportNow')} ${t(visual.short)}`} variant="primary" fullWidth disabled={disabled}
+      style={styles.exportButton} icon={<Icon name="download" size={15} color={T.accentInk} />}
+      onPress={() => {
+        startedAt.current = Date.now();
+        onExport(format, filename ?? defaultName ?? '', loudness, videoLength);
+      }} />
+  );
 
   return (
     <GlassCard elevated style={styles.form}>
@@ -191,21 +209,21 @@ export function ExportForm({ project, sheet, defaultName, printMode, onPrintMode
         <Text accessibilityRole="header" style={styles.title}>{t('publishTitle')}</Text>
         <Text style={styles.description}>{t(PUBLISH_COPY.subtitle)}</Text>
       </View>
-      <View style={[styles.panes, width > 960 && styles.panesWide]}>
-        <View style={width > 960 && styles.pane}>
+      <View style={[styles.panes, wide && styles.panesWide]}>
+        <View style={wide && styles.pane}>
           <FormatGroups label={t('lblFormat')} value={choice} options={formats} onChange={changeFormat} disabled={disabled} />
         </View>
-        <View style={[styles.output, width > 960 && styles.pane]}>
+        <View style={[styles.output, wide && styles.pane]}>
           <View style={styles.field}>
             <Text style={styles.label}>{t('pubPreview')}</Text>
             {project && sheet && (choice === 'tab' || format === 'pdf') ? (
-              <ExportPreview format={choice as PaperFormat} sheet={sheet} project={project} />
+              <ExportPreview key={lang} format={choice as PaperFormat} sheet={sheet} project={project} />
             ) : (
-              <View style={[styles.fileCard, width > 960 && styles.fileCardWide]}>
+              <View style={[styles.fileCard, wide && styles.fileCardWide]}>
                 <View style={[styles.bigTile, { backgroundColor: group.tile }]}>
                   <FormatIcon name={choice} size={44} color={group.color} />
                 </View>
-                <Text style={styles.cardTitle}>{visual.short} (.{extension})</Text>
+                <Text style={styles.cardTitle}>{t(visual.short)} (.{extension})</Text>
                 <Text style={styles.cardDesc}>{t(visual.descKey, visual.desc)}</Text>
               </View>
             )}
@@ -240,23 +258,28 @@ export function ExportForm({ project, sheet, defaultName, printMode, onPrintMode
               <Text style={styles.description}>{t(PUBLISH_COPY.videoHint)}</Text>
             </>
           ) : null}
-          {onCancel ? <GlassButton label={t('btnCancel')} variant="secondary" fullWidth onPress={onCancel} /> : <GlassButton label={`${t('btnExportNow')} ${visual.short}`} variant="primary" fullWidth disabled={disabled}
-            style={styles.exportButton} icon={<Icon name="download" size={15} color={T.accentInk} />}
-            onPress={() => onExport(format, filename ?? defaultName ?? '', loudness, videoLength)} />}
+          {wide ? exportButton : null}
           {format === 'pdf' && Platform.OS === 'web' ? (
             <GlassButton label={t('btnPrint')} fullWidth disabled={disabled} style={styles.exportButton}
               onPress={() => onExport('print', filename ?? defaultName ?? '', loudness, videoLength)} />
           ) : null}
         </View>
       </View>
-      {status !== null ? <Text accessibilityLiveRegion="polite" style={styles.description}>{status}</Text> : null}
-      {defaultName === null ? <Text style={styles.description}>{t('selectProject')}</Text> : null}
+      {wide ? message : <View style={styles.dock}>{message}{exportButton}</View>}
     </GlassCard>
   );
 }
 
 const styles = StyleSheet.create({
-  form: { flexGrow: 1, gap: 14 },
+  form: { flexGrow: 1, gap: 14, overflow: 'visible' }, // a card that clips its content would hold the dock still
+  // The list of formats is taller than a phone, so the button stays in sight at the bottom of the screen.
+  // shortcut: native has no `sticky`, there it ends the form; dock it below the list when the phone app ships.
+  dock: {
+    ...(Platform.OS === 'web' ? { position: 'sticky', bottom: 0 } as object : null), gap: 8,
+    marginHorizontal: -V13_SPACE.lg, marginBottom: -V13_SPACE.lg, paddingHorizontal: V13_SPACE.lg, paddingVertical: 10,
+    borderTopWidth: 1, borderTopColor: T.border, backgroundColor: '#12151d', // glassModal, opaque
+    borderBottomLeftRadius: V13_RADIUS.lg, borderBottomRightRadius: V13_RADIUS.lg,
+  },
   heading: { gap: 4 },
   title: { color: T.text, fontFamily: F.bold, fontSize: 21 },
   description: { color: T.text2, fontFamily: F.regular, fontSize: 13, lineHeight: 19 },

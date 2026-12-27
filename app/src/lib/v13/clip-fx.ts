@@ -83,7 +83,7 @@ function finish(channels: Float32Array[]): RenderedClip {
 
 function render(project: StudioProject, clips: StudioClip[]) {
   const layer = { ...project.layers[0], volume: 1, muted: false, solo: false, channelMode: 'stereo' as const, clips };
-  return renderProjectAudio({ ...project, eq: undefined, layers: [layer] }, { notes: [] });
+  return renderProjectAudio({ ...project, eq: undefined, layers: [layer] });
 }
 
 /** Gain, fades and silence stay settings on the clip, so they are left out of the new file. */
@@ -117,7 +117,7 @@ export async function renderFxPreview(
     return await renderProjectAudio({ ...project, layers: [{ ...layer, muted: false, solo: false, clips: [{
       ...clip, uri, startSec: 0, trimStart: whole ? start : 0, stretchRate: 1, duration: whole ? duration : rendered,
       silenced: false, fadeIn: false, fadeOut: false,
-    }] }] }, { notes: [] });
+    }] }] });
   } finally {
     URL.revokeObjectURL(uri);
   }

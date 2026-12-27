@@ -49,7 +49,7 @@ export function VideoPreview({ player, aspect, status, playing, now, sel, onTogg
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={playing ? t('videoStop') : t('videoPlayRange', { a: fmtTime(a), b: fmtTime(b) })}
-            accessibilityState={{ busy: loading, disabled: loading }}
+            aria-busy={loading}
             disabled={loading}
             onPress={onToggle}
             style={({ pressed }) => [StyleSheet.absoluteFill, styles.overlay, pressed && styles.pressed]}>

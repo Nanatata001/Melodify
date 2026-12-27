@@ -4,9 +4,9 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { Icon } from '@/components/ui/icon';
 import { GlassIconButton } from '@/components/v13/glass/controls';
 import { GlassModal } from '@/components/v13/glass/primitives';
-import { withTempo } from '@/components/v13/score/editor-items';
+import { isRecorded, withTempo } from '@/components/v13/score/editor-items';
 import { useI18n } from '@/lib/v13/i18n';
-import { getV13State, patchV13Ui, redoV13, undoV13, updateActiveV13Project, useV13Store } from '@/state/v13-store';
+import { getV13State, patchV13Transport, patchV13Ui, redoV13, undoV13, updateActiveV13Project, useV13Store } from '@/state/v13-store';
 import { F } from '@/theme/tokens';
 import { V13_DARK as T } from '@/theme/v13-tokens';
 import type { MusicalKeyId, StudioInstrument, StudioLayer, StudioProject } from '@/types/v13';
@@ -48,7 +48,12 @@ export function StudioControls({ project, layer, compact, busy, hasClip, noAudio
   const setBpm = (value: number) => {
     if (!Number.isFinite(value) || value <= 0) return;
     const bpm = Math.max(40, Math.min(220, Math.round(value)));
-    if (bpm !== project.bpm) updateActiveV13Project((p) => withTempo(p, bpm));
+    if (bpm === project.bpm) return;
+    updateActiveV13Project((p) => withTempo(p, bpm));
+    // The loop stays on its bars, which moved with the written notes.
+    const { loopA, loopB } = getV13State().transport;
+    const scale = isRecorded(project) || !(project.bpm > 0) ? 1 : project.bpm / bpm;
+    if (scale !== 1) patchV13Transport({ loopA: loopA * scale, loopB: loopB * scale });
   };
   const tapBpm = () => {
     const now = Date.now();
@@ -134,8 +139,16 @@ export function StudioControls({ project, layer, compact, busy, hasClip, noAudio
           )) : (Object.entries(INSTRUMENTS) as [StudioInstrument, string][]).map(([instrument, label]) => (
             <StudioButton key={instrument} compact label={t(label)} active={(layer?.instrument ?? project.instrument) === instrument} style={styles.option}
               onPress={() => {
+                const guitar = instrument === 'guitar';
                 updateActiveV13Project((p) => ({
-                  ...p, instrument, layers: p.layers.map((l) => l.id === layer?.id ? { ...l, instrument } : l),
+                  ...p, instrument,
+                  ...(guitar !== (p.instrument === 'guitar') && {
+                    strings: guitar ? 6 : 3, tuning: guitar ? 'standard' : p.lai === 'noi' ? 'Gm' : 'Am', capo: 0,
+                    // A string and fret belong to the instrument they were chosen on.
+                    compositionItems: p.compositionItems.map((item) => item.type === 'note'
+                      ? { ...item, stringIdx: undefined, fret: undefined, fingerLocked: undefined } : item),
+                  }),
+                  layers: p.layers.map((l) => l.id === layer?.id ? { ...l, instrument } : l),
                 }));
                 setSelect(null);
               }} />

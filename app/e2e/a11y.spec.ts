@@ -43,6 +43,24 @@ for (const route of ROUTES) {
     await page.goto(route);
     await page.waitForLoadState('networkidle');
     await expect(page.getByRole('tablist').first()).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'th');
+    await expect(page.locator('[role=radio]:visible:not([aria-checked]), [role=switch]:visible:not([aria-checked]), [role=slider]:visible:not([aria-valuenow])')).toHaveCount(0);
+    if (route === '/studio' && info.project.name === 'desktop-1440x900') {
+      const map = page.getByRole('slider', { name: 'ภาพรวมเพลง' });
+      await map.press('ArrowRight');
+      await expect(map).toHaveAttribute('aria-valuenow', '2');
+      await map.press('Home');
+      await expect(map).toHaveAttribute('aria-valuenow', '0');
+    }
+    if (route === '/account') {
+      const toggles = page.getByRole('switch');
+      await expect(toggles).toHaveCount(2);
+      const tips = toggles.first();
+      const before = await tips.getAttribute('aria-checked');
+      await tips.press('Enter');
+      await expect(tips).toHaveAttribute('aria-checked', String(before !== 'true'));
+      await expect(page.locator('[aria-hidden=true] input').filter({ visible: true })).toHaveCount(0);
+    }
     const items = await scan(page);
     expect(items.length, 'screen has interactive elements').toBeGreaterThan(0);
 

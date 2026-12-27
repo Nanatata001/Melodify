@@ -4,20 +4,21 @@ import {
 } from 'react';
 import {
   Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
-  type GestureResponderEvent, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent,
+  type GestureResponderEvent, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ViewStyle,
 } from 'react-native';
 import Svg, { Line, Path } from 'react-native-svg';
 
+import { pressedState } from '@/components/v13/glass/primitives';
 import { fadeLevel, syntheticPeaks } from '@/lib/v13/audio-engine';
 import { useI18n } from '@/lib/v13/i18n';
 import { getV13State, patchV13Ui, subscribeV13, updateActiveV13Project, useV13Store } from '@/state/v13-store';
 import { F } from '@/theme/tokens';
 import { V13_DARK as T, V13_LAYER_COLORS } from '@/theme/v13-tokens';
-import type { StudioClip, StudioLayer, StudioProject } from '@/types/v13';
+import type { StudioClip, StudioLayer, StudioMedia, StudioProject } from '@/types/v13';
 
 import { MEDIA_DRAG_TYPE } from './studio-files';
 import { dragStudioClip, pushStudioClips, snapStudioClip, studioEdges, studioEnd, wavePath, type ClipDrag } from './studio-math';
-import { StudioButton, studioPointerX, StudioSlider, studioStyles } from './studio-ui';
+import { StudioButton, studioPointerX, StudioSlider, studioStyles, useSeekKeys } from './studio-ui';
 import { STUDIO_STRINGS } from './strings';
 
 const CHANNELS = { stereo: 'STER', mono: 'MONO', left: 'L', right: 'R' };
@@ -96,6 +97,7 @@ export function StudioTimeline({
     },
   }, child);
 
+  const fileOf = (clip: StudioClip) => project.media?.find(({ id }) => id === clip.mediaId);
   const commitClip = (dragged: StudioClip, from: string, to: string, edge: ClipDrag) => {
     updateActiveV13Project((p) => {
       const push = getV13State().prefs.sameLayerPushSnap;
@@ -106,12 +108,13 @@ export function StudioTimeline({
           if (l.id !== from && l.id !== to) return l;
           const clips = from === to ? l.clips.map((c) => c.id === updated.id ? updated : c)
             : l.id === to ? [...l.clips, updated] : l.clips.filter((c) => c.id !== updated.id);
-          return { ...l, clips: push && l.id === to ? pushStudioClips(clips, updated.id) : clips };
+          return { ...l, clips: push && l.id === to ? pushStudioClips(clips, updated.id, edge === 'move' ? undefined : l.clips.find((c) => c.id === updated.id)) : clips };
         }),
       };
     });
     select(to, dragged.id);
   };
+  const seekKeys = useSeekKeys(end, tickStep, onSeek);
   const volumeProps = (layer: StudioLayer) => ({
     label: `${t('lblTrackGain')} · ${layer.name}`, value: layer.volume,
     onChange: (volume: number) => patchStudioLayer(layer.id, { volume }),
@@ -126,7 +129,7 @@ export function StudioTimeline({
               <Text style={studioStyles.mono}>{tickLabels[timelineUnit]}</Text>
             </View>
             {/* Click or drag anywhere on the ruler to scrub the playhead, as in Premiere/Audition. */}
-            <View ref={ruler} accessible accessibilityRole="adjustable" accessibilityLabel={t('playhead')}
+            <View ref={ruler} {...seekKeys} accessible accessibilityRole="adjustable" accessibilityLabel={t('playhead')}
               accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
               onAccessibilityAction={(e) => {
                 const delta = e.nativeEvent.actionName === 'increment' ? tickStep : -tickStep;
@@ -155,7 +158,7 @@ export function StudioTimeline({
             <View key={layer.id} style={[styles.row, { height: rowHeight, borderBottomWidth: index === project.layers.length - 1 ? 0 : 1 }]}>
               <View style={[styles.header, { width: headerWidth }, selectedLayerId === layer.id && styles.selectedHeader]}>
                 <Pressable accessibilityRole="button" accessibilityLabel={layer.name}
-                  accessibilityState={{ selected: selectedLayerId === layer.id }}
+                  accessibilityState={{ selected: selectedLayerId === layer.id }} {...pressedState(selectedLayerId === layer.id)}
                   onPress={() => select(layer.id)} style={[styles.trackTitle, compact && styles.touchTitle]}>
                   <View style={[styles.dot, { backgroundColor: layer.color }]} />
                   <Text numberOfLines={1} style={styles.trackName}>{layer.name}</Text>
@@ -175,7 +178,7 @@ export function StudioTimeline({
               <View style={[styles.lane, { width: gridWidth }]}>
                 {!gridHidden && <LaneGrid width={gridWidth} spacing={pxPerSec} />}
                 {layer.clips.map((clip) => (
-                  <ClipBlock key={clip.id} clip={clip} layer={layer} scale={pxPerSec} compact={compact}
+                  <ClipBlock key={clip.id} clip={clip} file={fileOf(clip)} layer={layer} scale={pxPerSec} compact={compact}
                     mode={clipEdgeMode}
                     selected={selectedClipId === clip.id && selectedLayerId === layer.id}
                     onSelect={() => select(layer.id, clip.id)}
@@ -183,7 +186,10 @@ export function StudioTimeline({
                     onMenu={(x, y) => { select(layer.id, clip.id); setMenu({ layerId: layer.id, clipId: clip.id, x, y }); }}
                     onDrag={(edge, dx, dy) => {
                       const to = edge === 'move' ? Math.min(project.layers.length - 1, Math.max(0, index + Math.round(dy / rowHeight))) : index;
-                      commitClip(dragStudioClip(clip, clipEdgeMode, edge, dx / pxPerSec), layer.id, project.layers[to].id, edge);
+                      const dragged = dragStudioClip(clip, clipEdgeMode, edge, dx / pxPerSec, fileOf(clip));
+                      // An edge already at the end of its file: nothing to save or undo.
+                      if (edge !== 'move' && Math.abs(dragged.startSec - clip.startSec) + Math.abs(dragged.duration - clip.duration) < 1e-6) return;
+                      commitClip(dragged, layer.id, project.layers[to].id, edge);
                     }} />
                 ))}
               </View>
@@ -234,13 +240,13 @@ function ClipColorMenu({ project, menu, onClose }: { project: StudioProject; men
             <View style={styles.swatches}>
               {SWATCHES.map((color) => (
                 <Pressable key={color} role="menuitem" accessibilityLabel={`${row.label} ${color}`}
-                  accessibilityState={{ checked: row.value === color }}
+                  aria-checked={row.value === color} accessibilityState={{ checked: row.value === color }}
                   onPress={() => row.set(color)}
                   style={[styles.swatch, { backgroundColor: color }, row.value === color && styles.swatchOn]} />
               ))}
               {r < 2 && (
                 <Pressable role="menuitem" accessibilityLabel={`${row.label} · ${t('studioColorFollow')}`}
-                  accessibilityState={{ checked: !row.value }} onPress={() => row.set(undefined)}
+                  aria-checked={!row.value} accessibilityState={{ checked: !row.value }} onPress={() => row.set(undefined)}
                   style={[styles.swatch, styles.swatchAuto, !row.value && styles.swatchOn]}>
                   <Text style={styles.swatchAutoText}>A</Text>
                 </Pressable>
@@ -296,8 +302,8 @@ const LaneGrid = memo(function LaneGrid({ width, spacing }: { width: number; spa
   );
 });
 
-function ClipBlock({ clip, layer, scale, compact, mode, selected, onSelect, onEdit, onMenu, onDrag }: {
-  clip: StudioClip; layer: StudioLayer; scale: number; compact: boolean; selected: boolean;
+function ClipBlock({ clip, file, layer, scale, compact, mode, selected, onSelect, onEdit, onMenu, onDrag }: {
+  clip: StudioClip; file?: StudioMedia; layer: StudioLayer; scale: number; compact: boolean; selected: boolean;
   mode: 'trim' | 'stretch'; onSelect: () => void; onEdit: () => void; onMenu: (x: number, y: number) => void;
   onDrag: (edge: ClipDrag, dx: number, dy: number) => void;
 }) {
@@ -320,6 +326,7 @@ function ClipBlock({ clip, layer, scale, compact, mode, selected, onSelect, onEd
   const labelColor = clip.labelColor ?? layer.color;
   const waveColor = clip.waveColor ?? layer.color;
   const clipWidth = Math.max(44, clip.duration * scale);
+  const edgeReach = compact ? Math.min(22, clipWidth / 4) : 9; // wide enough for a finger
   const width = Math.max(44, (draggedClip ?? clip).duration * scale);
   const showGear = width >= (compact ? 92 : 65);
   const waveWidth = Math.max(16, width - 21);
@@ -343,26 +350,29 @@ function ClipBlock({ clip, layer, scale, compact, mode, selected, onSelect, onEd
     <View ref={box} style={[styles.clip, {
       left: (draggedClip ?? clip).startSec * scale, width, borderLeftColor: labelColor,
     }, clip.labelColor && { backgroundColor: `${clip.labelColor}1f` }, selected && styles.selectedClip, draggedClip && { zIndex: 1 }]}>
-      <View style={styles.clipGesture}
+      <View style={[styles.clipGesture, selected && Platform.OS === 'web' && styles.draggable]}
         onStartShouldSetResponderCapture={(event) => {
           const x = studioPointerX(event);
           grab.current = {
             x: event.nativeEvent.pageX, y: event.nativeEvent.pageY,
-            edge: x < 9 ? 'left' : x > clipWidth - 9 ? 'right' : 'move',
+            edge: x < edgeReach ? 'left' : x > clipWidth - edgeReach ? 'right' : 'move',
           };
-          return false;
+          // An edge is taken at once: pulled outward, the pointer leaves the clip before it has moved far enough to ask.
+          return selected && grab.current.edge !== 'move';
         }}
         onMoveShouldSetResponderCapture={(event) => {
           const origin = grab.current;
           return selected && Boolean(origin && Math.hypot(event.nativeEvent.pageX - origin.x, event.nativeEvent.pageY - origin.y) > 6);
         }}
+        onResponderTerminationRequest={() => false}
         onResponderMove={(event) => {
           const origin = grab.current;
-          if (origin) setDraggedClip(dragStudioClip(clip, mode, origin.edge, (event.nativeEvent.pageX - origin.x) / scale));
+          if (origin) setDraggedClip(dragStudioClip(clip, mode, origin.edge, (event.nativeEvent.pageX - origin.x) / scale, file));
         }}
         onResponderRelease={(event) => {
           const origin = grab.current;
-          if (origin) onDrag(origin.edge, event.nativeEvent.pageX - origin.x, event.nativeEvent.pageY - origin.y);
+          const [dx, dy] = origin ? [event.nativeEvent.pageX - origin.x, event.nativeEvent.pageY - origin.y] : [0, 0];
+          if (origin && Math.hypot(dx, dy) > 2) onDrag(origin.edge, dx, dy);
           grab.current = null;
           setDraggedClip(null);
         }}
@@ -370,9 +380,9 @@ function ClipBlock({ clip, layer, scale, compact, mode, selected, onSelect, onEd
           grab.current = null;
           setDraggedClip(null);
         }}>
-        <Pressable accessibilityRole="button" accessibilityLabel={clip.name} accessibilityState={{ selected }}
+        <Pressable accessibilityRole="button" accessibilityLabel={clip.name} accessibilityState={{ selected }} {...pressedState(selected)}
           onPress={onSelect} onLongPress={onEdit} style={styles.clipBody}>
-          <View pointerEvents="none" style={[styles.clipHead, showGear && { paddingRight: compact ? 45 : 23 }]}>
+          <View pointerEvents="none" style={[styles.clipHead, showGear && { paddingRight: compact ? 63 : 23 }]}>
             <Text numberOfLines={1} style={[styles.clipName, clip.labelColor && { color: clip.labelColor }]}>{[clip.name, clip.tag, clip.fxTag].filter(Boolean).join(' · ')}</Text>
             {!compact && width > 155 && <Text style={studioStyles.mono}>{clip.startSec.toFixed(1)}s · {(clip.startSec + clip.duration).toFixed(1)}s</Text>}
           </View>
@@ -383,7 +393,7 @@ function ClipBlock({ clip, layer, scale, compact, mode, selected, onSelect, onEd
         </Pressable>
       </View>
       {showGear && <StudioButton label={`${t('btnTrackSettings')} · ${clip.name}`} icon="⚙" compact={compact} small
-        onPress={onEdit} style={styles.gear} />}
+        onPress={onEdit} style={[styles.gear, compact && { right: edgeReach }]} />}
     </View>
   );
 }
@@ -425,6 +435,8 @@ const styles = StyleSheet.create({
   },
   selectedClip: { borderTopColor: T.accentBorder, borderBottomColor: T.accentBorder, borderRightColor: T.accentBorder, backgroundColor: '#3a342a' },
   clipGesture: { flex: 1 },
+  // A finger on the selected clip drags it instead of scrolling the timeline.
+  draggable: { touchAction: 'none' } as ViewStyle,
   clipBody: { flex: 1, paddingHorizontal: 8, paddingVertical: 4, justifyContent: 'center', gap: 2 },
   clipHead: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   clipName: { fontFamily: F.semibold, color: T.text, fontSize: 11.5, flex: 1 },

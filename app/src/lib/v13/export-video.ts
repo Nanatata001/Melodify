@@ -26,6 +26,12 @@ export function videoFormat(): { mime: string; extension: 'mp4' | 'webm' } | nul
   return mime ? { mime, extension: mime.startsWith('video/mp4') ? 'mp4' : 'webm' } : null;
 }
 
+/** Firefox leaves the length in a .webm header at zero, so players show none: write the real one over it. */
+export function setWebmLength(bytes: Uint8Array<ArrayBuffer>, ms: number) {
+  const at = bytes.subarray(0, 1024).findIndex((byte, i) => byte === 0x44 && bytes[i + 1] === 0x89 && bytes[i + 2] === 0x88); // Duration, 8 bytes
+  if (at >= 0) new DataView(bytes.buffer).setFloat64(at + 3, ms);
+}
+
 export function videoRange(length: VideoLength, total: number, loop: { loopOn: boolean; loopA: number; loopB: number }): Range {
   if (length === 'loop' && loop.loopOn && loop.loopA < total) return { from: loop.loopA, to: Math.min(total, loop.loopB) };
   return { from: 0, to: length === '30' || length === '60' ? Math.min(total, Number(length)) : total };
@@ -169,6 +175,7 @@ export async function exportProjectToVideo({ project, sheet, source, offsetMs, p
   const recorder = new MediaRecorder(stream, { mimeType: format.mime, videoBitsPerSecond: 8_000_000, audioBitsPerSecond: 192_000 });
   const chunks: Blob[] = [];
   let frame = 0;
+  let seconds = 0;
   const onHide = () => {
     if (document.hidden) { recorder.pause(); void clock.suspend(); } else { recorder.resume(); void clock.resume(); }
   };
@@ -177,12 +184,12 @@ export async function exportProjectToVideo({ project, sheet, source, offsetMs, p
     await new Promise<void>((resolve, reject) => {
       const stop = () => { if (recorder.state !== 'inactive') recorder.stop(); };
       recorder.ondataavailable = ({ data }) => { if (data.size) chunks.push(data); };
-      recorder.onstop = () => resolve();
       recorder.onerror = () => reject(new Error('Video recording failed'));
       signal.addEventListener('abort', stop, { once: true });
       document.addEventListener('visibilitychange', onHide);
       recorder.start(1000);
       const startAt = clock.currentTime + 0.1;
+      recorder.onstop = () => { seconds = clock.currentTime - startAt + 0.1; resolve(); };
       if (range.from < audio.duration) player.start(startAt, range.from);
       const tick = () => {
         const sec = range.from + Math.max(0, clock.currentTime - startAt);
@@ -201,5 +208,6 @@ export async function exportProjectToVideo({ project, sheet, source, offsetMs, p
   }
   if (signal.aborted) return null;
   const bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
+  if (format.extension === 'webm') setWebmLength(bytes, seconds * 1000);
   return { bytes, extension: format.extension, mime: format.mime.split(';')[0] };
 }

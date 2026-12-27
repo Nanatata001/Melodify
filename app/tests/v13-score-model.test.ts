@@ -1,5 +1,5 @@
 import { deleteScoreItem } from '@/components/v13/score/editor-items';
-import { buildScoreItems, buildTextTab, createScoreDemo, scoreSections, scoreShortcut, scoreView } from '@/components/v13/score/score-model';
+import { buildScoreItems, buildTextTab, createScoreDemo, scaleFor, scoreSections, scoreShortcut, scoreView, thaiPitch } from '@/components/v13/score/score-model';
 import { compositionItemsToSheet, resolveTuning } from '@/lib/v13/score-bridge';
 import type { CompositionItem, StudioProject } from '@/types/v13';
 
@@ -65,11 +65,27 @@ test('text TAB draws a bar line where the bar ends, not after every four notes',
 });
 
 test('physical keyboard codes distinguish the piano from overlapping shifted chord shortcuts', () => {
-  expect(scoreShortcut('KeyW', false)).toEqual({ midi: 61 });
-  expect(scoreShortcut('KeyW', true)).toEqual({ chord: 'C' });
-  expect(scoreShortcut('Digit0', false)).toEqual({ midi: 74 });
-  expect(scoreShortcut('Semicolon', false)).toEqual({ midi: 76 });
-  expect(scoreShortcut('ArrowLeft', false)).toBeUndefined();
+  expect(scoreShortcut('KeyW', false, 60)).toEqual({ midi: 61 });
+  expect(scoreShortcut('KeyW', true, 60)).toEqual({ chord: 'C' });
+  expect(scoreShortcut('Digit0', false, 60)).toEqual({ midi: 74 });
+  expect(scoreShortcut('Semicolon', false, 60)).toEqual({ midi: 76 });
+  expect(scoreShortcut('ArrowLeft', false, 60)).toBeUndefined();
+});
+
+test('names and digit keys follow the key of the song, like the notes on the sheet', () => {
+  const items: CompositionItem[] = [{ id: 'a', type: 'note', midi: 66, dur: 1 }];
+  const { doMidi, notes } = compositionItemsToSheet(items, { bpm: 120, musicalKey: 'D_major' });
+  expect(thaiPitch(66, doMidi)).toBe(notes[0].thai);
+  expect(notes[0].thai).toBe('ม');
+  expect(scoreShortcut('Digit2', false, doMidi)).toEqual({ midi: 62 });
+  expect(scoreShortcut('KeyA', false, doMidi)).toEqual({ midi: 60 }); // the piano keys stay on their pitch
+});
+
+test('a phin scale lock does not follow the user into a guitar song', () => {
+  expect(scaleFor(undefined, false)).toBe('am_phin');
+  expect(scaleFor('gm_phin', false)).toBe('gm_phin');
+  expect(scaleFor('gm_phin', true)).toBe('free');
+  expect(scaleFor('c_major', true)).toBe('c_major');
 });
 
 test('the demo supplies the reference chords and phrase without saved fret assumptions', () => {

@@ -330,6 +330,7 @@ export function RangePicker({ uri, duration, sel, onChange, video = false, maxSe
   const accessibleHandle = (kind: 'a' | 'b') => ({
     accessible: true,
     accessibilityRole: 'adjustable' as const,
+    'aria-valuemin': 0, 'aria-valuemax': duration, 'aria-valuenow': kind === 'a' ? a : b,
     accessibilityLabel: kind === 'a' ? t('rangeStart') : t('rangeEnd'),
     accessibilityValue: { text: `${kind === 'a' ? t('rangeStart') : t('rangeEnd')} ${fmtTime(kind === 'a' ? a : b)}` },
     accessibilityActions: [{ name: 'increment' as const }, { name: 'decrement' as const }],
@@ -375,6 +376,7 @@ export function RangePicker({ uri, duration, sel, onChange, video = false, maxSe
                 accessible
                 accessibilityRole="adjustable"
                 accessibilityLabel={t('rangeMove')}
+                aria-valuemin={0} aria-valuemax={duration} aria-valuenow={a}
                 accessibilityValue={{ text: t('rangeTimes', { a: fmtTime(a), b: fmtTime(b) }) }}
                 accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
                 onAccessibilityAction={(e) => nudge(e.nativeEvent.actionName === 'increment' ? NUDGE : -NUDGE)}
@@ -392,7 +394,7 @@ export function RangePicker({ uri, duration, sel, onChange, video = false, maxSe
         </View>
       </View>
       <Row wrap style={{ justifyContent: 'space-between' }}>
-        <T v="num" accessibilityLiveRegion="polite">{`${fmtTime(a)}–${fmtTime(b)} · ${t('processingSeconds', { v1: Math.round(b - a) })}`}</T>
+        <T v="num" accessibilityLiveRegion="polite">{`${fmtTime(a)}–${fmtTime(b)} · ${t('processingSeconds', { v1: Math.floor(b) - Math.floor(a) })}`}</T>
         <T v="small" muted>{t('rangeTotal', { time: fmtTime(duration) })}</T>
       </Row>
       <Row wrap style={{ gap: S.md }}>

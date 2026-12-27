@@ -48,6 +48,14 @@ describe('computeLayout', () => {
     expect(p.isShort).toBe(false);
   });
 
+  test('knows a phone on its side from a small phone and from a low desktop window', () => {
+    const sideways = (width: number, height: number) => computeLayout({ width, height, fontScale: 1 }).isSideways;
+    expect(sideways(844, 390)).toBe(true);
+    expect(sideways(640, 360)).toBe(true);
+    expect(sideways(390, 844)).toBe(false);
+    expect(sideways(1280, 640)).toBe(false);
+  });
+
   test('caps very large system font scales and ignores invalid values', () => {
     expect(computeLayout({ width: 390, height: 844, fontScale: 2.2 }).fontScale).toBe(MAX_FONT_SCALE);
     expect(computeLayout({ width: 390, height: 844, fontScale: 0 }).fontScale).toBe(1);

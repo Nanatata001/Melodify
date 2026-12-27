@@ -28,6 +28,23 @@ test('a slide only reaches a note on the same string', () => {
   expect(slideLength(draw([76, 2, { slide: true }], [40, 2]))).toBeCloseTo(11);
 });
 
+test('chords without notes get bars of rests, with the names spread over the beats', () => {
+  const compositionItems = ['Am', 'C', 'G', 'F', 'Cmaj7'].map((chord, i) => ({ id: `c${i}`, type: 'chord', chord, dur: 1 }) as CompositionItem);
+  const project = createV13Project({ title: 'T', bpm: 120, compositionItems });
+  const svg = renderScoreSheet(compositionItemsToSheet(compositionItems, { bpm: 120 }), project, 'tab_only', { width: 720, fonts: { text: 'a', bold: 'b' } })
+    .map((b) => b.svg).join('');
+  const xs = [...svg.matchAll(/<text x="([\d.]+)" y="27" [^>]*>(Am|C|G|F|Cmaj7)</g)].map(([, x]) => Number(x));
+  expect(xs).toHaveLength(5);
+  xs.slice(1).forEach((x, i) => expect(x - xs[i]).toBeGreaterThan(18));
+  expect(svg).toContain('>2</text>');
+});
+
+test('a note no string can play takes a string its chord leaves free', () => {
+  const svg = draw([64, 1, { startMs: 0, stringIdx: 0, fret: 0 }], [30, 1, { startMs: 0 }]);
+  const row = (label: string) => svg.match(new RegExp(`y="([\\d.]+)" font-size="13.5"[^>]*>${label}<`))![1];
+  expect(row('\\?')).not.toBe(row('0'));
+});
+
 test('the phin neck under the title grows with the title and stays on the page', () => {
   const heading = (title: string, width: number, instrument: 'phin' | 'guitar' = 'phin') => {
     const project = createV13Project({ title, bpm: 120, instrument, compositionItems: [] });
@@ -43,4 +60,10 @@ test('the phin neck under the title grows with the title and stays on the page',
     expect(to + 41).toBeLessThanOrEqual(width);
   }
   expect(ends(heading('Song', 720, 'guitar'))).toEqual([]);
+});
+
+test('a hammer-on ends on the marked fret even when it is the final note', () => {
+  const svg = draw([67, 1, { stringIdx: 0, fret: 3, fingerLocked: true }],
+    [69, 1, { stringIdx: 0, fret: 5, fingerLocked: true, tag: 'h' }]);
+  expect(svg).toMatch(/<path [^>]*Q[^>]*stroke-width="1.1"[^>]*\/>\s*<text [^>]*>H<\/text>/);
 });

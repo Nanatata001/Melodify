@@ -28,7 +28,7 @@ async function openJob(page: Page, status: 'running' | 'done' | 'error' | 'expir
       : path === '/api/queue/jobs/q' ? {
         status, step: 'check', step_th: 'check', eta_s: 3,
         error: status === 'error' ? 'HTTP 413' : undefined,
-        result: status === 'done' ? { job_id: 1, sha: 'x', suggested_phin_lai: 'noi', result: { events: [] } } : undefined,
+        result: status === 'done' ? { job_id: 1, sha: 'x', suggested_phin_lai: 'noi', result: { events: [{ start_ms: 0, end_ms: 500, midi_pitch: 62, confidence: 0.9 }] } } : undefined,
       } : { status: 'ok', projects: [] };
     return route.fulfill({ json });
   });

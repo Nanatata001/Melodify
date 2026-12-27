@@ -1,8 +1,13 @@
-/** In-memory IndexedDB with only what the app's storage code uses. `beforePut` may throw to fail a write (disk full). */
+/**
+ * In-memory IndexedDB with only what the app's storage code uses. Like the real one, transactions run one after
+ * another and each ends when no request is open, those made in onsuccess included. `beforePut` may throw to fail a
+ * write (disk full).
+ */
 export function memoryIndexedDb(files: Map<IDBValidKey, unknown>, beforePut?: (value: unknown) => void) {
-  const request = <T,>(run: () => T) => {
+  let lastEnd = Promise.resolve();
+  const request = <T,>(run: () => T, turn = Promise.resolve()) => {
     const req = {} as IDBRequest<T>;
-    void Promise.resolve().then(() => {
+    void turn.then(() => {
       Object.defineProperty(req, 'result', { value: run(), configurable: true });
       req.onsuccess?.(new Event('success'));
     });
@@ -11,48 +16,52 @@ export function memoryIndexedDb(files: Map<IDBValidKey, unknown>, beforePut?: (v
   const db = {
     close() {},
     transaction() {
-      const tx = {
-        error: null as unknown,
-        oncomplete: () => {},
-        onabort: () => {},
-        objectStore: () => {
-          const done = <T,>(req: IDBRequest<T>) => {
-            void Promise.resolve().then(() => tx.oncomplete());
-            return req;
+      const turn = lastEnd;
+      let end = () => {};
+      lastEnd = new Promise<void>((resolve) => { end = resolve; });
+      const tx = { error: null as unknown, oncomplete: () => {}, onabort: () => {}, objectStore: () => store };
+      let open = 0;
+      const done = <T,>(req: IDBRequest<T>) => {
+        open += 1;
+        void turn.then(() => {
+          open -= 1;
+          if (open || tx.error) return;
+          end();
+          tx.oncomplete();
+        });
+        return req;
+      };
+      const store = {
+        put: (value: unknown, key: IDBValidKey) => {
+          try {
+            beforePut?.(value);
+          } catch (error) {
+            tx.error = error;
+            void turn.then(() => { end(); tx.onabort(); });
+            return {} as IDBRequest<IDBValidKey>;
+          }
+          return done(request(() => files.set(key, value) && key, turn));
+        },
+        get: (key: IDBValidKey) => done(request(() => files.get(key), turn)),
+        delete: (key: IDBValidKey) => done(request(() => files.delete(key), turn)),
+        getAllKeys: () => done(request(() => [...files.keys()], turn)),
+        openCursor() {
+          let keys: IDBValidKey[] | undefined;
+          const cursor = {} as IDBRequest;
+          const advance = (): void => {
+            void turn.then(() => {
+              keys ??= [...files.keys()];
+              const key = keys.shift();
+              Object.defineProperty(cursor, 'result', {
+                value: key === undefined ? null : { key, delete: () => files.delete(key), continue: advance },
+                configurable: true,
+              });
+              cursor.onsuccess?.(new Event('success'));
+              if (key === undefined) { end(); tx.oncomplete(); }
+            });
           };
-          return {
-            put: (value: unknown, key: IDBValidKey) => {
-              try {
-                beforePut?.(value);
-              } catch (error) {
-                tx.error = error;
-                void Promise.resolve().then(() => tx.onabort());
-                return {} as IDBRequest<IDBValidKey>;
-              }
-              return done(request(() => files.set(key, value) && key));
-            },
-            get: (key: IDBValidKey) => done(request(() => files.get(key))),
-            delete: (key: IDBValidKey) => done(request(() => files.delete(key))),
-            getAllKeys: () => done(request(() => [...files.keys()])),
-            openCursor() {
-              const keys = [...files.keys()];
-              let index = 0;
-              const advance = (): void => {
-                const key = keys[index++];
-                Object.defineProperty(cursor, 'result', {
-                  value: key === undefined ? null : { key, delete: () => files.delete(key), continue: advance },
-                  configurable: true,
-                });
-                void Promise.resolve().then(() => {
-                  cursor.onsuccess?.(new Event('success'));
-                  if (key === undefined) tx.oncomplete();
-                });
-              };
-              const cursor = {} as IDBRequest;
-              advance();
-              return cursor;
-            },
-          };
+          advance();
+          return cursor;
         },
       };
       return tx;

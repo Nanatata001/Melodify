@@ -1,6 +1,8 @@
 /// <reference types="node" />
 import { existsSync, readFileSync } from 'node:fs';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Route } from '@playwright/test';
+
+import { wav } from './wav';
 
 /** The live site blocks what `public/_headers` does not allow, so exports and effects must work under that exact policy. */
 const ORIGIN = 'http://localhost:4198';
@@ -8,22 +10,7 @@ const POLICY = /^ {2}Content-Security-Policy: (.+)$/m.exec(readFileSync('public/
 
 test.skip(!existsSync('dist/index.html'), 'needs `npm run export:web`');
 
-/** Two seconds of a 440 Hz tone. */
-function wav() {
-  const rate = 8000;
-  const samples = rate * 2;
-  const file = Buffer.alloc(44 + samples * 2);
-  file.write('RIFF', 0); file.writeUInt32LE(36 + samples * 2, 4); file.write('WAVEfmt ', 8);
-  file.writeUInt32LE(16, 16); file.writeUInt16LE(1, 20); file.writeUInt16LE(1, 22);
-  file.writeUInt32LE(rate, 24); file.writeUInt32LE(rate * 2, 28); file.writeUInt16LE(2, 32); file.writeUInt16LE(16, 34);
-  file.write('data', 36); file.writeUInt32LE(samples * 2, 40);
-  for (let i = 0; i < samples; i++) file.writeInt16LE(Math.round(Math.sin(i * 2 * Math.PI * 440 / rate) * 9000), 44 + i * 2);
-  return file;
-}
-
-test('every export and the worker effects run under the live content security policy', async ({ page }) => {
-  const blocked: string[] = [];
-  page.context().on('console', (message) => { if (/content security policy/i.test(message.text())) blocked.push(message.text()); });
+test.beforeEach(async ({ page }) => {
   await page.context().route((url) => url.hostname !== 'localhost' && url.protocol.startsWith('http'), (route) => route.abort());
   await page.route(`${ORIGIN}/**`, (route) => {
     const { pathname } = new URL(route.request().url());
@@ -36,6 +23,27 @@ test('every export and the worker effects run under the live content security po
       localStorage.setItem('melodify.v13.workspace.v1', JSON.stringify({ prefs: { coachDismissed: true, lang: 'en' } }));
     }
   });
+});
+
+test('a page that cannot be downloaded leaves the rest of the app usable, and opens once the site answers', async ({ page }) => {
+  let offline = true;
+  const block = (route: Route) => (offline ? route.abort() : route.fallback());
+  await page.route(/\/(studio|score)-\w+\.js$/, block);
+  await page.route(`${ORIGIN}/`, (route) => (route.request().method() === 'HEAD' ? block(route) : route.fallback()));
+  await page.goto(ORIGIN);
+  const tab = (name: string) => page.getByRole('tab', { name, exact: true });
+  await tab('Studio').click();
+  await expect(page.getByRole('alert')).toContainText('No connection, check your signal and retry');
+  await tab('Home').click();
+  await expect(page.getByRole('button', { name: 'New project', exact: true })).toBeVisible();
+  offline = false;
+  await tab('Studio').click();
+  await expect(page.getByRole('button', { name: 'Import file' })).toBeVisible();
+});
+
+test('every export and the worker effects run under the live content security policy', async ({ page }) => {
+  const blocked: string[] = [];
+  page.context().on('console', (message) => { if (/content security policy/i.test(message.text())) blocked.push(message.text()); });
   await page.goto(`${ORIGIN}/publish`);
   const button = (name: string | RegExp) => page.getByRole('button', { name });
 

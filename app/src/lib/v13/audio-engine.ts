@@ -13,6 +13,7 @@ import type { AudioPlayer } from 'expo-audio';
 import { Platform } from 'react-native';
 
 import { getApiBase } from '@/lib/api';
+import { midiToHz } from '@/lib/music';
 import { getV13AuthHeaders } from '@/lib/v13/backend-bridge';
 import { clampMasterVolume, clampPlaybackRate } from '@/state/v13-store';
 import type { ChannelMode, EqSettings, StudioInstrument, StudioLayer } from '@/types/v13';
@@ -126,6 +127,42 @@ export function connectClip(
   pan.pan.value = clip.channel === 'left' ? -1 : 1;
   gain.connect(pan).connect(out);
   return gain;
+}
+
+/** Start one synth note (phin bright plucked, guitar warm acoustic, piano) into `out`. Used by playback and by export, so they match. */
+export function connectNote(
+  ctx: BaseAudioContext, out: AudioNode, instrument: StudioInstrument, midi: number, start: number, length: number, volume = 1,
+): OscillatorNode {
+  const frequency = midiToHz(midi);
+  const osc = ctx.createOscillator();
+  const filter = ctx.createBiquadFilter();
+  const gain = ctx.createGain();
+  // The phin's band-pass keeps a quarter of the level; it starts louder to come out as loud as the others.
+  let peak = 0.28;
+  osc.frequency.setValueAtTime(frequency, start);
+  if (instrument === 'guitar') {
+    osc.type = 'sawtooth';
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(Math.min(3400, frequency * 5.2), start);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(320, frequency * 1.6), start + length);
+  } else if (instrument === 'phin') {
+    osc.type = 'triangle';
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(Math.min(4200, frequency * 2.8), start);
+    filter.Q.value = 1.4;
+    peak = 1.1;
+  } else {
+    osc.type = 'sine';
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(3000, start);
+  }
+  gain.gain.setValueAtTime(0.0001, start);
+  gain.gain.linearRampToValueAtTime(peak * volume, start + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.0001, start + Math.max(0.12, length));
+  osc.connect(filter).connect(gain).connect(out);
+  osc.start(start);
+  osc.stop(start + Math.max(0.14, length + 0.02));
+  return osc;
 }
 
 /** Low shelf 200 Hz, mid peak 1.2 kHz, high shelf 4.2 kHz, chained into `out`. */
@@ -263,6 +300,7 @@ class V13AudioEngine {
   private masterVol = 0.82;
   private eq?: EqSettings;
   private eqBus: ReturnType<typeof createEq> | null = null;
+  private limiter: DynamicsCompressorNode | null = null;
   private loopOn = false;
   private loopA = 0;
   private loopB = 8;
@@ -836,37 +874,17 @@ class V13AudioEngine {
     if (!ctx) return; // Native note preview falls back cleanly without throwing
 
     const now = ctx.currentTime + Math.max(0, delaySec);
-    const freq = 440 * Math.pow(2, (midi - 69) / 12);
-    const osc = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
-    const gain = ctx.createGain();
-
-    if (instrument === 'guitar') {
-      osc.type = 'sawtooth';
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(Math.min(3400, freq * 5.2), now);
-      filter.frequency.exponentialRampToValueAtTime(Math.max(320, freq * 1.6), now + durationSec);
-    } else if (instrument === 'phin') {
-      osc.type = 'triangle';
-      filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(Math.min(4200, freq * 2.8), now);
-      filter.Q.value = 1.4;
-    } else {
-      osc.type = 'sine';
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(3000, now);
+    if (!this.limiter) {
+      // Notes meet here, so a chord on top of the tune does not clip.
+      this.limiter = ctx.createDynamicsCompressor();
+      this.limiter.threshold.value = -3;
+      this.limiter.knee.value = 0;
+      this.limiter.ratio.value = 20;
+      this.limiter.attack.value = 0.001;
+      this.limiter.release.value = 0.1;
+      this.limiter.connect(ctx.destination);
     }
-
-    osc.frequency.setValueAtTime(freq, now);
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.28 * this.masterVol, now + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + Math.max(0.12, durationSec));
-
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + Math.max(0.14, durationSec + 0.02));
+    const osc = connectNote(ctx, this.limiter, instrument, midi, now, durationSec, this.masterVol);
     if (delaySec > 0) {
       const note = { osc, at: now };
       this.bookedNotes.add(note);

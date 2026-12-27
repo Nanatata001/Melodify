@@ -12,7 +12,7 @@ import { V13_DARK as T } from '@/theme/v13-tokens';
 import type { ScaleLockId, V13UiState } from '@/types/v13';
 
 import { ScoreButton, ScoreSelect, scoreStyles } from './score-controls';
-import { chordPad, pianoKeys, pitchName, scaleLocks, scaleOptions, thaiPad, thaiPitch } from './score-model';
+import { chordPad, isPhinScale, pianoKeys, pitchName, scaleLocks, scaleOptions, thaiPad, thaiPitch } from './score-model';
 import { scoreStrings } from './strings';
 
 type FretPosition = { stringIdx: number; fret: number };
@@ -37,14 +37,15 @@ function HScroll({ onWidth, children }: { onWidth: (width: number) => void; chil
   );
 }
 
-export const ScoreInputs = memo(function ScoreInputs({ guitar, input, onInput, tuning, strings, scaleLock, root, onTune, onScale, onNote, onChord }: {
+export const ScoreInputs = memo(function ScoreInputs({ guitar, input, onInput, tuning, strings, scaleLock, doMidi, onTune, onScale, onNote, onChord }: {
   guitar: boolean;
   input: NonNullable<V13UiState['scoreInput']>;
   onInput: (input: NonNullable<V13UiState['scoreInput']>) => void;
   tuning: string;
   strings: number[];
   scaleLock: ScaleLockId;
-  root: number;
+  /** the sheet's ด */
+  doMidi: number;
   onTune: (id: string) => void;
   onScale: (id: ScaleLockId) => void;
   onNote: (midi: number, position?: FretPosition) => void;
@@ -81,7 +82,7 @@ export const ScoreInputs = memo(function ScoreInputs({ guitar, input, onInput, t
             <ScoreSelect label={t('scoreTuningLbl')} value={tuning} options={tuningOptions} onChange={onTune} />
             <Text style={scoreStyles.muted}>{t('scaleLockLabel')}</Text>
             <ScoreSelect label={t('scaleLockLabel')} value={scaleLock}
-              options={scaleOptions.map(([id, key]) => [id, t(key)] as const)} onChange={onScale} />
+              options={scaleOptions.filter(([id]) => !guitar || !isPhinScale(id)).map(([id, key]) => [id, t(key)] as const)} onChange={onScale} />
           </View>
         </View>
         <HScroll onWidth={setFretWidth}>
@@ -100,7 +101,7 @@ export const ScoreInputs = memo(function ScoreInputs({ guitar, input, onInput, t
                   {frets.map((fret) => {
                     const midi = open + semitonesForFret(fret, !guitar);
                     const pc = mod12(midi);
-                    const isRoot = pc === (lock?.root ?? root);
+                    const isRoot = pc === (lock?.root ?? mod12(doMidi));
                     const disabled = !!lock && !lock.pitches.includes(pc);
                     const pitch = pitchName(midi);
                     return (
@@ -110,7 +111,7 @@ export const ScoreInputs = memo(function ScoreInputs({ guitar, input, onInput, t
                           !isRoot && scoreStyles.inset, !!lock && !disabled && { borderColor: T.accentBorder },
                           isRoot && { borderColor: T.accent }, disabled && { opacity: 0.24 },
                         ]} onPress={() => onNote(midi, { stringIdx, fret })}>
-                        <Text style={[scoreStyles.title, { color: isRoot ? T.accent : T.text }]}>{thaiPitch(midi)}</Text>
+                        <Text style={[scoreStyles.title, { color: isRoot ? T.accent : T.text }]}>{thaiPitch(midi, doMidi)}</Text>
                         <Text style={styles.fretHeader}>{pitch}</Text>
                       </ScoreButton>
                     );
@@ -130,12 +131,12 @@ export const ScoreInputs = memo(function ScoreInputs({ guitar, input, onInput, t
               const sharp = pitch.includes('#');
               const ink = sharp ? T.text : T.accentInk;
               return (
-                <Pressable key={midi} accessibilityRole="button" accessibilityLabel={`${thaiPitch(midi)} ${pitch}${touch ? '' : ` · ${key}`}`}
+                <Pressable key={midi} accessibilityRole="button" accessibilityLabel={`${thaiPitch(midi, doMidi)} ${pitch}${touch ? '' : ` · ${key}`}`}
                   onPress={() => onNote(midi)} style={({ pressed }) => [
                     styles.piano, { width: pianoCell }, sharp && styles.sharp,
                     pressed && { backgroundColor: T.accent },
                   ]}>
-                  <Text style={[scoreStyles.title, { color: ink }]}>{thaiPitch(midi)}</Text>
+                  <Text style={[scoreStyles.title, { color: ink }]}>{thaiPitch(midi, doMidi)}</Text>
                   <Text style={[styles.fretHeader, { color: ink, opacity: 0.85 }]}>{touch ? pitch : `${pitch} · ${key}`}</Text>
                 </Pressable>
               );
@@ -146,9 +147,11 @@ export const ScoreInputs = memo(function ScoreInputs({ guitar, input, onInput, t
       {input === 'pad' && <View style={scoreStyles.card}>
         <Text style={scoreStyles.title}>{t('padTitle')}</Text>
         <View style={scoreStyles.row}>
-          {thaiPad.map(([key, midi]) => (
-            <ScoreButton key={key} label={touch ? thaiPitch(midi) : `${thaiPitch(midi)} (${key})`} onPress={() => onNote(midi)} />
-          ))}
+          {thaiPad.map(([key, pitch]) => {
+            const midi = pitch + doMidi - 60;
+            const label = thaiPitch(midi, doMidi);
+            return <ScoreButton key={key} label={touch ? label : `${label} (${key})`} onPress={() => onNote(midi)} />;
+          })}
         </View>
         <View style={scoreStyles.row}>
           {chordPad.map(([key, chord]) => (

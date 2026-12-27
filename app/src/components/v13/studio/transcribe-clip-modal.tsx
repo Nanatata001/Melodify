@@ -123,7 +123,7 @@ export function TranscribeClipModal({
     const scoreRevision = project?.scoreRevision ?? 0;
     const capo = instrument === 'guitar' ? project?.capo ?? 0 : 0;
     const lai = tuning === 'noi' || tuning === 'yai' ? tuning : undefined;
-    const fingeringPref = getV13State().ui.fingeringPref ?? 'auto';
+    const fingeringPref = getV13State().prefs.fingeringPref ?? 'auto';
     let rawEvents: PitchContourEvent[] | undefined;
     let pending: PendingTranscription | null = null;
     let keepPending = false;

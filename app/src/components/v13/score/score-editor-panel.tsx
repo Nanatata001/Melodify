@@ -3,14 +3,15 @@
  *
  * Allows editing MIDI pitch, string, fret, duration, H/P/~ legato, Slide, Accent, Tremolo,
  * duplicating, or deleting the selected note while preserving all chord items in the project.
- * `variant="compact"` is the one-row peek for a phone bottom sheet; `review` walks AI-unsure notes.
+ * `variant="compact"` is the peek for a phone bottom sheet ('row' = in a single line, for a phone on its side);
+ * `review` walks AI-unsure notes.
  */
 import { useMemo } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { pitchName, scoreDurations } from './score-model';
 import { unsureStrings } from './strings';
-import { insertNoteAfter, mergeTremoloRun, recordScoreEdit, timeEditorItems, type NoteItem } from './editor-items';
+import { insertNoteAfter, isRecorded, mergeTremoloRun, recordScoreEdit, timeEditorItems, withNoteLength, withTimes, type NoteItem } from './editor-items';
 import {
   GlassBadge,
   GlassButton,
@@ -35,8 +36,8 @@ export interface ScoreEditorPanelProps {
   onRemove: (id: string) => void;
   /** Called after a merge changed the score, so the screen can offer Undo. */
   onMerged?: () => void;
-  /** 'compact' = one header line + one action row (phone bottom sheet). */
-  variant?: 'full' | 'compact';
+  /** 'compact' = one header line + one action row (phone bottom sheet); 'row' = the same in one line that scrolls sideways. */
+  variant?: 'full' | 'compact' | 'row';
   /** Renders a close button when given. */
   onClose?: () => void;
   /** Guided review of flagged notes; `index` is 0-based. */
@@ -71,6 +72,8 @@ export function moveNoteItem(items: CompositionItem[], order: readonly number[],
   const [first, second] = dir < 0 ? [other, self] : [self, other];
   const a = items[first];
   const b = items[second];
+  // Struck together: they have no places to trade.
+  if (a.type !== 'chord' && b.type !== 'chord' && a.startMs != null && a.startMs === b.startMs) return items;
   const next = [...items];
   next[first] = b;
   next[second] = a;
@@ -109,33 +112,35 @@ export function useNoteMutations(project: StudioProject, selectedNoteIndex: numb
   const mutate = (patch: Partial<NoteItem>, op = 'update') => {
     if (rawIdx < 0) return;
     updateActiveV13Project((p) => {
-      const next = [...p.compositionItems];
-      const cur = next[rawIdx];
-      if (cur && cur.type === 'note') {
-        const updated: NoteItem = { ...cur, ...patch, userEdited: true };
-        delete updated.unsure;
-        if (patch.stringIdx !== undefined || patch.fret !== undefined) {
-          updated.fingerLocked = true;
+      const cur = p.compositionItems[rawIdx];
+      if (cur?.type !== 'note') return p;
+      const next = patch.dur === undefined ? [...p.compositionItems] : withNoteLength(p, rawIdx, patch.dur);
+      const updated: NoteItem = { ...(next[rawIdx] as NoteItem), ...patch, userEdited: true };
+      delete updated.unsure;
+      if (patch.stringIdx !== undefined || patch.fret !== undefined) {
+        updated.fingerLocked = true;
+      }
+      if (patch.midi !== undefined || patch.stringIdx !== undefined || patch.fret !== undefined) {
+        const tInfo = resolveTuning(p.instrument, p.tuning, p.capo);
+        const sIdx = updated.stringIdx ?? activeStringIdx;
+        const sOpen = tInfo.open[sIdx + 1];
+        if (patch.fret !== undefined && typeof sOpen === 'number') {
+          updated.stringIdx = sIdx;
+          updated.midi = sOpen + semitonesForFret(patch.fret, p.instrument !== 'guitar');
+        } else if (typeof sOpen === 'number' && (updated.fingerLocked || updated.stringIdx !== undefined)) {
+          const f = fretForSemitones(updated.midi - sOpen, p.instrument !== 'guitar');
+          const playable = Number.isInteger(f) && f >= 0 && f <= tInfo.maxFret;
+          if (!playable && patch.stringIdx !== undefined) return p;
+          updated.fret = playable ? f : undefined;
+          // The new pitch is not on the locked string: let the fingering find another one.
+          if (!playable) updated.stringIdx = updated.fingerLocked = undefined;
+        } else {
+          updated.fret = undefined;
         }
-        if (patch.midi !== undefined || patch.stringIdx !== undefined || patch.fret !== undefined) {
-          const tInfo = resolveTuning(p.instrument, p.tuning, p.capo);
-          const sIdx = updated.stringIdx ?? activeStringIdx;
-          const sOpen = tInfo.open[sIdx + 1];
-          if (patch.fret !== undefined && typeof sOpen === 'number') {
-            updated.stringIdx = sIdx;
-            updated.midi = sOpen + semitonesForFret(patch.fret, p.instrument === 'phin');
-          } else if (typeof sOpen === 'number' && (updated.fingerLocked || updated.stringIdx !== undefined)) {
-            const f = fretForSemitones(updated.midi - sOpen, p.instrument === 'phin');
-            if (updated.fingerLocked && (!Number.isInteger(f) || f < 0 || f > tInfo.maxFret)) return p;
-            updated.fret = Number.isInteger(f) && f >= 0 && f <= tInfo.maxFret ? f : undefined;
-          } else if (patch.fret === undefined) {
-            updated.fret = undefined;
-          }
-        }
-        next[rawIdx] = updated;
-        if (updated.midi !== cur.midi) {
-          v13AudioEngine.playNote(updated.midi, p.instrument, 0.4);
-        }
+      }
+      next[rawIdx] = updated;
+      if (updated.midi !== cur.midi) {
+        v13AudioEngine.playNote(updated.midi, p.instrument, 0.4);
       }
       return recordScoreEdit(p, next, { op, index: at, detail: JSON.stringify(patch) });
     });
@@ -151,8 +156,11 @@ export function useNoteMutations(project: StudioProject, selectedNoteIndex: numb
   const move = (dir: -1 | 1) => {
     if (rawIdx < 0) return;
     updateActiveV13Project((p) => {
-      const next = moveNoteItem(p.compositionItems, noteIndices, at, dir);
-      return next === p.compositionItems ? p : recordScoreEdit(p, next, { op: 'move', index: at, detail: String(dir) });
+      // Next to a note with a time, one without would keep its place instead of trading it.
+      const items = p.compositionItems.some((item) => item.type !== 'chord' && item.startMs != null)
+        ? withTimes(p.compositionItems, p.bpm) : p.compositionItems;
+      const next = moveNoteItem(items, noteIndices, at, dir);
+      return next === items ? p : recordScoreEdit(p, next, { op: 'move', index: at, detail: String(dir) });
     });
   };
 
@@ -245,13 +253,13 @@ export function ScoreEditorPanel({
   const thaiLabel = mappedNote.thai;
   const maxStrings = project.instrument === 'guitar' ? 6 : 3;
   const openMidi = tuningInfo.open[activeStringIdx + 1];
-  const phin = project.instrument === 'phin';
+  const phin = project.instrument !== 'guitar'; // the others are written on the phin neck too
   // The pitch decides the fret; a phin pitch between scale frets shows the fret below it and counts as out of range.
   const semis = typeof openMidi === 'number' ? note.midi - openMidi : (note.fret ?? 0);
   const exactFret = fretForSemitones(semis, phin);
   const currentFret = Number.isFinite(exactFret) ? exactFret : PHIN_FRET_STEPS.filter((s) => s <= semis).length - 1;
   const isOutOfRange = !Number.isFinite(exactFret) || currentFret < 0 || currentFret > tuningInfo.maxFret;
-  const compact = variant === 'compact';
+  const compact = variant !== 'full';
   const btnSize = compact ? 'md' : 'sm';
   const syllableDegree = mod12(note.midi - sheet.doMidi);
   const timed = note.startMs != null;
@@ -279,7 +287,7 @@ export function ScoreEditorPanel({
     const id = newNoteId();
     updateActiveV13Project((p) => recordScoreEdit(
       p,
-      insertNoteAfter(p.compositionItems, p.bpm, rawIdx, id),
+      insertNoteAfter(p.compositionItems, p.bpm, rawIdx, id, isRecorded(p)),
       { op: 'insert', index: selectedNoteIndex + 1 },
     ));
     onChangeSelected(id);
@@ -322,27 +330,38 @@ export function ScoreEditorPanel({
   ) : null;
 
   if (compact) {
-    return (
+    const title = (
+      <>
+        <Text style={[styles.noteTitle, { color: T.text }]} numberOfLines={1} accessibilityLiveRegion="polite">
+          {headerText}
+        </Text>
+        {reasonBadge ?? rangeBadge}
+      </>
+    );
+    const actions = (
+      <>
+        {confirmButton}
+        <GlassButton variant="ghost" size="md" label="‹" accessibilityLabel={t('prevNote')} disabled={selectedNoteIndex === 0} onPress={() => goTo(selectedNoteIndex - 1)} />
+        <GlassButton variant="ghost" size="md" label="›" accessibilityLabel={t('nextNote')} disabled={selectedNoteIndex >= noteIndices.length - 1} onPress={() => goTo(selectedNoteIndex + 1)} />
+        <GlassButton variant="ghost" size="md" label="♭" accessibilityLabel={t('semitoneDown')} onPress={() => mutateNote({ midi: Math.max(MIN_MIDI, note.midi - 1) })} />
+        <GlassButton variant="ghost" size="md" label="♯" accessibilityLabel={t('semitoneUp')} onPress={() => mutateNote({ midi: Math.min(MAX_MIDI, note.midi + 1) })} />
+        <GlassButton variant="secondary" size="md" label={t('listen')} onPress={() => v13AudioEngine.playNote(note.midi, project.instrument, 0.45)} />
+        <GlassPill label={t('tremolo')} active={Boolean(note.tremolo)} onPress={() => mutateNote({ tremolo: !note.tremolo })} style={styles.touch} />
+        <GlassButton variant="danger" size="md" label={t('btnDelete')} onPress={() => onRemove(note.id)} />
+      </>
+    );
+    return variant === 'row' ? (
+      <View style={styles.line} accessibilityLabel={t('edPanel', 'แผงแก้โน้ต')}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.line}>{title}{actions}</ScrollView>
+        {closeButton}
+      </View>
+    ) : (
       <GlassCard padding="sm" tone="accent" style={styles.card} accessibilityLabel={t('edPanel', 'แผงแก้โน้ต')}>
         <View style={styles.topRow}>
-          <View style={[styles.titleGroup, styles.flex]}>
-            <Text style={[styles.noteTitle, { color: T.text }]} numberOfLines={1} accessibilityLiveRegion="polite">
-              {headerText}
-            </Text>
-            {reasonBadge ?? rangeBadge}
-          </View>
+          <View style={[styles.titleGroup, styles.flex]}>{title}</View>
           {closeButton}
         </View>
-        <View style={styles.actions}>
-          {confirmButton}
-          <GlassButton variant="ghost" size="md" label="‹" accessibilityLabel={t('prevNote')} disabled={selectedNoteIndex === 0} onPress={() => goTo(selectedNoteIndex - 1)} />
-          <GlassButton variant="ghost" size="md" label="›" accessibilityLabel={t('nextNote')} disabled={selectedNoteIndex >= noteIndices.length - 1} onPress={() => goTo(selectedNoteIndex + 1)} />
-          <GlassButton variant="ghost" size="md" label="♭" accessibilityLabel={t('semitoneDown')} onPress={() => mutateNote({ midi: Math.max(MIN_MIDI, note.midi - 1) })} />
-          <GlassButton variant="ghost" size="md" label="♯" accessibilityLabel={t('semitoneUp')} onPress={() => mutateNote({ midi: Math.min(MAX_MIDI, note.midi + 1) })} />
-          <GlassButton variant="secondary" size="md" label={t('listen')} onPress={() => v13AudioEngine.playNote(note.midi, project.instrument, 0.45)} />
-          <GlassPill label={t('tremolo')} active={Boolean(note.tremolo)} onPress={() => mutateNote({ tremolo: !note.tremolo })} style={styles.touch} />
-          <GlassButton variant="danger" size="md" label={t('btnDelete')} onPress={() => onRemove(note.id)} />
-        </View>
+        <View style={styles.actions}>{actions}</View>
       </GlassCard>
     );
   }
@@ -406,14 +425,18 @@ export function ScoreEditorPanel({
       {/* String selector */}
       <View style={styles.controlRow}>
         <Text style={[styles.label, { color: T.text2 }]}>{t('stringLabel')}</Text>
-        {Array.from({ length: maxStrings }).map((_, idx) => (
-          <GlassPill
-            key={`s-${idx}`}
-            label={t('stringNumber', { number: idx + 1 })}
-            active={activeStringIdx === idx}
-            onPress={() => mutateNote({ stringIdx: idx })}
-          />
-        ))}
+        {Array.from({ length: maxStrings }).map((_, idx) => {
+          const fret = fretForSemitones(note.midi - tuningInfo.open[idx + 1], phin);
+          return (
+            <GlassPill
+              key={`s-${idx}`}
+              label={t('stringNumber', { number: idx + 1 })}
+              active={activeStringIdx === idx}
+              disabled={!(fret >= 0 && fret <= tuningInfo.maxFret)}
+              onPress={() => mutateNote({ stringIdx: idx })}
+            />
+          );
+        })}
       </View>
 
       <View style={styles.controlRow}>
@@ -444,7 +467,7 @@ export function ScoreEditorPanel({
         <GlassPill label={t('slide')} active={Boolean(note.slide)} onPress={() => mutateNote({ slide: !note.slide })} />
         <GlassPill label={`${t('accent')} >`} active={Boolean(note.accent)} onPress={() => mutateNote({ accent: !note.accent })} />
         <GlassPill label={t('tremolo')} active={Boolean(note.tremolo)} onPress={() => mutateNote({ tremolo: !note.tremolo })} />
-        <GlassPill label={t('scoreMergeTremolo', 'รวมเป็นกรอปิ๊ก')} active={false} onPress={mergeTremolo} />
+        <GlassPill label={t('scoreMergeTremolo', 'รวมเป็นกรอปิ๊ก')} onPress={mergeTremolo} />
       </View>
       {Platform.OS === 'web' ? <Text style={[styles.hint, { color: T.text2 }]}>{t('editorKeysHint')}</Text> : null}
     </GlassCard>
@@ -487,6 +510,11 @@ const styles = StyleSheet.create({
   actions: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    gap: 6,
+  },
+  line: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 6,
   },
   controlRow: {

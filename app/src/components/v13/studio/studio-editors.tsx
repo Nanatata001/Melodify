@@ -8,6 +8,7 @@ import { getV13State, patchV13Prefs, patchV13Transport, patchV13Ui, removeV13Lay
 import type { ChannelMode, StudioClip, StudioLayer, StudioProject, WaveMode } from '@/types/v13';
 
 import { studioId } from './studio-media';
+import { resizeStudioClip } from './studio-math';
 import { patchStudioLayer } from './studio-timeline';
 import { StudioButton, StudioGroup, StudioSlider, studioStyles } from './studio-ui';
 
@@ -93,17 +94,17 @@ export function LayerEditor({ project, layer, onClose }: { project: StudioProjec
     [layers[index], layers[index + by]] = [layers[index + by], layers[index]];
     return { ...p, layers };
   });
+  const [name, setName] = useState(layer.name);
   const duplicate = () => {
     const id = studioId('layer');
     updateActiveV13Project((p) => ({
-      ...p, layers: p.layers.flatMap((l) => l.id !== layer.id ? [l] : [l, {
-        ...l, id, name: `${l.name} (2)`, clips: l.clips.map((c) => ({ ...c, id: studioId('clip') })),
+      ...p, layers: p.layers.flatMap((l) => l.id !== layer.id ? [l] : [{ ...l, name: name.trim() || l.name }, {
+        ...l, id, name: `${name.trim() || l.name} (2)`, clips: l.clips.map((c) => ({ ...c, id: studioId('clip') })),
       }]),
     }));
     patchV13Ui({ selectedLayerId: id, selectedClipId: null });
     onClose();
   };
-  const [name, setName] = useState(layer.name);
   const [deleting, setDeleting] = useState(false);
   return (
     <GlassModal visible title={t(deleting ? 'confirmDeleteLayerTitle' : 'editLayerTitle')} onClose={onClose}>
@@ -172,10 +173,12 @@ export function ClipEditor({ project, layer, clip, onClose, onTranscribe }: {
 
   const save = () => {
     if (!valid) return;
-    const updated: StudioClip = {
+    const changed: StudioClip = {
       ...clip, name: name.trim(), tag: tag.trim() || undefined, startSec: seconds, duration: length, gain: volume,
       stretchRate: resetRate ? 1 : mode === 'stretch' ? clip.stretchRate * clip.duration / length : clip.stretchRate,
     };
+    const updated = mode === 'trim' && !resetRate && length !== clip.duration
+      ? resizeStudioClip(changed, length, project.media?.find(({ id }) => id === clip.mediaId)) : changed;
     updateActiveV13Project((p) => ({
       ...p, layers: p.layers.map((l) => {
         if (l.id === layer.id) return {

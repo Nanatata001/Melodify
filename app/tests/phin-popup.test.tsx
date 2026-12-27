@@ -4,9 +4,11 @@ import Processing from '../src/app/processing';
 
 const mockTranscribe = jest.fn();
 const mockApply = jest.fn();
+const mockState = { sessionReady: true, jobs: [], projects: { p: { instrument: 'phin' } }, sections: { s: { id: 's', projectId: 'p', notes: [] } }, draft: { separation: 'off' } };
 jest.mock('expo-router', () => ({ router: { replace: jest.fn() }, useLocalSearchParams: () => ({ sectionId: 's' }) }));
 jest.mock('@/state/store', () => ({
-  useStore: (selector: (s: unknown) => unknown) => selector({ sessionReady: true, projects: { p: { instrument: 'phin' } }, sections: { s: { id: 's', projectId: 'p', notes: [] } }, draft: { separation: 'off' } }),
+  getState: () => mockState, setActiveJob: jest.fn(), clearActiveJob: jest.fn(),
+  useStore: (selector: (s: unknown) => unknown) => selector(mockState),
   useSectionContext: () => {},
 }));
 jest.mock('@/lib/transcribe', () => ({

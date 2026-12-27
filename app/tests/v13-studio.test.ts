@@ -1,4 +1,4 @@
-import { crossfadeStudioClips, clipFromMedia, dragStudioClip, reusableMedia, splitStudioClip, studioEdges, studioMediaList, timecode } from '@/components/v13/studio/studio-math';
+import { crossfadeStudioClips, clipFromMedia, dragStudioClip, pushStudioClips, resizeStudioClip, reusableMedia, splitStudioClip, studioEdges, studioMediaList, timecode } from '@/components/v13/studio/studio-math';
 import { connectClip, fadeLevel } from '@/lib/v13/audio-engine';
 import type { StudioClip, StudioProject } from '@/types/v13';
 
@@ -90,4 +90,24 @@ test('playback started inside a long fade follows the chosen length, forward in 
   expect(param.setValueAtTime).toHaveBeenCalledWith(Math.sin(0.2 * Math.PI / 2), 10);
   expect(ramps.every(([, t], i) => t > 10 && (!i || t >= ramps[i - 1][1]))).toBe(true);
   expect(ramps.at(-1)).toEqual([0, 12.5]);
+});
+
+test('a clip typed to a new length stops at the end of its file and shows the wave that sounds', () => {
+  const file = { id: 'med', name: 'a', uri: 'a', duration: 10, peaks: Array.from({ length: 10 }, (_, i) => i) };
+  const whole = clipFromMedia(file, 0, 'c');
+  expect(resizeStudioClip(whole, 3, file)).toMatchObject({ duration: 3, peaks: [0, 1, 2] });
+  expect(resizeStudioClip({ ...whole, trimStart: 4, duration: 2 }, 60, file)).toMatchObject({ duration: 6, peaks: [4, 5, 6, 7, 8, 9] });
+  // Both trimmed edges come back out, with their wave, and stop where the file does.
+  const cut = { ...whole, startSec: 4, trimStart: 4, duration: 2 };
+  expect(dragStudioClip(cut, 'trim', 'right', 99, file)).toMatchObject({ startSec: 4, duration: 6, peaks: [4, 5, 6, 7, 8, 9] });
+  expect(dragStudioClip(cut, 'trim', 'left', -3, file)).toMatchObject({ startSec: 1, trimStart: 1, duration: 5, peaks: [1, 2, 3, 4, 5] });
+});
+
+test('a clip pushed against the start keeps the order of the track', () => {
+  const at = (id: string, startSec: number, duration: number) => ({ ...clip, id, startSec, duration });
+  const starts = (clips: StudioClip[]) => clips.map((c) => [c.id, c.startSec]);
+  expect(starts(pushStudioClips([at('a', 0, 6.5), at('b', 5.5, 3), at('c', 9, 2)], 'b'))).toEqual([['a', 0], ['b', 6.5], ['c', 9.5]]);
+  expect(starts(pushStudioClips([at('a', 1, 4), at('b', 4, 5)], 'b'))).toEqual([['a', 0], ['b', 4]]);
+  // Only an edge moved: the order is the one from before, however long the clip became.
+  expect(starts(pushStudioClips([at('a', 0, 8), at('b', 3, 1), at('c', 4, 5)], 'a', at('a', 0, 3)))).toEqual([['a', 0], ['b', 8], ['c', 9]]);
 });

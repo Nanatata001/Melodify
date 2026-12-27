@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
-/** our own smooth scroll (revealBar) ends well inside this; a scroll after it is the user's */
+/** our own smooth scroll (revealTime) ends well inside this; a scroll after it is the user's */
 const OWN_SCROLL_MS = 900;
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 /** Each notation marks the line that starts at bar N with the id `<prefix>N`. */
 const LINE_PREFIXES = ['score-staff-bar-', 'score-tab-bar-', 'score-thai-bar-'];
+const BEATS = 4; // in a bar
+
+const beatSec = (bpm: number) => (bpm > 0 ? 60 / bpm : 0.5);
+const beatAt = (sec: number, bpm: number) => (sec < 0 ? -1 : Math.floor(sec / beatSec(bpm) + 1e-6));
 
 /** 0-based 4/4 bar holding `sec`, or -1. */
-export function barAt(sec: number, bpm: number) {
-  if (sec < 0) return -1;
-  return Math.floor(sec / (bpm > 0 ? 240 / bpm : 2) + 1e-6);
-}
+export const barAt = (sec: number, bpm: number) => Math.floor(beatAt(sec, bpm) / BEATS);
 
 function lineOf(prefix: string, bar: number) {
   let found: HTMLElement | undefined;
@@ -26,32 +27,49 @@ function lineOf(prefix: string, bar: number) {
   return found;
 }
 
-/** The visible box of the nearest vertical scroller, or the window. */
-function viewportOf(el: HTMLElement) {
+/** The nearest parent that really scrolls along `axis`. */
+function scrollerOf(el: HTMLElement, axis: 'X' | 'Y') {
   for (let p = el.parentElement; p; p = p.parentElement) {
-    const overflow = getComputedStyle(p).overflowY;
-    if ((overflow === 'auto' || overflow === 'scroll') && p.scrollHeight > p.clientHeight) return p.getBoundingClientRect();
+    const overflow = getComputedStyle(p)[`overflow${axis}`];
+    if ((overflow === 'auto' || overflow === 'scroll') && (axis === 'X' ? p.scrollWidth > p.clientWidth : p.scrollHeight > p.clientHeight)) return p;
   }
-  return { top: 0, bottom: window.innerHeight };
 }
 
 let ownScrollUntil = 0;
 
+/** TAB and the Thai table are wider than a phone: turn their page, at once, when `beat` (0-based) is outside it. */
+function revealBeat(line: HTMLElement, beat: number) {
+  const tab = line.id.startsWith('score-tab');
+  if (!tab && !line.id.startsWith('score-thai')) return;
+  const mark = document.getElementById(tab ? `score-tab-at-${Math.floor(beat / BEATS)}` : `score-thai-room-${beat}`);
+  const scroller = mark && scrollerOf(mark, 'X');
+  if (!scroller) return;
+  const box = mark.getBoundingClientRect(); // a bar in the TAB, one beat in the table
+  const width = tab ? box.width / BEATS : box.width;
+  const from = box.left - scroller.getBoundingClientRect().left + scroller.scrollLeft + (tab ? width * (beat % BEATS) : 0);
+  if (from >= scroller.scrollLeft && from + width <= scroller.scrollLeft + scroller.clientWidth) return;
+  ownScrollUntil = Date.now() + OWN_SCROLL_MS;
+  // `scroll`, for React Native Web puts a scrollTo of its own on a ScrollView's element
+  scroller.scroll({ left: from + width <= scroller.clientWidth ? 0 : from - 16 });
+}
+
 /**
- * Web: bring the line holding `bar` into view, in whichever notation sits nearest the middle of the
+ * Web: bring the beat at `sec` into view, in whichever notation sits nearest the middle of the
  * screen (the one being read). shortcut: web only, native keeps its manual scroll.
  */
-export function revealBar(bar: number) {
-  if (Platform.OS !== 'web' || bar < 0) return;
-  const lines = LINE_PREFIXES.map((prefix) => lineOf(prefix, bar)).filter((el): el is HTMLElement => !!el);
+export function revealTime(sec: number, bpm: number) {
+  const beat = beatAt(sec, bpm);
+  if (Platform.OS !== 'web' || beat < 0) return;
+  const lines = LINE_PREFIXES.map((prefix) => lineOf(prefix, Math.floor(beat / BEATS))).filter((el): el is HTMLElement => !!el);
   if (!lines.length) return;
-  const view = viewportOf(lines[0]);
+  const view = scrollerOf(lines[0], 'Y')?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
   const middle = (view.top + view.bottom) / 2;
   const distance = (el: HTMLElement) => {
     const box = el.getBoundingClientRect();
     return box.bottom < middle ? middle - box.bottom : box.top > middle ? box.top - middle : 0;
   };
   const line = lines.sort((a, b) => distance(a) - distance(b))[0];
+  revealBeat(line, beat);
   const box = line.getBoundingClientRect();
   if (box.top >= view.top && box.bottom <= view.bottom) return;
   const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -64,7 +82,7 @@ export function revealBar(bar: number) {
  * scrollbar, arrow/page keys) stops following until `resume` is called; it does not restart by itself.
  */
 export function useFollowPlayhead(active: boolean, sec: number, bpm: number) {
-  const lastBar = useRef(-1);
+  const lastBeat = useRef(-1);
   const [paused, setPaused] = useState(false);
   useEffect(() => {
     if (Platform.OS !== 'web' || !active) return;
@@ -80,15 +98,15 @@ export function useFollowPlayhead(active: boolean, sec: number, bpm: number) {
       window.removeEventListener('touchmove', pause);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('scroll', onScroll, { capture: true });
-      lastBar.current = -1;
+      lastBeat.current = -1;
       setPaused(false);
     };
   }, [active]);
-  const bar = active ? barAt(sec, bpm) : -1;
+  const beat = active ? beatAt(sec, bpm) : -1;
   useEffect(() => {
-    if (bar < 0 || bar === lastBar.current || paused) return;
-    lastBar.current = bar;
-    revealBar(bar);
-  }, [bar, paused]);
-  return { paused, resume: () => { lastBar.current = -1; setPaused(false); } };
+    if (beat < 0 || beat === lastBeat.current || paused) return;
+    lastBeat.current = beat;
+    revealTime(beat * beatSec(bpm), bpm);
+  }, [beat, bpm, paused]);
+  return { paused, resume: () => { lastBeat.current = -1; setPaused(false); } };
 }
