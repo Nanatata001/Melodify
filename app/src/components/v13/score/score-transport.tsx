@@ -251,6 +251,7 @@ function Timeline({ total, barSec, step, loop, showHandles, wave, height, onSeek
   const { t } = useI18n();
   const [width, setWidth] = useState(0);
   const [drag, setDrag] = useState<{ a: number; b: number } | null>(null);
+  const elapsed = useV13Store((s) => Math.floor(s.transport.currentTimeSec));
   const [scrubAt, setScrubAt] = useState<number | null>(null);
   const [focused, setFocused] = useState<'a' | 'b' | 'scrub' | null>(null);
   const [handles] = useState(() => createHandles(setDrag));
@@ -292,6 +293,7 @@ function Timeline({ total, barSec, step, loop, showHandles, wave, height, onSeek
       <View key={which} {...handles[which].panHandlers} {...web(which, (e) => keyStep(e, (d) => nudge(which, d)))}
         accessible accessibilityRole="adjustable"
         accessibilityLabel={which === 'a' ? t('tpLoopStart', 'จุดเริ่มวน') : t('tpLoopEnd', 'จุดจบวน')}
+        aria-valuemin={0} aria-valuemax={total} aria-valuenow={v}
         accessibilityValue={{ text: barText(which === 'a' ? v : Math.max(0, v - step)) }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={(ev) => nudge(which, ev.nativeEvent.actionName === 'increment' ? step : -step)}
@@ -305,6 +307,7 @@ function Timeline({ total, barSec, step, loop, showHandles, wave, height, onSeek
     <View style={[styles.timeline, { height }]} onLayout={onWidth(setWidth)}>
       <View ref={attachStrip} {...scrubPan.panHandlers} {...web('scrub', (e) => keyStep(e, seekBy))}
         accessible accessibilityRole="adjustable" accessibilityLabel={t('tpTimeline', 'เลื่อนตำแหน่งเล่น')}
+        aria-valuemin={0} aria-valuemax={total} aria-valuenow={Math.min(total, scrubAt ?? elapsed)}
         accessibilityValue={{ text: barText(scrubAt ?? getV13State().transport.currentTimeSec) }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={(ev) => seekBy(ev.nativeEvent.actionName === 'increment' ? barSec : -barSec)}

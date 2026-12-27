@@ -17,7 +17,7 @@ import type { StudioClip, StudioLayer, StudioProject } from '@/types/v13';
 
 import { MEDIA_DRAG_TYPE } from './studio-files';
 import { dragStudioClip, pushStudioClips, snapStudioClip, studioEdges, studioEnd, wavePath, type ClipDrag } from './studio-math';
-import { StudioButton, studioPointerX, StudioSlider, studioStyles } from './studio-ui';
+import { StudioButton, studioPointerX, StudioSlider, studioStyles, useSeekKeys } from './studio-ui';
 import { STUDIO_STRINGS } from './strings';
 
 const CHANNELS = { stereo: 'STER', mono: 'MONO', left: 'L', right: 'R' };
@@ -112,6 +112,7 @@ export function StudioTimeline({
     });
     select(to, dragged.id);
   };
+  const seekKeys = useSeekKeys(end, tickStep, onSeek);
   const volumeProps = (layer: StudioLayer) => ({
     label: `${t('lblTrackGain')} · ${layer.name}`, value: layer.volume,
     onChange: (volume: number) => patchStudioLayer(layer.id, { volume }),
@@ -126,7 +127,7 @@ export function StudioTimeline({
               <Text style={studioStyles.mono}>{tickLabels[timelineUnit]}</Text>
             </View>
             {/* Click or drag anywhere on the ruler to scrub the playhead, as in Premiere/Audition. */}
-            <View ref={ruler} accessible accessibilityRole="adjustable" accessibilityLabel={t('playhead')}
+            <View ref={ruler} {...seekKeys} accessible accessibilityRole="adjustable" accessibilityLabel={t('playhead')}
               accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
               onAccessibilityAction={(e) => {
                 const delta = e.nativeEvent.actionName === 'increment' ? tickStep : -tickStep;
@@ -234,13 +235,13 @@ function ClipColorMenu({ project, menu, onClose }: { project: StudioProject; men
             <View style={styles.swatches}>
               {SWATCHES.map((color) => (
                 <Pressable key={color} role="menuitem" accessibilityLabel={`${row.label} ${color}`}
-                  accessibilityState={{ checked: row.value === color }}
+                  aria-checked={row.value === color} accessibilityState={{ checked: row.value === color }}
                   onPress={() => row.set(color)}
                   style={[styles.swatch, { backgroundColor: color }, row.value === color && styles.swatchOn]} />
               ))}
               {r < 2 && (
                 <Pressable role="menuitem" accessibilityLabel={`${row.label} · ${t('studioColorFollow')}`}
-                  accessibilityState={{ checked: !row.value }} onPress={() => row.set(undefined)}
+                  aria-checked={!row.value} accessibilityState={{ checked: !row.value }} onPress={() => row.set(undefined)}
                   style={[styles.swatch, styles.swatchAuto, !row.value && styles.swatchOn]}>
                   <Text style={styles.swatchAutoText}>A</Text>
                 </Pressable>

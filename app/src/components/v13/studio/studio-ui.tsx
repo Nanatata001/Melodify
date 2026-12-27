@@ -1,8 +1,25 @@
 import { createElement, useState, type ChangeEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
 
+import { getV13State, useV13Store } from '@/state/v13-store';
 import { F } from '@/theme/tokens';
 import { V13_DARK as T, V13_GOLD_AURA } from '@/theme/v13-tokens';
+
+export function useSeekKeys(end: number, step: number, seek: (time: number) => void): Record<string, unknown> {
+  const seconds = useV13Store((s) => Math.floor(s.transport.currentTimeSec));
+  if (Platform.OS !== 'web') return {};
+  return {
+    tabIndex: 0 as const, 'aria-valuemin': 0, 'aria-valuemax': end, 'aria-valuenow': Math.min(seconds, end),
+    onKeyDown(e: KeyboardEvent) {
+      const now = getV13State().transport.currentTimeSec;
+      const times: Record<string, number> = { Home: 0, End: end, ArrowRight: now + step, ArrowUp: now + step, ArrowLeft: now - step, ArrowDown: now - step };
+      if (typeof times[e.key] !== 'number') return;
+      e.preventDefault();
+      e.stopPropagation();
+      seek(Math.max(0, Math.min(end, times[e.key])));
+    },
+  };
+}
 
 export function studioPointerX(event: GestureResponderEvent) {
   if (Platform.OS === 'web') {
