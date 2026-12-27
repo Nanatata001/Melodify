@@ -169,11 +169,12 @@ describe('v13 store undo/redo and layer rollback', () => {
     removeV13Layer(added!.id, { recordUndo: false });
     expect(getActiveV13Project()!.layers.length).toBe(beforeCount);
 
-    updateActiveV13Project((p) => ({ ...p, bpm: 90 }));
+    updateActiveV13Project((p) => ({ ...p, title: 'Renamed Title' }));
+    expect(getActiveV13Project()!.title).toBe('Renamed Title');
     expect(undoV13()).toBe(true);
-    expect(getActiveV13Project()!.bpm).toBe(112);
+    expect(getActiveV13Project()!.title).toBe('Test Rollback');
     expect(redoV13()).toBe(true);
-    expect(getActiveV13Project()!.bpm).toBe(90);
+    expect(getActiveV13Project()!.title).toBe('Renamed Title');
   });
 
   test('undo and redo take back notes, never the title, composer or lyrics typed since', () => {

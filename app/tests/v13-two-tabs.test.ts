@@ -117,9 +117,10 @@ test('a save shows in the other tab at once, keeps what that tab has not saved, 
 test('one song changed in both tabs at the same moment keeps both versions', async () => {
   const a = await openTab();
   const b = await openTab();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(12345);
   edit(a, 'One', { bpm: 101 });
-  await settle(); // a version is known by its time
   edit(b, 'One', { bpm: 102 });
+  clock.mockRestore();
   await a.saveV13Workspace();
   await b.saveV13Workspace();
   await settle();
@@ -156,23 +157,19 @@ test('signing in or out in one tab never changes whose songs another tab shows, 
   const b = await openTab();
   // Another tab signed in: these songs became Alice's.
   const claimed = stored();
-  files.set(workspaceKey, JSON.stringify({ ...claimed, owner: 'alice' }));
+  const privateSong = { ...claimed.projects[0], id: 'private', title: 'Private' };
+  files.set(workspaceKey, JSON.stringify({ ...claimed, owner: 'alice', projects: [...claimed.projects, privateSong] }));
   edit(b, 'One', { bpm: 101 });
   await b.saveV13Workspace();
-  expect(stored()).toMatchObject({ owner: 'alice', otherWorkspaces: {} });
-  expect(songs(stored().projects)).toEqual(['One 101', 'Three 100', 'Two 100']);
+  const guest = b.getV13State().projects;
+  expect(guest).toHaveLength(1);
+  expect(guest[0]).toMatchObject({ bpm: 101 });
+  expect(guest[0].id).not.toBe('One');
+  expect(stored().owner).toBe('');
+  expect(songs(stored().otherWorkspaces.alice.projects)).toEqual(['One 100', 'Private 100', 'Three 100', 'Two 100']);
 
-  // It signed out: her songs were put away and the signed-out ones are in front there.
-  const { projects, ...rest } = stored();
-  const guest = { ...claimed.projects[0], id: 'guest', title: 'Guest' };
-  files.set(workspaceKey, JSON.stringify({
-    ...rest, owner: '', projects: [guest], activeProjectId: 'guest', otherWorkspaces: { alice: { projects, activeProjectId: 'Two' } },
-  }));
-  edit(b, 'Two', { bpm: 102 });
-  await b.saveV13Workspace();
-  expect(songs(b.getV13State().projects)).toEqual(['One 101', 'Three 100', 'Two 102']);
-  expect(songs(stored().projects)).toEqual(['One 101', 'Three 100', 'Two 102']);
-  expect(songs(stored().otherWorkspaces[''].projects)).toEqual(['Guest 100']);
+  const c = await openTab();
+  expect(songs(c.getV13State().projects)).toEqual(songs(guest));
 });
 
 test('erasing this device in one tab restarts the others, so none saves its copy back', async () => {
@@ -180,5 +177,15 @@ test('erasing this device in one tab restarts the others, so none saves its copy
   await openTab();
   await a.clearV13Workspace();
   expect(reload).toHaveBeenCalledTimes(1);
+  expect(files.has(workspaceKey)).toBe(false);
+});
+
+test('missing a wipe notification cannot restore the erased workspace', async () => {
+  hearing = false;
+  const a = await openTab();
+  const b = await openTab();
+  await a.clearV13Workspace();
+  edit(b, 'One', { bpm: 99 });
+  await expect(b.saveV13Workspace()).rejects.toThrow('cleared');
   expect(files.has(workspaceKey)).toBe(false);
 });

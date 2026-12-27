@@ -340,7 +340,7 @@ async function writeWorkspace(migrating: string[] = []): Promise<void> {
     const json = JSON.stringify(payload);
     let found: unknown;
     // Every tab saves the whole workspace, so write only over what this tab last read or wrote.
-    const mayReplace = (text: unknown) => typeof text !== 'string' || text === lastSeen?.text;
+    const mayReplace = (text: unknown) => text === lastSeen?.text;
     // IndexedDB, not localStorage: localStorage holds only ~5 MB and long transcriptions outgrow it.
     // shortcut: no localStorage fallback when IndexedDB is missing (saves show as failed); add one if a supported browser lacks it.
     await mutateWebMedia((store) => {
@@ -351,7 +351,8 @@ async function writeWorkspace(migrating: string[] = []): Promise<void> {
       };
     });
     if (found !== json && !mayReplace(found)) {
-      await takeOtherTab(String(found));
+      if (typeof found !== 'string') throw new Error('Workspace was cleared in another tab');
+      await takeOtherTab(found);
       return writeWorkspace(migrating);
     }
     lastSeen = { ...now, text: json };
@@ -431,7 +432,7 @@ async function takeOtherTab(text: string): Promise<void> {
   // A project they did not touch keeps its object, so nothing redraws for it.
   const same = (project: StudioProject) => {
     const had = known.projects.get(project.id);
-    return had?.updatedAt === project.updatedAt ? had : project;
+    return had && had.updatedAt === project.updatedAt && JSON.stringify(had) === JSON.stringify(project) ? had : project;
   };
   const theirs: Workspace = {
     ...read, projects: read.projects.map(same),
@@ -444,19 +445,32 @@ async function takeOtherTab(text: string): Promise<void> {
   for (const [id, project] of their.projects) {
     const own = mine.projects.get(id);
     const was = known.projects.get(id);
-    if (!own || own === was || project === was || own.updatedAt === project.updatedAt) continue;
-    if (own.lastJobId === project.lastJobId && own.lastJobId !== was?.lastJobId) continue; // both only received the same transcription
+    if (own && own !== was && now.owner === undefined && their.owners.get(id)) {
+      // The first sign-in claimed the original while the guest was still editing.
+      const copy = createV13ConflictCopy(own, translate(now.prefs.lang, 'cloudConflictCopy'));
+      projects.set(id, project);
+      projects.set(copy.id, copy);
+      owners.set(copy.id, '');
+      copied = true;
+      continue;
+    }
+    if (own === was || project === was) continue;
+    // Identical results can arrive independently. Equal timestamps alone do not imply equal edits.
+    if (own && JSON.stringify({ ...own, updatedAt: 0 }) === JSON.stringify({ ...project, updatedAt: 0 })) continue;
     const copy = createV13ConflictCopy(project, translate(now.prefs.lang, 'cloudConflictCopy', 'สำเนาจากเครื่องนี้'));
     projects.set(copy.id, copy);
-    owners.set(copy.id, owners.get(id));
+    owners.set(copy.id, their.owners.get(id));
     copied = true;
   }
 
-  workspaceOwner ??= theirs.owner;
+  // Only a verified sign-in in this tab can select a private workspace.
+  if (workspaceOwner === undefined && theirs.owner !== undefined) workspaceOwner = '';
   const lists = new Map<string | undefined, StudioProject[]>([[workspaceOwner, []]]);
   for (const [id, project] of projects) {
     const owner = owners.get(id) ?? workspaceOwner;
-    lists.set(owner, [...lists.get(owner) ?? [], project]);
+    const list = lists.get(owner);
+    if (list) list.push(project);
+    else lists.set(owner, [project]);
   }
   const shown = lists.get(workspaceOwner)!;
   const activeIn = (workspace: Workspace, owner: string) => (
@@ -524,6 +538,7 @@ async function readWorkspace(strict: boolean): Promise<boolean> {
       parsed = JSON.parse(raw) as Partial<PersistedWorkspace>;
     } catch {
       await keepUnreadableWorkspace(raw);
+      lastSeen.text = undefined;
       return false;
     }
     const read = await decodeWorkspace(parsed);
@@ -909,7 +924,7 @@ async function syncProject(id: string, owner: string, isCurrent: () => boolean) 
   syncOwners.set(id, owner);
   await saveV13Workspace();
   const project = latest(); // the save may have brought a newer version from another tab
-  if (!isCurrent() || !project) return;
+  if (!isCurrent() || !project || syncOwners.get(id) !== owner) return;
   let result = await pushV13CloudProject(project, syncBases.get(id)?.revision ?? null);
   if (!isCurrent()) return;
   if ('conflict' in result && !result.conflict) {
