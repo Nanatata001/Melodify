@@ -155,6 +155,25 @@ test('the upload panel keeps the file, range and consent when it is closed and t
   await kept();
 });
 
+test('signing in from the upload window goes straight back to the same clip', async ({ page }) => {
+  await page.route('**/api/auth/session', (route) => route.fulfill({ json: { email: 'test@example.org', session_id: 'fixture' } }));
+  await page.route('**/api/projects/**', (route) => route.fulfill({ status: 503 })); // songs in the cloud are not part of this
+  await page.route('https://accounts.google.com/**', (route) => route.fulfill({ contentType: 'text/javascript', body: `
+    let answer; window.google = { accounts: { id: { initialize: (o) => { answer = o.callback; }, renderButton: (host) => {
+      const b = document.createElement('button'); b.textContent = 'Google stand-in'; b.onclick = () => answer({ credential: 'x' }); host.append(b); } } } };` }));
+  await page.goto('/new');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'เลือกไฟล์เสียงหรือวิดีโอ' }).click();
+  await (await chooser).setFiles({ name: 'take.wav', mimeType: 'audio/wav', buffer: wav(5) });
+  await page.getByRole('checkbox').first().click();
+  await expect(page.getByText('0:00–0:05 · 5 วินาที')).toBeVisible();
+  await page.getByRole('button', { name: 'เข้าสู่ระบบก่อนถอดโน้ต' }).click();
+  await page.getByRole('button', { name: 'Google stand-in' }).click();
+  await expect(page).toHaveURL(/\/new/);
+  await expect(page.getByText('take.wav').first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'ถอดโน้ต', exact: true })).toBeEnabled();
+});
+
 test('dropped files: a broken one is named, the others still come in, and sound alone opens no video', async ({ page }) => {
   const drop = async (target: Locator, ...files: { name: string; type: string; data: Buffer }[]) => {
     const dataTransfer = await page.evaluateHandle((list) => {
@@ -228,4 +247,32 @@ test('a revoked share says it is unavailable even if the legacy service requires
   await page.route('**/api/share/**', (route) => route.fulfill({ status: 404, json: {} }));
   await page.goto('/s/' + 'a'.repeat(43));
   await expect(page.getByText('\u0e25\u0e34\u0e07\u0e01\u0e4c\u0e2b\u0e21\u0e14\u0e2d\u0e32\u0e22\u0e38\u0e2b\u0e23\u0e37\u0e2d\u0e16\u0e39\u0e01\u0e22\u0e01\u0e40\u0e25\u0e34\u0e01')).toBeVisible();
+});
+
+test('a shared score opens on the score page to practise, stays after a reload and is copied only once', async ({ page }) => {
+  await page.route('**/api/shared-links/**', (route) => route.fulfill({ status: 404, json: {} }));
+  await page.route('**/api/share/**', (route) => route.fulfill({ json: { version: 'v13', snapshot: {
+    title: 'เต้ยโขงของครู', bpm: 100, instrument: 'phin', tuning: 'Am', strings: 3, musicalKey: 'phin_pentatonic', capo: 0,
+    compositionItems: [64, 67, 69].map((midi, i) => ({ id: `n${i}`, type: 'note', midi, dur: 1, startMs: i * 600, endMs: (i + 1) * 600 })),
+  } } }));
+  const notes = page.getByRole('button', { name: /^ลบ .+ \([A-G]#?\d\)$/ });
+  const open = async () => {
+    await page.goto('/s/' + 'a'.repeat(43));
+    await page.getByRole('button', { name: 'ฟังและซ้อมเพลงนี้' }).click();
+    await expect(page).toHaveURL(/\/score$/);
+    await expect(page.getByRole('radio', { name: 'โหมดฝึก' })).toBeChecked();
+    await page.waitForTimeout(1000); // the tabs have loaded the saved songs by now
+    await page.getByRole('radio', { name: 'โหมดแก้ไขโน้ต' }).click();
+    await expect(notes).toHaveCount(3);
+  };
+  // Someone who already has work of their own here: the score page loads that when it opens.
+  await page.goto('/score');
+  await page.getByRole('button', { name: 'ลบตัวท้าย', exact: true }).click();
+  await page.waitForTimeout(1000);
+  await open();
+  await page.reload();
+  await expect(notes).toHaveCount(3);
+  await open();
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'ลบ เต้ยโขงของครู' })).toHaveCount(1);
 });

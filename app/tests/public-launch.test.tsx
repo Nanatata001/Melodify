@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react-native';
 import { Platform } from 'react-native';
 
 import { shareUrl } from '@/components/share/confirm';
+import { openSharedScore } from '@/components/share/copy-to-mine';
 import { SettingsCard } from '@/components/source/settings-card';
 import { MissingAudio } from '@/components/v13/studio/missing-audio';
 import { SUPPORTED_LANGS, translate } from '@/lib/v13/i18n';
@@ -12,7 +13,7 @@ import nan from '@/lib/v13/lang/nan.json';
 import th from '@/lib/v13/lang/th.json';
 import yue from '@/lib/v13/lang/yue.json';
 import zh from '@/lib/v13/lang/zh.json';
-import { createStarterProject } from '@/state/v13-store';
+import { createStarterProject, getActiveV13Project, getV13State } from '@/state/v13-store';
 import type { StudioClip, StudioProject } from '@/types/v13';
 
 test('all six languages have the same wording keys', () => {
@@ -45,4 +46,27 @@ test('a share link opens on the site it was made on', () => {
   Object.defineProperty(window, 'location', { value: { origin: 'https://site.example' }, configurable: true });
   expect(shareUrl('abc')).toBe('https://site.example/s/abc');
   jest.restoreAllMocks();
+});
+
+describe('practising a shared score', () => {
+  const token = 'a'.repeat(43);
+  const note = { id: 'n1', type: 'note' as const, midi: 60, dur: 1, startMs: 0, endMs: 500 };
+  const score = { title: 'เต้ยโขง', bpm: 100, instrument: 'phin', tuning: 'Gm', compositionItems: [note] } as Parameters<typeof openSharedScore>[1];
+
+  test('one link opens as one copy, and a score changed since as a new copy', async () => {
+    const before = getV13State().projects.length;
+    expect(await openSharedScore(token, score)).toBe(true);
+    expect(await openSharedScore(token, score)).toBe(true);
+    expect(getV13State().projects).toHaveLength(before + 1);
+    expect(getActiveV13Project()).toMatchObject({ title: 'เต้ยโขง', bpm: 100, tuning: 'Gm', lai: 'noi', compositionItems: [{ midi: 60 }] });
+    await openSharedScore(token, { ...score, bpm: 90 });
+    expect(getV13State().projects).toHaveLength(before + 2);
+    expect(getActiveV13Project()?.bpm).toBe(90);
+  });
+
+  test.each([{ bpm: 'fast' }, { instrument: 'drum' }, { compositionItems: [{ ...note, dur: null }] }])('a damaged score %j is never kept', async (bad) => {
+    const before = getV13State().projects;
+    expect(await openSharedScore(token, { ...score, ...bad } as unknown as typeof score)).toBe(false);
+    expect(getV13State().projects).toBe(before);
+  });
 });

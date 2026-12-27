@@ -6,7 +6,7 @@ import { View } from 'react-native';
 
 import { useI18n } from '@/lib/v13/i18n';
 import { ScoreSheet } from '@/components/score/sheet';
-import { copyProjectToMine } from '@/components/share/copy-to-mine';
+import { copyProjectToMine, openSharedScore } from '@/components/share/copy-to-mine';
 import { Button } from '@/components/ui/button';
 import { Mascot } from '@/components/ui/mascot';
 import { Badge, Card, Chip, Notice, Row, Screen, Stack } from '@/components/ui/primitives';
@@ -36,8 +36,10 @@ const INSTRUMENT_LABELS = {
   khaen: 'studioInstKhaen', ranat: 'studioInstRanat',
 } as const;
 
-function SharedV13Score({ score }: { score: V13SharedScore }) {
+function SharedV13Score({ score, token }: { score: V13SharedScore; token: string }) {
   const { t } = useI18n();
+  const [opening, setOpening] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   const instrument = score.instrument && Object.hasOwn(INSTRUMENT_LABELS, score.instrument) ? score.instrument : 'phin';
   const { compositionItems: items, tuning } = score;
   const bpm = typeof score.bpm === 'number' && score.bpm > 0 ? score.bpm : 0;
@@ -54,6 +56,18 @@ function SharedV13Score({ score }: { score: V13SharedScore }) {
     if (!((bpm ? cursorMs : Math.max(cursorMs, noteMs)) / beatMs <= 4096)) return null;
     return compositionItemsToSheet(items, { ...score, bpm, instrument });
   }, [score, bpm, instrument, items]);
+  const practise = async () => {
+    setOpening(true);
+    setProblem(null);
+    try {
+      if (await openSharedScore(token, score)) router.push('/score');
+      else setProblem('sharingCouldNotLoadShareLink');
+    } catch {
+      setProblem('errSaveLocal');
+    } finally {
+      setOpening(false);
+    }
+  };
 
   return (
     <Stack gap={S.md}>
@@ -64,6 +78,9 @@ function SharedV13Score({ score }: { score: V13SharedScore }) {
       </Row>
       {sheet ? (
         <>
+          <Button label={t('sharingListenPractice')} icon="play" big busy={opening} onPress={() => void practise()} />
+          <T v="small" muted>{t('sharingListenPracticeHint')}</T>
+          {problem ? <Notice tone="err">{t(problem)}</Notice> : null}
           <T v="h3" accessibilityRole="header">{t('tabOnly')}</T>
           <TabEngraving sheet={sheet} items={items} openMidi={Object.values(resolveTuning(instrument, tuning, score.capo).open)}
             displayMode="tab_only" selectedNoteIndex={null} paper />
@@ -279,7 +296,7 @@ export default function GuestShare() {
       <View style={styles.root}>
         <TopBar safeTop title={v13Score.title} overline={t('sharingSharedLink')} maxWidth={topBarMaxWidth} />
         <Screen edges={[]} maxWidth={topBarMaxWidth}>
-          <SharedV13Score score={v13Score} />
+          <SharedV13Score score={v13Score} token={token} />
         </Screen>
       </View>
     );
@@ -379,7 +396,7 @@ export default function GuestShare() {
 
       <Button label={t('sharingCopyToMyLibrary')} icon="copy" big onPress={onCopy} />
 
-      {needLogin ? (
+      {needLogin && !user ? (
         <Card>
           <T v="h3">{t('sharingSignInToCopy')}</T>
           <T v="small" muted>
