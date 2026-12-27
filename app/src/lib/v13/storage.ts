@@ -426,6 +426,10 @@ export function loadV13Workspace({ strict = false } = {}): Promise<boolean> {
   return serializeStorage(async () => {
     const loaded = await readWorkspace(strict);
     await cleanFxMedia();
+    // Songs and audio live in this browser: ask it not to clear them when space runs low. Firefox would open a prompt.
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && !/Firefox/.test(navigator.userAgent ?? '')) {
+      void navigator.storage?.persist?.().catch(() => undefined);
+    }
     return loaded;
   }).finally(startSync);
 }
@@ -845,10 +849,31 @@ function invalidateSync() {
   syncOwner = undefined;
 }
 
+let cloudBehind = false;
+const cloudListeners = new Set<() => void>();
+/** Signed in, but the last try to send this account's songs failed or the device is offline, and some are still only here. */
+export const isCloudBehind = () => cloudBehind;
+export function subscribeCloudBehind(listener: () => void) {
+  cloudListeners.add(listener);
+  return () => { cloudListeners.delete(listener); };
+}
+
+function setCloudBehind(stuck: boolean) {
+  const behind = stuck && hasStorageSession() && (syncDeletes.size > 0
+    || getV13State().projects.some((project) => !isPlaceholder(project) && syncBases.get(project.id)?.updatedAt !== project.updatedAt));
+  if (behind === cloudBehind) return;
+  cloudBehind = behind;
+  cloudListeners.forEach((listener) => listener());
+}
+
 function scheduleSync(delay = 600) {
   clearTimeout(syncTimer);
   syncTimer = undefined;
-  if (!hasStorageSession() || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (!hasStorageSession() || offline) {
+    setCloudBehind(offline);
+    return;
+  }
   syncTimer = setTimeout(() => {
     syncTimer = undefined;
     void syncProjects();
@@ -1111,10 +1136,12 @@ async function syncProjects() {
         }
       }
       if (failure) throw failure;
+      setCloudBehind(false);
     });
     syncRetry = SYNC_RETRY_MS;
   } catch {
     // Unsynced edits stay on this device: try again by itself, less and less often.
+    setCloudBehind(true);
     if (!syncTimer) scheduleSync(syncRetry);
     syncRetry = Math.min(syncRetry * 2, 300_000);
   }

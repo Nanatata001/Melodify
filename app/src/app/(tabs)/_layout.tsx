@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { router, Tabs, usePathname, type ErrorBoundaryProps } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
 import type { ComponentProps, ComponentRef, Ref } from 'react';
@@ -18,7 +18,7 @@ import { panicStopV13, useV13Shortcuts } from '@/hooks/use-v13-shortcuts';
 import { subscribeApiSession } from '@/lib/api';
 import { resumePendingTranscriptions } from '@/lib/v13/clip-transcription';
 import { LANG_LABELS, SUPPORTED_LANGS, useI18n } from '@/lib/v13/i18n';
-import { keepUnsavedProject, loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
+import { isCloudBehind, keepUnsavedProject, loadV13Workspace, saveV13Workspace, subscribeCloudBehind } from '@/lib/v13/storage';
 import { createV13ScreenGate, getV13State, subscribeV13, useV13Store, V13ScreenGate } from '@/state/v13-store';
 import { useStore } from '@/state/store';
 import { F, shadowsFor } from '@/theme/tokens';
@@ -50,6 +50,7 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
   const user = useStore((s) => s.user);
   const [menuOpen, setMenuOpen] = useState(false);
   const save = useSaveState();
+  const behind = useSyncExternalStore(subscribeCloudBehind, isCloudBehind, isCloudBehind);
   // Stop-all only while something plays: idle, it is a mystery square crowding the phone bar.
   const playing = useV13Store((st) => st.transport.playing);
   const [boxes, setBoxes] = useState<Record<string, Box>>({});
@@ -100,9 +101,9 @@ function TopBar({ state, emitter, navigateToTab, insets }: BarProps) {
             {width >= 360 && <Text style={[s.ctaText, small && { fontSize: 12 }]}>{t('btnUploadTop')}</Text>}
           </Pressable>
           {save && width >= 1200 && (
-            <View role="status" aria-live="polite" style={[s.savePill, !save.ok && s.savePillBad]}>
-              <Text style={[s.saveText, !save.ok && { color: G.danger }]}>
-                {save.ok ? `✓ ${t('footerSaved')} ` : `! ${t('footerSaveFailed')}`}{save.ok && <Text style={s.mono}>{save.at}</Text>}
+            <View role="status" aria-live="polite" style={[s.savePill, behind && s.savePillWarn, !save.ok && s.savePillBad]}>
+              <Text style={[s.saveText, behind && { color: G.warn }, !save.ok && { color: G.danger }]}>
+                {!save.ok ? `! ${t('footerSaveFailed')}` : behind ? `! ${t('footerCloudBehind')}` : `✓ ${t('footerSaved')} `}{save.ok && !behind && <Text style={s.mono}>{save.at}</Text>}
               </Text>
             </View>
           )}
@@ -284,13 +285,15 @@ function StatusBar({ onShortcuts }: { onShortcuts: () => void }) {
   const { t } = useI18n();
   const { bottom } = useSafeAreaInsets();
   const save = useSaveState();
+  const behind = useSyncExternalStore(subscribeCloudBehind, isCloudBehind, isCloudBehind);
   const { isCompact, isSideways } = useLayout();
   const wide = !isCompact && !isSideways; // phones have no keyboard for shortcuts
-  if (!wide && !(save && !save.ok)) return null; // compact: idle bar is noise; keep it for a failed save
+  const failed = Boolean(save && !save.ok);
+  if (!wide && !failed && !behind) return null; // compact: idle bar is noise; keep it for a failed save
   return (
     <View style={[s.status, { paddingBottom: bottom + 6 }]}>
-      <Text accessibilityLiveRegion="polite" style={[s.statusText, save && !save.ok && { color: G.danger }]}>
-        {t('footerReady')}{save && !save.ok ? ` · ${t('footerSaveFailed')}` : ''}
+      <Text accessibilityLiveRegion="polite" style={[s.statusText, behind && { color: G.warn }, failed && { color: G.danger }]}>
+        {failed ? `${t('footerReady')} · ${t('footerSaveFailed')}` : behind ? t('footerCloudBehindDetail') : t('footerReady')}
       </Text>
       {Platform.OS === 'web' && wide && (
         <Pressable accessibilityRole="button" onPress={onShortcuts} hitSlop={8} style={s.statusLinkArea}>
@@ -457,6 +460,7 @@ const s = StyleSheet.create({
   cta: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 36, borderRadius: 999, backgroundColor: G.accent, ...V13_GOLD_AURA },
   ctaText: { color: G.accentInk, fontFamily: F.bold, fontSize: 13 },
   savePillBad: { backgroundColor: G.dangerSoft, borderColor: G.danger },
+  savePillWarn: { backgroundColor: G.warnSoft, borderColor: G.warn },
   savePill: { paddingHorizontal: 10, minHeight: 32, justifyContent: 'center', borderRadius: 999, backgroundColor: G.okSoft, borderWidth: StyleSheet.hairlineWidth, borderColor: G.ok },
   saveText: { color: G.ok, fontFamily: F.semibold, fontSize: 12 },
   mono: { fontFamily: F.num },

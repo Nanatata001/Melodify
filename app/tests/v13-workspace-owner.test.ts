@@ -1,7 +1,7 @@
 import { AppState, Platform } from 'react-native';
 
 import { setApiBase, setToken, setWebSession } from '@/lib/api';
-import { loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
+import { isCloudBehind, loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
 import { createStarterProject, getV13State, setV13Projects } from '@/state/v13-store';
 import type { StudioProject } from '@/types/v13';
 
@@ -108,10 +108,12 @@ test('each account sees and syncs only its own projects on a shared device, and 
     puts.length = 0;
     await jest.advanceTimersByTimeAsync(600);
     expect(puts.map(([, id]) => id)).toEqual(expect.arrayContaining([refused.id, fine.id]));
+    expect(isCloudBehind()).toBe(true); // and she is told that it is only on this device
     respond = undefined;
     puts.length = 0;
     await jest.advanceTimersByTimeAsync(15_000);
     expect(puts).toEqual([['alice', refused.id]]);
+    expect(isCloudBehind()).toBe(false);
 
     // Saved, but the answer was lost and she went on writing: still one song, with the newest edit.
     let stored = fine;
@@ -119,6 +121,7 @@ test('each account sees and syncs only its own projects on a shared device, and 
     const edit = (title: string) => setV13Projects(getV13State().projects.map((p) => (p.id === fine.id ? { ...p, title, updatedAt: p.updatedAt + 10 } : p)));
     edit('Fine 1');
     await jest.advanceTimersByTimeAsync(600);
+    expect(isCloudBehind()).toBe(true);
     respond = (snapshot) => {
       if (stored.title === 'Fine 2') return Response.json(row(snapshot));
       const current = { ...row(stored), revision: 'b'.repeat(32) };
@@ -129,6 +132,18 @@ test('each account sees and syncs only its own projects on a shared device, and 
     await jest.advanceTimersByTimeAsync(600);
     expect(titles().filter((title) => title.startsWith('Fine'))).toEqual(['Fine 2']);
     respond = undefined;
+
+    expect(isCloudBehind()).toBe(false);
+
+    // Signed out, there is no cloud to be behind.
+    respond = () => { throw new TypeError('Failed to fetch'); };
+    edit('Fine 3');
+    await jest.advanceTimersByTimeAsync(600);
+    expect(isCloudBehind()).toBe(true);
+    setToken(null);
+    expect(isCloudBehind()).toBe(false);
+    respond = undefined;
+    await signIn('a');
 
     // Bob's demo song from an older version shares its id with one of hers: he gets his own copy in his account.
     setToken(null);
@@ -142,7 +157,7 @@ test('each account sees and syncs only its own projects on a shared device, and 
     expect(puts).toEqual([['bob', own]]);
     setToken(null);
     await signIn('a');
-    expect(titles()).toEqual(expect.arrayContaining(['Before accounts', 'Fine 2', 'Refused']));
+    expect(titles()).toEqual(expect.arrayContaining(['Before accounts', 'Fine 3', 'Refused']));
 
     // Restart after the web session ended while the app was closed: her projects stay put away.
     await saveV13Workspace();
