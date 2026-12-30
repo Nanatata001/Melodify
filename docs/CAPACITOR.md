@@ -1,10 +1,12 @@
 # Capacitor mobile wrapper (scaffold)
 
+> **Retired.** The web UI in `web/` and the `mobile/` folder this describes no longer exist. Android is built from `app/`: see [app/README.md](../app/README.md).
+
 This is a configuration stub only. No Capacitor packages or native Android/iOS projects are installed/generated yet, and no native build has been verified. The web app stays in `web/`; Capacitor copies its built static bundle into platform projects from `web/dist`.
 
 ## Build and sync
 
-1. From `web/`, configure the production API origin and OAuth client in the local `.env` as described in [PILOT-HOSTING.md](PILOT-HOSTING.md). For an installed app, `VITE_MELODIFY_API_BASE` must be the absolute HTTPS API origin; relative `/api` requests would go to the WebView's local origin. Rebuild whenever these public build-time values change.
+1. From `web/`, configure the production API origin and OAuth client in the local `.env`. For an installed app, `VITE_MELODIFY_API_BASE` must be the absolute HTTPS API origin; relative `/api` requests would go to the WebView's local origin. Rebuild whenever these public build-time values change.
 2. Build the web app: `npm run build` (from `web/`). Confirm `web/dist/index.html` exists.
 3. From `mobile/`, install the Capacitor runtime, CLI, and platforms (first-time setup):
 
