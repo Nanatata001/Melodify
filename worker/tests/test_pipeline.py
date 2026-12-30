@@ -98,7 +98,8 @@ def test_onset_refine_does_not_worsen_onsets(tmp_path):
     assert median_abs_onset_ms([on]) < 10
 
 
-def test_a_drum_roll_before_the_phin_is_not_written_as_notes(tmp_path):
+@pytest.mark.parametrize("tuned_up", [0, 1])  # 1: a phin tuned a semitone up makes its notes again after the first gate
+def test_a_drum_roll_before_the_phin_is_not_written_as_notes(tmp_path, tuned_up):
     rng = np.random.default_rng(1)
     roll, t = np.zeros(int(SR * 2.5)), np.arange(int(SR * 0.3)) / SR
     for i, hz in enumerate([165, 130, 210, 95, 165, 250, 130, 210]):  # skins: overtones no string has, and a slap
@@ -106,11 +107,13 @@ def test_a_drum_roll_before_the_phin_is_not_written_as_notes(tmp_path):
         hit = np.sin(phase) * np.exp(-t / 0.12) + 0.5 * np.sin(1.59 * phase) * np.exp(-t / 0.07)
         at = int(SR * (0.1 + 0.27 * i))
         roll[at : at + len(t)] += hit + 0.6 * rng.standard_normal(len(t)) * np.exp(-t / 0.012)
-    notes = [(0.5 + 0.3 * i, m) for i, m in enumerate(MELODY)]
+    notes = [(0.5 + 0.3 * i, m + tuned_up) for i, m in enumerate(MELODY)]
     phin = render(notes, 0.5 + 0.3 * len(MELODY) + 1)
     wav = tmp_path / "roll.wav"
     write_wav(wav, np.concatenate([0.5 * roll / np.abs(roll).max(), phin]))
-    found = {on: transcribe(wav, "phin", "yai", None, PipelineConfig(drum_gate=on)).events for on in (False, True)}
+    results = {on: transcribe(wav, "phin", "yai", None, PipelineConfig(drum_gate=on)) for on in (False, True)}
+    assert results[True].timings_ms["semitone_offset"] == tuned_up
+    found = {on: r.events for on, r in results.items()}
     roll_notes = {on: sum(e.start_ms < 2900 for e in events) for on, events in found.items()}
     assert roll_notes[True] <= roll_notes[False] / 2, roll_notes
     # the phin after it is untouched

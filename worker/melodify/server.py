@@ -69,7 +69,7 @@ from .url_fetch import MAX_FETCH_BYTES, MediaFetchError, fetch_url_to_file, file
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB_DIST = ROOT / "app" / "dist"  # Expo web export: cd app; npm run export:web
-PIPELINE_VERSION = "p2.8"  # bump when pipeline output changes, to invalidate the cache
+PIPELINE_VERSION = "p2.9"  # bump when pipeline output changes, to invalidate the cache
 MAX_CLIENT_ERROR = 8 * 1024
 MAX_LOGIN_BODY = 16 * 1024
 MAX_JSON_BODY = 2 * 1024 * 1024
