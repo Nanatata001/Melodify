@@ -9,8 +9,6 @@ import { patchV13Prefs, useV13Store } from '@/state/v13-store';
 import { F } from '@/theme/tokens';
 import { V13_DARK as T } from '@/theme/v13-tokens';
 
-import { HOME_COPY } from './strings';
-
 // Elements the tour points at register here by id (the top bar lives outside Home's tree).
 type Host = ComponentRef<typeof View>;
 const targets = new Map<string, Host>();
@@ -47,7 +45,7 @@ export function HomeTour() {
   const steps: [string, string][] = [
     ['upload', t('step1')],
     ['studio', t('step2')],
-    ['score', t(HOME_COPY.step3)],
+    ['score', t('tourScore')],
     ['publish', t('tourPublish', 'ส่งออกเป็น PDF, MusicXML หรือไฟล์เสียง')],
     ['menu', t('tourReopen', 'เปิดบทแนะนำนี้อีกครั้งได้ที่เมนูนี้ › ตั้งค่า')],
   ];
@@ -93,10 +91,10 @@ export function HomeTour() {
   }, [at, box, left, top, arrow, bubbleH, dismissed, reduced]);
 
   return (
-    <Modal visible={!dismissed} transparent animationType="fade" statusBarTranslucent onRequestClose={close}>
+    <Modal accessibilityLabel={t('homeCoachTitle', 'เริ่มต้นใช้งาน')} visible={!dismissed} transparent animationType="fade" statusBarTranslucent onRequestClose={close}>
       <View style={styles.backdrop} />
       <Animated.View pointerEvents="none" style={[styles.ring, { left: at.x, top: at.y, width: at.w, height: at.h, opacity: at.ring }]} />
-      <Animated.View accessibilityViewIsModal role="dialog" aria-label={t('homeCoachTitle', 'เริ่มต้นใช้งาน')}
+      <Animated.View accessibilityViewIsModal
         onLayout={(e) => setBubbleH(e.nativeEvent.layout.height)}
         style={[styles.bubble, { width: bw, left: at.left, top: at.top }]}>
         {box && <Animated.View style={[styles.arrow, below ? styles.arrowUp : styles.arrowDown, { left: at.arrow }]} />}

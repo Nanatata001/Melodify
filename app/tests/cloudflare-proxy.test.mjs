@@ -75,6 +75,7 @@ test('API gate rejects unknown paths, unsupported methods, and oversized bodies 
     globalThis.fetch = async () => { calls++; return new Response('ok'); };
     assert.equal((await worker.fetch(new Request('https://example.com/api/unknown'), {})).status, 404);
     assert.equal((await worker.fetch(new Request('https://example.com/api/jobs', { method: 'PATCH' }), {})).status, 405);
+    assert.equal((await worker.fetch(new Request('https://example.com/api/projects', { method: 'POST', headers: { 'content-length': String(3 * 1024 * 1024) } }), {})).status, 413);
     assert.equal((await worker.fetch(new Request('https://example.com/api/queue/jobs', { method: 'POST', headers: { 'content-length': String(122 * 1024 * 1024) } }), {})).status, 413);
     assert.equal(calls, 0);
     assert.equal((await worker.fetch(new Request('https://example.com/api/queue/jobs', { method: 'POST', headers: { 'content-length': String(120 * 1024 * 1024) } }), { RATE_TOTAL: { limit: () => { throw Error(); } } })).status, 200);
@@ -335,4 +336,40 @@ test('shared-links routes to D1 even when MELODIFY_PRIVATE_PROJECTS_ENABLED is n
     globalThis.fetch = original;
     sql.close();
   }
+});
+
+test('account deletion clears stored links and projects first, and never reaches the API when it cannot', async () => {
+  const original = globalThis.fetch;
+  const origin = 'https://melodify.nanatata646.workers.dev';
+  const database = new DatabaseSync(':memory:');
+  database.exec(readFileSync(new URL('../d1-projects-schema.sql', import.meta.url), 'utf8'));
+  const add = database.prepare("INSERT INTO shared_links(token, owner_id, project_id, title, instrument, snapshot_json, revoked, created_at, updated_at) VALUES(?,?,'p','t','phin','{}',0,'n','n')");
+  add.run('alicelink', 'google:alice');
+  add.run('boblink', 'google:bob');
+  const db = { prepare: (sql) => ({ bind: (...args) => ({ all: async () => ({ results: database.prepare(sql).all(...args) }) }) }) };
+  const reached = [];
+  let signedIn = true;
+  try {
+    globalThis.fetch = async (input, init) => {
+      const url = String(input.url ?? input);
+      const headers = new Headers(input.headers ?? init?.headers);
+      reached.push([new URL(url).pathname, headers.get('x-melodify-edge')]);
+      if (!url.endsWith('/storage-identity')) return new Response(null, { status: signedIn ? 200 : 401 });
+      return signedIn ? Response.json({ owner: 'google:alice', kind: 'native' }) : new Response(null, { status: 401 });
+    };
+    const remove = (env) => worker.fetch(new Request(`${origin}/api/account`, {
+      method: 'DELETE', headers: { origin, authorization: `Bearer mn_${'a'.repeat(30)}`, 'x-melodify-edge': 'forged' },
+    }), { MELODIFY_BROWSER_ORIGIN: origin, MELODIFY_EDGE_SECRET: 'edge-value', ...env });
+
+    assert.equal((await remove({})).status, 503); // no database, as in PR previews
+    assert.deepEqual(reached, []);
+    signedIn = false;
+    assert.equal((await remove({ MELODIFY_DB: db })).status, 401);
+    assert.equal(database.prepare('SELECT COUNT(*) AS n FROM shared_links').get().n, 2);
+    signedIn = true;
+    reached.length = 0;
+    assert.equal((await remove({ MELODIFY_DB: db })).status, 200);
+    assert.deepEqual(reached, [['/api/auth/storage-identity', 'edge-value'], ['/api/account', 'edge-value']]);
+    assert.deepEqual(database.prepare('SELECT token FROM shared_links').all().map((r) => r.token), ['boblink']);
+  } finally { globalThis.fetch = original; }
 });

@@ -68,7 +68,8 @@ export function useStudioPlayback(project: StudioProject, onNotice: (key: string
       await v13AudioEngine.playLayers({
         ...transport, layers: active.layers, fallbackUri, startSec: currentTimeSec, useEq: true,
         onEnded: () => {
-          if (request.current === token) patchV13Transport({ playing: false });
+          // back to where play began, as ■ does: left at the end, the next ▶ would play the last instant only
+          if (request.current === token) patchV13Transport({ playing: false, currentTimeSec: startedAt.current });
         },
       });
       if (request.current !== token) {

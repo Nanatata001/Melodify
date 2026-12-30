@@ -73,6 +73,8 @@ export type Health = {
   youtube_import_enabled?: boolean;
   /** false: this server cannot pull one instrument out of a band recording */
   separation?: boolean;
+  /** Longest audio this server can transcribe at once, in seconds; it follows the server's memory. */
+  max_segment_s?: number;
 };
 
 export type DeleteAccountResult = {
@@ -175,6 +177,12 @@ function webStorage(): Storage | null {
 
 export function hasSessionHint(): boolean {
   return webStorage()?.getItem(SESSION_HINT_KEY) === '1';
+}
+
+/** Browsers tell the other tabs when one of them removes the hint. */
+export function onOtherTabSignedOut(listener: () => void) {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+  window.addEventListener?.('storage', ({ key, newValue }) => { if (key === SESSION_HINT_KEY && !newValue) listener(); });
 }
 
 function setSessionHint(on: boolean) {
@@ -282,12 +290,14 @@ export async function pollWithRateLimit(run: () => Promise<Response>, signal?: A
 
 export async function retryWhileWaking(
   run: () => Promise<Response>,
-  opts: { signal?: AbortSignal; onWaking?: (attempt: number) => void; maxAttempts?: number } = {},
+  opts: { signal?: AbortSignal; onWaking?: (attempt: number) => void; maxAttempts?: number; polling?: boolean } = {},
 ): Promise<Response> {
   const maxAttempts = opts.maxAttempts ?? 5;
   for (let attempt = 1; ; attempt++) {
     try {
       const res = await run();
+      // The job itself is fine when only the question about it fails: ask again, then count as unreachable.
+      if (opts.polling && res.status >= 500) throw new TypeError('Failed to fetch');
       if (!WAKE_RETRY_STATUSES.has(res.status) || attempt >= maxAttempts) return res;
     } catch (e) {
       if ((e instanceof Error && e.name === 'AbortError') || !isUnreachable(e) || attempt >= maxAttempts) throw e;
@@ -542,7 +552,9 @@ export function choosePhinLai(jobId: number, lai: PhinLai, signal: AbortSignal) 
 /** Permanently delete the signed-in user's server account and all cloud/worker data. */
 export async function deleteAccount(): Promise<DeleteAccountResult> {
   const res = await authed('/api/account', { method: 'DELETE', redirect: 'error' });
-  return json<DeleteAccountResult>(res);
+  const result = await json<DeleteAccountResult>(res);
+  setSessionHint(false);
+  return result;
 }
 
 export function isYoutubeImportEnabled(health?: Health | null): boolean {
@@ -764,7 +776,7 @@ export async function pollQueueJob(
       return authed(`/api/queue/jobs/${encodeURIComponent(queueId)}`, { signal });
     }, {
       signal,
-      maxAttempts: isLocalServerUrl(jobBase) ? 1 : POLL_ATTEMPTS,
+      maxAttempts: isLocalServerUrl(jobBase) ? 1 : POLL_ATTEMPTS, polling: true,
     }).then(pollJson),
   );
   return pollQueueStatus(queueId, initial, onProgress, signal, jobToken, jobBase);
@@ -796,7 +808,7 @@ async function pollQueueStatus(
     last = queueStatus(
       await pollWithRateLimit(() => retryWhileWaking(() => request(`/api/queue/jobs/${encodeURIComponent(queueId)}`, { signal }), {
         signal,
-        maxAttempts: isLocalServerUrl(jobBase) ? 1 : POLL_ATTEMPTS,
+        maxAttempts: isLocalServerUrl(jobBase) ? 1 : POLL_ATTEMPTS, polling: true,
       }), signal).then(pollJson),
     );
   }

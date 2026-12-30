@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '@/lib/v13/i18n';
 import { ActivityIndicator, Switch, View } from 'react-native';
 
+import { isInAppBrowser } from '@/lib/in-app-browser';
 import { Button } from '@/components/ui/button';
 import { Notice, Row, Stack } from '@/components/ui/primitives';
 import { T } from '@/components/ui/text';
@@ -147,6 +148,7 @@ export function GoogleButton() {
         <T v="small" muted accessibilityLiveRegion="polite">{t('accountLoadingGoogleButton')}</T>
       </Row> : null}
     </View>
+    {isInAppBrowser(navigator.userAgent) ? <Notice tone="warn">{t('signInInAppBrowser')}</Notice> : null}
     {busy ? <Row><ActivityIndicator color={C.primary} /><T v="small" accessibilityLiveRegion="polite">{t('accountVerifyingYourGoogleAccountThe')}</T></Row> : null}
     {error ? <Notice tone="err">{error}</Notice> : null}
     {!ready && error ? <Button label={t('accountTryLoadingAgain')} kind="soft" onPress={() => {

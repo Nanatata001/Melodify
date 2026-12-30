@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { DropZone } from '@/components/source/drop-zone';
 import { SourceTabs, type SourceTab } from '@/components/source/source-tabs';
 import { Icon } from '@/components/ui/icon';
 import { GlassButton, GlassModal } from '@/components/v13/glass/primitives';
@@ -11,7 +12,6 @@ import { F } from '@/theme/tokens';
 import { V13_DARK as T } from '@/theme/v13-tokens';
 import type { StudioMedia, StudioProject } from '@/types/v13';
 
-import { dropTarget } from './studio-files';
 import { reusableMedia, timecode } from './studio-math';
 import { studioStyles } from './studio-ui';
 
@@ -33,13 +33,15 @@ export function StudioImport({ project, onClose, onPick, onDropFiles, onReuse }:
   return (
     <GlassModal visible title={t('studioFilesImport')} onClose={onClose}>
       <SourceTabs tabs={TABS} label={t('studioFilesImport')} value={tab} onChange={setTab} />
-      {tab === 'new' ? dropTarget(
-        <View style={[styles.drop, dragging && styles.dragging]}>
-          <Icon name="upload" size={32} color={T.accent} />
-          {Platform.OS === 'web' && !isTouchDevice() && <Text style={styles.hint}>{t('studioImportDropHint')}</Text>}
-          <GlassButton label={t('uploadChooseAnAudioOrVideo')} variant="primary" onPress={onPick} />
-        </View>, false, onDropFiles, setDragging)
-        : groups.length === 0 ? <Text style={[styles.drop, styles.hint]}>{t('studioImportNone')}</Text>
+      {tab === 'new' ? (
+        <DropZone onDrop={onDropFiles} setDragging={setDragging}>
+          <View style={[styles.drop, dragging && styles.dragging]}>
+            <Icon name="upload" size={32} color={T.accent} />
+            {Platform.OS === 'web' && !isTouchDevice() && <Text style={styles.hint}>{t('studioImportDropHint')}</Text>}
+            <GlassButton label={t('uploadChooseAnAudioOrVideo')} variant="primary" onPress={onPick} />
+          </View>
+        </DropZone>
+      ) : groups.length === 0 ? <Text style={[styles.drop, styles.hint]}>{t('studioImportNone')}</Text>
           : groups.map(({ from, items }) => (
             <View key={from.id} style={styles.group}>
               <Text accessibilityRole="header" numberOfLines={1} style={styles.project}>{from.title}</Text>

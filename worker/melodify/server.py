@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import gc
 import hashlib
@@ -43,7 +44,7 @@ from . import separate
 from .events import PhinLai
 from .pipeline import PipelineConfig, transcribe
 from .config import load_env_file, resolve_device, settings
-from .jobs import Job, JobQueue
+from .jobs import Job, JobError, JobQueue
 from .projects import ProjectStore
 from .project_routes import create_project_router
 from .shares import ShareStore
@@ -63,13 +64,16 @@ from .youtube_import import (
     download_youtube_audio,
     preview_youtube,
 )
+from .state_sync import NEEDS_STATE, StateSync
 from .url_fetch import MAX_FETCH_BYTES, MediaFetchError, fetch_url_to_file, filename_from_url
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB_DIST = ROOT / "app" / "dist"  # Expo web export: cd app; npm run export:web
-PIPELINE_VERSION = "p2.7"  # bump when pipeline output changes, to invalidate the cache
+PIPELINE_VERSION = "p2.9"  # bump when pipeline output changes, to invalidate the cache
 MAX_CLIENT_ERROR = 8 * 1024
 MAX_LOGIN_BODY = 16 * 1024
+MAX_JSON_BODY = 2 * 1024 * 1024
+MAX_CORRECTIONS_BYTES = 50 * 1024 * 1024
 DEV_LOGIN_TOKEN = "dev-login"
 
 
@@ -322,7 +326,10 @@ class Store:
 
     def save_correction(self, job_id: int, owner_email: str, patch: dict, edited: dict) -> None:
         """Append a correction and its snapshot atomically with respect to job deletion."""
+        corrections = self.data / "corrections.jsonl"
         with self._lock:
+            if corrections.exists() and corrections.stat().st_size > MAX_CORRECTIONS_BYTES:
+                raise HTTPException(507, "Correction storage is full")
             with self._db() as db:
                 exists = db.execute("select 1 from jobs where id=? and owner_email=?", (job_id, owner_email)).fetchone()
                 if exists is None:
@@ -377,31 +384,20 @@ class Store:
                 (self.data / "cache" / f"{job['cache_key']}.json").unlink(missing_ok=True)
         return job
 
-    def sweep_expired_audio(self, active_uploads: set[tuple[str, str]] | None = None) -> int:
+    def sweep_expired_audio(self, queue: JobQueue | None = None, exclude_job_id: str | None = None) -> int:
         """Delete uploads and derived audio unless a live, consented job retains them."""
-        with self._lock:
-            active_uploads = set(active_uploads or ()) | set(self._active_uploads)
-        now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-        with self._db() as db:
-            live = {r[0] for r in db.execute(
-                "select distinct sha from jobs where consent_store_audio=1 and audio_expires>?", (now,)
-            )}
-            expired = {r[0] for r in db.execute(
-                "select distinct sha from jobs where consent_store_audio=0 or audio_expires is null or audio_expires<=?", (now,)
-            ) if r[0]}
-        live_active = {sha for sha, _ext in active_uploads}
-        removed, candidates = 0, set(expired)
-        for path in (self.data / "uploads").iterdir():
-            if not path.is_file() or not _ID.fullmatch(path.stem):
-                continue
-            candidates.add(path.stem)
-        for path in (self.data / "wav").iterdir():
-            prefix = path.name[:64]
-            if path.is_file() and _ID.fullmatch(prefix):
-                candidates.add(prefix)
-        for sha in candidates:
-            if sha not in live and sha not in live_active:
-                for path in (self.data / "uploads").glob(f"{sha}.*"):
+        shas = {path.stem for path in (self.data / "uploads").iterdir() if path.is_file()}
+        shas |= {path.name[:64] for path in (self.data / "wav").iterdir() if path.is_file()}
+        removed = 0
+        for sha in filter(_ID.fullmatch, shas):
+            def remove(sha: str = sha) -> None:
+                nonlocal removed
+                now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+                with self._db() as db:
+                    if db.execute("select 1 from jobs where sha=? and consent_store_audio=1 and audio_expires>? limit 1",
+                                  (sha, now)).fetchone():
+                        return
+                for path in (*(self.data / "uploads").glob(f"{sha}.*"), *(self.data / "wav").glob(f"{sha}*")):
                     if not path.is_file():
                         continue
                     try:
@@ -409,14 +405,15 @@ class Store:
                         removed += 1
                     except OSError:
                         log.warning("could not remove expired audio %s", path)
-                for derived in (self.data / "wav").glob(f"{sha}*"):
-                    if not derived.is_file():
-                        continue
-                    try:
-                        derived.unlink()
-                        removed += 1
-                    except OSError:
-                        log.warning("could not remove expired derived audio %s", derived)
+
+            # Each file is checked and removed under the locks that uploads take, so one that just arrived is never lost.
+            with self._lock:
+                if any(sha == active for active, _ext in self._active_uploads):
+                    continue
+                if queue is None:
+                    remove()
+                else:
+                    queue.unless_active(sha, remove, exclude_job_id)
         return removed
 
     def sweep_orphan_caches(self) -> int:
@@ -522,6 +519,48 @@ class WebLoginIn(BaseModel):
     remember: bool = False
 
 
+class _BodyLimit:
+    """Refuse oversized API requests while they arrive, and handle large JSON one at a time: parsed, it takes many times its size."""
+
+    def __init__(self, app, max_upload: int):
+        self.app = app
+        self.max_upload = max_upload
+        self.large = asyncio.Lock()
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] in ("GET", "HEAD", "OPTIONS"):
+            return await self.app(scope, receive, send)
+        path = scope["path"]
+        upload = path in ("/api/queue/jobs", "/api/transcribe")
+        limit = self.max_upload if upload else MAX_JSON_BODY
+        size = 0
+
+        async def limited():
+            nonlocal size
+            message = await receive()
+            size += len(message.get("body", b""))
+            if size > limit:
+                raise HTTPException(413, "Request too large")
+            return message
+
+        if upload or path == "/api/client-errors" or path.startswith("/api/auth/"):  # not JSON, or a smaller limit of its own
+            return await self.app(scope, limited, send)
+        messages = deque()
+        try:
+            while not messages or messages[-1].get("more_body"):
+                messages.append(await limited())
+        except HTTPException as exc:
+            return await JSONResponse({"detail": exc.detail}, status_code=exc.status_code)(scope, receive, send)
+
+        async def replay():
+            return messages.popleft() if messages else await receive()
+
+        if size <= 256 * 1024:
+            return await self.app(scope, replay, send)
+        async with self.large:
+            await self.app(scope, replay, send)
+
+
 async def _login_body(request: Request) -> WebLoginIn:
     body = bytearray()
     async for chunk in request.stream():
@@ -539,6 +578,7 @@ MEDIA_LINK_TTL_S = 60 * 60
 MEDIA_JOB_TTL_S = 2 * 60 * 60
 MEDIA_MAX_PENDING_PER_USER = 2
 MEDIA_MAX_PARALLEL = 3
+SEGMENT_SLACK_S = 0.5  # a cut made at the limit can come out a few samples longer
 MEDIA_MAX_DISK_BYTES = 1024 * 1024 * 1024
 
 
@@ -605,6 +645,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
     cfg = settings()
     if cfg.hmac_secret and len(cfg.hmac_secret.encode("utf-8")) < 32:
         raise ValueError("MELODIFY_HMAC_SECRET must be at least 32 bytes when set")
+    if cfg.state_secret and len(cfg.state_secret) < 32:
+        raise ValueError("MELODIFY_STATE_SECRET must be at least 32 characters when set")
     store = Store(data_dir or ROOT / ".data", hmac_secret=cfg.hmac_secret)
     max_upload_bytes = cfg.max_upload_mb * 1024 * 1024
     max_segment_s = cfg.max_segment_s
@@ -621,11 +663,13 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         retention_stop = threading.Event()
+        if state:
+            await run_in_threadpool(state.start)
 
         def retention_loop() -> None:
             while not retention_stop.is_set():
                 try:
-                    store.sweep_expired_audio(app.state.queue.active_uploads())
+                    store.sweep_expired_audio(app.state.queue)
                     store.sweep_orphan_caches()
                 except Exception:
                     log.exception("audio retention sweep failed")
@@ -634,7 +678,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                 except OSError:
                     log.exception("media retention sweep failed")
                 try:
-                    deletion.resume_all()
+                    if not state or state.ready:
+                        deletion.resume_all()
                 except Exception:
                     log.error("account deletion periodic resume failed")
                 retention_stop.wait(60)
@@ -650,8 +695,11 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             retention_stop.set()
             if retention_thread.is_alive():
                 retention_thread.join(timeout=1)
+            if state:
+                await run_in_threadpool(state.stop)
 
-    app = FastAPI(title="Melodify", docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=lifespan)
+    app = FastAPI(title="Melodify", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None, lifespan=lifespan)
+    app.add_middleware(_BodyLimit, max_upload=max_upload_bytes + 1024 * 1024)  # added first, so it runs after sign-in
     if cfg.cors_origins:
         app.add_middleware(CORSMiddleware, allow_origins=list(cfg.cors_origins), allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
                            allow_headers=["Content-Type", "Authorization", "X-Melodify-Session"], allow_credentials=True)
@@ -668,6 +716,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
     deletion = AccountDeletion(store.db_path, sessions=sessions, store=store, projects=projects, shares=shares,
                                community=community, queue=lambda: app.state.queue)
     app.state.account_deletion = deletion
+    state = StateSync(store.db_path, cfg.state_url, cfg.state_secret) if cfg.state_secret else None
+    app.state.state_sync = state
 
     @app.post("/api/client-errors", status_code=204)
     async def report_client_error(request: Request):
@@ -689,6 +739,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         return Response(status_code=204)
 
     def auth_error(request: Request, detail: str, status_code: int) -> JSONResponse:
+        log.warning("Rejected request: %d %s %r %s", status_code, request.method, request.url.path[:120], detail)
         response = JSONResponse({"detail": detail}, status_code=status_code, headers={"Cache-Control": "no-store"})
         origin = request.headers.get("origin")
         if origin and origin.rstrip("/") in cfg.cors_origins:
@@ -728,6 +779,11 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
     @app.middleware("http")
     async def require_google_auth(request: Request, call_next):
         path = request.url.path
+        if cfg.edge_secret and path.startswith("/api/") and path != "/api/health" and not hmac.compare_digest(
+                request.headers.get("x-melodify-edge", "").encode(), cfg.edge_secret.encode()):
+            return auth_error(request, "Use the Melodify website or app", 403)
+        if state and not state.ready and path.startswith(NEEDS_STATE):
+            return auth_error(request, "Saved data is loading, try again", 503)
         guest_share = request.method in ("GET", "HEAD") and re.fullmatch(
             r"/api/share/[A-Za-z0-9_-]{40,100}(?:/sections/[0-9]+/audio)?", path
         ) is not None
@@ -815,6 +871,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             "dev_login": bool(cfg.dev_login_email and not durable_sessions),
             "youtube_import_enabled": cfg.youtube_import_enabled,
             "separation": separate.available(),
+            "max_segment_s": max_segment_s,
+            "saved_data": "off" if not state else "ready" if state.ready else "loading",
             "queue": app.state.queue.stats(),
             "device": device,
         }
@@ -915,7 +973,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
 
         path = to_wav(src, store.data / "wav", start, end, max_s=max_segment_s)
         # end=None (whole file) skips the request-time length check.
-        if sf.info(path).duration > max_segment_s:
+        if sf.info(path).duration > max_segment_s + SEGMENT_SLACK_S:
             path.unlink(missing_ok=True)
             return None
         return path
@@ -932,7 +990,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             set_step("decode")
             check_path = decode_segment(src, p["start"] or None, p["end"])
             if check_path is None:
-                raise RuntimeError(f"Segment exceeds {max_segment_s:g} s")
+                raise JobError(f"Segment exceeds {max_segment_s:g} s")
             method = p["separation"]
             requested_sep = method != "auto" and method != "none"
             mix_report = None
@@ -987,7 +1045,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                                    consent_version=p["consent_version"], consent_at=p["consent_at"],
                                    cancelled=lambda: job.cancel_requested)
             job.result_committed = True
-        store.sweep_expired_audio(app.state.queue.active_uploads(exclude_job_id=job.id))
+        store.sweep_expired_audio(app.state.queue, exclude_job_id=job.id)
         response = {"job_id": job_id, "sha": p["sha"], "cached": cached, "result": result_for_lai(result, p["lai"])}
         if result.get("alternate_phin_result"):
             response["suggested_phin_lai"] = result["detected_phin_lai"]
@@ -1036,7 +1094,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             raise HTTPException(422, "Invalid separation mode")
         if separation != "none" and not separate.available():
             raise HTTPException(422, "Demucs not installed")
-        if not math.isfinite(start) or start < 0 or (end is not None and (not math.isfinite(end) or end <= start or end - start > max_segment_s)):
+        if not math.isfinite(start) or start < 0 or (end is not None and (not math.isfinite(end) or end <= start or end - start > max_segment_s + SEGMENT_SLACK_S)):
             raise HTTPException(422, f"Segment exceeds {max_segment_s:g} s")
         if file is not None:
             name = file.filename or filename
@@ -1054,6 +1112,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
                         f.write(chunk)
                 sha = h.hexdigest()
                 dst = store.upload_path(sha, ext)
+                store.mark_upload_active(sha, ext)  # before the file appears, so a sweep cannot take it
                 if dst.exists():
                     tmp.unlink()
                 else:
@@ -1105,7 +1164,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             return {"job_id": job_id, "sha": sha, "cached": cached, "result": result}
         finally:
             store.unmark_upload_active(sha, ext)
-            store.sweep_expired_audio(app.state.queue.active_uploads())
+            store.sweep_expired_audio(app.state.queue)
 
     @app.post("/api/queue/jobs")
     async def api_queue_submit(
@@ -1128,7 +1187,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             raise HTTPException(422, "Invalid guitar capo (0-7)")
         if separation not in (*separate.SEPARATORS, "auto"):
             raise HTTPException(422, "Invalid separation mode")
-        if not math.isfinite(start) or start < 0 or (end is not None and (not math.isfinite(end) or end <= start or end - start > max_segment_s)):
+        if not math.isfinite(start) or start < 0 or (end is not None and (not math.isfinite(end) or end <= start or end - start > max_segment_s + SEGMENT_SLACK_S)):
             raise HTTPException(422, f"Segment exceeds {max_segment_s:g} s")
         if (submission_id is None and "submission_id" in await request.form()) or (
             submission_id is not None and not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", submission_id)
@@ -1212,7 +1271,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
             raise HTTPException(404, "Queue job not found")
         if not cancelled:
             raise HTTPException(409, "Queue job already finished")
-        store.sweep_expired_audio(app.state.queue.active_uploads())
+        store.sweep_expired_audio(app.state.queue)
 
     def _youtube_error_response(exc: YoutubeImportError) -> JSONResponse:
         if isinstance(exc, YtdlpUnavailableError):
@@ -1371,7 +1430,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
         if (
             not math.isfinite(start_val)
             or start_val < 0
-            or (body.end_sec is not None and (not math.isfinite(body.end_sec) or body.end_sec <= start_val or body.end_sec - start_val > max_segment_s))
+            or (body.end_sec is not None and (not math.isfinite(body.end_sec) or body.end_sec <= start_val or body.end_sec - start_val > max_segment_s + SEGMENT_SLACK_S))
         ):
             raise HTTPException(422, f"Segment exceeds {max_segment_s:g} s")
         if cfg.max_active_per_user > 0 and app.state.queue.active_count(owner_email) >= cfg.max_active_per_user:
@@ -1474,7 +1533,7 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
     def api_delete_job(job_id: int, request: Request):
         deleted = store.delete_job(job_id, request.state.user_email)
         app.state.queue.forget_result_job(job_id, request.state.user_email)
-        store.sweep_expired_audio(app.state.queue.active_uploads())
+        store.sweep_expired_audio(app.state.queue)
         return {"ok": True, "deleted_job_id": deleted["id"]}
 
     @app.delete("/api/account")
@@ -1516,6 +1575,9 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
 
     @app.post("/api/jobs/{job_id}/use-as-truth")
     def api_use_as_truth(job_id: int, body: TruthIn, request: Request):
+        # It writes files for the eval set, so with sign-in open to everyone only the listed team may use it.
+        if cfg.allowed_domain == "*" and cfg.priority_of(getattr(request.state, "contact_email", request.state.user_email)):
+            raise HTTPException(403, "Account outside trial")
         if body.split not in ("dev", "test"):
             raise HTTPException(422, "Expected dev or test split")
         j = store.job(job_id, request.state.user_email)
@@ -1568,6 +1630,8 @@ def create_app(data_dir: Path | None = None, web_dist: Path | None = None, eval_
     @app.middleware("http")
     async def api_security_headers(request: Request, call_next):
         response = await call_next(request)
+        if state and request.method not in ("GET", "HEAD", "OPTIONS"):
+            state.wake.set()
         if request.url.path == "/api" or request.url.path.startswith("/api/"):
             response.headers["X-Content-Type-Options"] = "nosniff"
             response.headers["Content-Security-Policy"] = "sandbox"

@@ -1,4 +1,5 @@
 import { encodeWav, exportProjectToWav, measureIntegratedLufs, WAV_SAMPLE_RATE } from '@/lib/v13/export-wav';
+import { compositionItemsToSheet } from '@/lib/v13/score-bridge';
 import { createStarterProject } from '@/state/v13-store';
 import type { StudioClip } from '@/types/v13';
 
@@ -47,6 +48,34 @@ test('writes every sample exactly as DataView does', () => {
   expect(Array.from(encoded.slice(44))).toEqual(Array.from(new Uint8Array(expected.buffer)));
 });
 
+test('a written song renders its chords with its notes', async () => {
+  const param = () => ({ value: 0, setValueAtTime: jest.fn(), linearRampToValueAtTime: jest.fn(), exponentialRampToValueAtTime: jest.fn() });
+  const heard: [hz: number, at: number][] = [];
+  const node = (extra: object) => ({ connect: (next: unknown) => next, ...extra });
+  const oscillator = () => {
+    const frequency = param();
+    return node({ frequency, stop: jest.fn(), start: (at: number) => heard.push([Math.round(frequency.setValueAtTime.mock.calls[0][0]), at]) });
+  };
+  const offline = jest.fn(() => ({
+    createOscillator: oscillator, createBiquadFilter: () => node({ frequency: param(), Q: param() }), createGain: () => node({ gain: param() }),
+    startRendering: async () => ({ getChannelData: () => new Float32Array(2) }),
+  }));
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'OfflineAudioContext');
+  Object.defineProperty(globalThis, 'OfflineAudioContext', { value: offline, configurable: true });
+  try {
+    const project = { ...createStarterProject(), layers: [], sourceAudioUri: null };
+    const sheet = compositionItemsToSheet([
+      { id: 'n', type: 'note', midi: 69, dur: 1 }, { id: 'am', type: 'chord', chord: 'Am', dur: 2 },
+    ], { bpm: 120 });
+    await exportProjectToWav(project, sheet, 'none');
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'OfflineAudioContext', original);
+    else Reflect.deleteProperty(globalThis, 'OfflineAudioContext');
+  }
+  expect(heard).toEqual([[440, 0], [220, 0.5], [262, 0.5], [330, 0.5]]);
+  expect(offline).toHaveBeenLastCalledWith(2, Math.ceil(1.52 * WAV_SAMPLE_RATE), WAV_SAMPLE_RATE);
+});
+
 test('schedules just the audible solo layer with clip gain, trim, stretch and timeline start', async () => {
   const start = jest.fn();
   const gain = { gain: { value: 0 }, connect: jest.fn() };
@@ -79,7 +108,7 @@ test('schedules just the audible solo layer with clip gain, trim, stretch and ti
     { ...layer, id: 'backing', clips: [{ ...clip, uri: 'https://example.test/backing.wav' }] },
   ];
   try {
-    await exportProjectToWav(project, { notes: [] }, 'none');
+    await exportProjectToWav(project, { bpm: null, notes: [], chords: [] }, 'none');
     expect(fetchAudio.mock.calls.map(([uri]) => uri)).toEqual([clip.uri]);
     expect(offline).toHaveBeenLastCalledWith(2, WAV_SAMPLE_RATE * 5, WAV_SAMPLE_RATE);
     expect(source.playbackRate.value).toBe(1.5);

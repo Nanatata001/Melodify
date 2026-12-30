@@ -38,7 +38,7 @@ export async function applyClipTranscription(
   const capo = job.instrument === 'guitar' ? job.capo ?? active.capo ?? 0 : 0;
   // The result lands already fingered; a repeat of this job's own result is skipped.
   const compositionItems = applySmartFingering(res.items, {
-    instrument: job.instrument, tuning, capo, bpm: res.bpm, preference: getV13State().ui.fingeringPref,
+    instrument: job.instrument, tuning, capo, bpm: res.bpm, preference: job.fingeringPref ?? getV13State().prefs.fingeringPref,
   });
   const fields = {
     bpm: res.bpm,
@@ -91,6 +91,7 @@ async function resubmit(
     {
       uri: job.clipUri, fileName: job.fileName || 'clip.wav', instrument: job.instrument, tuning: job.tuning, lai: job.lai,
       capo: job.capo, separation: 'auto', consentAudio: true, consentStoreAudio: job.consentStoreAudio,
+      startSec: job.startSec, endSec: job.endSec,
     },
     onStatus,
     undefined,

@@ -61,7 +61,6 @@ export interface TranscribeClipRequest {
   separation?: 'auto' | 'none' | 'htdemucs_6s:guitar+other';
   consentAudio: boolean;
   consentStoreAudio?: boolean;
-  useLocalOnnx?: boolean;
   startSec?: number;
   endSec?: number;
 }
@@ -325,6 +324,7 @@ export async function pushV13CloudProject(snapshot: V13CloudProject['snapshot'],
     separatedAudioUri: cloudUri(snapshot.separatedAudioUri),
     refVideo: snapshot.refVideo?.type === 'local'
       ? { ...snapshot.refVideo, uri: cloudUri(snapshot.refVideo.uri) } : snapshot.refVideo,
+    media: snapshot.media?.map((item) => ({ ...item, uri: cloudUri(item.uri) })),
     layers: snapshot.layers.map((layer) => {
       const clips = layer.clips.map((clip) => ({ ...clip, uri: cloudUri(clip.uri) }));
       return { ...layer, clips, missingMedia: clips.some((clip) => Boolean(clip.mediaId && !clip.uri && !clip.synthNotes)) };
@@ -370,9 +370,8 @@ export function buildTeamCorrectionPayload(
   };
 }
 
-/** Validate request before uploading (ONNX bypasses server upload consent). */
+/** Validate request before uploading. */
 export function validateTranscribeRequest(req: TranscribeClipRequest): void {
-  if (req.useLocalOnnx) return;
   if (!req.consentAudio) {
     throw new Error('กรุณายืนยันการยินยอมส่งเสียงเพื่อถอดโน้ตก่อนดำเนินการ');
   }
@@ -475,7 +474,7 @@ export async function pollTranscription(
   for (;;) {
     if (signal?.aborted) throw new Error('ยกเลิกการถอดเสียงแล้ว');
     if (Date.now() > deadline) throw Object.assign(new Error('Transcription timed out'), { name: 'TimeoutError' });
-    const pollRes = await pollWithRateLimit(() => retryWhileWaking(() => request('GET'), { signal, maxAttempts: isLocalServerUrl(base) ? 1 : POLL_ATTEMPTS }), signal, deadline);
+    const pollRes = await pollWithRateLimit(() => retryWhileWaking(() => request('GET'), { signal, maxAttempts: isLocalServerUrl(base) ? 1 : POLL_ATTEMPTS, polling: true }), signal, deadline);
     if (pollRes.status === 404) throw jobLost('ตรวจสถานะคิวไม่สำเร็จ (404)');
     if (!pollRes.ok) throw new Error(`ตรวจสถานะคิวไม่สำเร็จ (${pollRes.status})`);
     const status = (await pollRes.json()) as QueueStatus;

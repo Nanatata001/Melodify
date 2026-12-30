@@ -10,7 +10,7 @@ import { V13_DARK as T, V13_RADIUS } from '@/theme/v13-tokens';
 
 import { isOnset, phraseAt, phraseGuide, splitPhrases, type Phrase } from './phrases';
 import { ScoreButton, scoreStyles } from './score-controls';
-import { barAt, revealBar } from './score-follow';
+import { barAt, revealTime } from './score-follow';
 import type { ScoreEntry } from './score-model';
 import { seekScorePlayback } from './score-playback-bar';
 import { applyLoop } from './score-transport';
@@ -26,7 +26,7 @@ const isLooping = (phrase: Phrase | undefined, { loopOn, loopA, loopB }: Transpo
 function goTo(phrase: Phrase, bpm: number) {
   if (getV13State().transport.loopOn) applyLoop(true, phrase.startSec, phrase.endSec);
   seekScorePlayback(phrase.startSec);
-  revealBar(barAt(phrase.startSec, bpm));
+  revealTime(phrase.startSec, bpm);
 }
 
 export function stepPhrase(phrases: readonly Phrase[], by: -1 | 1, bpm: number) {
@@ -102,13 +102,13 @@ export function PhraseBar({ notes, phrases, bpm, custom, maxCardHeight }: {
 
   return (
     // opening the card shrinks the score above it, so bring the phrase back into view
-    <View style={styles.wrap} onLayout={() => { if (open) revealBar(bars[0] - 1); }}>
+    <View style={styles.wrap} onLayout={() => { if (open) revealTime(phrase.startSec, bpm); }}>
       {open && (
         <FadeIn style={styles.card}>
           <ScrollView style={{ maxHeight: maxCardHeight }} contentContainerStyle={styles.cardBody}>
             <Text accessibilityRole="header" style={scoreStyles.title}>{t('phHow')} · {title}</Text>
             <View style={styles.lines}>{lines.map((line) => <Text key={line} style={styles.line}>•  {line}</Text>)}</View>
-            <Pressable accessibilityRole="button" accessibilityState={{ expanded: cutting }} onPress={() => setCutting((on) => !on)} style={styles.cutToggle}>
+            <Pressable accessibilityRole="button" aria-expanded={cutting} onPress={() => setCutting((on) => !on)} style={styles.cutToggle}>
               <Text style={styles.how}>{t('phCut')} {cutting ? '⌃' : '⌄'}</Text>
             </Pressable>
             {cutting && <Text style={scoreStyles.muted}>{t('phCutHint')}</Text>}
@@ -130,7 +130,7 @@ export function PhraseBar({ notes, phrases, bpm, custom, maxCardHeight }: {
       <View style={styles.bar}>
         <GlassIconButton style={styles.step} label={t('phPrev')} disabled={index === 0} onPress={() => stepPhrase(phrases, -1, bpm)}
           icon={<Text style={styles.arrow}>‹</Text>} />
-        <Pressable accessibilityRole="button" accessibilityLabel={`${title} · ${place} · ${t('phHow')}`} accessibilityState={{ expanded: open }}
+        <Pressable accessibilityRole="button" accessibilityLabel={`${title} · ${place} · ${t('phHow')}`} aria-expanded={open}
           onPress={() => setOpen((on) => !on)} style={({ pressed }) => [styles.name, pressed && styles.pressed]}>
           <Text numberOfLines={1} style={styles.nameText}>{title} <Text style={scoreStyles.muted}>· {place}</Text></Text>
           <Text numberOfLines={1} style={styles.how}>{t('phHow')} {open ? '⌄' : '⌃'}</Text>

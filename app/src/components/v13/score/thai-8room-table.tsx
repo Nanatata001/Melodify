@@ -48,11 +48,12 @@ const ThaiRow = memo(function ThaiRow({ row, rowIdx, unsure, activeNoteIndex, se
   return (
     <View style={[styles.row, border, !paper && SKIP_OFFSCREEN]}>
       {row.map((room, roomIdx) => (
-        <View key={`rm-${rowIdx}-${roomIdx}`} style={roomCell}>
-          <View style={styles.subbeatRow}>
+        // One room is one beat; the id lets playback bring it into view.
+        <View key={`rm-${rowIdx}-${roomIdx}`} nativeID={paper ? undefined : `score-thai-room-${rowIdx * THAI_ROOMS_PER_ROW + roomIdx}`} style={roomCell}>
+          <View style={[styles.subbeatRow, paper && { gap: 0 }]}>
             {room.tokens.map((tok, subIdx) => {
-              const isPlaying = tok.noteIndex !== null && tok.noteIndex === activeNoteIndex;
-              const isSelected = tok.noteIndex !== null && tok.noteIndex === selectedNoteIndex;
+              const isPlaying = tok.notes.some((index) => index === activeNoteIndex);
+              const isSelected = tok.notes.some((index) => index === selectedNoteIndex);
               const Cell = onPressCell && tok.noteIndex !== null ? Pressable : View;
               return (
                 <Cell
@@ -73,11 +74,12 @@ const ThaiRow = memo(function ThaiRow({ row, rowIdx, unsure, activeNoteIndex, se
                       styles.subbeatText,
                       ink,
                       tok.text === '-' && styles.dotText,
+                      paper && tok.text.length > 2 && { fontSize: 9 },
                       isPlaying && styles.playingText,
                       isSelected && styles.playingText,
                     ]}
                   >
-                    {tok.text}{!paper && tok.noteIndex !== null && unsure.split(',').includes(String(tok.noteIndex)) ? '?' : ''}
+                    {tok.text}{!paper && tok.notes.some((index) => unsure.split(',').includes(String(index))) ? '?' : ''}
                   </Text>
                 </Cell>
               );
@@ -107,7 +109,7 @@ export function Thai8RoomTable({
   const activeNoteIndex = useV13Store(({ transport: { playing, currentTimeSec, offsetMs } }) => {
     if (paper || !playing) return null;
     const now = Math.max(0, currentTimeSec * 1000 + offsetMs);
-    return sheet.notes.find((n) => now >= n.start_ms && now <= n.end_ms)?.index ?? null;
+    return sheet.notes.findLast((n) => now >= n.start_ms && now <= n.end_ms)?.index ?? null;
   });
 
   return (
@@ -152,10 +154,10 @@ export function Thai8RoomTable({
 
             {/* Song rows */}
             {grid.map((row, rowIdx) => {
-              const mine = (index: number | null) => (index !== null && row.some((room) => room.tokens.some((tok) => tok.noteIndex === index)) ? index : null);
+              const mine = (index: number | null) => (index !== null && row.some((room) => room.tokens.some((tok) => tok.notes.includes(index))) ? index : null);
               return (
                 <ThaiRow key={`r-${rowIdx}`} row={row} rowIdx={rowIdx} paper={paper}
-                  unsure={row.flatMap((room) => room.tokens).map((tok) => tok.noteIndex).filter((i) => i !== null && sheet.notes[i]?.unsure).join()} onPressCell={onPressCell}
+                  unsure={row.flatMap((room) => room.tokens).flatMap((tok) => tok.notes).filter((i) => sheet.notes[i]?.unsure).join()} onPressCell={onPressCell}
                   activeNoteIndex={mine(activeNoteIndex)} selectedNoteIndex={mine(selectedNoteIndex)} />
               );
             })}

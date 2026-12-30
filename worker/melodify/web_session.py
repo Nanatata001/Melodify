@@ -115,6 +115,7 @@ class WebSessions:
         with sqlite3.connect(self.path) as db:
             db.execute("delete from web_sessions where expires <= ?", (now,))
             db.execute("delete from revoked_sessions where expires <= ?", (now,))
+            db.execute("delete from revoked_owners where revoked_at <= ?", (now - REMEMBER_SECONDS,))
             if previous:
                 prev_digest = self.digest(previous)
                 db.execute("delete from web_sessions where digest=?", (prev_digest,))

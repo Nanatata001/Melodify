@@ -7,11 +7,12 @@ import { useI18n } from '@/lib/v13/i18n';
 import { confirmAction } from '@/components/share/confirm';
 import { ConsentCard } from '@/components/source/consent-card';
 import { RangePicker } from '@/components/source/range-picker';
+import { DropZone } from '@/components/source/drop-zone';
 import { RecordPanel, type Recording } from '@/components/source/record-panel';
 import { SettingsCard } from '@/components/source/settings-card';
 import { SourceTabs, type SourceTab } from '@/components/source/source-tabs';
 import {
-  MAX_FILE_BYTES, MAX_SEL, clampSel, defaultSel, estimateSec, isVideoFile, readDuration, stripExt,
+  MAX_FILE_BYTES, MAX_SEL, clampSel, defaultSel, estimateSec, hasPicture, isVideoFile, readDuration, stripExt,
 } from '@/components/source/source-utils';
 import { SessionGate } from '@/components/account/session-gate';
 import { Button } from '@/components/ui/button';
@@ -23,10 +24,10 @@ import { TopBar } from '@/components/ui/top-bar';
 import { useLayout } from '@/hooks/use-layout';
 import { fmtTime } from '@/lib/music';
 import { checkHealth, fetchMediaLink, hasToken, isUnreachable, isYoutubeImportEnabled, previewYoutube, YoutubeBotCheckError, type Health } from '@/lib/api';
-import { keepAudio, restoreAudio } from '@/lib/audio-store';
+import { forgetAudio, keepAudio, restoreAudio } from '@/lib/audio-store';
 import { sendsWholeFile } from '@/lib/transcribe';
 import { clearPendingDraft, readPendingDraft, writePendingDraft } from '@/state/persistence';
-import { addProject, addSection, getState, resetDraft, updateDraft, updateProject, useStore, type Draft } from '@/state/store';
+import { addProject, addSection, getState, isAudioUsed, resetDraft, updateDraft, updateProject, useStore, type Draft } from '@/state/store';
 import { isTouchDevice, MAX_W_READ, MAX_W_WORK } from '@/theme/layout';
 import { R, S, TOUCH, type Colors } from '@/theme/tokens';
 import { GlassCard } from '@/components/v13/glass/primitives';
@@ -41,9 +42,14 @@ const TABS: SourceTab<Source>[] = [
 ];
 
 type PendingDraftPayload = {
+  /** email of who made it, '' when signed out */
+  owner?: string;
   draft: Draft;
   audioKey?: string | null;
 };
+
+/** Audio on this device, which a reload loses unless it is kept; the rest is a link. */
+const isBlobAudio = (audio: { uri: string }) => !/^https?:\/\//i.test(audio.uri);
 
 // Social platforms the worker fetches with yt-dlp (any post path; the worker validates further).
 const PLATFORM_HOSTS = ['facebook.com', 'm.facebook.com', 'web.facebook.com', 'fb.watch', 'tiktok.com', 'm.tiktok.com',
@@ -116,27 +122,32 @@ function NewTranscriptionForm() {
   const [health, setHealth] = useState<Health | null>(null);
   const youtubeEnabled = isYoutubeImportEnabled(serverBase ? health : null);
   const canSeparate = health?.separation !== false;
+  const maxSel = Math.min(MAX_SEL, health?.max_segment_s ?? MAX_SEL);
   const [fileError, setFileError] = useState<null | 'unreadable' | 'big'>(null);
   const draftAudioKeyRef = useRef<string | null>(null);
   const restoredForRef = useRef<string | null>(null);
+  // The "draft in progress" notice is for work from before, not for the file just picked.
+  const [resumed, setResumed] = useState(true);
 
-  const persistPendingDraft = async (nextDraft: Draft = getState().draft) => {
+  const persistPendingDraft = async () => {
     try {
-      let audioKey = draftAudioKeyRef.current;
-      if (nextDraft.audio && !audioKey && !/^https?:\/\//i.test(nextDraft.audio.uri)) {
+      const { audio } = getState().draft;
+      if (audio && !draftAudioKeyRef.current && isBlobAudio(audio)) {
         const key = `draft-${Date.now().toString(36)}`;
-        const kept = await keepAudio(key, nextDraft.audio.uri, nextDraft.audio.name).catch(() => null);
-        if (kept) {
-          audioKey = kept.key;
-          draftAudioKeyRef.current = kept.key;
-        }
+        const kept = await keepAudio(key, audio.uri, audio.name).catch(() => null);
+        if (getState().draft.audio?.uri !== audio.uri) return; // another file was picked meanwhile
+        if (kept) draftAudioKeyRef.current = kept.key;
       }
-      const payload: PendingDraftPayload = { draft: nextDraft, audioKey };
+      const payload: PendingDraftPayload = { owner: getState().user?.email ?? '', draft: getState().draft, audioKey: draftAudioKeyRef.current };
       await writePendingDraft(JSON.stringify(payload));
     } catch {
       /* best-effort draft persistence */
     }
   };
+  // The saved draft follows every later change (range, settings), so the page comes back as it was left.
+  useEffect(() => {
+    if (draft.audio && (draftAudioKeyRef.current || !isBlobAudio(draft.audio))) void persistPendingDraft();
+  }, [draft]);
 
   useEffect(() => {
     const context = projectId ?? null;
@@ -160,11 +171,19 @@ function NewTranscriptionForm() {
       try {
         const parsed = JSON.parse(raw) as PendingDraftPayload;
         if (!parsed?.draft || parsed.draft.projectId !== context) return;
+        // One person's file never shows to the next one on this device; a draft made signed out follows the sign-in.
+        if (parsed.owner !== '' && parsed.owner !== user?.email) return;
         const saved = parsed.draft;
+        const open = getState().draft.audio;
+        if (open) {
+          // Only this page was closed: the draft in memory is the newest, and its audio is already kept.
+          if (open.name === saved.audio?.name && open.dur === saved.audio.dur) draftAudioKeyRef.current = parsed.audioKey ?? null;
+          return;
+        }
         let restoredAudio = saved.audio;
         if (saved.audio && parsed.audioKey) {
           const uri = await restoreAudio(parsed.audioKey, saved.audio.uri).catch(() => null);
-          restoredAudio = uri ? { ...saved.audio, uri } : (/^https?:\/\//i.test(saved.audio.uri) ? saved.audio : null);
+          restoredAudio = uri ? { ...saved.audio, uri } : (isBlobAudio(saved.audio) ? null : saved.audio);
           draftAudioKeyRef.current = parsed.audioKey;
         } else if (saved.audio?.uri.startsWith('blob:')) {
           restoredAudio = null;
@@ -201,6 +220,10 @@ function NewTranscriptionForm() {
   }, [serverBase]);
 
   const audio = draft.audio;
+  // The server's limit can arrive after the range was chosen (it may still be waking up).
+  useEffect(() => {
+    if (audio && draft.sel[1] - draft.sel[0] > maxSel) updateDraft({ sel: clampSel(...draft.sel, audio.dur, undefined, maxSel) });
+  }, [audio, draft.sel, maxSel]);
   const hasAudio = !!audio;
   const youtubeUrl = draft.youtubeUrl ?? '';
   const youtubeNeedsAudio = draft.source === 'youtube' && !hasAudio;
@@ -212,26 +235,36 @@ function NewTranscriptionForm() {
   if (!youtubeNeedsAudio && !draft.consent) missing.push(t('uploadConsentToSendAudio'));
   const current: 1 | 2 | 3 = !hasAudio ? 1 : missing.length ? 2 : 3;
 
+  /** The kept copy goes with its draft, unless another tab made a song of it. */
+  const forgetDraftAudio = () => {
+    if (draftAudioKeyRef.current && !isAudioUsed(draftAudioKeyRef.current)) void forgetAudio(draftAudioKeyRef.current, null);
+    draftAudioKeyRef.current = null;
+  };
+
+  /** Other audio needs its own consent. Called as the change starts, so a tick made while a file loads stays. */
+  const askConsentAgain = () => { if (getState().draft.audio) updateDraft({ consent: false }); };
+
   const setAudio = (uri: string, name: string, dur: number, source: Source, video = false) => {
     const current = getState().draft;
     const hint = current.audioHint;
     const restoreRange = source === 'file' && hint?.name === name && Math.abs(hint.dur - dur) < 0.05;
-    draftAudioKeyRef.current = null;
-    const patch: Partial<Draft> = {
+    forgetDraftAudio();
+    updateDraft({
       source, audio: { uri, name, dur, ...(video ? { video } : {}) }, audioHint: undefined,
-      sel: restoreRange ? clampSel(...current.sel, dur) : defaultSel(dur), consent: false,
-    };
-    updateDraft(patch);
-    void persistPendingDraft({ ...current, ...patch });
+      sel: restoreRange ? clampSel(...current.sel, dur, undefined, maxSel) : defaultSel(dur, maxSel),
+    });
+    void persistPendingDraft();
     setFileError(null);
+    setResumed(false);
   };
 
   const processPickedFile = async (uri: string, name: string, size?: number, mimeType?: string | null) => {
     if (size && size > MAX_FILE_BYTES) { setFileError('big'); return; }
+    askConsentAgain();
     setReading(true);
     try {
       const dur = await readDuration(uri);
-      setAudio(uri, name, dur, 'file', isVideoFile(name, mimeType));
+      setAudio(uri, name, dur, 'file', isVideoFile(name, mimeType) && await hasPicture(uri));
     } catch {
       setFileError('unreadable');
     } finally {
@@ -263,28 +296,13 @@ function NewTranscriptionForm() {
     await processPickedFile(uri, file.name, file.size, file.type);
   };
 
-  const webDropProps = Platform.OS === 'web'
-    ? ({
-        onDragEnter: (e: { preventDefault?: () => void }) => { e.preventDefault?.(); setDragOver(true); },
-        onDragOver: (e: { preventDefault?: () => void }) => { e.preventDefault?.(); setDragOver(true); },
-        onDragLeave: (e: { preventDefault?: () => void }) => { e.preventDefault?.(); setDragOver(false); },
-        onDrop: (e: { preventDefault?: () => void; stopPropagation?: () => void; dataTransfer?: { files?: FileList } }) => {
-          e.preventDefault?.();
-          e.stopPropagation?.();
-          setDragOver(false);
-          const f = e.dataTransfer?.files?.[0];
-          if (f) void handleWebDropFile(f);
-        },
-      } as Record<string, unknown>)
-    : {};
-
-  const onRecorded = (r: Recording) => setAudio(r.uri, r.name, r.dur, 'record');
+  const onRecorded = (r: Recording) => { askConsentAgain(); setAudio(r.uri, r.name, r.dur, 'record'); };
 
   const go = async () => {
     if (missing.length) return;
     if (!audio) return;
     if (serverBase && (!user || !hasToken())) {
-      await persistPendingDraft(getState().draft);
+      await persistPendingDraft();
       router.push({ pathname: '/sign-in', params: { from: 'new', ...(projectId ? { projectId } : {}) } });
       return;
     }
@@ -295,9 +313,11 @@ function NewTranscriptionForm() {
       pid = p.id;
     }
     const sec = addSection(pid, {
-      name: draft.sectionName.trim() || t('uploadSection'),
+      name: draft.sectionName.trim() || stripExt(audio.name) || t('uploadSection'),
       a: draft.sel[0], b: draft.sel[1], state: 'none',
       audioUri: audio.uri, audioStart: draft.sel[0], stored: draft.storeAudio,
+      // The section takes over the copy that was kept for the draft, instead of storing the file twice.
+      ...(Platform.OS === 'web' && draftAudioKeyRef.current ? { audioKey: draftAudioKeyRef.current } : {}),
     });
     if (!canSeparate) updateDraft({ separation: 'off' });
     void clearPendingDraft().catch(() => undefined);
@@ -323,6 +343,7 @@ function NewTranscriptionForm() {
     setYtBotCheck(false);
     const ctrl = new AbortController();
     mediaRequest.current = ctrl;
+    askConsentAgain();
     setYtLoading(true);
     try {
       if (isYoutube) {
@@ -355,13 +376,14 @@ function NewTranscriptionForm() {
     }
   };
 
+  const signedOut = !!serverBase && !user;
   const footer = (
     <>
-      <Button label={!missing.length && serverBase && !user ? t('uploadSignInToTranscribe') : t('uploadTranscribeNotes')} iconRight="right" big block disabled={missing.length > 0} onPress={go} />
+      <Button label={!missing.length && signedOut ? t('uploadSignInToTranscribe') : t('uploadTranscribeNotes')} iconRight="right" big block disabled={missing.length > 0 || reading || ytLoading} onPress={go} />
       <T v="small" muted center accessibilityLiveRegion="polite">
-        {missing.length ? t('uploadStillNeeded', { v1: missing.join(' · ') }) : t('uploadReadyHint', {
+        {missing.length ? t('uploadStillNeeded', { v1: [...missing, ...(signedOut ? [t('btnLogin')] : [])].join(' · ') }) : t('uploadReadyHint', {
           scope: t(sendsWholeFile ? 'uploadSendWhole' : 'uploadSendSelection'),
-          duration: fmtTime(len),
+          duration: fmtTime(Math.floor(draft.sel[1]) - Math.floor(draft.sel[0])),
           eta: eta < 90 ? t('processingSeconds', { v1: Math.round(eta / 10) * 10 }) : t('processingMinutes', { v1: Math.round(eta / 60) }),
           tip: len > 60 ? t('uploadShortRangeTip') : '',
         })}
@@ -472,21 +494,23 @@ function NewTranscriptionForm() {
 
       {draft.source === 'file' ? (
         <Stack gap={S.md}>
-          <View {...webDropProps} style={[styles.drop, dragOver && styles.dropOver]}>
-            <Icon name={audio?.video && !fileError ? 'video' : 'upload'} size={32} color={C.primary} />
-            {audio && !fileError ? (
-              <T v="smallBold" center numberOfLines={2}>{audio.name}</T>
-            ) : (
-              <T v="small" muted center>
-                {Platform.OS === 'web'
-                  ? t(isTouchDevice() ? 'uploadPickAFileOr' : 'uploadDropAFileHereOr', { v1: sendsWholeFile ? t('uploadSendWhole') : t('uploadSendSelection') })
-                  : sendsWholeFile
-                    ? t('uploadMpMAWavMp')
-                    : t('uploadMpMAWavMpDetail')}
-              </T>
-            )}
-            <Button label={audio ? t('uploadChooseAnotherFile') : t('uploadChooseAnAudioOrVideo')} kind={audio ? 'soft' : 'primary'} icon="file" busy={reading} disabled={reading} onPress={pickFile} />
-          </View>
+          <DropZone onDrop={([file]) => { if (file) void handleWebDropFile(file); }} setDragging={setDragOver}>
+            <View style={[styles.drop, dragOver && styles.dropOver]}>
+              <Icon name={audio?.video && !fileError ? 'video' : 'upload'} size={32} color={C.primary} />
+              {audio && !fileError ? (
+                <T v="smallBold" center numberOfLines={2}>{audio.name}</T>
+              ) : (
+                <T v="small" muted center>
+                  {Platform.OS === 'web'
+                    ? t(isTouchDevice() ? 'uploadPickAFileOr' : 'uploadDropAFileHereOr', { v1: sendsWholeFile ? t('uploadSendWhole') : t('uploadSendSelection') })
+                    : sendsWholeFile
+                      ? t('uploadMpMAWavMp')
+                      : t('uploadMpMAWavMpDetail')}
+                </T>
+              )}
+              <Button label={audio ? t('uploadChooseAnotherFile') : t('uploadChooseAnAudioOrVideo')} kind={audio ? 'soft' : 'primary'} icon="file" busy={reading} disabled={reading} onPress={pickFile} />
+            </View>
+          </DropZone>
           {fileError === 'unreadable' ? (
             <Notice tone="err">
               <T v="small" color={C.roseInk}>
@@ -525,8 +549,8 @@ function NewTranscriptionForm() {
       <T v="small" muted>{audio.video
         ? t('uploadDragTheRangeHandlesOn')
         : t('uploadDragTheRangeHandlesOnDetail')}</T>
-      {audio.dur > MAX_SEL ? <Notice tone="warn">{t('uploadAudioExceedsMinutesTheFirst', { v1: MAX_SEL / 60, v2: MAX_SEL / 60 })}</Notice> : null}
-      <RangePicker key={audio.uri} uri={audio.uri} duration={audio.dur} video={!!audio.video} sel={draft.sel} onChange={(sel) => updateDraft({ sel })} />
+      {audio.dur > maxSel ? <Notice tone="warn">{t('uploadAudioExceedsMinutesTheFirst', { v1: maxSel / 60, v2: maxSel / 60 })}</Notice> : null}
+      <RangePicker key={audio.uri} uri={audio.uri} duration={audio.dur} video={!!audio.video} maxSel={maxSel} sel={draft.sel} onChange={(sel) => updateDraft({ sel })} />
     </GlassCard>
   ) : null;
 
@@ -535,7 +559,7 @@ function NewTranscriptionForm() {
       <TopBar safeTop maxWidth={isExpanded ? MAX_W_WORK : MAX_W_READ} title={t('btnUploadTop')} overline={project ? project.name : undefined} />
       <Screen dialog edges={['bottom']} maxWidth={isExpanded ? MAX_W_WORK : MAX_W_READ} footer={footer}>
         <Stepper current={current} />
-        {audio || draft.audioHint ? (
+        {resumed && (audio || draft.audioHint) ? (
           <Notice tone="info" icon="file">
             <Stack gap={S.sm}>
               <T v="small" color={C.primaryInk}>
@@ -552,7 +576,7 @@ function NewTranscriptionForm() {
                       setFileError(null);
                       setYtError(null);
                       setYtBotCheck(false);
-                      draftAudioKeyRef.current = null;
+                      forgetDraftAudio();
                       void clearPendingDraft().catch(() => undefined);
                       resetDraft(projectId ?? null);
                     }, 'danger')

@@ -56,23 +56,35 @@ type WebKeyEvent = { key: string; shiftKey?: boolean; preventDefault?: () => voi
 const webFocus = (on: boolean): ViewStyle | undefined =>
   Platform.OS === 'web' && on ? ({ outlineWidth: 2, outlineColor: T.accent, outlineStyle: 'solid', outlineOffset: 2 } as ViewStyle) : undefined;
 
-export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, practice, guitar, compact, wave, onSeek }: {
+type PlayProps = { playing: boolean; canPlay: boolean; onToggle: () => void };
+
+export function PlayButton({ playing, canPlay, onToggle, small }: PlayProps & { small?: boolean }) {
+  const { t } = useI18n();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={playing ? t('tpPause', 'หยุด') : t('tpPlay', 'เล่น')}
+      accessibilityState={{ disabled: !canPlay }} disabled={!canPlay} onPress={onToggle}
+      style={({ pressed }) => [styles.play, small && styles.playSmall, !canPlay && styles.disabled, pressed && styles.pressed]}>
+      <Text style={styles.playIcon}>{playing ? '❚❚' : '▶'}</Text>
+    </Pressable>
+  );
+}
+
+export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, practice, guitar, compact, oneRow, wave, onSeek }: PlayProps & {
   bpm: number;
   durationSec: number;
-  playing: boolean;
-  canPlay: boolean;
-  onToggle: () => void;
   practice: boolean;
   guitar: boolean;
   compact: boolean;
+  /** a phone on its side: everything in one line, so the score keeps the height */
+  oneRow: boolean;
   wave?: ClipWave;
   onSeek?: (sec: number) => void;
 }) {
   const { t } = useI18n();
   const speed = useV13Store((s) => s.transport.speed);
   const loopOn = useV13Store((s) => s.transport.loopOn);
-  const loopA = useV13Store((s) => s.transport.loopA);
-  const loopB = useV13Store((s) => s.transport.loopB);
+  const setA = useV13Store((s) => s.transport.loopA);
+  const setB = useV13Store((s) => s.transport.loopB);
   const { options: sources, source } = useAudioSources(guitar);
   const [fine, setFine] = useState(false);
   const [passes, setPasses] = useState({ key: '', n: 0 });
@@ -80,6 +92,9 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
   const barSec = 240 / Math.max(1, bpm);
   const step = barSec / 8;
   const total = Math.max(barSec, durationSec);
+  // The song may be shorter than the loop it starts with, or than a loop set before notes were deleted.
+  const loopB = Math.min(total, setB);
+  const loopA = setA < loopB ? setA : Math.max(0, loopB - barSec);
   const barA = Math.floor(loopA / barSec + 1e-6) + 1;
   const barB = Math.max(barA, Math.ceil(loopB / barSec - 1e-6));
   const bars = barA === barB ? `${barA}` : `${barA}–${barB}`;
@@ -126,21 +141,14 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
     patchV13Transport({ audioSource: sources[(sourceIndex + 1) % sources.length][0] });
   };
 
-  const playLabel = playing ? t('tpPause', 'หยุด') : t('tpPlay', 'เล่น');
-  const playBtn = (
-    <Pressable accessibilityRole="button" accessibilityLabel={playLabel} accessibilityState={{ disabled: !canPlay }}
-      disabled={!canPlay} onPress={onToggle}
-      style={({ pressed }) => [styles.play, !canPlay && styles.disabled, pressed && styles.pressed]}>
-      <Text style={styles.playIcon}>{playing ? '❚❚' : '▶'}</Text>
-    </Pressable>
-  );
+  const playBtn = <PlayButton playing={playing} canPlay={canPlay} onToggle={onToggle} />;
   const keyBadge = speed !== 1 ? <GlassBadge label={t('tpOrigKey', 'คีย์เดิม')} tone="ok" /> : null;
   const timeline = (
     <Timeline total={total} barSec={barSec} step={step} loop={{ on: loopOn, a: loopA, b: loopB }}
-      showHandles={practice || loopOn} wave={wave} height={wave ? (compact ? 60 : 80) : H}
+      showHandles={practice || loopOn} wave={wave} height={wave ? (oneRow ? 52 : compact ? 60 : 80) : H}
       onSeek={(sec) => seekTo(sec, onSeek)} onLoopChange={changeLoop} />
   );
-  const sourceChip = <ScoreButton label={sources[sourceIndex][1]} tone="goldSoft" onPress={nextSource} />;
+  const sourceChip = sources.length > 1 && <ScoreButton label={sources[sourceIndex][1]} tone="goldSoft" onPress={nextSource} />;
   const speedChips = speeds.map(({ key, label }) => (
     <ScoreButton key={key} label={label} selected={speed === Number(key)} tone={speed === Number(key) ? 'goldSoft' : 'plain'}
       onPress={() => setSpeed(Number(key))} />
@@ -154,7 +162,7 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
     <>
       <ScoreButton label={`‹ ${t('tpPrevRange', 'ช่วงก่อนหน้า')}`} disabled={loopA <= 0} onPress={() => moveRange(-1)} />
       <ScoreButton label={`${t('tpNextRange', 'ช่วงถัดไป')} ›`} disabled={loopB >= total - 1e-3} onPress={() => moveRange(1)} />
-      <Pressable accessibilityRole="button" accessibilityLabel={fineLabel} accessibilityState={{ expanded: fine }}
+      <Pressable accessibilityRole="button" accessibilityLabel={fineLabel} aria-expanded={fine}
         onPress={() => setFine((x) => !x)} style={[styles.fineToggle, fine && styles.fineToggleOn]}>
         <Text style={[scoreStyles.title, fine && { color: T.accent }]}>{fineLabel} {fine ? '⌃' : '⌄'}</Text>
       </Pressable>
@@ -178,6 +186,21 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
     </FadeIn>
   ) : null;
   const practiceLabel = t('tpPracticeControls', 'การควบคุมช่วงฝึก');
+  if (oneRow) {
+    return (
+      <View style={[styles.wrap, styles.wrapRow]} accessibilityLabel={t('tpRegion', 'เล่นเสียง')}>
+        <View style={styles.line}>
+          {playBtn}
+          <View style={styles.half}>{timeline}</View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={practice ? styles.half : styles.fit} contentContainerStyle={styles.hScroll}
+            accessibilityLabel={practiceLabel}>
+            <Clock total={durationSec} barSec={barSec} compact />{keyBadge}{sourceChip}{practice && <>{loopChip}{speedChips}{actions}</>}
+          </ScrollView>
+        </View>
+        {practice && finePanel}
+      </View>
+    );
+  }
 
   return (
     <View style={styles.wrap} accessibilityLabel={t('tpRegion', 'เล่นเสียง')}>
@@ -212,7 +235,10 @@ export function ScoreTransport({ bpm, durationSec, playing, canPlay, onToggle, p
       ) : (
         <View style={scoreStyles.row}>
           {sourceChip}
-          <GlassBadge label={`${speed === 1 ? t('tpNormalSpeed', 'ความเร็วปกติ') : `${speed}×`} · ${loopOn ? t('tpLooping', 'วนอยู่') : t('tpNoLoop', 'ไม่วน')}`} />
+          {/* plain text: as a pill it looked like a button */}
+          <Text style={scoreStyles.muted}>
+            {`${speed === 1 ? t('tpNormalSpeed', 'ความเร็วปกติ') : `${speed}×`} · ${loopOn ? t('tpLooping', 'วนอยู่') : t('tpNoLoop', 'ไม่วน')}`}
+          </Text>
         </View>
       )}
     </View>
@@ -251,6 +277,7 @@ function Timeline({ total, barSec, step, loop, showHandles, wave, height, onSeek
   const { t } = useI18n();
   const [width, setWidth] = useState(0);
   const [drag, setDrag] = useState<{ a: number; b: number } | null>(null);
+  const elapsed = useV13Store((s) => Math.floor(s.transport.currentTimeSec));
   const [scrubAt, setScrubAt] = useState<number | null>(null);
   const [focused, setFocused] = useState<'a' | 'b' | 'scrub' | null>(null);
   const [handles] = useState(() => createHandles(setDrag));
@@ -292,6 +319,7 @@ function Timeline({ total, barSec, step, loop, showHandles, wave, height, onSeek
       <View key={which} {...handles[which].panHandlers} {...web(which, (e) => keyStep(e, (d) => nudge(which, d)))}
         accessible accessibilityRole="adjustable"
         accessibilityLabel={which === 'a' ? t('tpLoopStart', 'จุดเริ่มวน') : t('tpLoopEnd', 'จุดจบวน')}
+        aria-valuemin={0} aria-valuemax={total} aria-valuenow={v}
         accessibilityValue={{ text: barText(which === 'a' ? v : Math.max(0, v - step)) }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={(ev) => nudge(which, ev.nativeEvent.actionName === 'increment' ? step : -step)}
@@ -305,6 +333,7 @@ function Timeline({ total, barSec, step, loop, showHandles, wave, height, onSeek
     <View style={[styles.timeline, { height }]} onLayout={onWidth(setWidth)}>
       <View ref={attachStrip} {...scrubPan.panHandlers} {...web('scrub', (e) => keyStep(e, seekBy))}
         accessible accessibilityRole="adjustable" accessibilityLabel={t('tpTimeline', 'เลื่อนตำแหน่งเล่น')}
+        aria-valuemin={0} aria-valuemax={total} aria-valuenow={Math.min(total, scrubAt ?? elapsed)}
         accessibilityValue={{ text: barText(scrubAt ?? getV13State().transport.currentTimeSec) }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={(ev) => seekBy(ev.nativeEvent.actionName === 'increment' ? barSec : -barSec)}
@@ -479,12 +508,16 @@ const styles = StyleSheet.create({
     gap: 8, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: T.glassBar,
     borderTopWidth: 1, borderTopColor: T.specular, borderRadius: V13_RADIUS.lg,
   },
+  wrapRow: { paddingVertical: 4 },
   line: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  half: { flex: 1 },
+  fit: { flexGrow: 0 },
   col: { flex: 1, gap: 4 },
   play: {
     width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center',
     backgroundColor: T.accent, borderWidth: 1, borderColor: T.accentHover,
   },
+  playSmall: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2 },
   playIcon: { color: T.accentInk, fontFamily: F.bold, fontSize: 18 },
   disabled: { opacity: 0.4 },
   pressed: { transform: [{ scale: 0.95 }] },

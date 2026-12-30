@@ -8,7 +8,7 @@ import { V13_DARK as T } from '@/theme/v13-tokens';
 import type { StudioProject } from '@/types/v13';
 
 import { studioEnd } from './studio-math';
-import { studioPointerX } from './studio-ui';
+import { studioPointerX, useSeekKeys } from './studio-ui';
 
 /** Whole-song minimap; importing lives in the Files panel (studio-files.tsx). */
 export function StudioOverview({ project, compact, onSeek }: {
@@ -17,9 +17,10 @@ export function StudioOverview({ project, compact, onSeek }: {
   const { t } = useI18n();
   const [strip, setStrip] = useState({ x: 0, width: 1 });
   const duration = Math.max(16, studioEnd(project));
+  const seekKeys = useSeekKeys(duration, 2, onSeek);
   return (
     <View style={[styles.row, compact && styles.column]}>
-      <Pressable accessibilityRole="adjustable" accessibilityLabel={t('minimapLabel')}
+      <Pressable {...seekKeys} accessibilityRole="adjustable" accessibilityLabel={t('minimapLabel')}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={(e) => {
           const delta = e.nativeEvent.actionName === 'increment' ? 2 : -2;

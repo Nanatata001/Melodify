@@ -89,6 +89,40 @@ def note_gate(notes: list, min_amp: float, min_ms: float, fps: float) -> list:
     return [n for n in notes if not (n.amp < min_amp and n.end - n.start < min_frames)]
 
 
+def rings_like_string(y: np.ndarray, sr: int, start_s: float, hz: float) -> bool:
+    """A plucked string has overtones at whole multiples of its pitch; a drum skin has them in between, or none."""
+    part = y[int((start_s + 0.03) * sr) : int((start_s + 0.15) * sr)]
+    if len(part) < 0.05 * sr:
+        return True  # too close to the end to tell
+    spectrum = np.abs(np.fft.rfft(part * np.hanning(len(part)), 16384))
+
+    def peak(f: float) -> float:
+        half = max(14.0, 0.02 * f)
+        return float(spectrum[int((f - half) * 16384 / sr) : int((f + half) * 16384 / sr) + 2].max(initial=0.0))
+
+    overtones = sum(peak(hz * k) for k in range(2, 7))
+    between = sum(peak(hz * (k + 0.5)) for k in range(1, 6))
+    return overtones >= 0.4 * peak(hz) or overtones >= 0.7 * between
+
+
+def drum_gate(notes: list, y: np.ndarray, sr: int, times: np.ndarray, max_amp: float, low_share: float,
+              stretch: float = 1.0) -> list:
+    """Drop notes that do not ring like a string, and unsure ones that start on a drum hit: a burst below 130 Hz,
+    where a phin (lowest string about 147 Hz) has almost no energy. `times` = seconds of each model frame,
+    `stretch` = how much higher than standard pitch the recording is."""
+    low = band_energy(y, sr, 30.0, 130.0)
+    share = low / (band_energy(y, sr, 0.0, sr / 2) + 1e-12)
+    steady = np.percentile(low, 20)  # mains hum or rumble under the whole clip is not a hit
+
+    def on_hit(n) -> bool:
+        at = min(int(times[n.start] * sr / HOP), len(low) - 1)
+        near = slice(max(0, at - 4), at + 6)  # about 50 ms either way
+        return share[near].max() >= low_share and low[near].max() > 4 * steady
+
+    return [n for n in notes if (n.amp >= max_amp or not on_hit(n))
+            and rings_like_string(y, sr, times[n.start], 440 * 2 ** ((n.pitch - 69) / 12) * stretch)]
+
+
 def is_trill(run: list, min_frames: float) -> bool:
     """Run alternates between exactly two pitches 1-2 semitones apart, every note >= min_frames."""
     pitches = [n.pitch for n in run]

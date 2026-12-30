@@ -37,6 +37,7 @@ const ext = (name: string) => (name.match(/\.[A-Za-z0-9]{1,5}$/)?.[0] ?? '.m4a')
 /** Store the audio at `uri`; returns the key to save on the section and a URI that stays valid. */
 export async function keepAudio(key: string, uri: string, name = 'audio.m4a'): Promise<{ key: string; uri: string }> {
   if (Platform.OS === 'web') {
+    if (await idb('readonly', (s) => s.count(key))) return { key, uri };
     const blob = await fetch(uri).then((r) => r.blob());
     await idb('readwrite', (s) => s.put(blob, key));
     return { key, uri };

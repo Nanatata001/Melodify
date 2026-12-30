@@ -13,7 +13,8 @@ import { Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'r
 import Svg, { G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 
 import { useReducedMotion } from '@/components/ui/motion';
-import { formatThaiOctave, type BridgeSheet } from '@/lib/v13/score-bridge';
+import { pressedState } from '@/components/v13/glass/primitives';
+import { formatThaiOctave, writtenStrings, type BridgeSheet } from '@/lib/v13/score-bridge';
 import { timeEditorItems, type NoteItem } from './editor-items';
 import { onWidth, SKIP_OFFSCREEN } from '@/hooks/use-layout';
 import { useStableRows } from '@/hooks/use-stable-rows';
@@ -194,8 +195,8 @@ const TabRow = memo(function TabRow({
         // Rhythmic beam groups (pairs/groups of 4 eighth/sixteenth notes)
         const noteCoords = bar.notes.map((n) => {
           const x = barX + 12 + ((n.slot + 0.5) / SLOTS_PER_BAR) * (barW - 24);
-          const sIdx = Math.min(nStrings - 1, Math.max(0, (n.string ?? 1) - 1));
-          const y = topPad + sIdx * STRING_GAP;
+          const struck = bar.notes.filter(({ slot }) => slot === n.slot);
+          const y = topPad + (writtenStrings(struck, nStrings)[struck.indexOf(n)] - 1) * STRING_GAP;
           return { n, x, y, item: n.item };
         });
 
@@ -222,7 +223,7 @@ const TabRow = memo(function TabRow({
         }
 
         return (
-          <G key={`bar-${bar.barIndex}`}>
+          <G key={`bar-${bar.barIndex}`} id={paper ? undefined : `score-tab-at-${bar.barIndex}`}>
             {/* Measure number */}
             <SvgText
               x={barX + 4}
@@ -333,13 +334,13 @@ const TabRow = memo(function TabRow({
                     </SvgText>
                   ))}
 
-                  {/* Slide diagonal line (S + /) to next note */}
+                  {/* Slide line to the next note, or a short stroke when that note is on another string */}
                   {item?.slide && nextCoord && nextCoord.x - x > 16 ? (
                       <Line
                         x1={x + 8}
                         y1={y + 4}
-                        x2={nextCoord.x - 8}
-                        y2={nextCoord.y - 4}
+                        x2={nextCoord.y === y ? nextCoord.x - 8 : x + 16}
+                        y2={y - 4}
                         stroke={ink}
                         strokeWidth={1.4}
                       />
@@ -433,7 +434,7 @@ const TabRow = memo(function TabRow({
       const inLoop = !!loopBars && bar.barIndex >= loopBars[0] && bar.barIndex <= loopBars[1];
       return (
         <Pressable key={`bar-hit-${bar.barIndex}`} accessibilityRole="button"
-          accessibilityLabel={t("tpLoopBar", { bar: bar.barIndex + 1 })} accessibilityState={{ selected: inLoop }}
+          accessibilityLabel={t("tpLoopBar", { bar: bar.barIndex + 1 })} accessibilityState={{ selected: inLoop }} {...pressedState(inLoop)}
           onPress={() => onPressBar(bar.barIndex)}
           style={[styles.barHitbox, inLoop && styles.barHitboxOn, { left: lefts[localIdx] * scale, width: widths[localIdx] * scale }]} />
       );

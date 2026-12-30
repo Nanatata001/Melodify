@@ -5,7 +5,7 @@ import pytest
 
 from melodify import config
 from melodify.config import Settings
-from melodify.jobs import Job, JobQueue
+from melodify.jobs import Job, JobError, JobQueue
 
 
 def test_submission_id_is_atomic_scoped_and_forgotten():
@@ -48,13 +48,15 @@ def test_priority_jumps_the_queue():
 def test_errors_are_reported_not_raised():
     def runner(job, set_step):
         set_step("transcribe")
-        raise ValueError("boom")
+        raise JobError("boom") if job.params else ValueError("/srv/private/path")
 
     q = JobQueue(runner, workers=1)
-    j = q.submit({})
-    done = q.wait(j.id, timeout=5)
-    assert done.status == "error"
-    assert q.status(j.id)["error"] == "boom"
+    shown = q.submit({"ours": True})
+    assert q.wait(shown.id, timeout=5).status == "error"
+    assert q.status(shown.id)["error"] == "boom"
+    hidden = q.submit({})
+    assert q.wait(hidden.id, timeout=5).status == "error"
+    assert "private" not in q.status(hidden.id)["error"]
 
 
 def test_settings_priority_and_demo_mode():

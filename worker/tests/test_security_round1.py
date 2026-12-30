@@ -1,3 +1,4 @@
+import datetime as dt
 import shutil
 import socket
 import subprocess
@@ -116,6 +117,16 @@ def test_whole_file_over_the_limit_is_rejected_and_not_kept(client, tmp_path):
         response = client.post("/api/transcribe", files={"file": ("long.wav", f)}, data={"instrument": "guitar"})
     assert response.status_code == 422, response.text
     assert not list((tmp_path / "data" / "wav").iterdir())
+
+
+def test_queued_file_over_the_limit_tells_the_user_the_limit(client, tmp_path):
+    consent = {"consent_audio": "true", "consent_store_audio": "false", "consent_version": "pilot-v1",
+               "consent_at": dt.datetime.now(dt.timezone.utc).isoformat()}
+    with open(_tone(tmp_path / "long.wav", 5), "rb") as f:
+        queued = client.post("/api/queue/jobs", files={"file": ("long.wav", f)}, data={"instrument": "guitar", **consent})
+    assert queued.status_code == 200, queued.text
+    job = client.app.state.queue.wait(queued.json()["queue_id"], timeout=20)
+    assert (job.status, job.error) == ("error", "Segment exceeds 2 s")
 
 
 def test_out_of_range_ids_are_not_found(client):

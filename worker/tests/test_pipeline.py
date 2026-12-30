@@ -5,7 +5,8 @@ import importlib.util
 import numpy as np
 import pytest
 
-from melodify.pipeline import PipelineConfig, estimate_tuning_cents, run_model, transcribe
+from melodify.legato import drum_gate
+from melodify.pipeline import Note, PipelineConfig, estimate_tuning_cents, run_model, transcribe
 from melodify.scoring import score_clip
 from melodify.synth import SR, render, write_wav
 from melodify.systems.baseline import transcribe as baseline
@@ -95,6 +96,42 @@ def test_onset_refine_does_not_worsen_onsets(tmp_path):
     assert on.counts.f1 == off.counts.f1
     assert median_abs_onset_ms([on]) <= median_abs_onset_ms([off])
     assert median_abs_onset_ms([on]) < 10
+
+
+@pytest.mark.parametrize("tuned_up", [0, 1])  # 1: a phin tuned a semitone up makes its notes again after the first gate
+def test_a_drum_roll_before_the_phin_is_not_written_as_notes(tmp_path, tuned_up):
+    rng = np.random.default_rng(1)
+    roll, t = np.zeros(int(SR * 2.5)), np.arange(int(SR * 0.3)) / SR
+    for i, hz in enumerate([165, 130, 210, 95, 165, 250, 130, 210]):  # skins: overtones no string has, and a slap
+        phase = 2 * np.pi * hz * t
+        hit = np.sin(phase) * np.exp(-t / 0.12) + 0.5 * np.sin(1.59 * phase) * np.exp(-t / 0.07)
+        at = int(SR * (0.1 + 0.27 * i))
+        roll[at : at + len(t)] += hit + 0.6 * rng.standard_normal(len(t)) * np.exp(-t / 0.012)
+    notes = [(0.5 + 0.3 * i, m + tuned_up) for i, m in enumerate(MELODY)]
+    phin = render(notes, 0.5 + 0.3 * len(MELODY) + 1)
+    wav = tmp_path / "roll.wav"
+    write_wav(wav, np.concatenate([0.5 * roll / np.abs(roll).max(), phin]))
+    results = {on: transcribe(wav, "phin", "yai", None, PipelineConfig(drum_gate=on)) for on in (False, True)}
+    assert results[True].timings_ms["semitone_offset"] == tuned_up
+    found = {on: r.events for on, r in results.items()}
+    roll_notes = {on: sum(e.start_ms < 2900 for e in events) for on, events in found.items()}
+    assert roll_notes[True] <= roll_notes[False] / 2, roll_notes
+    # the phin after it is untouched
+    assert [e for e in found[True] if e.start_ms >= 2900] == [e for e in found[False] if e.start_ms >= 2900]
+
+
+def test_drum_gate_keeps_sure_notes_and_ignores_hum():
+    t = np.arange(SR * 2) / SR
+    string = sum(np.sin(2 * np.pi * 329.63 * k * t) / k for k in range(1, 5))
+    hum = 0.3 * np.sin(2 * np.pi * 50 * t)
+    hit = np.where((t >= 1.0) & (t < 1.2), 0.8 * np.sin(2 * np.pi * 90 * t), 0.0)
+    times = np.arange(200) / 100
+    unsure, sure, early = Note(100, 110, 64, 0.35), Note(100, 110, 64, 0.7), Note(40, 50, 64, 0.35)
+    assert drum_gate([early, unsure, sure], (0.01 * string + hum * 0.1 + hit).astype(np.float32), SR, times, 0.46, 0.03) == [early, sure]
+    assert drum_gate([early, unsure], (0.01 * string + hum).astype(np.float32), SR, times, 0.46, 0.03) == [early, unsure]
+    # a skin: the same pitch, with overtones between the whole multiples
+    skin = np.sin(2 * np.pi * 329.63 * t) + 0.2 * np.sin(2 * np.pi * 329.63 * 1.59 * t)
+    assert drum_gate([sure], skin.astype(np.float32), SR, times, 0.46, 0.03) == []
 
 
 def test_config_overrides():

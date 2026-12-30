@@ -2,7 +2,7 @@
  * Melody Studio v1.3 — External Store (useSyncExternalStore)
  * Shared state contract for OpenCode (Home/Score/Publish) and Freebuff CLI (Audio/Studio/Account).
  */
-import { translate, DEFAULT_LANG } from '@/lib/v13/dictionaries';
+import { translate, DEFAULT_LANG, SUPPORTED_LANGS } from '@/lib/v13/dictionaries';
 import { makeId } from '@/lib/id';
 import { createContext, useContext, useSyncExternalStore } from 'react';
 
@@ -82,6 +82,17 @@ export function createStarterProject(title?: string, lang = state.prefs.lang): S
 
 const initialProject = createStarterProject(undefined, DEFAULT_LANG);
 
+/** The demo song the app makes by itself, never edited: a placeholder, not the user's work. */
+export function isUntouchedStarter(project: StudioProject): boolean {
+  if (!SUPPORTED_LANGS.some((lang) => project.title === translate(lang, 'starterTitle') || project.title === translate(lang, 'btnDemoPhin'))) return false;
+  // Ids differ by device, the layer's name by language, and a save drops empty fields.
+  const content = (value: unknown): unknown => (Array.isArray(value) ? value.map(content)
+    : value && typeof value === 'object' ? Object.entries(value)
+      .filter(([key, part]) => part !== null && part !== undefined && !['id', 'title', 'name', 'updatedAt'].includes(key))
+      .sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, part]) => [key, content(part)]) : value);
+  return JSON.stringify(content(project)) === JSON.stringify(content(initialProject));
+}
+
 function initialV13State(project: StudioProject): V13StoreState {
   return {
     projects: [project],
@@ -118,8 +129,6 @@ function initialV13State(project: StudioProject): V13StoreState {
       tabDisplayMode: 'tab_only',
       pdfPrintMode: 'tab_only',
       phinTuning: 'Am',
-      scaleLock: 'am_phin',
-      fingeringPref: 'auto',
       scoreInput: 'neck',
       metronome: false,
     },
@@ -135,11 +144,13 @@ export function hasInitialV13Projects(): boolean {
 }
 
 /**
- * Back to a fresh workspace (one starter project, default prefs, empty history). Used when the user
+ * Back to a fresh workspace (one starter project, default prefs but the same language, empty history). Used when the user
  * wipes local data or deletes the account, so no v1.3 project outlives the wipe in memory.
  */
 export function resetV13Store(): void {
-  state = initialV13State(createStarterProject(undefined, DEFAULT_LANG));
+  const { lang } = state.prefs;
+  state = initialV13State(createStarterProject());
+  state.prefs.lang = lang;
   emit();
 }
 
@@ -213,7 +224,7 @@ export function getActiveV13Project(s: V13StoreState = state): StudioProject | n
 /**
  * Replace the active project, with automatic Undo history. The updater must return new objects for what it
  * changes and never write to its argument: undo keeps the old project itself, and unchanged parts keep
- * their identity so they do not re-render.
+ * their identity so they do not re-render. Returning the argument itself means nothing changed: no undo step.
  */
 export function updateActiveV13Project(
   updater: (proj: StudioProject) => StudioProject,
@@ -221,27 +232,46 @@ export function updateActiveV13Project(
 ): void {
   const current = getActiveV13Project();
   if (!current) return;
-  const nextProj = { ...updater(current), updatedAt: Date.now() };
+  const changed = updater(current);
+  if (changed === current) return;
+  const nextProj = { ...changed, updatedAt: Date.now() };
   if (nextProj.compositionItems !== current.compositionItems || nextProj.instrument !== current.instrument
     || nextProj.tuning !== current.tuning || nextProj.capo !== current.capo || nextProj.bpm !== current.bpm) {
     nextProj.scoreRevision = (current.scoreRevision ?? 0) + 1;
     nextProj.scoreEdited = !opts.transcription;
   }
+  // Carry unrecorded typing through existing history without adding a step per keystroke.
+  const patch: Partial<StudioProject> = {};
+  if (opts.recordUndo === false) {
+    for (const key of ['title', 'composer', 'lyrics'] as const) {
+      if (nextProj[key] !== current[key]) patch[key] = nextProj[key];
+    }
+    if (nextProj.videoHidden !== current.videoHidden) patch.videoHidden = nextProj.videoHidden;
+  }
+  const preserve = (stack: StudioProject[]) => Object.keys(patch).length
+    ? stack.map((entry) => ({ ...entry, ...patch }))
+    : stack;
   const undoStack = opts.recordUndo !== false
     ? [...state.undoStack.slice(-(MAX_UNDO - 1)), current]
-    : state.undoStack;
+    : preserve(state.undoStack);
   state = {
     ...state,
     projects: state.projects.map((p) => (p.id === current.id ? nextProj : p)),
     undoStack,
-    redoStack: opts.recordUndo !== false ? [] : state.redoStack,
+    redoStack: opts.recordUndo !== false ? [] : preserve(state.redoStack),
   };
   emit();
 }
 
+/** Another song starts from its own beginning: the playhead and loop of the last one mean nothing in it. */
+function transportFor(projectId: string | null): TransportState {
+  return projectId === state.activeProjectId ? state.transport
+    : { ...state.transport, playing: false, currentTimeSec: 0, loopOn: false, loopA: 0, loopB: 8 };
+}
+
 export function setV13Projects(projects: StudioProject[], activeProjectId?: string | null): void {
   const nextActive = activeProjectId ?? state.activeProjectId ?? projects[0]?.id ?? null;
-  state = { ...state, projects, activeProjectId: nextActive };
+  state = { ...state, projects, activeProjectId: nextActive, transport: transportFor(nextActive) };
   emit();
 }
 
@@ -255,6 +285,7 @@ export function selectV13Project(projectId: string): void {
   state = {
     ...state,
     activeProjectId: found.id,
+    transport: transportFor(found.id),
     ui: {
       ...state.ui,
       selectedLayerId: found.layers[0]?.id ?? null,
@@ -280,6 +311,7 @@ export function createV13Project(partial?: Partial<StudioProject>): StudioProjec
     ...state,
     projects: [proj, ...state.projects],
     activeProjectId: proj.id,
+    transport: transportFor(proj.id),
     ui: {
       ...state.ui,
       selectedLayerId: proj.layers[0]?.id ?? null,
@@ -302,6 +334,7 @@ export function deleteV13Project(projectId: string): void {
     ...state,
     projects: nextProjects,
     activeProjectId: nextActive,
+    transport: transportFor(nextActive),
     ui: {
       ...state.ui,
       selectedLayerId: activeProj?.layers[0]?.id ?? null,
@@ -369,7 +402,7 @@ export function undoV13(): boolean {
   const previous = state.undoStack[state.undoStack.length - 1];
   state = {
     ...state,
-    projects: state.projects.map((p) => (p.id === current.id ? { ...previous, scoreRevision: (current.scoreRevision ?? 0) + 1 } : p)),
+    projects: state.projects.map((p) => (p.id === current.id ? { ...previous, updatedAt: Date.now(), scoreRevision: (current.scoreRevision ?? 0) + 1 } : p)),
     undoStack: state.undoStack.slice(0, -1),
     redoStack: [...state.redoStack.slice(-(MAX_UNDO - 1)), current],
   };
@@ -384,7 +417,7 @@ export function redoV13(): boolean {
   const next = state.redoStack[state.redoStack.length - 1];
   state = {
     ...state,
-    projects: state.projects.map((p) => (p.id === current.id ? { ...next, scoreRevision: (current.scoreRevision ?? 0) + 1 } : p)),
+    projects: state.projects.map((p) => (p.id === current.id ? { ...next, updatedAt: Date.now(), scoreRevision: (current.scoreRevision ?? 0) + 1 } : p)),
     redoStack: state.redoStack.slice(0, -1),
     undoStack: [...state.undoStack.slice(-(MAX_UNDO - 1)), current],
   };

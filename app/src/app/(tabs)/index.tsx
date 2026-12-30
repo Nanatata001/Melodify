@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ViewStyle } from 'react-native';
 
 import { LegalLinks } from '@/components/account/legal';
@@ -8,13 +8,17 @@ import { GlassButton, GlassCard, GlassModal } from '@/components/v13/glass/primi
 import { HomeHero } from '@/components/v13/home/home-hero';
 import { PROJECT_KEY_LABELS } from '@/components/v13/home/project-key';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
-import { useI18n } from '@/lib/v13/i18n';
+import { DATE_LOCALE, useI18n } from '@/lib/v13/i18n';
+import { saveV13Workspace, UNDO_DELETE_MS } from '@/lib/v13/storage';
+import { useStore } from '@/state/store';
 import {
   createV13Project,
   deleteV13Project,
   getActiveV13Project,
   getV13State,
+  isUntouchedStarter,
   patchV13Transport,
+  patchV13Ui,
   selectV13Project,
   setV13Projects,
   setV13ActiveTab,
@@ -24,10 +28,11 @@ import { F } from '@/theme/tokens';
 import { V13_DARK as T } from '@/theme/v13-tokens';
 import type { StudioProject, WorkspaceTab } from '@/types/v13';
 
-const DEMO_PROJECT_ID = 'proj_home_phin_demo';
-const DATE_LOCALE: Record<string, string> = { yue: 'zh-HK', nan: 'zh-TW' };
 // RN-web passes hovered to Pressable styles; the RN types leave it out.
 type HoverState = { pressed: boolean; hovered?: boolean };
+
+/** A delete and its undo do not wait for the save timer: a reload right after must show what the user chose. */
+const saveNow = () => void saveV13Workspace().catch(() => undefined);
 
 function goTo(tab: Exclude<WorkspaceTab, 'home'>) {
   setV13ActiveTab(tab);
@@ -41,32 +46,47 @@ export default function Home() {
   const projectWidth = compact ? '100%' : width <= 960 ? '50%' : '33.3333%';
   const projects = useV13Store((s) => s.projects);
   const activeProjectId = useV13Store((s) => getActiveV13Project(s)?.id);
+  const jobs = useStore((s) => s.jobs);
+  const owner = useStore((s) => s.user?.email);
   const [pendingDelete, setPendingDelete] = useState<StudioProject | null>(null);
-  const [undoable, setUndoable] = useState<{ project: StudioProject; index: number } | null>(null);
+  const [undoable, setUndoable] = useState<{ project: StudioProject; index: number; owner?: string } | null>(null);
+  // A delete is undone by the person who made it, not by the next one on this device.
+  const undoOffered = undoable && undoable.owner === owner;
   useEffect(() => {
     if (!undoable) return;
-    const id = setTimeout(() => setUndoable(null), 6000);
+    const id = setTimeout(() => setUndoable(null), UNDO_DELETE_MS);
     return () => clearTimeout(id);
   }, [undoable]);
   const restoreDeleted = () => {
-    if (!undoable) return;
+    if (!undoable || !undoOffered) return;
     const list = getV13State().projects;
     if (!list.some((p) => p.id === undoable.project.id)) {
       // shortcut: if the last project was deleted, the auto-made starter stays beside the restored one.
       const next = [...list];
       next.splice(Math.min(undoable.index, next.length), 0, undoable.project);
       setV13Projects(next);
+      saveNow();
     }
     setUndoable(null);
   };
   const recentProjects = useMemo(() => [...projects].sort((a, b) => b.updatedAt - a.updatedAt), [projects]);
 
   const playDemo = () => {
-    const demo = getV13State().projects.find((project) => project.id === DEMO_PROJECT_ID);
+    const demo = getV13State().projects.find(isUntouchedStarter);
     if (demo) selectV13Project(demo.id);
-    else createV13Project({ id: DEMO_PROJECT_ID, title: t('btnDemoPhin') });
+    else createV13Project({ title: t('btnDemoPhin') });
     v13AudioEngine.stop();
     patchV13Transport({ audioSource: 'synth', currentTimeSec: 0, loopOn: false, playing: true });
+    goTo('score');
+  };
+
+  const lastBlank = useRef(0);
+  const startBlank = () => {
+    // A double click is one new project.
+    if (Date.now() - lastBlank.current < 800) return;
+    lastBlank.current = Date.now();
+    createV13Project({ title: t('uploadNewProject'), compositionItems: [] });
+    patchV13Ui({ scoreMode: 'edit' });
     goTo('score');
   };
 
@@ -77,8 +97,17 @@ export default function Home() {
     <ScrollView style={styles.scroll}>
       <View style={[styles.content, compact && styles.compactContent]}>
         <HomeHero compact={compact} onDemo={playDemo} />
+        {jobs.map((job) => (
+          <GlassCard key={job.sectionId} tone="accent" style={styles.job}>
+            <Text style={[styles.featureDescription, styles.jobText]}>{t('homeJobRunning', { v1: job.title })}</Text>
+            <GlassButton label={t('homeJobOpen')} size="sm" style={compact && styles.touchTarget}
+              onPress={() => router.push(`/processing?sectionId=${job.sectionId}`)} />
+          </GlassCard>
+        ))}
         <View style={styles.projectsHeader}>
           <Text accessibilityRole="header" style={styles.featureTitle}>{t('recentProjects')}</Text>
+          <GlassButton label={`+ ${t('uploadNewProject')}`} accessibilityLabel={t('uploadNewProject')} size="sm"
+            style={[styles.compactButton, compact && styles.touchTarget]} onPress={startBlank} />
         </View>
         {recentProjects.length === 0 ? (
           <GlassCard>
@@ -139,7 +168,8 @@ export default function Home() {
                         labelStyle={active ? styles.activeLabel : undefined}
                         onPress={() => {
                           if (!active) selectV13Project(project.id);
-                          goTo('studio');
+                          // Studio has nothing to show for a song that was written, not recorded.
+                          goTo(notes && !project.layers.some(({ clips }) => clips.length) ? 'score' : 'studio');
                         }} />
                     </View>
                   </GlassCard>
@@ -159,15 +189,16 @@ export default function Home() {
           <GlassButton label={t('btnCancel')} onPress={() => setPendingDelete(null)} />
           <GlassButton label={t('btnDelete')} variant="danger" onPress={() => {
             if (pendingDelete) {
-              setUndoable({ project: pendingDelete, index: getV13State().projects.findIndex((p) => p.id === pendingDelete.id) });
+              setUndoable({ project: pendingDelete, index: getV13State().projects.findIndex((p) => p.id === pendingDelete.id), owner });
               deleteV13Project(pendingDelete.id);
+              saveNow();
             }
             setPendingDelete(null);
           }} />
         </View>
       </GlassModal>
     </ScrollView>
-      {undoable && (
+      {undoOffered && (
         <View role="status" aria-live="polite" style={styles.toast}>
           <Text style={styles.toastText}>{t('homeDeletedToast', 'ลบโปรเจกต์แล้ว')}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel={t('homeUndoDelete', 'เลิกทำ')} onPress={restoreDeleted} style={styles.toastBtn}>
@@ -180,6 +211,8 @@ export default function Home() {
 }
 
 const styles = StyleSheet.create({
+  job: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12 },
+  jobText: { flex: 1, minWidth: 200 },
   scroll: { flex: 1 },
   content: { width: '100%', maxWidth: 1460, alignSelf: 'center', paddingTop: 14, paddingHorizontal: 18, paddingBottom: 60 },
   compactContent: { paddingTop: 10, paddingHorizontal: 10, paddingBottom: 54 },

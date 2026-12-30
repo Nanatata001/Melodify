@@ -1,6 +1,6 @@
 import { loopBar } from '@/components/v13/score/score-transport';
 import { v13AudioEngine } from '@/lib/v13/audio-engine';
-import { getV13State, patchV13Transport, resetV13Store } from '@/state/v13-store';
+import { createV13Project, deleteV13Project, getV13State, patchV13Transport, resetV13Store, selectV13Project, setV13Projects } from '@/state/v13-store';
 
 jest.mock('expo-audio', () => ({ createAudioPlayer: jest.fn() }));
 
@@ -40,4 +40,25 @@ test('loopBar does not move the playhead while playing', () => {
   loopBar(5, 60);
   expect(loop()).toEqual([true, 20, 24]);
   expect(getV13State().transport.currentTimeSec).toBe(1);
+});
+
+test('another song starts from its own beginning; the same one keeps its place', () => {
+  const first = createV13Project({ id: 'one' });
+  const played = { playing: true, currentTimeSec: 9, loopOn: true, loopA: 6, loopB: 10, speed: 0.75 };
+  const fresh = { playing: false, currentTimeSec: 0, loopOn: false, loopA: 0, speed: 0.75 };
+  patchV13Transport(played);
+  selectV13Project(first.id);
+  setV13Projects([first], first.id); // the other window saved it
+  expect(getV13State().transport).toMatchObject(played);
+
+  const second = createV13Project({ id: 'two' });
+  expect(getV13State().transport).toMatchObject(fresh);
+  patchV13Transport(played);
+  selectV13Project(first.id);
+  expect(getV13State().transport).toMatchObject(fresh);
+  patchV13Transport(played);
+  deleteV13Project(second.id); // not the open one
+  expect(getV13State().transport).toMatchObject(played);
+  deleteV13Project(first.id);
+  expect(getV13State().transport).toMatchObject(fresh);
 });

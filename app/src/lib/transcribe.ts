@@ -9,6 +9,7 @@ import { currentText } from '@/lib/v13/i18n';
 import { Platform } from 'react-native';
 
 import { choosePhinLai, getApiBase, hasToken, isDemoMode, queueEtaSeconds, transcribe as submitJob, type PhinLai, type QueueStatus } from '@/lib/api';
+import { restoreAudio } from '@/lib/audio-store';
 import { needsCheck, type Instrument } from '@/lib/music';
 import { selectedRangeWav } from '@/lib/segment';
 import { convertResult } from '@/lib/server-result';
@@ -120,7 +121,9 @@ async function transcribeOnServer(sectionId: string, onStep: (p: Progress) => vo
   const { sections, projects, draft } = getState();
   const sec = sections[sectionId];
   const project = projects[sec.projectId];
-  if (!sec.audioUri) throw new Error(currentText('clipNoFile'));
+  // Right after a reload the kept audio may still be on its way into the section.
+  const audioUri = sec.audioUri ?? (sec.audioKey ? await restoreAudio(sec.audioKey, null) : null);
+  if (!audioUri) throw new Error(currentText('clipNoFile'));
   const instrument: Instrument = project?.instrument ?? draft.instrument;
   const pinned = sec.pinned ?? pinSettings(sectionId, draft);
   const steps = stepsFor(pinned.separation);
@@ -128,14 +131,14 @@ async function transcribeOnServer(sectionId: string, onStep: (p: Progress) => vo
 
   onStep({ step: 'queued', queuePos: null, fraction: 0, message: currentText('uploadSendingTo', { server: getApiBase().replace(/^https?:\/\//, '') }) });
   if (!hasToken()) throw new Error(currentText('errSendLogin'));
-  const cut = await selectedRangeWav(sec.audioUri, sec.a, sec.b);
+  const cut = await selectedRangeWav(audioUri, sec.a, sec.b);
   if (Platform.OS === 'web' && !cut) {
     throw new Error(currentText('errClipCut'));
   }
   const blobUri = cut ? URL.createObjectURL(cut.blob) : null;
   try {
     const res = await submitJob({
-      uri: blobUri ?? sec.audioUri,
+      uri: blobUri ?? audioUri,
       name: cut ? `${name.replace(/\.[^.]+$/, '')}.wav` : name,
       mime: cut ? 'audio/wav' : mimeOf(name),
       start: cut ? 0 : sec.a,

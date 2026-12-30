@@ -12,7 +12,9 @@ import { S, type Colors } from '@/theme/tokens';
 import { useTheme, useThemedStyles } from '@/theme/use-theme';
 import { readDuration, recordingName } from './source-utils';
 
-const OPTS = { ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true };
+const { HIGH_QUALITY } = RecordingPresets;
+// Web: .ogg where the browser records it (Firefox, whose .webm has no length and cannot be sought), else the browser's own choice.
+const OPTS = { ...HIGH_QUALITY, web: { ...HIGH_QUALITY.web, mimeType: 'audio/ogg' }, isMeteringEnabled: true };
 const BARS = 24;
 
 export type Recording = { uri: string; dur: number; name: string };
@@ -47,6 +49,16 @@ export function RecordPanel({ onDone }: { onDone: (r: Recording) => void }) {
     previewPlayerRef.current = null;
   };
 
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    // expo-audio leaves the microphone on when the page goes away while recording.
+    return () => {
+      gone.current = true;
+      try { if (recorder.isRecording) void recorder.stop().catch(() => undefined); } catch { /* released with the panel (native) */ }
+    };
+  }, [recorder]);
+
   useEffect(() => () => {
     if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
     try { previewPlayerRef.current?.pause(); } catch { /* already paused */ }
@@ -62,9 +74,11 @@ export function RecordPanel({ onDone }: { onDone: (r: Recording) => void }) {
     try {
       const perm = await AudioModule.requestRecordingPermissionsAsync();
       if (!perm.granted) { setDenied(true); return; }
+      if (gone.current) return;
       try { await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true }); } catch { /* web */ }
       await recorder.prepareToRecordAsync();
       recorder.record();
+      if (gone.current) await recorder.stop();
     } catch {
       setMsg('recStartError');
     }
@@ -163,7 +177,7 @@ export function RecordPanel({ onDone }: { onDone: (r: Recording) => void }) {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={st.isRecording ? t('recStop') : t('recStart')}
-          accessibilityState={{ busy }}
+          aria-busy={busy}
           disabled={busy}
           onPress={st.isRecording ? stop : start}
           style={({ pressed }) => [styles.mic, st.isRecording && { backgroundColor: C.roseInk }, pressed && { opacity: 0.85 }]}>

@@ -30,6 +30,8 @@ export interface StaffColumn {
   value: number;
   /** notes sounding together, highest first; empty for a rest */
   notes: ScoreEntry[];
+  /** the same notes still sounding from the column before, joined to it by ties */
+  tied?: boolean;
   /** the user's rest item when this rest came from one */
   rest?: ScoreEntry;
 }
@@ -49,14 +51,18 @@ export interface StaffSystemLayout {
   chords: { entry: ScoreEntry; x: number }[];
 }
 
-/** Notes and rests in time order. A note reads until the next onset unless a beat of silence follows. */
+/**
+ * Notes and rests in time order. A note reads until the next onset unless a beat of silence follows; a length no single
+ * note can show (over a barline, or 2.5 beats) is written as tied notes.
+ */
 export function staffColumns(entries: readonly ScoreEntry[], bpm: number): StaffColumn[] {
   const unit = slotMs(bpm);
   const groups = new Map<number, ScoreEntry[]>();
   let lastBarEnd = SLOTS_PER_BAR;
   for (const entry of entries) {
     const slot = slotOf(entry.startMs, bpm);
-    lastBarEnd = Math.max(lastBarEnd, barEnd(slot));
+    // A recorded note that runs a hair past a barline is written to it.
+    lastBarEnd = Math.max(lastBarEnd, barEnd(Math.max(slot, slotOf(entry.endMs, bpm) - 2)));
     if (entry.item.type !== 'chord') groups.set(slot, [...(groups.get(slot) ?? []), entry]);
   }
   const slots = [...groups.keys()].sort((a, b) => a - b);
@@ -72,12 +78,17 @@ export function staffColumns(entries: readonly ScoreEntry[], bpm: number): Staff
   slots.forEach((slot, i) => {
     const group = groups.get(slot)!;
     const notes = group.filter(({ item }) => item.type === 'note').sort((a, b) => midiOf(b) - midiOf(a));
-    const sounding = slot + Math.max(1, Math.round(Math.max(...group.map((e) => e.endMs - e.startMs)) / unit));
+    const heard = slot + Math.max(1, Math.round(Math.max(...group.map((e) => e.endMs - e.startMs)) / unit));
+    const sounding = heard === barEnd(slot) + 1 && heard - slot > 1 ? heard - 1 : heard;
     const next = slots[i + 1] ?? lastBarEnd;
     const silent = next - sounding >= 4;
-    const end = Math.min(barEnd(slot), silent ? sounding : next);
-    columns.push({ slot, value: noteValue(end - slot), notes, rest: notes.length ? undefined : group[0] });
-    if (silent) rests(sounding, next);
+    const end = silent ? sounding : sounding <= barEnd(slot) ? Math.min(barEnd(slot), next) : next;
+    for (let at = slot; at < end;) {
+      const value = noteValue(Math.min(barEnd(at), end) - at);
+      columns.push({ slot: at, value, notes, rest: notes.length ? undefined : group[0], ...(notes.length > 0 && at > slot && { tied: true }) });
+      at += value;
+    }
+    rests(end, next);
   });
   return columns;
 }
@@ -140,15 +151,15 @@ export function layoutStaffSystems(entries: readonly ScoreEntry[], bpm: number, 
   });
 }
 
-/** The 16th-note slot under a press: the notes there, else the nearest beat of that bar (half beat for notes under a beat). */
+/** The 16th-note slot under a press: the notes there, else the nearest beat of that bar (or half beat or 16th, for shorter notes). */
 export function slotAtX({ bars, columns }: StaffSystemLayout, x: number, noteBeats: number): number {
-  const near = columns.find((column) => column.notes.length > 0 && Math.abs(column.x - x) <= MIN_COL / 2);
+  const near = columns.find((column) => column.notes.length > 0 && !column.tied && Math.abs(column.x - x) <= MIN_COL / 2);
   if (near) return near.slot;
   const bar = bars.find(({ right }) => x < right) ?? bars[bars.length - 1];
   const beat = Math.max(0, bar.beats.filter((start) => start <= x).length - 1);
   const from = bar.beats[beat];
   const inBeat = Math.max(0, (x - from) / ((bar.beats[beat + 1] ?? bar.right) - from));
-  const step = noteBeats < 1 ? 2 : 4;
+  const step = noteBeats < 0.5 ? 1 : noteBeats < 1 ? 2 : 4;
   return bar.index * SLOTS_PER_BAR + Math.min(SLOTS_PER_BAR - step, Math.round(((beat + inBeat) * 4) / step) * step);
 }
 

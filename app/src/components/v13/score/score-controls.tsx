@@ -1,7 +1,7 @@
 import { createElement, useState, type ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
-import { GlassModal } from '@/components/v13/glass/primitives';
+import { GlassModal, pressedState } from '@/components/v13/glass/primitives';
 import { F } from '@/theme/tokens';
 import { V13_DARK as T, V13_GOLD_AURA, V13_RADIUS } from '@/theme/v13-tokens';
 
@@ -20,18 +20,22 @@ interface ScoreButtonProps {
   accessibilityLabel?: string;
   disabled?: boolean;
   selected?: boolean;
+  /** this button opens and closes something */
+  expanded?: boolean;
   tone?: 'plain' | 'gold' | 'goldSoft' | 'danger' | 'ghost';
   style?: StyleProp<ViewStyle>;
   children?: ReactNode;
 }
 
-export function ScoreButton({ label, onPress, accessibilityLabel, disabled, selected, tone = 'plain', style, children }: ScoreButtonProps) {
+export function ScoreButton({ label, onPress, accessibilityLabel, disabled, selected, expanded, tone = 'plain', style, children }: ScoreButtonProps) {
   const fg = tone === 'gold' ? T.accentInk : tone === 'goldSoft' ? T.accent : tone === 'danger' ? T.danger : T.text;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ disabled, selected }}
+      {...pressedState(selected)}
+      aria-expanded={expanded}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [

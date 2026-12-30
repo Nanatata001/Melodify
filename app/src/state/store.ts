@@ -6,14 +6,14 @@
 import { currentText } from '@/lib/v13/i18n';
 import { useSyncExternalStore } from 'react';
 
-import { showAlert } from '@/lib/dialog-queue';
+import { showAlert, showConfirm } from '@/lib/dialog-queue';
 
-import { deleteAccount, forgetNativeSession, getApiBase, getConfiguredApiBase, hasToken, isDemoMode, restoreGoogleSession, restoreNativeGoogleSession, revokeGoogleSession, setApiBase, setSessionExpiredHandler, setToken, setWebSession, verifyGoogleSession, verifyNativeGoogleSession, type DeleteAccountResult } from '@/lib/api';
+import { deleteAccount, forgetNativeSession, getApiBase, getConfiguredApiBase, hasSessionHint, hasToken, isDemoMode, onOtherTabSignedOut, restoreGoogleSession, restoreNativeGoogleSession, revokeGoogleSession, setApiBase, setSessionExpiredHandler, setToken, setWebSession, verifyGoogleSession, verifyNativeGoogleSession, type DeleteAccountResult } from '@/lib/api';
 import { clearV13Workspace, LocalDataNotCleared, type LocalDataPart } from '@/lib/v13/storage';
 import { forgetAudio, keepAudio, restoreAudio } from '@/lib/audio-store';
 import { INSTR, reserveNoteIds, setScoreContext, type Instrument, type Note } from '@/lib/music';
 import { seedState } from './mock';
-import { readSavedState, writeSavedState } from './persistence';
+import { clearPendingDraft, peekSavedState, readPendingDraft, readSavedState, writeSavedState } from './persistence';
 
 
 export type SectionState = 'ok' | 'edit' | 'exp' | 'none';
@@ -100,6 +100,7 @@ export type Draft = {
 };
 
 export type ActiveJob = {
+  /** '' until the server has the whole upload */
   jobId: string;
   sectionId: string;
   projectId: string;
@@ -125,7 +126,8 @@ export type AppState = {
   sections: Record<string, Section>;
   /** most recently practised section, for "ฝึกต่อ" on the home screen */
   lastSectionId: string | null;
-  activeJob?: ActiveJob | null;
+  /** transcriptions whose song is not made yet, oldest first */
+  jobs: ActiveJob[];
   draft: Draft;
   /** first-use coach tips on/off */
   tips: boolean;
@@ -133,6 +135,8 @@ export type AppState = {
   hiddenTips: Record<string, true>;
   /** API base URL in use; '' = demo mode */
   serverBase: string;
+  /** the user turned the server off in Settings, so a reload must not bring it back */
+  demoChosen?: boolean;
   /**
    * Speaker/headphone delay for this device, ms (SYNC-HP-PLAN Q3). Positive = highlight later.
    * null = the device default (see lib/latency.ts). Saved locally only, so it stays per device.
@@ -147,14 +151,21 @@ const listeners = new Set<() => void>();
 let saveChain = Promise.resolve();
 let hydrated = false;
 
-type Workspace = Pick<AppState, 'projects' | 'sections' | 'lastSectionId' | 'draft'> & { activeJob?: ActiveJob | null };
-type SavedWorkspace = Workspace;
+type Workspace = Pick<AppState, 'projects' | 'sections' | 'lastSectionId' | 'draft' | 'jobs'>;
+/** Older saves kept one job. */
+type SavedWorkspace = Omit<Workspace, 'jobs'> & { jobs?: ActiveJob[]; activeJob?: ActiveJob | null };
 let workspaces: Record<string, SavedWorkspace> = {};
+/** The saved text this tab last read or wrote. */
+let lastSaved: string | null = null;
+/** Counts this tab's saves. Every save lists the last one it knew of each tab, so a tab can tell that its own was written over. */
+const tabId = Math.random().toString(36).slice(2, 8);
+let saves = 0;
+let knownSaves: Record<string, number> = {};
 let activeWorkspace = 'locked';
 
 function freshWorkspace(): Workspace {
   const seed = seedState();
-  return { projects: seed.projects, sections: seed.sections, lastSectionId: seed.lastSectionId, activeJob: null, draft: seed.draft };
+  return { projects: seed.projects, sections: seed.sections, lastSectionId: seed.lastSectionId, jobs: [], draft: seed.draft };
 }
 
 function workspaceFor(user: User, server: string): string {
@@ -167,18 +178,45 @@ function saveWorkspace() {
   const { audio, audioHint, consent, ...draftSettings } = state.draft;
   workspaces[activeWorkspace] = {
     projects: state.projects, sections: state.sections, lastSectionId: state.lastSectionId,
-    activeJob: state.activeJob ?? null,
+    jobs: state.jobs,
     draft: { ...draftSettings, audio: null, consent: false, audioHint: audio ? { name: audio.name, dur: audio.dur } : audioHint },
   };
+}
+
+const jobsOf = ({ jobs, activeJob }: SavedWorkspace) => jobs ?? (activeJob ? [activeJob] : []);
+
+/** Every tab saves everyone's sections and jobs, so take in what another tab saved before writing over it. */
+function takeOtherTab() {
+  const text = peekSavedState();
+  if (!text || text === lastSaved) return;
+  lastSaved = text;
+  const { workspaces: theirs, saves: known } = JSON.parse(text) as { workspaces?: Record<string, SavedWorkspace>; saves?: Record<string, number> };
+  if (!theirs) return;
+  knownSaves = known ?? {};
+  workspaces = theirs;
+  const shown = theirs[activeWorkspace];
+  if (!shown) return;
+  // An address of kept audio works only in the tab that made it, so this tab keeps the one it has.
+  const sections = Object.fromEntries(Object.entries(shown.sections).map(([id, section]) =>
+    [id, { ...section, audioUri: state.sections[id]?.audioUri ?? (section.audioUri?.startsWith('blob:') ? null : section.audioUri) }]));
+  // Both saved at the same moment and theirs came last, without ours: what it lacks was lost, not deleted.
+  const ours: Pick<AppState, 'projects' | 'sections' | 'jobs'> = known && (known[tabId] ?? 0) < saves ? state : { projects: {}, sections: {}, jobs: [] };
+  const jobs = jobsOf(shown);
+  state = {
+    ...state, projects: { ...ours.projects, ...shown.projects }, sections: { ...ours.sections, ...sections }, lastSectionId: shown.lastSectionId,
+    jobs: [...jobs, ...ours.jobs.filter((job) => !jobs.some(({ sectionId }) => sectionId === job.sectionId))],
+  };
+  reserveNoteIds(Object.values(sections).flatMap((section) => [...section.notes, ...section.origNotes]));
 }
 
 function switchWorkspace(user: User, server: string) {
   const target = workspaceFor(user, server);
   if (target === activeWorkspace) return;
+  if (hydrated) takeOtherTab();
   saveWorkspace();
   activeWorkspace = target;
-  const selected = workspaces[target] ?? freshWorkspace();
-  state = { ...state, ...selected, activeJob: selected.activeJob ?? null, draft: { ...seedState().draft, ...selected.draft } };
+  const { activeJob: _activeJob, ...selected }: SavedWorkspace = workspaces[target] ?? freshWorkspace();
+  state = { ...state, ...selected, jobs: jobsOf(workspaces[target] ?? selected), draft: { ...seedState().draft, ...selected.draft } };
   reserveNoteIds(Object.values(state.sections).flatMap((section) => [...section.notes, ...section.origNotes]));
   void restoreKeptAudio(target);
 }
@@ -188,13 +226,15 @@ function switchWorkspace(user: User, server: string) {
 export async function hydrateState(): Promise<void> {
   if (hydrated) return;
   const raw = await readSavedState();
+  lastSaved = raw;
   if (raw) {
     const saved = JSON.parse(raw) as Partial<AppState>;
     if (!saved.projects || !saved.sections || typeof saved.serverBase !== 'string') throw new Error('Invalid saved state');
     // Older browser installs saved an empty demo URL. Adopt the configured
-    // server without discarding their separate demo workspace.
-    setApiBase(saved.serverBase || getConfiguredApiBase());
-    const savedData = saved as Partial<AppState> & { workspaces?: Record<string, SavedWorkspace> };
+    // server without discarding their separate demo workspace, unless the user chose demo mode.
+    setApiBase(saved.serverBase || (saved.demoChosen ? '' : getConfiguredApiBase()));
+    const savedData = saved as Partial<AppState> & { workspaces?: Record<string, SavedWorkspace>; saves?: Record<string, number> };
+    knownSaves = savedData.saves ?? {};
     workspaces = savedData.workspaces ?? {
       legacy: {
         projects: saved.projects, sections: saved.sections, lastSectionId: saved.lastSectionId ?? null,
@@ -223,7 +263,9 @@ export async function restoreSession(): Promise<void> {
   const server = getApiBase();
   // The user may have signed in, or changed the server, while this waited: that choice wins.
   const stale = () => Boolean(state.user) || server !== getApiBase();
+  const hinted = hasSessionHint();
   const session = await restoreGoogleSession().catch(() => null);
+  if (hinted && !hasSessionHint() && !stale()) tellSessionEnded();
   if (session && !stale()) {
     setWebSession(session.session_id);
     state = { ...state, user: { name: session.name || session.email.split('@')[0], email: session.email, picture: session.picture } };
@@ -257,7 +299,7 @@ const keyByUri = new Map<string, string>();
 export async function attachAudio(sectionId: string, uri: string, name?: string) {
   const workspace = activeWorkspace;
   try {
-    const key = keyByUri.get(uri) ?? newId('a');
+    const key = state.sections[sectionId]?.audioKey ?? keyByUri.get(uri) ?? newId('a');
     keyByUri.set(uri, key);
     const kept = await keepAudio(key, uri, name);
     if (workspace === activeWorkspace && state.sections[sectionId]) updateSection(sectionId, { audioUri: kept.uri, audioKey: key });
@@ -270,23 +312,34 @@ export async function attachAudio(sectionId: string, uri: string, name?: string)
 export const getState = () => state;
 
 export function setState(update: Partial<AppState> | ((s: AppState) => Partial<AppState>)) {
+  if (hydrated) takeOtherTab();
   const patch = typeof update === 'function' ? update(state) : update;
   state = { ...state, ...patch };
   listeners.forEach((l) => l());
   if (hydrated) {
     saveWorkspace();
-    const { tips, hiddenTips, serverBase, latencyMs, showVib } = state;
+    const { tips, hiddenTips, serverBase, demoChosen, latencyMs, showVib } = state;
+    const { [tabId]: _before, ...others } = knownSaves;
+    // shortcut: only the last 20 tabs are listed; list more if people ever keep that many open
+    knownSaves = { ...Object.fromEntries(Object.entries(others).slice(-19)), [tabId]: ++saves };
     const data = JSON.stringify({
       projects: {},
       sections: {},
       tips,
       hiddenTips,
       serverBase,
+      demoChosen,
       latencyMs,
       showVib,
       workspaces,
+      saves: knownSaves,
     });
-    saveChain = saveChain.catch(() => undefined).then(() => writeSavedState(data)).catch((error) => {
+    saveChain = saveChain.catch(() => undefined).then(() => {
+      const written = writeSavedState(data);
+      // Known at once: a change made before the promise settles must not take this for another tab's save.
+      lastSaved = peekSavedState();
+      return written;
+    }).catch((error) => {
       console.error('Melodify: saving local work failed', error);
       notify(currentText('errSaveLocal'), currentText('errSaveDetail'));
     });
@@ -344,11 +397,12 @@ export function useStore<T>(selector: (s: AppState) => T): T {
 const newId = (p: string) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 export function updateProject(id: string, patch: Partial<Project>) {
-  setState((s) => ({ projects: { ...s.projects, [id]: { ...s.projects[id], ...patch, updatedAt: Date.now() } } }));
+  setState((s) => (s.projects[id] ? { projects: { ...s.projects, [id]: { ...s.projects[id], ...patch, updatedAt: Date.now() } } } : {}));
 }
 
 export function updateSection(id: string, patch: Partial<Section>) {
   setState((s) => {
+    if (!s.sections[id]) return {}; // deleted meanwhile, maybe in another tab
     const sec = { ...s.sections[id], ...patch };
     const p = s.projects[sec.projectId];
     return {
@@ -386,8 +440,14 @@ export function addSection(projectId: string, init: Partial<Section> & Pick<Sect
       projects: { ...s.projects, [projectId]: { ...p, sectionIds: [...p.sectionIds, sec.id], updatedAt: Date.now() } },
     };
   });
-  if (sec.audioUri && !sec.audioKey) void attachAudio(sec.id, sec.audioUri, state.draft.audio?.name);
+  if (sec.audioUri) void attachAudio(sec.id, sec.audioUri, state.draft.audio?.name);
   return sec;
+}
+
+/** Whether any song, also one another tab made, plays this kept audio. */
+export function isAudioUsed(key: string): boolean {
+  takeOtherTab();
+  return audioReferencedElsewhere(key, new Set());
 }
 
 /** Saved workspaces can share an audio key after work is recovered or copied. */
@@ -500,24 +560,28 @@ function clearSignIn() {
   setState({ user: null });
 }
 
-export function setActiveJob(activeJob: ActiveJob | null) {
-  setState({ activeJob });
+export function setActiveJob(job: ActiveJob) {
+  setState((s) => ({ jobs: [...s.jobs.filter(({ sectionId }) => sectionId !== job.sectionId), job] }));
 }
 
-export function clearActiveJob() {
-  setState({ activeJob: null });
+export function clearActiveJob(sectionId: string) {
+  setState((s) => ({ jobs: s.jobs.filter((job) => job.sectionId !== sectionId) }));
 }
 
-/** Forget the kept audio of this workspace's sections that no other workspace uses; failures go into `failed`. */
-async function forgetWorkspaceAudio(failed: LocalDataPart[]) {
-  const seen = new Set<string>();
-  const removed = new Set(Object.keys(state.sections));
-  for (const sec of Object.values(getState().sections)) {
-    if (!sec.audioKey || seen.has(sec.audioKey)) continue;
-    seen.add(sec.audioKey);
-    if (audioReferencedElsewhere(sec.audioKey, removed)) continue;
-    await forgetAudio(sec.audioKey, sec.audioUri).catch(() => failed.push('audio'));
+/** Forget everyone's sections, kept audio and unsent upload, as clearing the v1.3 songs does; failures go into `failed`. */
+async function forgetLocalWork(failed: LocalDataPart[]) {
+  takeOtherTab();
+  const audio = new Map<string, string | null>();
+  for (const { sections } of [...Object.values(workspaces), state]) {
+    for (const { audioKey, audioUri } of Object.values(sections)) if (audioKey) audio.set(audioKey, audioUri);
   }
+  const draft = await readPendingDraft().catch(() => null);
+  const draftKey = draft?.match(/"audioKey":"([^"]+)"\}$/)?.[1];
+  if (draftKey) audio.set(draftKey, null);
+  for (const [key, uri] of audio) await forgetAudio(key, uri).catch(() => failed.push('audio'));
+  await clearPendingDraft().catch(() => failed.push('projects'));
+  workspaces = {};
+  state = { ...state, legacyAvailable: false };
 }
 
 /** Clear v1.3 projects and media; what stays on the device goes into `failed`. */
@@ -528,13 +592,13 @@ function clearStudioData(failed: LocalDataPart[]) {
 }
 
 /**
- * Delete every local project, section and kept audio in the current workspace, keeping the account signed in.
+ * Delete every local project, section and kept audio, keeping the account signed in.
  * Rejects with LocalDataNotCleared, after clearing what it can, when something stays on the device.
  */
 export async function wipeLocalData(): Promise<void> {
   const failed: LocalDataPart[] = [];
-  await forgetWorkspaceAudio(failed);
-  setState({ projects: {}, sections: {}, lastSectionId: null, activeJob: null });
+  await forgetLocalWork(failed);
+  setState({ projects: {}, sections: {}, lastSectionId: null, jobs: [], draft: seedState().draft });
   await clearStudioData(failed);
   if (failed.length) throw new LocalDataNotCleared(failed);
 }
@@ -549,12 +613,12 @@ export async function deleteAccountAndData(): Promise<DeleteAccountResult & { no
     result = await deleteAccount();
   }
   const failed: LocalDataPart[] = [];
-  await forgetWorkspaceAudio(failed);
-  if (activeWorkspace !== 'locked') delete workspaces[activeWorkspace];
+  await forgetLocalWork(failed);
+  activeWorkspace = 'locked'; // or the switch below would save the deleted account's work again
   await forgetNativeSession().catch(() => undefined);
   setToken(null);
   switchWorkspace(null, getApiBase());
-  setState({ projects: {}, sections: {}, lastSectionId: null, activeJob: null, user: null });
+  setState({ projects: {}, sections: {}, lastSectionId: null, jobs: [], user: null });
   await clearStudioData(failed);
   return failed.length ? { ...result, notCleared: [...new Set(failed)] } : result;
 }
@@ -562,10 +626,10 @@ export async function deleteAccountAndData(): Promise<DeleteAccountResult & { no
 /** Delete every local project, section and kept audio, and end the session on this device. */
 export async function wipeEverything(): Promise<void> {
   const failed: LocalDataPart[] = [];
-  await forgetWorkspaceAudio(failed);
+  await forgetLocalWork(failed);
   await revokeGoogleSession().catch(() => undefined);
   setToken(null);
-  setState({ projects: {}, sections: {}, lastSectionId: null, activeJob: null, user: null });
+  setState({ projects: {}, sections: {}, lastSectionId: null, jobs: [], draft: seedState().draft, user: null });
   await clearStudioData(failed);
   if (failed.length) throw new LocalDataNotCleared(failed);
 }
@@ -577,10 +641,23 @@ export async function signOut() {
   if (state.user === user && getApiBase() === server) clearSignIn();
 }
 
+/** The account's songs just left the screen: say why, and that they are safe. */
+function tellSessionEnded() {
+  showConfirm({
+    title: currentText('sessionEndedTitle'), message: currentText('sessionEndedDetail'), tone: 'warn',
+    confirmLabel: currentText('btnLogin'), // Loaded when pressed: this store is also used where no router exists.
+    onConfirm: () => void import('expo-router').then(({ router }) => router.push('/sign-in')),
+  });
+}
+
 setSessionExpiredHandler(() => {
   switchWorkspace(null, getApiBase());
   setState({ user: null });
+  tellSessionEnded();
 });
+
+// Signed out in another tab: this one puts the account's work away too, instead of showing it until its next request.
+onOtherTabSignedOut(() => { if (state.user) clearSignIn(); });
 
 export async function signInWithGoogle(credential: string, remember: boolean, signal: AbortSignal) {
   const server = getApiBase();
@@ -608,5 +685,5 @@ export function setServer(url: string) {
   clearSignIn();
   setApiBase(url);
   switchWorkspace(null, getApiBase());
-  setState({ serverBase: getApiBase() });
+  setState({ serverBase: getApiBase(), demoChosen: !getApiBase() });
 }

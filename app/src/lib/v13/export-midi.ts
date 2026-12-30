@@ -1,4 +1,4 @@
-import type { BridgeSheet } from '@/lib/v13/score-bridge';
+import { chordNotes, type BridgeSheet } from '@/lib/v13/score-bridge';
 
 const TICKS_PER_BEAT = 480;
 
@@ -9,24 +9,27 @@ function variableLength(value: number): number[] {
   return bytes;
 }
 
-export function exportSheetToMidi(sheet: Pick<BridgeSheet, 'bpm' | 'notes'>): Uint8Array<ArrayBuffer> {
+export function exportSheetToMidi(sheet: Pick<BridgeSheet, 'bpm' | 'notes' | 'chords'>): Uint8Array<ArrayBuffer> {
   const bpm = sheet.bpm || 108;
   const tempo = Math.max(1, Math.min(0xffffff, Math.round(60000000 / bpm)));
   const ticks = (ms: number) => Math.round(ms * bpm * TICKS_PER_BEAT / 60000);
-  const events: { tick: number; status: number; pitch: number }[] = [];
-  for (const note of sheet.notes) {
-    const pitch = Math.round(note.midi);
-    if (!Number.isFinite(pitch) || pitch < 0 || pitch > 127) continue;
-    const start = ticks(note.start_ms);
-    events.push({ tick: start, status: 0x90, pitch });
-    events.push({ tick: Math.max(start + 1, ticks(note.end_ms)), status: 0x80, pitch });
+  const events: { tick: number; status: number; pitch: number; velocity: number }[] = [];
+  // Chords get a channel of their own, softer, so they never cut a tune note of the same pitch.
+  for (const [channel, velocity, notes] of [[0, 96, sheet.notes], [1, 64, chordNotes(sheet)]] as const) {
+    for (const note of notes) {
+      const pitch = Math.round(note.midi);
+      if (!Number.isFinite(pitch) || pitch < 0 || pitch > 127) continue;
+      const start = ticks(note.start_ms);
+      events.push({ tick: start, status: 0x90 + channel, pitch, velocity });
+      events.push({ tick: Math.max(start + 1, ticks(note.end_ms)), status: 0x80 + channel, pitch, velocity: 0 });
+    }
   }
   events.sort((a, b) => a.tick - b.tick || a.status - b.status);
 
   const track = [0, 0xff, 0x51, 3, tempo >>> 16, (tempo >>> 8) & 0xff, tempo & 0xff];
   let previous = 0;
-  for (const { tick, status, pitch } of events) {
-    track.push(...variableLength(tick - previous), status, pitch, status === 0x90 ? 96 : 0);
+  for (const { tick, status, pitch, velocity } of events) {
+    track.push(...variableLength(tick - previous), status, pitch, velocity);
     previous = tick;
   }
   track.push(0, 0xff, 0x2f, 0);

@@ -10,8 +10,10 @@ export const scoreKeys = [
   ['A_major', 'keyAmaj'], ['A_minor', 'keyAmin'], ['D_minor', 'keyDmin'],
 ] as const satisfies readonly (readonly [MusicalKeyId, string])[];
 
+// shortcut: no triplets, add them when the staff can place notes off its 16th-note grid.
 export const scoreDurations = [
-  [0.5, 'scoreDurEighth'], [1, 'scoreDurQuarter'], [2, 'scoreDurHalf'], [4, 'scoreDurWhole'],
+  [0.25, 'scoreDurSixteenth'], [0.5, 'scoreDurEighth'], [0.75, 'scoreDurDottedEighth'], [1, 'scoreDurQuarter'],
+  [1.5, 'scoreDurDottedQuarter'], [2, 'scoreDurHalf'], [3, 'scoreDurDottedHalf'], [4, 'scoreDurWhole'],
 ] as const;
 
 /** The view a project opens in: TAB for guitar, the staff with Thai syllables for phin. */
@@ -37,6 +39,11 @@ export const scaleOptions = [
   ['gm_phin', 'scoreScaleGm'], ['c_major', 'scoreScaleCmaj'],
 ] as const satisfies readonly (readonly [ScaleLockId, string])[];
 
+/** The two lai locks are phin scales: a guitar song reads one left on by a phin song as no lock. */
+export const isPhinScale = (lock: ScaleLockId) => lock.endsWith('_phin');
+export const scaleFor = (lock: ScaleLockId | undefined, guitar: boolean): ScaleLockId =>
+  (guitar ? (lock && !isPhinScale(lock) ? lock : 'free') : lock ?? 'am_phin');
+
 export const scaleLocks = {
   free: null,
   am_phin: { root: 9, pitches: [9, 0, 2, 4, 7] },
@@ -46,14 +53,14 @@ export const scaleLocks = {
 
 const pitches = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 export const pitchName = (midi: number) => `${pitches[mod12(midi)]}${Math.floor(midi / 12) - 1}`;
-// shortcut: non-C keys still differ between fixed-do chips and key-relative editor names; unify when keys are reworked.
-// The reference input tools and basic paper sections use fixed-do labels.
-export const thaiPitch = (midi: number) => noteToThai(midi, 60, 'thai');
+/** The Thai name in the song's key; `doMidi` is the sheet's ด. */
+export const thaiPitch = (midi: number, doMidi: number) => noteToThai(midi, doMidi, 'thai');
 
 export const pianoKeys = [
   ['A', 60], ['W', 61], ['S', 62], ['E', 63], ['D', 64], ['F', 65], ['T', 66], ['G', 67],
   ['Y', 68], ['H', 69], ['U', 70], ['J', 71], ['K', 72], ['O', 73], ['L', 74], [';', 76],
 ] as const;
+/** Written for ด = C4; the pad and its digit keys move with the key, so 2 is always ด. */
 export const thaiPad = [
   ['1', 57], ['2', 60], ['3', 62], ['4', 64], ['5', 65],
   ['6', 67], ['7', 69], ['8', 71], ['9', 72], ['0', 74],
@@ -62,22 +69,14 @@ export const chordPad = [
   ['Q', 'Am'], ['W', 'C'], ['E', 'Dm'], ['R', 'Em'], ['T', 'G'], ['Y', 'F'],
 ] as const;
 
-export function scoreShortcut(code: string, shifted: boolean) {
+export function scoreShortcut(code: string, shifted: boolean, doMidi: number) {
   const key = code === 'Semicolon' ? ';' : code.replace(/^(Key|Digit)(?=.$)/, '');
   const note = thaiPad.find(([letter]) => letter === key);
-  if (note) return { midi: note[1] };
+  if (note) return { midi: note[1] + doMidi - 60 };
   const chord = shifted ? chordPad.find(([letter]) => letter === key) : undefined;
   if (chord) return { chord: chord[1] };
   const piano = pianoKeys.find(([letter]) => letter === key);
   if (piano) return { midi: piano[1] };
-}
-
-export function chordPitches(chord: string): number[] {
-  const match = /^([A-G])([#b]?)(m?)/.exec(chord);
-  if (!match) return [];
-  const [, name, accidental, minor] = match;
-  const root = 48 + mod12(pitches.indexOf(name) + (accidental === '#' ? 1 : accidental === 'b' ? -1 : 0));
-  return [root, root + (minor ? 3 : 4), root + 7];
 }
 
 export function createScoreDemo(makeId: () => string): CompositionItem[] {

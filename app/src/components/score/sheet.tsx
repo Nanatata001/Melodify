@@ -18,6 +18,7 @@ import Svg, { Path, Text as SvgText } from 'react-native-svg';
 
 import { Icon } from '@/components/ui/icon';
 import { T } from '@/components/ui/text';
+import { pressedState } from '@/components/v13/glass/primitives';
 import { useLayout } from '@/hooks/use-layout';
 import { fretLabel, openStrings, needsCheck, noteName, oct, outOfScale, sylOf, type Note } from '@/lib/music';
 import { useHead, type HeadStore, type Loop } from '@/lib/player';
@@ -380,7 +381,7 @@ const BarView = memo(function BarView({ index, cells, arcs, legato, showVib, wid
       <View style={[styles.barHead, { minHeight: Math.round(26 * fontScale) }]}>
         <T v="num" style={styles.barNo}>{index + 1}</T>
         {mode === 'practice' ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={t('sheetLoop', { bar: index + 1 })} accessibilityState={{ selected: inLoop }}
+          <Pressable accessibilityRole="button" accessibilityLabel={t('sheetLoop', { bar: index + 1 })} accessibilityState={{ selected: inLoop }} {...pressedState(inLoop)}
             onPress={() => onBarLoop(index)} hitSlop={8}
             style={({ pressed }) => [styles.barLoop, isCompact && styles.barLoopCompact, inLoop && { backgroundColor: C.mintSoft }, pressed && { opacity: 0.6 }]}>
             <Icon name="repeat" size={16} color={inLoop ? C.mintInk : C.muted} />
@@ -663,7 +664,7 @@ const NoteCell = memo(function NoteCell({ note: n, stacked, from, showVib, bar, 
 
   if (stacked) {
     return (
-      <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} onPress={() => onPress(n)}
+      <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} {...pressedState(selected)} onPress={() => onPress(n)}
         hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
         style={[styles.fret, { height: strH, alignSelf: 'center', top: fretTopFor(n.s, true, sylH, strH, fontScale) - 1, backgroundColor: fretBg }, tightFret && { paddingHorizontal: 1 }, playing && styles.cellPlaying, selected && styles.cellSel]}>
         <T style={[styles.fretTxt, { fontSize: fretSize, lineHeight: Math.round(fretSize * 1.2), color: fretInk }, playing && styles.fretTxtPlaying]}>{fretText}{n.unsure ? '?' : ''}</T>
@@ -674,7 +675,7 @@ const NoteCell = memo(function NoteCell({ note: n, stacked, from, showVib, bar, 
   }
 
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} onPress={() => onPress(n)}
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} {...pressedState(selected)} onPress={() => onPress(n)}
       style={[
         styles.cell,
         cellMin,

@@ -1,7 +1,8 @@
-import { createElement, useMemo, useState, type DragEvent, type ReactElement } from 'react';
+import { createElement, useMemo, useState, type DragEvent } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
+import { DropZone } from '@/components/source/drop-zone';
 import { Icon } from '@/components/ui/icon';
 import { GlassButton } from '@/components/v13/glass/primitives';
 import { useI18n } from '@/lib/v13/i18n';
@@ -15,28 +16,6 @@ import { StudioButton, studioStyles } from './studio-ui';
 
 /** dataTransfer type for a Files-panel item dragged onto a track (see StudioTimeline's drop handler). */
 export const MEDIA_DRAG_TYPE = 'application/x-melodify-media';
-
-/** Web drop zone for files from the computer; elsewhere just the child. */
-export function dropTarget(child: ReactElement, busy: boolean, onDrop: (files: File[]) => void, setDragging: (on: boolean) => void) {
-  if (Platform.OS !== 'web') return child;
-  return createElement('div', {
-    onDragOver: (e: DragEvent<HTMLDivElement>) => {
-      if (!e.dataTransfer.types.includes('Files')) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = busy ? 'none' : 'copy';
-      setDragging(!busy);
-    },
-    onDragLeave: (e: DragEvent<HTMLDivElement>) => {
-      if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget as Node)) return;
-      setDragging(false);
-    },
-    onDrop: (e: DragEvent<HTMLDivElement>) => {
-      e.preventDefault();
-      setDragging(false);
-      if (!busy) onDrop(Array.from(e.dataTransfer.files));
-    },
-  }, child);
-}
 
 /** Like Audition's Files panel: imported files wait here and are dragged onto a track (or placed with +). */
 export function StudioFiles({ project, compact, busy, onImport, onDropFiles, onPlace, onRemove }: {
@@ -53,30 +32,33 @@ export function StudioFiles({ project, compact, busy, onImport, onDropFiles, onP
   }
   const web = Platform.OS === 'web' && !isTouchDevice();
 
-  return dropTarget(
-    <View style={[studioStyles.panel, styles.panel, dragging && styles.dragging]}>
-      <View style={styles.head}>
-        <Icon name="upload" size={16} color={T.accent} />
-        <Text accessibilityRole="header" style={styles.title}>{t('studioFilesTitle')}</Text>
-        <Text style={studioStyles.mono}>{files.length}</Text>
-        <Text numberOfLines={1} style={styles.hint}>{web ? t('studioFilesHint') : t('studioFilesHintTouch')}</Text>
-        <GlassButton label={t('studioFilesImport')} variant="primary" disabled={busy} onPress={onImport} />
+  return (
+    <DropZone onDrop={onDropFiles} setDragging={setDragging}>
+      <View style={[studioStyles.panel, styles.panel, dragging && styles.dragging]}>
+        <View style={styles.head}>
+          <Icon name="upload" size={16} color={T.accent} />
+          <Text accessibilityRole="header" style={styles.title}>{t('studioFilesTitle')}</Text>
+          <Text style={studioStyles.mono}>{files.length}</Text>
+          <Text style={styles.hint}>{web ? t('studioFilesHint') : t('studioFilesHintTouch')}</Text>
+          <GlassButton label={t('studioFilesImport')} variant="primary" disabled={busy} onPress={onImport} />
+        </View>
+        {files.length === 0 ? (
+          <Text style={styles.empty}>{t(web ? 'studioFilesEmpty' : 'studioEmptySubTouch')}</Text>
+        ) : (
+          <ScrollView style={[styles.list, compact && styles.listCompact]} nestedScrollEnabled>
+            {files.map((item) => (
+              <FileRow key={item.id} item={item} uses={uses.get(item.id) ?? 0} busy={busy} compact={compact}
+                onPlace={() => onPlace(item)} onRemove={() => onRemove(item)} />
+            ))}
+          </ScrollView>
+        )}
       </View>
-      {files.length === 0 ? (
-        <Text style={styles.empty}>{t(web ? 'studioFilesEmpty' : 'studioEmptySubTouch')}</Text>
-      ) : (
-        <ScrollView style={[styles.list, compact && styles.listCompact]} nestedScrollEnabled>
-          {files.map((item) => (
-            <FileRow key={item.id} item={item} uses={uses.get(item.id) ?? 0} busy={busy}
-              onPlace={() => onPlace(item)} onRemove={() => onRemove(item)} />
-          ))}
-        </ScrollView>
-      )}
-    </View>, busy, onDropFiles, setDragging);
+    </DropZone>
+  );
 }
 
-function FileRow({ item, uses, busy, onPlace, onRemove }: {
-  item: StudioMedia; uses: number; busy: boolean; onPlace: () => void; onRemove: () => void;
+function FileRow({ item, uses, busy, compact, onPlace, onRemove }: {
+  item: StudioMedia; uses: number; busy: boolean; compact: boolean; onPlace: () => void; onRemove: () => void;
 }) {
   const { t } = useI18n();
   const bars = 48;
@@ -84,15 +66,18 @@ function FileRow({ item, uses, busy, onPlace, onRemove }: {
     { count: bars, step: 2, bar: 1.4, height: 18, gain: 16, min: 2, radius: 0 }), [item.peaks]);
   const row = (
     <View style={styles.row}>
-      <Text style={styles.grip} aria-hidden>⠿</Text>
-      <Svg width={bars * 2} height={18} pointerEvents="none">
-        <Path d={wave} fill={T.accent} opacity={0.8} />
-      </Svg>
+      {/* A phone has room for the name or the picture of the sound, and only the name tells files apart. */}
+      {!compact && <Text style={styles.grip} aria-hidden>⠿</Text>}
+      {!compact && (
+        <Svg width={bars * 2} height={18} pointerEvents="none">
+          <Path d={wave} fill={T.accent} opacity={0.8} />
+        </Svg>
+      )}
       <Text numberOfLines={1} style={styles.name}>{item.name}</Text>
       <Text style={studioStyles.mono}>{timecode(item.duration)}</Text>
-      <Text style={[studioStyles.mono, styles.uses]}>{uses ? t('studioFilesUsed', { n: uses }) : '—'}</Text>
-      <StudioButton small compact={false} label={`${t('studioFilesPlace')} · ${item.name}`} icon="+" disabled={busy} onPress={onPlace} />
-      {uses === 0 && <StudioButton small compact={false} label={`${t('studioFilesRemove')} · ${item.name}`} icon="✕" onPress={onRemove} />}
+      <Text style={[studioStyles.mono, !compact && styles.uses]}>{uses ? t('studioFilesUsed', { n: uses }) : '—'}</Text>
+      <StudioButton small compact={compact} label={`${t('studioFilesPlace')} · ${item.name}`} icon="+" disabled={busy} onPress={onPlace} />
+      {uses === 0 && <StudioButton small compact={compact} label={`${t('studioFilesRemove')} · ${item.name}`} icon="✕" onPress={onRemove} />}
     </View>
   );
   if (Platform.OS !== 'web') return row;

@@ -7,7 +7,7 @@ import { loadV13Workspace, persistV13Media, saveV13LegacyMigration } from '@/lib
 import type { Section } from '@/state/store';
 import { createV13Project, getV13State, hasInitialV13Projects, patchV13Transport, selectV13Project } from '@/state/v13-store';
 import type { RefVideo, StudioProject } from '@/types/v13';
-import { isVideoFile } from '@/lib/media-kind';
+import { hasPicture, isVideoFile } from '@/lib/media-kind';
 
 /** `arrange` is off for migrated legacy projects, whose old choices must stay as they were. */
 export function transcriptionProjectFields(section: Section, instrument: Instrument, arrange = true) {
@@ -46,7 +46,7 @@ export function transcriptionProjectFields(section: Section, instrument: Instrum
       if (Number.isFinite(fret) && fret >= 0 && fret <= maxFret) { item.stringIdx = note.s - 1; item.fret = fret; }
     }
   }
-  const compositionItems = !arrange ? items : applySmartFingering(items, { instrument, tuning, bpm, capo, preference: getV13State().ui.fingeringPref });
+  const compositionItems = !arrange ? items : applySmartFingering(items, { instrument, tuning, bpm, capo, preference: getV13State().prefs.fingeringPref });
   return { capo,
     id: `proj_transcription_${section.id}`, title: section.name, instrument, tuning, bpm, compositionItems,
     strings: instrument === 'guitar' ? 6 : 3,
@@ -70,7 +70,7 @@ export async function importTranscribedSection(section: Section, instrument: Ins
     let duration = section.b - section.a;
     let trimStart = section.audioStart ?? section.a;
     const fileName = section.pinned?.fileName;
-    if (section.audioUri && fileName && isVideoFile(fileName)) {
+    if (section.audioUri && fileName && isVideoFile(fileName) && await hasPicture(section.audioUri)) {
       // Keep the picture too, so practice can show the player's hands beside the score.
       const mediaId = `${id}-video`;
       const uri = await persistV13Media(mediaId, section.audioUri, fileName);

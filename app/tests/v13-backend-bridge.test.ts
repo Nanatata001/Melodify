@@ -86,7 +86,7 @@ test('creates and manages share links with the requested expiry', async () => {
   setApiBase('https://api.example.com');
   setWebSession('share-session');
   const previous = getV13State();
-  const project = { ...createStarterProject(), sourceAudioUri: 'file:///private.wav' };
+  const project = { ...createStarterProject(), sourceAudioUri: 'file:///private.wav', media: [{ id: 'med_1', uri: 'blob:https://app/dead' }] as never };
   setV13Projects([project]);
   const link = { id: 's1', token: 'a'.repeat(43), expires_at: null };
   const score = { title: project.title, compositionItems: project.compositionItems };
@@ -104,6 +104,7 @@ test('creates and manages share links with the requested expiry', async () => {
     expect(fetch).toHaveBeenNthCalledWith(3, `https://api.example.com/api/projects/v13/${project.id}`,
       expect.objectContaining({ method: 'PUT' }));
     expect(JSON.parse(String(fetch.mock.calls[2][1]?.body))).not.toHaveProperty('sourceAudioUri');
+    expect(String(fetch.mock.calls[2][1]?.body)).not.toContain('blob:'); // an address only this device can open
     expect(fetch).toHaveBeenNthCalledWith(4, 'https://api.example.com/api/projects/server-id/shares',
       expect.objectContaining({ method: 'POST', body: JSON.stringify({ expires_in_seconds: null }) }));
     await expect(listV13Shares(project.id)).resolves.toEqual([link]);
@@ -150,24 +151,13 @@ describe('v13 audio-engine invariants', () => {
 });
 
 describe('v13 backend-bridge', () => {
-  test('validateTranscribeRequest bypasses server consent for local ONNX', () => {
+  test('validateTranscribeRequest refuses to send audio without consent', () => {
     expect(() =>
       validateTranscribeRequest({
         uri: 'file://a.wav',
         fileName: 'a.wav',
         instrument: 'phin',
         consentAudio: false,
-        useLocalOnnx: true,
-      }),
-    ).not.toThrow();
-
-    expect(() =>
-      validateTranscribeRequest({
-        uri: 'file://a.wav',
-        fileName: 'a.wav',
-        instrument: 'phin',
-        consentAudio: false,
-        useLocalOnnx: false,
       }),
     ).toThrow();
   });

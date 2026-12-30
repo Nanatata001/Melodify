@@ -5,6 +5,7 @@ const MAX_PROJECTS = 100;
 const MAX_RECORDS = 1000; // Includes tombstones; never purge them silently.
 const MAX_OWNER_BYTES = 5 * 1024 * 1024;
 const MAX_WRITES_PER_MINUTE = 20;
+const MAX_SHARED_LINKS = 200; // per account, revoked ones included
 const ID = /^[a-zA-Z0-9_-]{1,80}$/;
 const SHARE_TOKEN = /^[a-zA-Z0-9_-]{6,80}$/;
 const FORBIDDEN = new Set(['owner', 'email', 'audioUri', 'audioKey', 'sha', 'serverJobId', 'fileName', 'share', 'token', 'credential']);
@@ -251,6 +252,7 @@ export async function handleSharedLinks(request, db, authenticate) {
   const instrument = body.instrument.trim();
   const now = new Date().toISOString();
 
+  const linksFull = async () => (await db.prepare('SELECT COUNT(*) AS n FROM shared_links WHERE owner_id=?').bind(identity.owner).first()).n >= MAX_SHARED_LINKS;
   if (requestedToken) {
     const existing = await db.prepare('SELECT token, owner_id, revoked, created_at FROM shared_links WHERE token=?').bind(requestedToken).first();
     if (existing) {
@@ -261,6 +263,7 @@ export async function handleSharedLinks(request, db, authenticate) {
       ).bind(body.project_id, title, instrument, snapshotJson, now, requestedToken, identity.owner).first();
       return json({ token: updated.token, url: `/s/${updated.token}`, project_id: updated.project_id, created_at: updated.created_at }, 200);
     }
+    if (await linksFull()) return json({ error: 'quota_exceeded' }, 409);
     const inserted = await db.prepare(
       'INSERT INTO shared_links(token, owner_id, project_id, title, instrument, snapshot_json, revoked, created_at, updated_at) VALUES(?,?,?,?,?,?,0,?,?) RETURNING token, project_id, created_at',
     ).bind(requestedToken, identity.owner, body.project_id, title, instrument, snapshotJson, now, now).first();
@@ -277,6 +280,7 @@ export async function handleSharedLinks(request, db, authenticate) {
     return json({ token: updated.token, url: `/s/${updated.token}`, project_id: updated.project_id, created_at: updated.created_at }, 200);
   }
 
+  if (await linksFull()) return json({ error: 'quota_exceeded' }, 409);
   const token = generateShareToken();
   const inserted = await db.prepare(
     'INSERT INTO shared_links(token, owner_id, project_id, title, instrument, snapshot_json, revoked, created_at, updated_at) VALUES(?,?,?,?,?,?,0,?,?) RETURNING token, project_id, created_at',

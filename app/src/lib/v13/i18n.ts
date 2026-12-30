@@ -19,6 +19,9 @@ import { DEFAULT_LANG, isLang, LANG_LABELS, SUPPORTED_LANGS, translate, type Lan
 
 export * from './dictionaries';
 
+/** Language codes browsers do not format dates for. */
+export const DATE_LOCALE: Record<string, string> = { yue: 'zh-HK', nan: 'zh-TW' };
+
 export const currentText: I18n['t'] = (key, options) => format(getV13State().prefs.lang, key, options);
 
 function format(lang: Lang, key: string, options?: Parameters<I18n['t']>[1]): string {

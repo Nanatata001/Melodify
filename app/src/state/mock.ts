@@ -78,8 +78,9 @@ export function seedState(): AppState {
     user: isDemoMode() ? { name: 'กานต์', email: 'kan@msu.ac.th' } : null,
     ...makeSamples(),
     lastSectionId: 's2',
+    jobs: [],
     draft: {
-      projectId: null, source: 'file', audio: null, sel: [0, 0], sectionName: 'ท่อนที่ 1',
+      projectId: null, source: 'file', audio: null, sel: [0, 0], sectionName: '',
       instrument: 'phin', lai: 'yai', tuning: 'yai', separation: 'auto', consent: false, storeAudio: false,
     },
     tips: true,

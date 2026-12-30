@@ -59,7 +59,7 @@ test('migrates local sections with notes once, including across a restart and af
       },
     },
     sections: { [section.id]: section, [existing.id]: existing, [empty.id]: empty, [demo.id]: demo },
-    user: null, lastSectionId: null, serverBase: '', tips: true, hiddenTips: {}, latencyMs: null, showVib: false,
+    user: null, lastSectionId: null, jobs: [], serverBase: '', tips: true, hiddenTips: {}, latencyMs: null, showVib: false,
     draft: {
       projectId: null, source: 'file', audio: null, sel: [0, 0], sectionName: '', instrument: 'guitar',
       lai: 'auto', tuning: 'drop_d', separation: 'off', consent: false, storeAudio: false,

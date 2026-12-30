@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 
 import { setApiBase, setToken, setWebSession } from '@/lib/api';
 import { currentDialog, dismissCurrent } from '@/lib/dialog-queue';
-import { clearV13Workspace, keepRemoteMedia, loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
+import { clearV13Workspace, keepBackupMedia, keepRemoteMedia, loadV13Workspace, saveV13Workspace } from '@/lib/v13/storage';
 import {
   createStarterProject,
   deleteV13Project,
@@ -175,8 +175,11 @@ test('pulls on sign-in, sends the base revision, and preserves edits made during
     await jest.advanceTimersByTimeAsync(600);
     expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT' && JSON.parse(String(init.body)).deleted)).toBe(false);
 
+    // The server hears of a delete only once it can no longer be undone.
     deleteV13Project(project.id);
-    await jest.advanceTimersByTimeAsync(600);
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT' && JSON.parse(String(init.body)).deleted)).toBe(false);
+    await jest.advanceTimersByTimeAsync(1600);
     expect(fetch.mock.calls.filter(([, init]) => init?.method === 'PUT').map(([, init]) => JSON.parse(String(init?.body))))
       .toContainEqual(expect.objectContaining({ id: project.id, deleted: true, baseRevision: 'd'.repeat(32) }));
   } finally {
@@ -356,5 +359,45 @@ test('a wipe that cannot reach IndexedDB reports what stayed, and still resets t
     Platform.OS = originalPlatform;
     if (before) Object.defineProperty(globalThis, 'indexedDB', before);
     else Reflect.deleteProperty(globalThis, 'indexedDB');
+  }
+});
+
+test('opening the app deletes only effect audio nothing mentions, and only when no other tab is open', async () => {
+  const originalPlatform = Platform.OS;
+  const workspace = JSON.stringify({
+    projects: [{ ...createStarterProject('Test'), media: [{ id: 'med_fx_used' }] }],
+    otherWorkspaces: { someone: { projects: [{ ...createStarterProject('Theirs'), media: [{ id: 'med_fx_theirs' }] }], activeProjectId: null } },
+  });
+  const all = ['legacy-section', 'med_imported', 'med_fx_used', 'med_fx_theirs', 'med_fx_aside', 'med_fx_backup', 'med_fx_orphan'];
+  const files = new Map<IDBValidKey, unknown>(all.map((key) => [key, new Blob(['audio'])]));
+  files.set(workspaceKey, workspace);
+  files.set(`${workspaceKey}.unreadable`, '{"broken": "med_fx_aside');
+  let otherTab = true;
+  const request = jest.fn(async (_name: string, options: LockOptions, run: (lock: unknown) => unknown) => (
+    options.ifAvailable ? run(otherTab ? null : {}) : undefined));
+  const globals = {
+    indexedDB: memoryIndexedDb(files),
+    navigator: { locks: { request } },
+    window: { localStorage: undefined, addEventListener: jest.fn() },
+  };
+  const before = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, value });
+  Platform.OS = 'web';
+  const media = () => [...files.keys()].filter((key) => all.includes(String(key)));
+  try {
+    await keepBackupMedia('{"mediaId": "med_fx_backup"}');
+    await loadV13Workspace();
+    expect(media()).toEqual(all);
+    otherTab = false;
+    await loadV13Workspace();
+    expect(media()).toEqual(all.filter((key) => key !== 'med_fx_orphan'));
+    expect(request).toHaveBeenLastCalledWith('melodify-studio', { mode: 'shared' }, expect.any(Function));
+  } finally {
+    await clearV13Workspace();
+    Platform.OS = originalPlatform;
+    for (const [key, prop] of before) {
+      if (prop) Object.defineProperty(globalThis, key, prop);
+      else Reflect.deleteProperty(globalThis, key);
+    }
   }
 });

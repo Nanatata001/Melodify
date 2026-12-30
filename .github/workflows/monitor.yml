@@ -1,0 +1,40 @@
+name: Monitor
+
+# Checks the live site every hour. GitHub emails the person who last edited this schedule when a run fails.
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  live-site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Site, API, saved data and protections
+        env:
+          SITE: https://melodify.nanatata646.workers.dev
+          API: https://melodify-api-x8z0.onrender.com
+        run: |
+          status() { curl -s -o /dev/null -m 60 -w '%{http_code}' "$1"; }
+          check() {
+            failed=''
+            page=$(curl -s -i -m 30 "$SITE/")
+            grep -q '/_expo/static/js/web/' <<< "$page" || failed+=' page'
+            grep -qi '^content-security-policy: ' <<< "$page" || failed+=' security-headers'
+            curl -s -m 60 "$SITE/api/health" | jq -e '.ok and .auth_configured and .saved_data == "ready" and (.dev_login | not)' > /dev/null || failed+=' api-or-saved-data'
+            [ "$(status "$SITE/api/community/projects")" = 200 ] || failed+=' community'
+            [ "$(status "$SITE/api/projects")" = 401 ] || failed+=' sign-in-required'
+            [ "$(status "$API/api/community/projects")" = 403 ] || failed+=' direct-api-closed'
+            [ -z "$failed" ]
+          }
+          # A deploy or a sleeping server recovers in a few minutes: report only what stays broken.
+          for wait in 120 180 0; do
+            check && exit 0
+            echo "Not right:$failed"
+            sleep "$wait"
+          done
+          echo "::error::Still not right:$failed"
+          exit 1

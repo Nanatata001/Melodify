@@ -32,18 +32,20 @@ import { printHtml, scorePagesToPdf } from '@/lib/v13/export-pdf';
 import { exportPrintableA4Html, exportSheetToTabText, scorePages } from '@/lib/v13/export-tab';
 import { exportProjectToVideo, videoFormat, videoRange, type VideoLength } from '@/lib/v13/export-video';
 import { exportProjectToWav, type WavLoudness } from '@/lib/v13/export-wav';
-import { useI18n } from '@/lib/v13/i18n';
+import { DATE_LOCALE, useI18n } from '@/lib/v13/i18n';
 import { importMusicXml } from '@/lib/v13/import-musicxml';
 import { compositionItemsToSheet } from '@/lib/v13/score-bridge';
+import { keepBackupMedia } from '@/lib/v13/storage';
 import { createV13Project, getActiveV13Project, getV13State, patchV13Ui, useV13Store } from '@/state/v13-store';
 import { useStore } from '@/state/store';
 import { F } from '@/theme/tokens';
 import { V13_DARK as T } from '@/theme/v13-tokens';
 
 export default function PublishScreen() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { width } = useWindowDimensions();
   const project = useV13Store((s): ProjectWithCorrectionHistory | null => getActiveV13Project(s));
+  const fingeringPref = useV13Store((s) => s.prefs.fingeringPref);
   const pdfPrintMode = useV13Store((s) => s.ui.pdfPrintMode);
   const user = useStore((s) => s.user);
   const serverBase = useStore((s) => s.serverBase);
@@ -83,8 +85,8 @@ export default function PublishScreen() {
   // Only the fields the notation reads, so a rename or a mix change does not redraw the preview.
   const { compositionItems, bpm, instrument, tuning, capo, strings, musicalKey } = project ?? {};
   const sheet = useMemo(
-    () => (compositionItems ? compositionItemsToSheet(compositionItems, { bpm, instrument, tuning, capo, strings, musicalKey }) : null),
-    [compositionItems, bpm, instrument, tuning, capo, strings, musicalKey],
+    () => (compositionItems ? compositionItemsToSheet(compositionItems, { bpm, instrument, tuning, capo, strings, musicalKey, fingeringPref }) : null),
+    [compositionItems, bpm, instrument, tuning, capo, strings, musicalKey, fingeringPref],
   );
 
   const restoreProject = async (format: 'json' | 'musicxml') => {
@@ -113,9 +115,10 @@ export default function PublishScreen() {
         if (Platform.OS === 'web' && asset.uri.startsWith('blob:')) URL.revokeObjectURL(asset.uri);
       }
       if (isXml) {
-        const imported = importMusicXml(contents);
+        let check = false;
+        const imported = importMusicXml(contents, () => { check = true; });
         createV13Project({ ...imported, title: imported.title || asset.name.replace(extension, '') });
-        setStatusMsg(t(PUBLISH_COPY.musicXmlImported));
+        setStatusMsg(t(check ? 'publishMusicXmlCheck' : PUBLISH_COPY.musicXmlImported));
         return;
       }
       const parsed: unknown = JSON.parse(contents);
@@ -198,8 +201,11 @@ export default function PublishScreen() {
           const xml = exportSheetToMusicXml(sheet, {
             title: project.title,
             composer: project.composer,
+            musicalKey: project.musicalKey,
+            lyrics: project.lyrics,
             stringsCount: project.strings ?? (project.instrument === 'guitar' ? 6 : 3),
             capo: resolveCapo(project.instrument, project.capo),
+            instrument: project.instrument,
           });
           await save('musicxml', xml, 'application/vnd.recordare.musicxml+xml');
           break;
@@ -208,9 +214,12 @@ export default function PublishScreen() {
           await save('txt', exportSheetToTabText(sheet, project), 'text/plain;charset=utf-8');
           break;
         }
-        case 'backup':
-          await save('json', JSON.stringify(buildShareSnapshot(project), null, 2), 'application/json;charset=utf-8');
+        case 'backup': {
+          const backup = JSON.stringify(buildShareSnapshot(project), null, 2);
+          await keepBackupMedia(backup).catch(() => undefined); // a full disk must not stop the backup itself
+          await save('json', backup, 'application/json;charset=utf-8');
           break;
+        }
         case 'correction': {
           const { rawEvents, editOps } = project;
           const payload = buildTeamCorrectionPayload(
@@ -398,7 +407,7 @@ export default function PublishScreen() {
                                 <Text style={styles.shareMeta}>
                                   {share.expires_at === null
                                     ? t('publishShareNeverExpires', 'ไม่หมดอายุ')
-                                    : `${t('publishShareExpiresOn', 'หมดอายุ')} ${new Date(share.expires_at * 1000).toLocaleDateString()}`}
+                                    : `${t('publishShareExpiresOn', 'หมดอายุ')} ${new Intl.DateTimeFormat(DATE_LOCALE[lang] ?? lang, { dateStyle: 'medium' }).format(share.expires_at * 1000)}`}
                                 </Text>
                               </View>
                               {url ? (
@@ -433,7 +442,8 @@ export default function PublishScreen() {
 }
 
 const styles = StyleSheet.create({
-  scroll: { flex: 1 },
+  // Tab key: what gets the focus scrolls clear of the form's docked button.
+  scroll: { flex: 1, ...(Platform.OS === 'web' ? { scrollPaddingBottom: 100 } as object : null) },
   content: {
     width: '100%', maxWidth: 1460, alignSelf: 'center', paddingTop: 14,
     paddingHorizontal: 18, paddingBottom: 60, gap: 16,

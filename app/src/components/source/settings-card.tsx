@@ -79,7 +79,7 @@ export function SettingsCard({ canSeparate = true }: { canSeparate?: boolean }) 
       </Stack>
       <Pressable
         accessibilityRole="button"
-        accessibilityState={{ expanded: more }}
+        aria-expanded={more}
         onPress={() => setMore((v) => !v)}
         style={{ minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <T v="smallBold" color={C.primaryInk}>{t('accountAdvancedSettings')}</T>

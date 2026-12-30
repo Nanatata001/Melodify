@@ -32,6 +32,11 @@ export async function readSavedState(): Promise<string | null> {
   return readKey(KEY);
 }
 
+/** What is saved right now, read at once (web only): another tab may have written since. */
+export function peekSavedState(): string | null {
+  return Platform.OS === 'web' ? globalThis.localStorage?.getItem(KEY) ?? null : null;
+}
+
 export async function writeSavedState(value: string): Promise<void> {
   return writeKey(KEY, value);
 }

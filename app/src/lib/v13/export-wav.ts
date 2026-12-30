@@ -1,9 +1,8 @@
 import { getApiBase } from '@/lib/api';
-import { midiToHz } from '@/lib/music';
-import { connectClip, createEq, resolvePlayableClips } from '@/lib/v13/audio-engine';
+import { connectClip, connectNote, createEq, resolvePlayableClips } from '@/lib/v13/audio-engine';
 import { getV13AuthHeaders } from '@/lib/v13/backend-bridge';
-import type { BridgeSheet } from '@/lib/v13/score-bridge';
-import type { StudioInstrument, StudioProject } from '@/types/v13';
+import { chordNotes, type BridgeSheet } from '@/lib/v13/score-bridge';
+import type { StudioProject } from '@/types/v13';
 
 export type WavLoudness = 'none' | 'minus14';
 export const WAV_SAMPLE_RATE = 44100;
@@ -97,43 +96,13 @@ export function encodeWav(channels: readonly Float32Array[], loudness: WavLoudne
   return bytes;
 }
 
-// Matches audio-engine playNote; its live Web Audio graph is private.
-function scheduleNote(context: OfflineAudioContext, instrument: StudioInstrument, note: BridgeSheet['notes'][number]) {
-  const start = note.start_ms / 1000;
-  const length = (note.end_ms - note.start_ms) / 1000;
-  const frequency = midiToHz(note.midi);
-  const oscillator = context.createOscillator();
-  const filter = context.createBiquadFilter();
-  const gain = context.createGain();
-  oscillator.frequency.setValueAtTime(frequency, start);
-  if (instrument === 'guitar') {
-    oscillator.type = 'sawtooth';
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(Math.min(3400, frequency * 5.2), start);
-    filter.frequency.exponentialRampToValueAtTime(Math.max(320, frequency * 1.6), start + length);
-  } else if (instrument === 'phin') {
-    oscillator.type = 'triangle';
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(Math.min(4200, frequency * 2.8), start);
-    filter.Q.value = 1.4;
-  } else {
-    oscillator.type = 'sine';
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(3000, start);
-  }
-  gain.gain.setValueAtTime(0.0001, start);
-  gain.gain.linearRampToValueAtTime(0.28, start + 0.012);
-  gain.gain.exponentialRampToValueAtTime(0.0001, start + Math.max(0.12, length));
-  oscillator.connect(filter).connect(gain).connect(context.destination);
-  oscillator.start(start);
-  oscillator.stop(start + Math.max(0.14, length + 0.02));
-}
+type SoundingSheet = Pick<BridgeSheet, 'bpm' | 'notes' | 'chords'>;
 
 /** Mix the project down: its clips, else the source recording, else the notes. */
-export async function renderProjectAudio(project: StudioProject, sheet: Pick<BridgeSheet, 'notes'>): Promise<AudioBuffer> {
+export async function renderProjectAudio(project: StudioProject, sheet?: SoundingSheet): Promise<AudioBuffer> {
   const clips = project.layers.flatMap((layer) => layer.clips);
   const fallbackUri = clips.length ? null : project.sourceAudioUri;
-  const notes = clips.length || fallbackUri ? [] : sheet.notes;
+  const notes = !sheet || clips.length || fallbackUri ? [] : [...sheet.notes, ...chordNotes(sheet)];
   const decoder = new OfflineAudioContext(2, 1, WAV_SAMPLE_RATE);
   const decoded = new Map<string, Promise<AudioBuffer>>();
   const decode = (uri: string) => {
@@ -198,12 +167,14 @@ export async function renderProjectAudio(project: StudioProject, sheet: Pick<Bri
     connectClip(context, source, clip, out, { when: clip.startSec });
     source.start(clip.startSec, clip.trimStart, clip.span);
   }
-  for (const note of notes) scheduleNote(context, project.instrument, note);
+  for (const { midi, start_ms: start, end_ms: end } of notes) {
+    connectNote(context, context.destination, project.instrument, midi, start / 1000, (end - start) / 1000);
+  }
   return context.startRendering();
 }
 
 export async function exportProjectToWav(
-  project: StudioProject, sheet: Pick<BridgeSheet, 'notes'>, loudness: WavLoudness,
+  project: StudioProject, sheet: SoundingSheet, loudness: WavLoudness,
 ): Promise<Uint8Array<ArrayBuffer>> {
   const rendered = await renderProjectAudio(project, sheet);
   return encodeWav([rendered.getChannelData(0), rendered.getChannelData(1)], loudness);

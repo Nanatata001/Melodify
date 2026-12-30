@@ -4,7 +4,7 @@
  */
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { GlassBadge, GlassCard, GlassModal } from '@/components/v13/glass/primitives';
+import { GlassBadge, GlassCard, GlassModal, keyboardStop } from '@/components/v13/glass/primitives';
 import { useI18n } from '@/lib/v13/i18n';
 import { F } from '@/theme/tokens';
 import { useTheme } from '@/theme/use-theme';
@@ -28,7 +28,7 @@ export function TabGuideModal({ visible, onClose, stringsCount = 3 }: TabGuideMo
       onClose={onClose}
       title={t('tabGuideTitle')}
     >
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+      <ScrollView {...keyboardStop} style={styles.scroll} contentContainerStyle={styles.content}>
         <GlassCard padding="md" style={styles.section}>
           <Text style={[styles.heading, { color: T.accent }]}>
             {t('guideFrets')}
